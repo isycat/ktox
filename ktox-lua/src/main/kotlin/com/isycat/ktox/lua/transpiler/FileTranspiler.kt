@@ -1,0 +1,391 @@
+package com.isycat.ktox.lua.transpiler
+
+import org.jetbrains.kotlin.psi.*
+
+/**
+ * Transpiles all top-level declarations in a [KtFile] to Lua, writing output
+ * to an internal [LuaWriter] and returning the result via [transpile].
+ */
+class FileTranspiler(private val file: KtFile) {
+
+    private val writer = LuaWriter()
+
+    fun transpile(): String {
+        val pkg = file.packageFqName.asString()
+        if (pkg.isNotEmpty()) {
+            writer.line("-- package: $pkg")
+            writer.line()
+        }
+
+        for (declaration in file.declarations) {
+            transpileTopLevel(declaration)
+        }
+
+        return writer.toString()
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level dispatch
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevel(declaration: KtDeclaration) {
+        when (declaration) {
+            is KtClass -> if (declaration.isInterface()) {
+                transpileInterface(declaration)
+            } else if (declaration.isEnum()) {
+                transpileEnum(declaration)
+            } else {
+                transpileClass(declaration)
+            }
+            is KtObjectDeclaration -> transpileObject(declaration)
+            is KtNamedFunction -> transpileTopLevelFunction(declaration)
+            is KtProperty -> transpileTopLevelProperty(declaration)
+            else -> writer.line("-- unsupported top-level: ${declaration::class.simpleName}")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Interface
+    // -------------------------------------------------------------------------
+
+    private fun transpileInterface(iface: KtClass) {
+        val name = iface.name ?: return
+        writer.line("-- Interface: $name")
+        writer.line("local $name = {}")
+        writer.line("$name.__index = $name")
+        writer.line()
+
+        iface.body?.let { body ->
+            for (member in body.declarations) {
+                when (member) {
+                    is KtNamedFunction -> {
+                        val funcName = resolveMethodName(member)
+                        val params = buildParamList(member)
+                        writer.line("function $name:$funcName($params) end")
+                    }
+                    is KtProperty -> {
+                        // Default stub getter/setter
+                        val getterName = member.nativeName("get") ?: member.nativeName()
+                            ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
+                        writer.line("function $name:$getterName() end")
+                    }
+                    else -> {}
+                }
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Enum class
+    // -------------------------------------------------------------------------
+
+    private fun transpileEnum(enum: KtClass) {
+        val name = enum.name ?: return
+        writer.line("local $name = {}")
+        writer.line()
+
+        enum.body?.enumEntries?.forEach { entry ->
+            val nativeName = entry.nativeName() ?: entry.name ?: return@forEach
+            val kotlinName = entry.name ?: return@forEach
+            writer.line("$name.$kotlinName = \"$nativeName\"")
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Object declaration  (singleton / companion)
+    // -------------------------------------------------------------------------
+
+    private fun transpileObject(obj: KtObjectDeclaration, outerName: String? = null) {
+        val name = when {
+            obj.isCompanion() -> outerName ?: return
+            else -> obj.name ?: return
+        }
+
+        writer.line("local $name = {}")
+        writer.line()
+
+        obj.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = true)
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Class
+    // -------------------------------------------------------------------------
+
+    private fun transpileClass(cls: KtClass) {
+        val name = cls.name ?: return
+        val superTypes = cls.superTypeListEntries
+        val superClass = superTypes
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.typeReference?.text
+            ?.substringBefore("(")
+
+        // Class table setup
+        if (superClass != null) {
+            writer.line("local $name = setmetatable({}, {__index = $superClass})")
+        } else {
+            writer.line("local $name = {}")
+        }
+        writer.line("$name.__index = $name")
+        writer.line()
+
+        // Constructor
+        val ctor = cls.primaryConstructor
+        val ctorParams = ctor?.valueParameters ?: emptyList()
+        val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
+
+        writer.beginBlock("function $name.new($paramNames)")
+        if (superClass != null) {
+            val superArgs = (superTypes
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.joinToString(", ") { it.getArgumentExpression()?.text ?: "nil" } ?: "")
+            writer.line("local self = $superClass.new($superArgs)")
+            writer.line("setmetatable(self, $name)")
+        } else {
+            writer.line("local self = setmetatable({}, $name)")
+        }
+
+        // Property backing fields from constructor parameters
+        for (param in ctorParams) {
+            if (param.hasValOrVar()) {
+                writer.line("self.${param.name} = ${param.name}")
+            }
+        }
+
+        // Primary constructor body (init block)
+        cls.body?.declarations
+            ?.filterIsInstance<KtAnonymousInitializer>()
+            ?.forEach { init ->
+                val body = init.body as? KtBlockExpression ?: return@forEach
+                ExpressionTranspiler(writer, name).transpileBlock(body)
+            }
+
+        // Non-constructor, non-function member properties (backing fields)
+        cls.body?.declarations
+            ?.filterIsInstance<KtProperty>()
+            ?.filter { !it.isLocal }
+            ?.forEach { prop ->
+                val init = prop.initializer
+                if (init != null) {
+                    writer.line("self.${prop.name} = ${ExpressionTranspiler(writer, name).expr(init)}")
+                } else {
+                    writer.line("self.${prop.name} = nil")
+                }
+            }
+
+        writer.line("return self")
+        writer.endBlock()
+        writer.line()
+
+        // Members
+        cls.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = false)
+            }
+        }
+
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Class member dispatch
+    // -------------------------------------------------------------------------
+
+    private fun transpileClassMember(
+        member: KtDeclaration,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        when (member) {
+            is KtNamedFunction -> transpileMethod(member, className, isStatic)
+            is KtProperty -> transpilePropertyAccessors(member, className, isStatic)
+            is KtObjectDeclaration -> if (member.isCompanion()) transpileObject(member, className)
+            is KtClass -> if (member.isEnum()) transpileEnum(member) else transpileClass(member)
+            is KtAnonymousInitializer -> { /* handled in constructor above */ }
+            else -> {}
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Method
+    // -------------------------------------------------------------------------
+
+    private fun transpileMethod(
+        func: KtNamedFunction,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        val funcName = resolveMethodName(func)
+        val params = buildParamList(func)
+        val separator = if (isStatic) "." else ":"
+
+        when (val body = func.bodyExpression) {
+            is KtBlockExpression -> {
+                writer.beginBlock("function $className$separator$funcName($params)")
+                ExpressionTranspiler(writer, className).transpileBlock(body)
+                writer.endBlock()
+            }
+            null -> {
+                // abstract / interface stub
+                writer.line("function $className$separator$funcName($params) end")
+            }
+            else -> {
+                // Expression body  fun foo() = expr
+                writer.beginBlock("function $className$separator$funcName($params)")
+                writer.line("return ${ExpressionTranspiler(writer, className).expr(body)}")
+                writer.endBlock()
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Property accessors
+    // -------------------------------------------------------------------------
+
+    private fun transpilePropertyAccessors(
+        prop: KtProperty,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        val separator = if (isStatic) "." else ":"
+        val kotlinName = prop.name ?: return
+
+        // ---- Getter ----
+        val nativeGetName = prop.nativeName("get") ?: prop.nativeName()
+        val getter = prop.getter
+
+        when {
+            getter != null && getter.bodyExpression != null -> {
+                // Explicit getter body
+                val getterName = nativeGetName
+                    ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                val body = getter.bodyExpression!!
+                if (body is KtBlockExpression) {
+                    writer.beginBlock("function $className$separator$getterName()")
+                    ExpressionTranspiler(writer, className).transpileBlock(body)
+                    writer.endBlock()
+                } else {
+                    writer.beginBlock("function $className$separator$getterName()")
+                    writer.line("return ${ExpressionTranspiler(writer, className).expr(body)}")
+                    writer.endBlock()
+                }
+                writer.line()
+            }
+            nativeGetName != null -> {
+                // @get:NativeName or @NativeName without explicit getter body → default accessor
+                writer.beginBlock("function $className$separator$nativeGetName()")
+                writer.line("return self.$kotlinName")
+                writer.endBlock()
+                writer.line()
+            }
+            getter == null && prop.initializer == null -> {
+                // Abstract / interface property stub
+                val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                writer.line("function $className$separator$getterName() end")
+                writer.line()
+            }
+        }
+
+        // ---- Setter (only for `var`) ----
+        if (prop.isVar) {
+            val nativeSetName = prop.nativeName("set")
+            val setter = prop.setter
+
+            when {
+                setter != null && setter.bodyExpression != null -> {
+                    val setterName = nativeSetName
+                        ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    val paramName = setter.parameter?.name ?: "value"
+                    val body = setter.bodyExpression!!
+                    if (body is KtBlockExpression) {
+                        writer.beginBlock("function $className$separator$setterName($paramName)")
+                        ExpressionTranspiler(writer, className).transpileBlock(body)
+                        writer.endBlock()
+                    } else {
+                        writer.beginBlock("function $className$separator$setterName($paramName)")
+                        writer.line(ExpressionTranspiler(writer, className).expr(body))
+                        writer.endBlock()
+                    }
+                    writer.line()
+                }
+                nativeSetName != null -> {
+                    // @set:NativeName without explicit setter body → default accessor
+                    writer.beginBlock("function $className$separator$nativeSetName(value)")
+                    writer.line("self.$kotlinName = value")
+                    writer.endBlock()
+                    writer.line()
+                }
+                setter == null && !isStatic && prop.initializer == null -> {
+                    // Abstract / interface var property stub
+                    val setterName = "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    writer.beginBlock("function $className$separator$setterName(value)")
+                    writer.line("self.$kotlinName = value")
+                    writer.endBlock()
+                    writer.line()
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level function
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevelFunction(func: KtNamedFunction) {
+        val name = func.nativeName() ?: func.name ?: return
+        val params = buildParamList(func)
+
+        when (val body = func.bodyExpression) {
+            is KtBlockExpression -> {
+                writer.beginBlock("function $name($params)")
+                ExpressionTranspiler(writer, null).transpileBlock(body)
+                writer.endBlock()
+            }
+            null -> writer.line("function $name($params) end")
+            else -> {
+                writer.beginBlock("function $name($params)")
+                writer.line("return ${ExpressionTranspiler(writer, null).expr(body)}")
+                writer.endBlock()
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level property
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevelProperty(prop: KtProperty) {
+        val name = prop.nativeName() ?: prop.name ?: return
+        val init = prop.initializer
+        val value = if (init != null) ExpressionTranspiler(writer, null).expr(init) else "nil"
+        writer.line("$name = $value")
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Resolve the Lua function name for [func], preferring a [NativeName]
+     * annotation if present.
+     */
+    private fun resolveMethodName(func: KtNamedFunction): String =
+        func.nativeName() ?: func.name ?: "_anonymous"
+
+    /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
+    private fun buildParamList(func: KtNamedFunction): String =
+        func.valueParameters.joinToString(", ") { it.name ?: "_" }
+}

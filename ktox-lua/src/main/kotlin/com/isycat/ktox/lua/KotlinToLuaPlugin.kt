@@ -1,0 +1,54 @@
+package com.isycat.ktox.lua
+
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.SourceSetContainer
+
+/**
+ * Gradle plugin that adds Kotlin-to-Lua transpilation support.
+ *
+ * Apply this plugin to a Kotlin project to automatically generate Lua output
+ * from Kotlin source files. The [TranspileKotlinToLuaTask] is registered and
+ * wired to run after the `compileKotlin` task when Kotlin sources are present.
+ *
+ * Plugin id: `com.isycat.ktox.lua`
+ */
+class KotlinToLuaPlugin : Plugin<Project> {
+
+    override fun apply(project: Project) {
+        val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
+
+        project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
+            val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
+            if (sourceSets != null) {
+                val mainSourceSet = sourceSets.findByName("main")
+                if (mainSourceSet != null) {
+                    task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
+                }
+            }
+            task.outputDirectory.convention(
+                project.layout.buildDirectory.dir("generated/lua")
+            )
+            task.includePackages.convention(extension.includePackages)
+            task.description = "Transpiles Kotlin source files to Lua."
+            task.group = "build"
+        }
+
+        project.tasks.matching { it.name == "compileKotlin" }.configureEach { compileKotlin ->
+            compileKotlin.finalizedBy("transpileKotlinToLua")
+        }
+    }
+}
+
+/** Extension DSL exposed as `kotlinToLua { }` in the consumer build script. */
+abstract class KotlinToLuaExtension {
+    /** Optional list of package prefixes to include; empty means include all. */
+    abstract val includePackages: Property<List<String>>
+
+    init {
+        @Suppress("UNCHECKED_CAST")
+        (includePackages as Property<List<String>>).convention(emptyList())
+    }
+}
