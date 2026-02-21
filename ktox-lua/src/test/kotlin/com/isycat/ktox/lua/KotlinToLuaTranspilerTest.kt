@@ -8,11 +8,14 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /**
  * Tests for the Kotlin-to-Lua transpiler covering the core language constructs
  * and the @NativeName annotation.
+ *
+ * Each test asserts against a full output block (using trimIndent) rather than
+ * individual lines, so that the expected Lua structure is clear and regressions
+ * are caught as soon as the surrounding context changes.
  */
 class KotlinToLuaTranspilerTest {
 
@@ -67,9 +70,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function greet(name)")
-        assertContains(lua, "return")
-        assertContains(lua, "\"Hello, \"")
+        assertContains(lua, """
+            function greet(name)
+                return "Hello, " + name
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -79,8 +84,11 @@ class KotlinToLuaTranspilerTest {
             fun add(a: Int, b: Int) = a + b
             """.trimIndent()
         )
-        assertContains(lua, "function add(a, b)")
-        assertContains(lua, "return a + b")
+        assertContains(lua, """
+            function add(a, b)
+                return a + b
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -92,7 +100,10 @@ class KotlinToLuaTranspilerTest {
             fun addNewModifier() {}
             """.trimIndent()
         )
-        assertContains(lua, "function AddNewModifier()")
+        assertContains(lua, """
+            function AddNewModifier()
+            end
+        """.trimIndent().trim())
         assertFalse(lua.contains("function addNewModifier"))
     }
 
@@ -107,10 +118,16 @@ class KotlinToLuaTranspilerTest {
             class Animal(val name: String)
             """.trimIndent()
         )
-        assertContains(lua, "local Animal = {}")
-        assertContains(lua, "Animal.__index = Animal")
-        assertContains(lua, "function Animal.new(name)")
-        assertContains(lua, "self.name = name")
+        assertContains(lua, """
+            local Animal = {}
+            Animal.__index = Animal
+
+            function Animal.new(name)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                return self
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -124,8 +141,20 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function Greeter:greet(name)")
-        assertContains(lua, "return")
+        assertContains(lua, """
+            local Greeter = {}
+            Greeter.__index = Greeter
+
+            function Greeter.new(greeting)
+                local self = setmetatable({}, Greeter)
+                self.greeting = greeting
+                return self
+            end
+
+            function Greeter:greet(name)
+                return greeting + name
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -136,8 +165,16 @@ class KotlinToLuaTranspilerTest {
             class Dog(name: String) : Animal(name)
             """.trimIndent()
         )
-        assertContains(lua, "setmetatable({}, {__index = Animal})")
-        assertContains(lua, "function Dog.new(name)")
+        assertContains(lua, """
+            local Dog = setmetatable({}, {__index = Animal})
+            Dog.__index = Dog
+
+            function Dog.new(name)
+                local self = Animal.new(name)
+                setmetatable(self, Dog)
+                return self
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -151,7 +188,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function Unit:GetHealth()")
+        assertContains(lua, """
+            function Unit:GetHealth()
+                return 0
+            end
+        """.trimIndent().trim())
         assertFalse(lua.contains("function Unit:getHealth"))
     }
 
@@ -168,8 +209,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function Foo:getBar()")
-        assertContains(lua, "return \"baz\"")
+        assertContains(lua, """
+            function Foo:getBar()
+                return "baz"
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -183,7 +227,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function Hero:GetHealth()")
+        assertContains(lua, """
+            function Hero:GetHealth()
+                return self.health
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -197,7 +245,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "function Hero:SetHealth(value)")
+        assertContains(lua, """
+            function Hero:SetHealth(value)
+                self.health = value
+            end
+        """.trimIndent().trim())
     }
 
     // -------------------------------------------------------------------------
@@ -211,10 +263,13 @@ class KotlinToLuaTranspilerTest {
             enum class Color { RED, GREEN, BLUE }
             """.trimIndent()
         )
-        assertContains(lua, "local Color = {}")
-        assertContains(lua, "Color.RED = \"RED\"")
-        assertContains(lua, "Color.GREEN = \"GREEN\"")
-        assertContains(lua, "Color.BLUE = \"BLUE\"")
+        assertContains(lua, """
+            local Color = {}
+
+            Color.RED = "RED"
+            Color.GREEN = "GREEN"
+            Color.BLUE = "BLUE"
+        """.trimIndent().trim())
     }
 
     @Test
@@ -228,7 +283,41 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "DamageFlag.IGNORES_MAGIC_ARMOR = \"DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR\"")
+        assertContains(lua, """
+            local DamageFlag = {}
+
+            DamageFlag.IGNORES_MAGIC_ARMOR = "DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR"
+        """.trimIndent().trim())
+    }
+
+    @Test
+    fun `enum with constructor parameter uses argument as value`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            enum class SteamUniverse(val value: Int) {
+                @NativeName("Invalid")
+                INVALID(0),
+                @NativeName("Internal")
+                INTERNAL(3),
+                @NativeName("Dev")
+                DEV(4),
+                @NativeName("Beta")
+                BETA(2),
+                @NativeName("Public")
+                PUBLIC(1);
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """
+            local SteamUniverse = {}
+
+            SteamUniverse.INVALID = 0
+            SteamUniverse.INTERNAL = 3
+            SteamUniverse.DEV = 4
+            SteamUniverse.BETA = 2
+            SteamUniverse.PUBLIC = 1
+        """.trimIndent().trim())
     }
 
     // -------------------------------------------------------------------------
@@ -244,9 +333,13 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "-- Interface: Speakable")
-        assertContains(lua, "local Speakable = {}")
-        assertContains(lua, "function Speakable:speak()")
+        assertContains(lua, """
+            -- Interface: Speakable
+            local Speakable = {}
+            Speakable.__index = Speakable
+
+            function Speakable:speak() end
+        """.trimIndent().trim())
     }
 
     // -------------------------------------------------------------------------
@@ -263,7 +356,12 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local Registry = {}")
+        assertContains(lua, """
+            local Registry = {}
+
+            function Registry.reset()
+            end
+        """.trimIndent().trim())
     }
 
     // -------------------------------------------------------------------------
@@ -283,9 +381,15 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "if x > 0 then")
-        assertContains(lua, "else")
-        assertContains(lua, "end")
+        assertContains(lua, """
+            function check(x)
+                if x > 0 then
+                    return
+                else
+                    return
+                end
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -300,8 +404,14 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "while i < 10 do")
-        assertContains(lua, "end")
+        assertContains(lua, """
+            function loop()
+                local i = 0
+                while i < 10 do
+                    i = i + 1
+                end
+            end
+        """.trimIndent().trim())
     }
 
     @Test
@@ -315,7 +425,13 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "for i = 0, 9 do")
+        assertContains(lua, """
+            function countUp()
+                for i = 0, 9 do
+                    println(i)
+                end
+            end
+        """.trimIndent().trim())
     }
 
     // -------------------------------------------------------------------------

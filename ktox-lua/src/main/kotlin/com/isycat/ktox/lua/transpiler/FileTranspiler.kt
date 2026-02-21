@@ -1,5 +1,8 @@
 package com.isycat.ktox.lua.transpiler
 
+// PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
+// kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -86,9 +89,30 @@ class FileTranspiler(private val file: KtFile) {
         writer.line()
 
         enum.body?.enumEntries?.forEach { entry ->
-            val nativeName = entry.nativeName() ?: entry.name ?: return@forEach
             val kotlinName = entry.name ?: return@forEach
-            writer.line("$name.$kotlinName = \"$nativeName\"")
+            val nativeName = entry.nativeName() ?: kotlinName
+
+            // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
+            // Navigate explicitly through KtInitializerList → KtSuperTypeCallEntry
+            // to avoid accidentally picking up a KtValueArgumentList belonging to
+            // an annotation like @NativeName("...") on the same entry.
+            val firstArgExpr = PsiTreeUtil
+                .getChildOfType(entry, KtInitializerList::class.java)
+                ?.children
+                ?.filterIsInstance<KtSuperTypeCallEntry>()
+                ?.firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.firstOrNull()
+                ?.getArgumentExpression()
+
+            val value = if (firstArgExpr != null) {
+                ExpressionTranspiler(writer, null).expr(firstArgExpr)
+            } else {
+                "\"$nativeName\""
+            }
+
+            writer.line("$name.$kotlinName = $value")
         }
         writer.line()
     }
