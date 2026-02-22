@@ -420,12 +420,16 @@ class ExpressionTranspiler(
 
     private fun transpileLambda(e: KtLambdaExpression): String {
         val params = e.valueParameters.joinToString(", ") { it.name ?: "_" }
-        val body = StringBuilder()
-        val tmpWriter = LuaWriter()
-        val tmpTranspiler = ExpressionTranspiler(tmpWriter, ownerClass, replacements)
-        e.bodyExpression?.statements?.forEach { tmpTranspiler.transpileStatement(it) }
-        body.append(tmpWriter.toString().trimEnd())
-        return "function($params)\n$body\nend"
+        // Start the body writer one level deeper than the current context so
+        // that the body lines are properly indented when the lambda string is
+        // embedded inside a writer.line() call.
+        val bodyWriter = LuaWriter(writer.currentIndent + 1)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements)
+        e.bodyExpression?.statements?.forEach { bodyTranspiler.transpileStatement(it) }
+        val body = bodyWriter.toString().trimEnd()
+        // The closing `end` must align with the statement that opened the lambda,
+        // i.e. at writer.currentIndent (not writer.currentIndent + 1).
+        return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
     }
 
     // -------------------------------------------------------------------------

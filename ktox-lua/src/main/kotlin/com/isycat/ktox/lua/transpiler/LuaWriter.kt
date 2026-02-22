@@ -2,11 +2,21 @@ package com.isycat.ktox.lua.transpiler
 
 /**
  * Indentation-aware string builder for Lua source output.
+ *
+ * @param initialIndent Starting indentation level (default 0). Pass a
+ *   non-zero value when building a fragment that will be embedded inside
+ *   an already-indented context (e.g. a lambda body).
  */
-class LuaWriter {
+class LuaWriter(initialIndent: Int = 0) {
     private val sb = StringBuilder()
-    private var indent = 0
+    private var indent = initialIndent
     private val indentUnit = "    "
+
+    /** The current indentation depth. */
+    val currentIndent: Int get() = indent
+
+    /** Return the whitespace prefix for [level] indentation steps. */
+    fun indentOf(level: Int): String = indentUnit.repeat(level)
 
     fun indent() { indent++ }
     fun dedent() { if (indent > 0) indent-- }

@@ -543,4 +543,75 @@ class KotlinToLuaTranspilerTest {
             end
         """.trimIndent().trim())
     }
+
+    // -------------------------------------------------------------------------
+    // Trailing lambda
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `trailing lambda is emitted as function argument with correct indentation`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                onGameEvent(DEMO_STOP) { event ->
+                    assertType(event.entindex)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """
+            function test()
+                onGameEvent(DEMO_STOP, function(event)
+                    assertType(event.entindex)
+                end)
+            end
+        """.trimIndent().trim())
+    }
+
+    @Test
+    fun `trailing lambda with ReplaceReferencesWithLiteral inlines correctly`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            @ReplaceReferencesWithLiteral("demo_stop")
+            val DEMO_STOP: String = ""
+            fun test() {
+                onGameEvent(DEMO_STOP) { event ->
+                    assertType(event.entindex)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """
+            function test()
+                onGameEvent("demo_stop", function(event)
+                    assertType(event.entindex)
+                end)
+            end
+        """.trimIndent().trim())
+    }
+
+    @Test
+    fun `nested trailing lambdas indent correctly`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                outer { x ->
+                    inner { y ->
+                        doThing(y)
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """
+            function test()
+                outer(function(x)
+                    inner(function(y)
+                        doThing(y)
+                    end)
+                end)
+            end
+        """.trimIndent().trim())
+    }
 }
