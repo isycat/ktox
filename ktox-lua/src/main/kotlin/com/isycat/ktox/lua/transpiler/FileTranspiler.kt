@@ -13,7 +13,17 @@ class FileTranspiler(private val file: KtFile) {
 
     private val writer = LuaWriter()
 
+    /**
+     * Map from Kotlin identifier → replacement string literal, built from
+     * `@ReplaceReferencesWithLiteral`-annotated properties and functions in
+     * this file. Populated at the start of [transpile] before any output is
+     * emitted so that references earlier in the file are also replaced.
+     */
+    private var replacements: Map<String, String> = emptyMap()
+
     fun transpile(): String {
+        replacements = collectReplacements()
+
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
             writer.line("-- package: $pkg")
@@ -107,7 +117,7 @@ class FileTranspiler(private val file: KtFile) {
                 ?.getArgumentExpression()
 
             val value = if (firstArgExpr != null) {
-                ExpressionTranspiler(writer, null).expr(firstArgExpr)
+                makeExpr(null).expr(firstArgExpr)
             } else {
                 "\"$nativeName\""
             }
@@ -191,7 +201,7 @@ class FileTranspiler(private val file: KtFile) {
             ?.filterIsInstance<KtAnonymousInitializer>()
             ?.forEach { init ->
                 val body = init.body as? KtBlockExpression ?: return@forEach
-                ExpressionTranspiler(writer, name).transpileBlock(body)
+                makeExpr(name).transpileBlock(body)
             }
 
         // Non-constructor, non-function member properties (backing fields)
@@ -201,7 +211,7 @@ class FileTranspiler(private val file: KtFile) {
             ?.forEach { prop ->
                 val init = prop.initializer
                 if (init != null) {
-                    writer.line("self.${prop.name} = ${ExpressionTranspiler(writer, name).expr(init)}")
+                    writer.line("self.${prop.name} = ${makeExpr(name).expr(init)}")
                 } else {
                     writer.line("self.${prop.name} = nil")
                 }
@@ -256,7 +266,7 @@ class FileTranspiler(private val file: KtFile) {
         when (val body = func.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock("function $className$separator$funcName($params)")
-                ExpressionTranspiler(writer, className).transpileBlock(body)
+                makeExpr(className).transpileBlock(body)
                 writer.endBlock()
             }
             null -> {
@@ -266,7 +276,7 @@ class FileTranspiler(private val file: KtFile) {
             else -> {
                 // Expression body  fun foo() = expr
                 writer.beginBlock("function $className$separator$funcName($params)")
-                writer.line("return ${ExpressionTranspiler(writer, className).expr(body)}")
+                writer.line("return ${makeExpr(className).expr(body)}")
                 writer.endBlock()
             }
         }
@@ -297,11 +307,11 @@ class FileTranspiler(private val file: KtFile) {
                 val body = getter.bodyExpression!!
                 if (body is KtBlockExpression) {
                     writer.beginBlock("function $className$separator$getterName()")
-                    ExpressionTranspiler(writer, className).transpileBlock(body)
+                    makeExpr(className).transpileBlock(body)
                     writer.endBlock()
                 } else {
                     writer.beginBlock("function $className$separator$getterName()")
-                    writer.line("return ${ExpressionTranspiler(writer, className).expr(body)}")
+                    writer.line("return ${makeExpr(className).expr(body)}")
                     writer.endBlock()
                 }
                 writer.line()
@@ -334,11 +344,11 @@ class FileTranspiler(private val file: KtFile) {
                     val body = setter.bodyExpression!!
                     if (body is KtBlockExpression) {
                         writer.beginBlock("function $className$separator$setterName($paramName)")
-                        ExpressionTranspiler(writer, className).transpileBlock(body)
+                        makeExpr(className).transpileBlock(body)
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$setterName($paramName)")
-                        writer.line(ExpressionTranspiler(writer, className).expr(body))
+                        writer.line(makeExpr(className).expr(body))
                         writer.endBlock()
                     }
                     writer.line()
@@ -367,19 +377,22 @@ class FileTranspiler(private val file: KtFile) {
     // -------------------------------------------------------------------------
 
     private fun transpileTopLevelFunction(func: KtNamedFunction) {
+        // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
+        if (func.replaceReferencesWithLiteral() != null) return
+
         val name = func.nativeName() ?: func.name ?: return
         val params = buildParamList(func)
 
         when (val body = func.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock("function $name($params)")
-                ExpressionTranspiler(writer, null).transpileBlock(body)
+                makeExpr(null).transpileBlock(body)
                 writer.endBlock()
             }
             null -> writer.line("function $name($params) end")
             else -> {
                 writer.beginBlock("function $name($params)")
-                writer.line("return ${ExpressionTranspiler(writer, null).expr(body)}")
+                writer.line("return ${makeExpr(null).expr(body)}")
                 writer.endBlock()
             }
         }
@@ -391,9 +404,12 @@ class FileTranspiler(private val file: KtFile) {
     // -------------------------------------------------------------------------
 
     private fun transpileTopLevelProperty(prop: KtProperty) {
+        // @ReplaceReferencesWithLiteral properties are inlined at reference sites; skip.
+        if (prop.replaceReferencesWithLiteral() != null) return
+
         val name = prop.nativeName() ?: prop.name ?: return
         val init = prop.initializer
-        val value = if (init != null) ExpressionTranspiler(writer, null).expr(init) else "nil"
+        val value = if (init != null) makeExpr(null).expr(init) else "nil"
         writer.line("$name = $value")
         writer.line()
     }
@@ -412,4 +428,32 @@ class FileTranspiler(private val file: KtFile) {
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     private fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { it.name ?: "_" }
+
+    /** Create an [ExpressionTranspiler] wired with the current [replacements] map. */
+    private fun makeExpr(ownerClass: String?) =
+        ExpressionTranspiler(writer, ownerClass, replacements)
+
+    /**
+     * Scan [file] for every top-level property or function annotated with
+     * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name → literal
+     * string value.  These entries will be inlined by [ExpressionTranspiler]
+     * whenever their name appears as a reference.
+     */
+    private fun collectReplacements(): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        for (decl in file.declarations) {
+            val literal = when (decl) {
+                is KtProperty -> decl.replaceReferencesWithLiteral()
+                is KtNamedFunction -> decl.replaceReferencesWithLiteral()
+                else -> null
+            } ?: continue
+            val name = when (decl) {
+                is KtProperty -> decl.name
+                is KtNamedFunction -> decl.name
+                else -> null
+            } ?: continue
+            map[name] = literal
+        }
+        return map
+    }
 }

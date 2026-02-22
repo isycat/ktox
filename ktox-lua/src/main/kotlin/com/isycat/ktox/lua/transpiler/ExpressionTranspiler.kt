@@ -9,10 +9,16 @@ import org.jetbrains.kotlin.psi.*
  * All output is appended to the supplied [LuaWriter].  The [ownerClass] is the
  * simple name of the enclosing class (or `null` for top-level / static context)
  * so that `this`-references can be rendered as `self`.
+ *
+ * [replacements] maps Kotlin identifier names that are annotated with
+ * `@ReplaceReferencesWithLiteral` to their replacement string values.
+ * Any [KtNameReferenceExpression] whose name appears in this map is emitted
+ * as a quoted Lua string literal instead of the bare identifier.
  */
 class ExpressionTranspiler(
     private val writer: LuaWriter,
     private val ownerClass: String?,
+    private val replacements: Map<String, String> = emptyMap(),
 ) {
 
     // -------------------------------------------------------------------------
@@ -132,7 +138,11 @@ class ExpressionTranspiler(
     // Names / identifiers
     // -------------------------------------------------------------------------
 
-    private fun transpileName(e: KtNameReferenceExpression): String = e.getReferencedName()
+    private fun transpileName(e: KtNameReferenceExpression): String {
+        val name = e.getReferencedName()
+        val literal = replacements[name]
+        return if (literal != null) "\"$literal\"" else name
+    }
 
     // -------------------------------------------------------------------------
     // Qualified access  (a.b  or  a?.b)
@@ -344,7 +354,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -412,7 +422,7 @@ class ExpressionTranspiler(
         val params = e.valueParameters.joinToString(", ") { it.name ?: "_" }
         val body = StringBuilder()
         val tmpWriter = LuaWriter()
-        val tmpTranspiler = ExpressionTranspiler(tmpWriter, ownerClass)
+        val tmpTranspiler = ExpressionTranspiler(tmpWriter, ownerClass, replacements)
         e.bodyExpression?.statements?.forEach { tmpTranspiler.transpileStatement(it) }
         body.append(tmpWriter.toString().trimEnd())
         return "function($params)\n$body\nend"
@@ -436,7 +446,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

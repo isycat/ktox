@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 
 private const val NATIVE_NAME = "NativeName"
+private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
 
 /**
  * Read the `@NativeName` (or `@get:NativeName` / `@set:NativeName`) value from
@@ -19,8 +20,17 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
             entry.shortName?.asString() == NATIVE_NAME &&
                 useSiteMatches(entry, useSiteTarget)
         }
-        ?.nativeNameValue()
+        ?.firstStringArgument()
 }
+
+/**
+ * Read the `@ReplaceReferencesWithLiteral` value from a PSI element,
+ * returning `null` when the annotation is absent.
+ */
+fun KtAnnotated.replaceReferencesWithLiteral(): String? =
+    annotationEntries
+        .firstOrNull { it.shortName?.asString() == REPLACE_REFERENCES_WITH_LITERAL }
+        ?.firstStringArgument()
 
 private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean {
     val actual = entry.useSiteTarget
@@ -29,7 +39,7 @@ private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean
     return actual == expected
 }
 
-private fun KtAnnotationEntry.nativeNameValue(): String? {
+private fun KtAnnotationEntry.firstStringArgument(): String? {
     val arg = valueArguments.firstOrNull() ?: return null
     val expr = arg.getArgumentExpression() as? KtStringTemplateExpression ?: return null
     return expr.entries.firstOrNull()?.text
