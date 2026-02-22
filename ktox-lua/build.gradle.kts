@@ -11,13 +11,13 @@ repositories {
 dependencies {
     implementation(project(":ktox"))
     implementation(gradleApi())
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.0.21")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
     testImplementation(kotlin("test"))
-    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.0.21")
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(21)
 }
 
 gradlePlugin {
