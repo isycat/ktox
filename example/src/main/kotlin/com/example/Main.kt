@@ -7,7 +7,7 @@ import com.example.math.Calculator
  *
  * When transpiled with `rootNamespace = "com.example"`, the generated
  * `Main.lua` file will contain:
- *   local Calculator = require("math/Calculator")
+ *   require("math/Calculator")
  * demonstrating multi-file support and root-namespace path stripping.
  *
  * Run transpilation with:

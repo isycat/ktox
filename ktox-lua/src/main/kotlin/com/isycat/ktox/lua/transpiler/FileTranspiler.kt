@@ -553,10 +553,10 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     /**
-     * Emit `local ClassName = require("com/example/path/ClassName")` lines for
-     * every non-wildcard import directive that is not covered by
-     * [skipRequirePackages].  The [rootNamespace] prefix is stripped from each
-     * path so that intra-project requires are relative to the project root.
+     * Emit `require("com/example/path/ClassName")` lines for every non-wildcard
+     * import directive that is not covered by [skipRequirePackages].
+     * The [rootNamespace] prefix is stripped from each path so that intra-project
+     * requires are relative to the project root.
      * A trailing blank line is added when at least one require is emitted.
      */
     private fun emitRequires() {
@@ -566,9 +566,8 @@ class FileTranspiler(
             val fqn = import.importedFqName ?: continue
             val fqnStr = fqn.asString()
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
-            val alias = import.aliasName ?: fqn.shortName().asString()
             val path = requirePathFor(fqnStr)
-            lines.add("local $alias = require(\"$path\")")
+            lines.add("require(\"$path\")")
         }
         if (lines.isNotEmpty()) {
             lines.forEach { writer.line(it) }

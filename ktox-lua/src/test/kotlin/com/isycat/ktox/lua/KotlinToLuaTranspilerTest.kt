@@ -1266,11 +1266,11 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """local Utils = require("com/example/util/Utils")""")
+        assertContains(lua, """require("com/example/util/Utils")""")
     }
 
     @Test
-    fun `import with alias uses alias as local name`() {
+    fun `import with alias emits bare require without local binding`() {
         val lua = transpileSource(
             """
             import com.example.util.Utils as U
@@ -1279,7 +1279,8 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """local U = require("com/example/util/Utils")""")
+        assertContains(lua, """require("com/example/util/Utils")""")
+        assertFalse(lua.contains("local U ="), "alias should not produce a local binding")
     }
 
     @Test
@@ -1338,8 +1339,8 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """local Calculator = require("com/example/math/Calculator")""")
-        assertContains(lua, """local Logger = require("com/example/io/Logger")""")
+        assertContains(lua, """require("com/example/math/Calculator")""")
+        assertContains(lua, """require("com/example/io/Logger")""")
     }
 
     @Test
@@ -1370,7 +1371,7 @@ class KotlinToLuaTranspilerTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """local Calculator = require("math/Calculator")""")
+        assertContains(lua, """require("math/Calculator")""")
     }
 
     @Test
@@ -1383,8 +1384,8 @@ class KotlinToLuaTranspilerTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """local Calculator = require("math/Calculator")""")
-        assertContains(lua, """local Lib = require("com/other/Lib")""")
+        assertContains(lua, """require("math/Calculator")""")
+        assertContains(lua, """require("com/other/Lib")""")
     }
 
     @Test
@@ -1396,7 +1397,7 @@ class KotlinToLuaTranspilerTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """local Main = require("Main")""")
+        assertContains(lua, """require("Main")""")
     }
 
     @Test
@@ -1408,6 +1409,6 @@ class KotlinToLuaTranspilerTest {
             """.trimIndent(),
             rootNamespace = "",
         )
-        assertContains(lua, """local Calculator = require("com/example/math/Calculator")""")
+        assertContains(lua, """require("com/example/math/Calculator")""")
     }
 }

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Thin wrapper: delegates to the parent project's gradlew so the example can
+# be built with `./gradlew` from this directory without copying the full wrapper.
+exec "$(dirname "$0")/../gradlew" "$@"

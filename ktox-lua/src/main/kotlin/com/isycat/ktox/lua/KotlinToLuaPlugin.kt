@@ -41,6 +41,16 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.group = "build"
         }
 
+        project.tasks.register("runLua", RunLuaTask::class.java) { task ->
+            task.luaDirectory.convention(
+                project.layout.buildDirectory.dir("generated/lua")
+            )
+            task.luaEntryPoint.convention(extension.luaEntryPoint)
+            task.dependsOn("transpileKotlinToLua")
+            task.description = "Runs the transpiled Lua entry point with the system lua interpreter."
+            task.group = "build"
+        }
+
         project.tasks.matching { it.name == "compileKotlin" }.configureEach { compileKotlin ->
             compileKotlin.finalizedBy("transpileKotlinToLua")
         }
@@ -73,11 +83,20 @@ abstract class KotlinToLuaExtension {
      */
     abstract val rootNamespace: Property<String>
 
+    /**
+     * Entry-point Lua file (relative to the generated Lua output directory)
+     * that the `runLua` task will execute.
+     *
+     * Example: `luaEntryPoint.set("Main.lua")`
+     */
+    abstract val luaEntryPoint: Property<String>
+
     init {
         includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
         (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
         skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
         rootNamespace.convention("")
+        luaEntryPoint.convention("")
     }
 }
