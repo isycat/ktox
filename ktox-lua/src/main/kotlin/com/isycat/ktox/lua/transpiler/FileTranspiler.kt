@@ -12,11 +12,30 @@ import org.jetbrains.kotlin.psi.*
  * to an internal [LuaWriter] and returning the result via [transpile].
  *
  * @param classMode controls how Kotlin classes are lowered (see [LuaClassMode]).
+ * @param skipRequirePackages import FQN prefixes that should NOT generate a
+ *   `require()` call (e.g. stdlib, annotation-only libraries).
+ *   Defaults to [DEFAULT_SKIP_REQUIRE_PACKAGES].
  */
 class FileTranspiler(
     private val file: KtFile,
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+    private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
 ) {
+
+    companion object {
+        /**
+         * Default set of import FQN prefixes that are skipped when generating
+         * `require()` calls. Covers the Kotlin / Java standard libraries and
+         * the ktox annotation library.
+         */
+        val DEFAULT_SKIP_REQUIRE_PACKAGES: Set<String> = setOf(
+            "kotlin.",
+            "java.",
+            "javax.",
+            "kotlinx.",
+            "com.isycat.ktox.",
+        )
+    }
 
     private val writer = LuaWriter()
 
@@ -54,6 +73,8 @@ class FileTranspiler(
             writer.line("-- package: $pkg")
             writer.line()
         }
+
+        emitRequires()
 
         for (declaration in file.declarations) {
             transpileTopLevel(declaration)
@@ -525,6 +546,29 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * Emit `local ClassName = require("com/example/path/ClassName")` lines for
+     * every non-wildcard import directive that is not covered by
+     * [skipRequirePackages].  A trailing blank line is added when at least one
+     * require is emitted.
+     */
+    private fun emitRequires() {
+        val lines = mutableListOf<String>()
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            val fqn = import.importedFqName ?: continue
+            val fqnStr = fqn.asString()
+            if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
+            val alias = import.aliasName ?: fqn.shortName().asString()
+            val path = fqnStr.replace('.', '/')
+            lines.add("local $alias = require(\"$path\")")
+        }
+        if (lines.isNotEmpty()) {
+            lines.forEach { writer.line(it) }
+            writer.line()
+        }
+    }
 
     /**
      * Resolve the Lua function name for [func], preferring a [NativeName]

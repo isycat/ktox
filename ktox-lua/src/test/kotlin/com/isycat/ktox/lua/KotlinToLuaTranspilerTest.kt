@@ -1246,4 +1246,109 @@ class KotlinToLuaTranspilerTest {
         """.trimIndent().trim()
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Multi-file require support
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `import of project class emits require call`() {
+        val lua = transpileSource(
+            """
+            import com.example.util.Utils
+            fun doThing() {
+                Utils.help()
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """local Utils = require("com/example/util/Utils")""")
+    }
+
+    @Test
+    fun `import with alias uses alias as local name`() {
+        val lua = transpileSource(
+            """
+            import com.example.util.Utils as U
+            fun doThing() {
+                U.help()
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """local U = require("com/example/util/Utils")""")
+    }
+
+    @Test
+    fun `kotlin stdlib import does not emit require`() {
+        val lua = transpileSource(
+            """
+            import kotlin.collections.List
+            fun doThing() {}
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("require("), "stdlib import should not emit require")
+    }
+
+    @Test
+    fun `ktox annotation import does not emit require`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            fun doThing() {}
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("require("), "annotation import should not emit require")
+    }
+
+    @Test
+    fun `java stdlib import does not emit require`() {
+        val lua = transpileSource(
+            """
+            import java.util.ArrayList
+            fun doThing() {}
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("require("), "java import should not emit require")
+    }
+
+    @Test
+    fun `wildcard import does not emit require`() {
+        val lua = transpileSource(
+            """
+            import com.example.util.*
+            fun doThing() {}
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("require("), "wildcard import should not emit require")
+    }
+
+    @Test
+    fun `multiple project imports emit multiple require calls`() {
+        val lua = transpileSource(
+            """
+            import com.example.math.Calculator
+            import com.example.io.Logger
+            fun run() {
+                val c = Calculator()
+                val l = Logger()
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """local Calculator = require("com/example/math/Calculator")""")
+        assertContains(lua, """local Logger = require("com/example/io/Logger")""")
+    }
+
+    @Test
+    fun `require lines appear before declarations`() {
+        val lua = transpileSource(
+            """
+            import com.example.util.Helper
+            fun doThing() {}
+            """.trimIndent()
+        )
+        val requireIdx = lua.indexOf("require(")
+        val funcIdx = lua.indexOf("function doThing")
+        assert(requireIdx < funcIdx) {
+            "require() should appear before function declarations"
+        }
+    }
 }

@@ -1,9 +1,11 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.transpiler.FileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.SourceSetContainer
 
 /**
@@ -33,6 +35,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             )
             task.includePackages.convention(extension.includePackages)
             task.classMode.convention(extension.defaultClassMode)
+            task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
         }
@@ -46,7 +49,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
 /** Extension DSL exposed as `kotlinToLua { }` in the consumer build script. */
 abstract class KotlinToLuaExtension {
     /** Optional list of package prefixes to include; empty means include all. */
-    abstract val includePackages: Property<List<String>>
+    abstract val includePackages: ListProperty<String>
 
     /**
      * Class lowering strategy used when transpiling Kotlin classes to Lua.
@@ -54,10 +57,16 @@ abstract class KotlinToLuaExtension {
      */
     abstract val defaultClassMode: Property<LuaClassMode>
 
+    /**
+     * Import FQN prefixes that should NOT generate a `require()` call.
+     * Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     */
+    abstract val skipRequirePackages: SetProperty<String>
+
     init {
-        @Suppress("UNCHECKED_CAST")
-        (includePackages as Property<List<String>>).convention(emptyList())
+        includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
         (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
+        skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
     }
 }

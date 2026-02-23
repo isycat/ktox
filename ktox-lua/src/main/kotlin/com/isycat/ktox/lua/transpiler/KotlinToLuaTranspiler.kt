@@ -39,10 +39,17 @@ class KotlinToLuaTranspiler : AutoCloseable {
      *
      * @param classMode controls how Kotlin classes are lowered to Lua.
      *   Defaults to [LuaClassMode.LUA_METATABLE].
+     * @param skipRequirePackages import FQN prefixes that should not generate
+     *   a `require()` call.  Defaults to
+     *   [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
-    fun transpile(sourceFile: File, classMode: LuaClassMode = LuaClassMode.LUA_METATABLE): String {
+    fun transpile(
+        sourceFile: File,
+        classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+        skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+    ): String {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode).transpile()
+        return FileTranspiler(ktFile, classMode, skipRequirePackages).transpile()
     }
 
     /**
