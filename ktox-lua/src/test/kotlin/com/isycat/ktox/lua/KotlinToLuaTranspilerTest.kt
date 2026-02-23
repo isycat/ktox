@@ -769,17 +769,44 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-        val expected = """
+        assertContains(
+            lua, """
             function objectTest()
                 local playerController = Convars.commandClient
                 local testClient = playerController
             end
-            
-            objectTest()
-            local floaty = Convars:getFloat("blaa")
-            local testFloat = floaty
-        """.trimIndent()
-        assertContains(lua, expected)
+
+            local function main()
+                objectTest()
+                local floaty = Convars:getFloat("blaa")
+                local testFloat = floaty
+            end
+
+            main()
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `defaultScript inlines body as top-level statements`() {
+        val lua = transpileSource(
+            """
+            private fun helper() {}
+            fun defaultScript() {
+                helper()
+                val x = 42
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function helper()
+            end
+
+            helper()
+            local x = 42
+        """.trimIndent().trim()
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -800,7 +827,7 @@ class KotlinToLuaTranspilerTest {
         val lua = transpileSource(
             """
             class Animal
-            fun main() {
+            fun defaultScript() {
                 val a = Animal()
             }
             """.trimIndent(),
@@ -827,7 +854,7 @@ class KotlinToLuaTranspilerTest {
         val lua = transpileSource(
             """
             class Animal(val name: String)
-            fun main() {
+            fun defaultScript() {
                 val a = Animal("Woofer")
             }
             """.trimIndent(),
@@ -855,7 +882,7 @@ class KotlinToLuaTranspilerTest {
         val lua = transpileSource(
             """
             class Animal(val name: String, val age: Int)
-            fun main() {
+            fun defaultScript() {
                 val a = Animal("Woofer", 3)
             }
             """.trimIndent(),
@@ -885,7 +912,7 @@ class KotlinToLuaTranspilerTest {
             """
             open class Animal(val name: String)
             class Dog(name: String) : Animal(name)
-            fun main() {
+            fun defaultScript() {
                 val d = Dog("Rex")
             }
             """.trimIndent(),
@@ -929,7 +956,7 @@ class KotlinToLuaTranspilerTest {
                 }
                 fun getTotal(): Int = total
             }
-            fun main() {
+            fun defaultScript() {
                 val tracker = DamageTracker()
                 tracker.add(150)
             }
@@ -1017,7 +1044,7 @@ class KotlinToLuaTranspilerTest {
                     val caster = getCaster()
                 }
             }
-            fun main() {
+            fun defaultScript() {
                 val ability = FireballAbility()
             }
             """.trimIndent(),
@@ -1051,7 +1078,7 @@ class KotlinToLuaTranspilerTest {
                 fun onSpellStart() {}
             }
             class Tracker(val total: Int)
-            fun main() {
+            fun defaultScript() {
                 val t = Tracker(0)
             }
             """.trimIndent(),
@@ -1132,7 +1159,7 @@ class KotlinToLuaTranspilerTest {
             """
             open class Animal(val name: String, val age: Int)
             class Dog(name: String, age: Int) : Animal(name, age)
-            fun main() {
+            fun defaultScript() {
                 val d = Dog("Rex", 3)
             }
             """.trimIndent(),
@@ -1162,6 +1189,60 @@ class KotlinToLuaTranspilerTest {
 
 
             local d = Dog:new("Rex", 3)
+        """.trimIndent().trim()
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // @Dota2Class on interface — propagation
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `Dota2Class on interface enforces DOTA2_CLASS on implementing class`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.Dota2Class
+            @Dota2Class
+            interface IDotaAbility {
+                fun onSpellStart()
+            }
+            class FireballAbility : IDotaAbility {
+                override fun onSpellStart() {
+                    val caster = getCaster()
+                }
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            FireballAbility = class({})
+
+            function FireballAbility:onSpellStart()
+                local caster = getCaster()
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `Dota2Class on interface propagates transitively through class hierarchy`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.Dota2Class
+            @Dota2Class
+            interface IDotaAbility
+            open class BaseAbility : IDotaAbility
+            class FireballAbility : BaseAbility()
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            BaseAbility = class({})
+
+
+            FireballAbility = class({}, BaseAbility)
         """.trimIndent().trim()
         )
     }

@@ -32,9 +32,18 @@ class FileTranspiler(
      * Set of class names (in this file) that must be lowered with the
      * `DOTA2_CLASS` (`class({})`) pattern.  Includes:
      * - Classes directly annotated with `@Dota2Class`
-     * - Classes that (transitively) inherit from any `@Dota2Class` class
+     * - Classes that (transitively) inherit from any `@Dota2Class` class/interface
      */
     private var dota2Classes: Set<String> = emptySet()
+
+    /**
+     * Set when a top-level `fun main()` (no parameters) is encountered.
+     * After all declarations are emitted a `main()` call is appended so
+     * the script executes when the file is run directly; the function
+     * itself is emitted as `local function main()` so requiring the file
+     * from another Lua module does not pollute the global namespace.
+     */
+    private var hasMain = false
 
     fun transpile(): String {
         replacements = collectReplacements()
@@ -48,6 +57,10 @@ class FileTranspiler(
 
         for (declaration in file.declarations) {
             transpileTopLevel(declaration)
+        }
+
+        if (hasMain) {
+            writer.line("main()")
         }
 
         return writer.toString()
@@ -453,12 +466,25 @@ class FileTranspiler(
         // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
         if (func.replaceReferencesWithLiteral() != null) return
 
-        // `fun main()` (no parameters) is the Kotlin script entry point — emit
-        // its body as top-level Lua statements without a function wrapper.
-        if (func.name == "main" && func.valueParameters.isEmpty()) {
+        // `fun defaultScript()` (no parameters) is the Lua script entry point —
+        // emit its body as top-level Lua statements without a function wrapper.
+        if (func.name == "defaultScript" && func.valueParameters.isEmpty()) {
             val body = func.bodyExpression as? KtBlockExpression ?: return
             makeExpr(null).transpileBlock(body)
             writer.line()
+            return
+        }
+
+        // `fun main()` (no parameters) is emitted as a local function plus a
+        // trailing call, so that requiring the file from another Lua module
+        // does not pollute the global namespace.
+        if (func.name == "main" && func.valueParameters.isEmpty()) {
+            val body = func.bodyExpression as? KtBlockExpression ?: return
+            writer.beginBlock("local function main()")
+            makeExpr(null).transpileBlock(body)
+            writer.endBlock()
+            writer.line()
+            hasMain = true
             return
         }
 
