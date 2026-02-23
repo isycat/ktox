@@ -36,6 +36,13 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val includePackages: Property<List<String>>
 
+    /**
+     * Class lowering strategy — see [LuaClassMode] for available options.
+     * Defaults to [LuaClassMode.LUA_METATABLE].
+     */
+    @get:Input
+    abstract val classMode: Property<LuaClassMode>
+
     @TaskAction
     fun transpile() {
         val outDir = outputDirectory.get().asFile
@@ -43,6 +50,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
         val transpiler = KotlinToLuaTranspiler()
         val packageFilter = includePackages.get()
+        val mode = classMode.get()
 
         transpiler.use {
             sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.forEach { ktFile ->
@@ -51,7 +59,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val lua = transpiler.transpile(ktFile)
+                    val lua = transpiler.transpile(ktFile, mode)
                     if (lua.isNotBlank()) {
                         val relativePath = resolveRelativePath(ktFile)
                         val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")

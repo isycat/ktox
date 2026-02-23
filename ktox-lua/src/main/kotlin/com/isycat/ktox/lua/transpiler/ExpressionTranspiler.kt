@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.lua.LuaClassMode
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
@@ -14,11 +15,16 @@ import org.jetbrains.kotlin.psi.*
  * `@ReplaceReferencesWithLiteral` to their replacement string values.
  * Any [KtNameReferenceExpression] whose name appears in this map is emitted
  * as a quoted Lua string literal instead of the bare identifier.
+ *
+ * [classMode] controls how constructor call expressions are emitted:
+ * - [LuaClassMode.LUA_METATABLE]: `ClassName(args)` → `ClassName:new(args)`
+ * - [LuaClassMode.DOTA2_CLASS]: constructor calls are emitted as an error comment
  */
 class ExpressionTranspiler(
     private val writer: LuaWriter,
     private val ownerClass: String?,
     private val replacements: Map<String, String> = emptyMap(),
+    private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
 ) {
 
     // -------------------------------------------------------------------------
@@ -185,10 +191,26 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileCall(e: KtCallExpression): String {
-        val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-            ?: expr(e.calleeExpression)
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val callee = calleeRef?.getReferencedName() ?: expr(e.calleeExpression)
         val args = transpileArgs(e)
-        return "$callee($args)"
+
+        // Detect constructor calls: an unqualified name with an upper-case first
+        // letter that is NOT in the replacements map (those are string literals).
+        // Calls with explicit type arguments (e.g. assertType<Foo>()) are excluded
+        // since those are generic function calls, not constructors.
+        val isConstructorCall = calleeRef != null
+            && callee.firstOrNull()?.isUpperCase() == true
+            && replacements[callee] == null
+            && e.typeArguments.isEmpty()
+
+        return when {
+            isConstructorCall && classMode == LuaClassMode.LUA_METATABLE ->
+                "$callee:new($args)"
+            isConstructorCall && classMode == LuaClassMode.DOTA2_CLASS ->
+                "-- ERROR: constructor call to $callee not supported in DOTA2_CLASS mode"
+            else -> "$callee($args)"
+        }
     }
 
     private fun transpileArgs(e: KtCallExpression): String =
@@ -352,7 +374,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -422,7 +444,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode)
         e.bodyExpression?.statements?.forEach { bodyTranspiler.transpileStatement(it) }
         val body = bodyWriter.toString().trimEnd()
         // The closing `end` must align with the statement that opened the lambda,
@@ -448,7 +470,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

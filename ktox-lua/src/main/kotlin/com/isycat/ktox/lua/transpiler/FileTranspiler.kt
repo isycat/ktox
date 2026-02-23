@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.lua.LuaClassMode
+
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
 // kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -8,8 +10,13 @@ import org.jetbrains.kotlin.psi.*
 /**
  * Transpiles all top-level declarations in a [KtFile] to Lua, writing output
  * to an internal [LuaWriter] and returning the result via [transpile].
+ *
+ * @param classMode controls how Kotlin classes are lowered (see [LuaClassMode]).
  */
-class FileTranspiler(private val file: KtFile) {
+class FileTranspiler(
+    private val file: KtFile,
+    private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+) {
 
     private val writer = LuaWriter()
 
@@ -153,6 +160,64 @@ class FileTranspiler(private val file: KtFile) {
     // -------------------------------------------------------------------------
 
     private fun transpileClass(cls: KtClass) {
+        when (classMode) {
+            LuaClassMode.DOTA2_CLASS -> transpileClassDota2(cls)
+            LuaClassMode.LUA_METATABLE -> transpileClassMetatable(cls)
+        }
+    }
+
+    /**
+     * Dota 2 class({}) lowering:
+     * ```lua
+     * ClassName = class({})
+     * function ClassName:Method(...) end
+     * ```
+     * Constructors are not supported in this mode.
+     */
+    private fun transpileClassDota2(cls: KtClass) {
+        val name = cls.name ?: return
+        val superTypes = cls.superTypeListEntries
+        val superClass = superTypes
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.typeReference?.text
+            ?.substringBefore("(")
+
+        if (superClass != null) {
+            writer.line("$name = class({}, $superClass)")
+        } else {
+            writer.line("$name = class({})")
+        }
+        writer.line()
+
+        // Constructors are invalid in DOTA2_CLASS mode.
+        val ctor = cls.primaryConstructor
+        if (ctor != null && ctor.valueParameters.isNotEmpty()) {
+            writer.line("-- ERROR: constructors are not supported in DOTA2_CLASS mode for $name")
+        }
+
+        // Members — methods and properties only; no new() constructor.
+        cls.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = false)
+            }
+        }
+
+        writer.line()
+    }
+
+    /**
+     * Lua metatable lowering (default):
+     * ```lua
+     * local ClassName = {}
+     * ClassName.__index = ClassName
+     * function ClassName:new(...)
+     *     local self = setmetatable({}, ClassName)
+     *     return self
+     * end
+     * ```
+     */
+    private fun transpileClassMetatable(cls: KtClass) {
         val name = cls.name ?: return
         val superTypes = cls.superTypeListEntries
         val superClass = superTypes
@@ -170,12 +235,12 @@ class FileTranspiler(private val file: KtFile) {
         writer.line("$name.__index = $name")
         writer.line()
 
-        // Constructor
+        // Constructor — emitted as ClassName:new(...)
         val ctor = cls.primaryConstructor
         val ctorParams = ctor?.valueParameters ?: emptyList()
         val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
 
-        writer.beginBlock("function $name.new($paramNames)")
+        writer.beginBlock("function $name:new($paramNames)")
         if (superClass != null) {
             val superArgs = (superTypes
                 .filterIsInstance<KtSuperTypeCallEntry>()
@@ -183,7 +248,7 @@ class FileTranspiler(private val file: KtFile) {
                 ?.valueArgumentList
                 ?.arguments
                 ?.joinToString(", ") { it.getArgumentExpression()?.text ?: "nil" } ?: "")
-            writer.line("local self = $superClass.new($superArgs)")
+            writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
         } else {
             writer.line("local self = setmetatable({}, $name)")
@@ -438,9 +503,9 @@ class FileTranspiler(private val file: KtFile) {
     private fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { it.name ?: "_" }
 
-    /** Create an [ExpressionTranspiler] wired with the current [replacements] map. */
+    /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode)
 
     /**
      * Scan [file] for every top-level property or function annotated with

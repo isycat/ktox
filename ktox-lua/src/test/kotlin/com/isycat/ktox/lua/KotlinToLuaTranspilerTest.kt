@@ -8,7 +8,6 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
-
 /**
  * Tests for the Kotlin-to-Lua transpiler covering the core language constructs
  * and the @NativeName annotation.
@@ -129,7 +128,7 @@ class KotlinToLuaTranspilerTest {
             local Animal = {}
             Animal.__index = Animal
 
-            function Animal.new(name)
+            function Animal:new(name)
                 local self = setmetatable({}, Animal)
                 self.name = name
                 return self
@@ -154,7 +153,7 @@ class KotlinToLuaTranspilerTest {
             local Greeter = {}
             Greeter.__index = Greeter
 
-            function Greeter.new(greeting)
+            function Greeter:new(greeting)
                 local self = setmetatable({}, Greeter)
                 self.greeting = greeting
                 return self
@@ -180,8 +179,8 @@ class KotlinToLuaTranspilerTest {
             local Dog = setmetatable({}, {__index = Animal})
             Dog.__index = Dog
 
-            function Dog.new(name)
-                local self = Animal.new(name)
+            function Dog:new(name)
+                local self = Animal:new(name)
                 setmetatable(self, Dog)
                 return self
             end
@@ -737,15 +736,15 @@ class KotlinToLuaTranspilerTest {
                 listenToGameEvent("npc_spawned", function(event)
                     assertType((event).entindex)
                 end, nil)
-                local gameMode = GameModeTest()
+                local gameMode = GameModeTest:new()
                 listenToGameEvent("npc_spawned", function(event)
                     gameMode:npcSpawned(event)
                 end, gameMode)
                 onGameEvent(NPC_SPAWNED, gameMode, function(event)
                     gameMode:npcSpawned(event)
                 end)
-                fireGameEvent("game_event", NpcSpawned(EntityIndex(1), 0))
-                fireGameEventLocal("game_event", NpcSpawned(EntityIndex(1), 0))
+                fireGameEvent("game_event", NpcSpawned:new(EntityIndex:new(1), 0))
+                fireGameEventLocal("game_event", NpcSpawned:new(EntityIndex:new(1), 0))
                 CustomGameEventManager:registerListener("objectd_event", function(_, e)
                     assertType(e.foo)
                 end)
@@ -781,5 +780,132 @@ class KotlinToLuaTranspilerTest {
             local testFloat = floaty
         """.trimIndent()
         assertContains(lua, expected)
+    }
+
+    // -------------------------------------------------------------------------
+    // LuaClassMode
+    // -------------------------------------------------------------------------
+
+    private fun transpileSource(source: String, classMode: LuaClassMode): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, classMode)
+    }
+
+    @Test
+    fun `LUA_METATABLE constructor is emitted as colon new`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String)
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            local Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                return self
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `LUA_METATABLE constructor call is rewritten to colon new`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String)
+            fun main() {
+                val a = Animal("Woofer")
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(lua, """local a = Animal:new("Woofer")""")
+    }
+
+    @Test
+    fun `LUA_METATABLE inherited class uses colon new for super call`() {
+        val lua = transpileSource(
+            """
+            open class Animal(val name: String)
+            class Dog(name: String) : Animal(name)
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            function Dog:new(name)
+                local self = Animal:new(name)
+                setmetatable(self, Dog)
+                return self
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `DOTA2_CLASS emits class-brace syntax without new`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String)
+            """.trimIndent(),
+            LuaClassMode.DOTA2_CLASS,
+        )
+        assertContains(lua, "Animal = class({})")
+        assertFalse(lua.contains("function Animal:new"))
+        assertFalse(lua.contains("function Animal.new"))
+    }
+
+    @Test
+    fun `DOTA2_CLASS emits methods correctly`() {
+        val lua = transpileSource(
+            """
+            class Greeter {
+                fun greet(name: String): String {
+                    return "Hello " + name
+                }
+            }
+            """.trimIndent(),
+            LuaClassMode.DOTA2_CLASS,
+        )
+        assertContains(
+            lua, """
+            Greeter = class({})
+
+            function Greeter:greet(name)
+                return "Hello " + name
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `DOTA2_CLASS inherits with superclass argument`() {
+        val lua = transpileSource(
+            """
+            open class Animal
+            class Dog : Animal()
+            """.trimIndent(),
+            LuaClassMode.DOTA2_CLASS,
+        )
+        assertContains(lua, "Dog = class({}, Animal)")
+    }
+
+    @Test
+    fun `DOTA2_CLASS constructor call emits error comment`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String)
+            fun main() {
+                val a = Animal("Woofer")
+            }
+            """.trimIndent(),
+            LuaClassMode.DOTA2_CLASS,
+        )
+        assertContains(lua, "-- ERROR: constructor call to Animal not supported in DOTA2_CLASS mode")
     }
 }

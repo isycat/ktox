@@ -32,6 +32,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
                 project.layout.buildDirectory.dir("generated/lua")
             )
             task.includePackages.convention(extension.includePackages)
+            task.classMode.convention(extension.defaultClassMode)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
         }
@@ -47,8 +48,16 @@ abstract class KotlinToLuaExtension {
     /** Optional list of package prefixes to include; empty means include all. */
     abstract val includePackages: Property<List<String>>
 
+    /**
+     * Class lowering strategy used when transpiling Kotlin classes to Lua.
+     * Defaults to [LuaClassMode.LUA_METATABLE].
+     */
+    abstract val defaultClassMode: Property<LuaClassMode>
+
     init {
         @Suppress("UNCHECKED_CAST")
         (includePackages as Property<List<String>>).convention(emptyList())
+        @Suppress("UNCHECKED_CAST")
+        (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
     }
 }

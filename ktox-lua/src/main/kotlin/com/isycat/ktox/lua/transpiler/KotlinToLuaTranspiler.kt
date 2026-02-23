@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.lua.LuaClassMode
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
@@ -35,10 +36,13 @@ class KotlinToLuaTranspiler : AutoCloseable {
 
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
+     *
+     * @param classMode controls how Kotlin classes are lowered to Lua.
+     *   Defaults to [LuaClassMode.LUA_METATABLE].
      */
-    fun transpile(sourceFile: File): String {
+    fun transpile(sourceFile: File, classMode: LuaClassMode = LuaClassMode.LUA_METATABLE): String {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile).transpile()
+        return FileTranspiler(ktFile, classMode).transpile()
     }
 
     /**
