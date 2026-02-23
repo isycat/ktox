@@ -7,16 +7,17 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
-import org.gradle.process.ExecOperations
-import javax.inject.Inject
+import org.luaj.vm2.LuaError
+import org.luaj.vm2.LuaValue
+import org.luaj.vm2.lib.jse.JsePlatform
 
 /**
  * Gradle task that executes a transpiled Lua entry-point file using the
- * system `lua` interpreter.
+ * bundled LuaJ interpreter (pure-JVM Lua 5.2 — no system `lua` required).
  *
- * The working directory is set to [luaDirectory] so that intra-project
+ * [luaDirectory] is used as the Lua package root so that intra-project
  * `require()` paths (e.g. `require("math/Calculator")`) resolve correctly
- * relative to the generated Lua root.
+ * to `<luaDirectory>/math/Calculator.lua`.
  *
  * Configure the entry point via the `kotlinToLua` extension:
  * ```kotlin
@@ -26,9 +27,7 @@ import javax.inject.Inject
  * ```
  * Then run: `./gradlew runLua`
  */
-abstract class RunLuaTask @Inject constructor(
-    private val execOperations: ExecOperations,
-) : DefaultTask() {
+abstract class RunLuaTask : DefaultTask() {
 
     /**
      * The Lua file to execute, relative to [luaDirectory].
@@ -60,18 +59,28 @@ abstract class RunLuaTask @Inject constructor(
         }
 
         val dir = luaDirectory.get().asFile
+        val scriptFile = dir.resolve(entryPoint)
+        if (!scriptFile.exists()) {
+            throw GradleException(
+                "Lua entry point '$entryPoint' not found in ${dir.absolutePath}"
+            )
+        }
+
+        val globals = JsePlatform.standardGlobals()
+
+        // Append the generated Lua directory to the package search path so that
+        // require("math/Calculator") resolves to <dir>/math/Calculator.lua
+        // without discarding any default paths LuaJ already has.
+        val existingPath = globals["package"]["path"].tojstring()
+        globals["package"]["path"] = LuaValue.valueOf("$existingPath;${dir.absolutePath}/?.lua")
+
+        // Kotlin code typically calls println(); alias it to Lua's print().
+        globals["println"] = globals["print"]
 
         try {
-            execOperations.exec { spec ->
-                spec.workingDir(dir)
-                spec.commandLine("lua", entryPoint)
-            }
-        } catch (e: Exception) {
-            throw GradleException(
-                "Failed to run '$entryPoint'. " +
-                    "Make sure the Lua interpreter is installed and available on PATH.",
-                e,
-            )
+            globals.loadfile(scriptFile.absolutePath).call()
+        } catch (e: LuaError) {
+            throw GradleException("Lua execution error: ${e.message}", e)
         }
     }
 }

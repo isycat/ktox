@@ -12,6 +12,7 @@ dependencies {
     implementation(project(":ktox"))
     implementation(gradleApi())
     implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    implementation("org.luaj:luaj-jse:3.0.1")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
 }
