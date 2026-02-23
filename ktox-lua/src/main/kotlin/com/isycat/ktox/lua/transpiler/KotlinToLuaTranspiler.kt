@@ -42,14 +42,17 @@ class KotlinToLuaTranspiler : AutoCloseable {
      * @param skipRequirePackages import FQN prefixes that should not generate
      *   a `require()` call.  Defaults to
      *   [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * @param rootNamespace package prefix stripped from `require()` paths.
+     *   Empty string (default) means no stripping.
      */
     fun transpile(
         sourceFile: File,
         classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
         skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
     ): String {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode, skipRequirePackages).transpile()
+        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace).transpile()
     }
 
     /**

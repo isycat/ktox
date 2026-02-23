@@ -15,11 +15,16 @@ import org.jetbrains.kotlin.psi.*
  * @param skipRequirePackages import FQN prefixes that should NOT generate a
  *   `require()` call (e.g. stdlib, annotation-only libraries).
  *   Defaults to [DEFAULT_SKIP_REQUIRE_PACKAGES].
+ * @param rootNamespace package prefix that is stripped from `require()` paths,
+ *   producing shorter relative paths. Empty string means no stripping.
+ *   E.g., with `"com.isycat.pocket"`, the import `com.isycat.pocket.utils.Foo`
+ *   becomes `require("utils/Foo")` instead of `require("com/isycat/pocket/utils/Foo")`.
  */
 class FileTranspiler(
     private val file: KtFile,
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
     private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
+    private val rootNamespace: String = "",
 ) {
 
     companion object {
@@ -550,8 +555,9 @@ class FileTranspiler(
     /**
      * Emit `local ClassName = require("com/example/path/ClassName")` lines for
      * every non-wildcard import directive that is not covered by
-     * [skipRequirePackages].  A trailing blank line is added when at least one
-     * require is emitted.
+     * [skipRequirePackages].  The [rootNamespace] prefix is stripped from each
+     * path so that intra-project requires are relative to the project root.
+     * A trailing blank line is added when at least one require is emitted.
      */
     private fun emitRequires() {
         val lines = mutableListOf<String>()
@@ -561,13 +567,28 @@ class FileTranspiler(
             val fqnStr = fqn.asString()
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
             val alias = import.aliasName ?: fqn.shortName().asString()
-            val path = fqnStr.replace('.', '/')
+            val path = requirePathFor(fqnStr)
             lines.add("local $alias = require(\"$path\")")
         }
         if (lines.isNotEmpty()) {
             lines.forEach { writer.line(it) }
             writer.line()
         }
+    }
+
+    /**
+     * Convert a fully-qualified Kotlin name to the Lua require path, stripping
+     * the [rootNamespace] prefix when the FQN belongs to the same project.
+     */
+    private fun requirePathFor(fqnStr: String): String {
+        val fullPath = fqnStr.replace('.', '/')
+        if (rootNamespace.isNotEmpty()) {
+            val prefix = rootNamespace.replace('.', '/') + "/"
+            if (fullPath.startsWith(prefix)) {
+                return fullPath.removePrefix(prefix)
+            }
+        }
+        return fullPath
     }
 
     /**

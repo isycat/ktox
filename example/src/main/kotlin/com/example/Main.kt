@@ -5,12 +5,13 @@ import com.example.math.Calculator
 /**
  * Entry point for the example script.
  *
- * When transpiled, the generated `Main.lua` file will contain:
- *   local Calculator = require("com/example/math/Calculator")
- * demonstrating multi-file support via Lua's require mechanism.
+ * When transpiled with `rootNamespace = "com.example"`, the generated
+ * `Main.lua` file will contain:
+ *   local Calculator = require("math/Calculator")
+ * demonstrating multi-file support and root-namespace path stripping.
  *
  * Run transpilation with:
- *   ./gradlew transpileKotlinToLua
+ *   ./gradlew transpileKotlinToLua   (from the example/ directory)
  * Output is written to build/generated/lua/.
  */
 fun main() {

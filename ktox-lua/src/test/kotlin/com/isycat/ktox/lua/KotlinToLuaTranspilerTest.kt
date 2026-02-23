@@ -42,6 +42,11 @@ class KotlinToLuaTranspilerTest {
         return transpiler.transpile(file)
     }
 
+    private fun transpileSource(source: String, rootNamespace: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, rootNamespace = rootNamespace)
+    }
+
     // -------------------------------------------------------------------------
     // Package
     // -------------------------------------------------------------------------
@@ -1350,5 +1355,59 @@ class KotlinToLuaTranspilerTest {
         assert(requireIdx < funcIdx) {
             "require() should appear before function declarations"
         }
+    }
+
+    // -------------------------------------------------------------------------
+    // rootNamespace – require path stripping
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `rootNamespace strips prefix from require path`() {
+        val lua = transpileSource(
+            """
+            import com.example.math.Calculator
+            fun run() {}
+            """.trimIndent(),
+            rootNamespace = "com.example",
+        )
+        assertContains(lua, """local Calculator = require("math/Calculator")""")
+    }
+
+    @Test
+    fun `rootNamespace does not strip imports outside the namespace`() {
+        val lua = transpileSource(
+            """
+            import com.example.math.Calculator
+            import com.other.Lib
+            fun run() {}
+            """.trimIndent(),
+            rootNamespace = "com.example",
+        )
+        assertContains(lua, """local Calculator = require("math/Calculator")""")
+        assertContains(lua, """local Lib = require("com/other/Lib")""")
+    }
+
+    @Test
+    fun `rootNamespace exact match strips everything leaving just class name`() {
+        val lua = transpileSource(
+            """
+            import com.example.Main
+            fun run() {}
+            """.trimIndent(),
+            rootNamespace = "com.example",
+        )
+        assertContains(lua, """local Main = require("Main")""")
+    }
+
+    @Test
+    fun `empty rootNamespace emits full require path`() {
+        val lua = transpileSource(
+            """
+            import com.example.math.Calculator
+            fun run() {}
+            """.trimIndent(),
+            rootNamespace = "",
+        )
+        assertContains(lua, """local Calculator = require("com/example/math/Calculator")""")
     }
 }

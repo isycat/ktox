@@ -53,6 +53,19 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>
 
+    /**
+     * Root package namespace for this project. When non-empty, this prefix is
+     * stripped from both `require()` paths and output file paths so that all
+     * generated Lua is relative to the project root rather than the full
+     * package hierarchy.
+     *
+     * Example: with `rootNamespace = "com.isycat.pocket"`,
+     * `com.isycat.pocket.utils.UtilClass` becomes `utils/UtilClass.lua` and
+     * its require path becomes `"utils/UtilClass"`.
+     */
+    @get:Input
+    abstract val rootNamespace: Property<String>
+
     @TaskAction
     fun transpile() {
         val outDir = outputDirectory.get().asFile
@@ -62,6 +75,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val packageFilter = includePackages.get()
         val mode = classMode.get()
         val skipPackages = skipRequirePackages.get()
+        val rootPkg = rootNamespace.get()
 
         transpiler.use {
             sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.forEach { ktFile ->
@@ -70,9 +84,9 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val lua = transpiler.transpile(ktFile, mode, skipPackages)
+                    val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg)
                     if (lua.isNotBlank()) {
-                        val relativePath = resolveRelativePath(ktFile)
+                        val relativePath = resolveRelativePath(ktFile, rootPkg)
                         val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                         outFile.parentFile?.mkdirs()
                         outFile.writeText(lua)
@@ -85,10 +99,17 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         }
     }
 
-    private fun resolveRelativePath(file: File): String {
+    private fun resolveRelativePath(file: File, rootNamespace: String = ""): String {
         for (srcDir in sourceDirectories.files) {
             if (file.startsWith(srcDir)) {
-                return file.relativeTo(srcDir).path
+                val relative = file.relativeTo(srcDir).path
+                if (rootNamespace.isNotEmpty()) {
+                    val prefix = rootNamespace.replace('.', '/') + "/"
+                    if (relative.startsWith(prefix)) {
+                        return relative.removePrefix(prefix)
+                    }
+                }
+                return relative
             }
         }
         return file.name

@@ -8,6 +8,7 @@ repositories {
 }
 
 kotlinToLua {
-    // Transpile only sources under the com.example package.
-    includePackages.set(listOf("com.example"))
+    // Strip "com.example" from all paths so generated Lua sits at the project
+    // root rather than nested under com/example/…
+    rootNamespace.set("com.example")
 }

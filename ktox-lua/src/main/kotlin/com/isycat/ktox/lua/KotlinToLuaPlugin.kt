@@ -36,6 +36,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.includePackages.convention(extension.includePackages)
             task.classMode.convention(extension.defaultClassMode)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
+            task.rootNamespace.convention(extension.rootNamespace)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
         }
@@ -63,10 +64,20 @@ abstract class KotlinToLuaExtension {
      */
     abstract val skipRequirePackages: SetProperty<String>
 
+    /**
+     * Root package namespace for this project. When set, this prefix is
+     * stripped from `require()` paths and output file paths so generated Lua
+     * is relative to the project root rather than the full package hierarchy.
+     *
+     * Example: `rootNamespace.set("com.isycat.pocket")`
+     */
+    abstract val rootNamespace: Property<String>
+
     init {
         includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
         (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
         skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
+        rootNamespace.convention("")
     }
 }
