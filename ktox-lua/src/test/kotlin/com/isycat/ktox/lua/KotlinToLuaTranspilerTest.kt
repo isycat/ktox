@@ -125,7 +125,7 @@ class KotlinToLuaTranspilerTest {
         )
         assertContains(
             lua, """
-            local Animal = {}
+            Animal = {}
             Animal.__index = Animal
 
             function Animal:new(name)
@@ -150,7 +150,7 @@ class KotlinToLuaTranspilerTest {
         )
         assertContains(
             lua, """
-            local Greeter = {}
+            Greeter = {}
             Greeter.__index = Greeter
 
             function Greeter:new(greeting)
@@ -176,7 +176,7 @@ class KotlinToLuaTranspilerTest {
         )
         assertContains(
             lua, """
-            local Dog = setmetatable({}, {__index = Animal})
+            Dog = setmetatable({}, {__index = Animal})
             Dog.__index = Dog
 
             function Dog:new(name)
@@ -791,30 +791,39 @@ class KotlinToLuaTranspilerTest {
         return transpiler.transpile(file, classMode)
     }
 
+    // -----------------------------------------------------------------------
+    // LUA_METATABLE
+    // -----------------------------------------------------------------------
+
     @Test
-    fun `LUA_METATABLE constructor is emitted as colon new`() {
+    fun `LUA_METATABLE no-param class emits global table and no-arg new, call rewrites`() {
         val lua = transpileSource(
             """
-            class Animal(val name: String)
+            class Animal
+            fun main() {
+                val a = Animal()
+            }
             """.trimIndent(),
             LuaClassMode.LUA_METATABLE,
         )
         assertContains(
             lua, """
-            local Animal = {}
+            Animal = {}
             Animal.__index = Animal
 
-            function Animal:new(name)
+            function Animal:new()
                 local self = setmetatable({}, Animal)
-                self.name = name
                 return self
             end
+
+
+            local a = Animal:new()
         """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `LUA_METATABLE constructor call is rewritten to colon new`() {
+    fun `LUA_METATABLE single-param constructor emits field assignment and call rewrites`() {
         val lua = transpileSource(
             """
             class Animal(val name: String)
@@ -824,31 +833,141 @@ class KotlinToLuaTranspilerTest {
             """.trimIndent(),
             LuaClassMode.LUA_METATABLE,
         )
-        assertContains(lua, """local a = Animal:new("Woofer")""")
-    }
-
-    @Test
-    fun `LUA_METATABLE inherited class uses colon new for super call`() {
-        val lua = transpileSource(
-            """
-            open class Animal(val name: String)
-            class Dog(name: String) : Animal(name)
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
-        )
         assertContains(
             lua, """
-            function Dog:new(name)
-                local self = Animal:new(name)
-                setmetatable(self, Dog)
+            Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name)
+                local self = setmetatable({}, Animal)
+                self.name = name
                 return self
             end
+
+
+            local a = Animal:new("Woofer")
         """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `DOTA2_CLASS emits class-brace syntax and ignores constructor params`() {
+    fun `LUA_METATABLE multi-param constructor emits all fields and call rewrites`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String, val age: Int)
+            fun main() {
+                val a = Animal("Woofer", 3)
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name, age)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                self.age = age
+                return self
+            end
+
+
+            local a = Animal:new("Woofer", 3)
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `LUA_METATABLE inherited class uses colon new for super call and call site rewrites`() {
+        val lua = transpileSource(
+            """
+            open class Animal(val name: String)
+            class Dog(name: String) : Animal(name)
+            fun main() {
+                val d = Dog("Rex")
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                return self
+            end
+
+
+            Dog = setmetatable({}, {__index = Animal})
+            Dog.__index = Dog
+
+            function Dog:new(name)
+                local self = Animal:new(name)
+                setmetatable(self, Dog)
+                return self
+            end
+
+
+            local d = Dog:new("Rex")
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `LUA_METATABLE class with methods and property fields`() {
+        val lua = transpileSource(
+            """
+            class DamageTracker {
+                var total: Int = 0
+                fun add(amount: Int) {
+                    total = total + amount
+                }
+                fun getTotal(): Int = total
+            }
+            fun main() {
+                val tracker = DamageTracker()
+                tracker.add(150)
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            DamageTracker = {}
+            DamageTracker.__index = DamageTracker
+
+            function DamageTracker:new()
+                local self = setmetatable({}, DamageTracker)
+                self.total = 0
+                return self
+            end
+
+            function DamageTracker:add(amount)
+                total = total + amount
+            end
+
+            function DamageTracker:getTotal()
+                return total
+            end
+
+
+            local tracker = DamageTracker:new()
+            tracker:add(150)
+        """.trimIndent().trim()
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // DOTA2_CLASS
+    // -----------------------------------------------------------------------
+
+    @Test
+    fun `DOTA2_CLASS emits class-brace syntax, ignores constructor params, colon methods`() {
         val lua = transpileSource(
             """
             class FireballAbility(val level: Int) {
@@ -865,29 +984,6 @@ class KotlinToLuaTranspilerTest {
 
             function FireballAbility:onSpellStart()
                 local caster = getCaster()
-            end
-        """.trimIndent().trim()
-        )
-    }
-
-    @Test
-    fun `DOTA2_CLASS emits methods correctly`() {
-        val lua = transpileSource(
-            """
-            class Greeter {
-                fun greet(name: String): String {
-                    return "Hello " + name
-                }
-            }
-            """.trimIndent(),
-            LuaClassMode.DOTA2_CLASS,
-        )
-        assertContains(
-            lua, """
-            Greeter = class({})
-
-            function Greeter:greet(name)
-                return "Hello " + name
             end
         """.trimIndent().trim()
         )
@@ -913,10 +1009,14 @@ class KotlinToLuaTranspilerTest {
     }
 
     @Test
-    fun `DOTA2_CLASS constructor call site emits plain call`() {
+    fun `DOTA2_CLASS class definition and constructor call in same output`() {
         val lua = transpileSource(
             """
-            class FireballAbility
+            class FireballAbility {
+                fun onSpellStart() {
+                    val caster = getCaster()
+                }
+            }
             fun main() {
                 val ability = FireballAbility()
             }
@@ -926,10 +1026,20 @@ class KotlinToLuaTranspilerTest {
         assertContains(
             lua, """
             FireballAbility = class({})
+
+            function FireballAbility:onSpellStart()
+                local caster = getCaster()
+            end
+
+
+            local ability = FireballAbility()
         """.trimIndent().trim()
         )
-        assertContains(lua, """local ability = FireballAbility()""")
     }
+
+    // -----------------------------------------------------------------------
+    // @Dota2Class per-class annotation
+    // -----------------------------------------------------------------------
 
     @Test
     fun `Dota2Class annotation per-class overrides project classMode`() {
@@ -941,26 +1051,31 @@ class KotlinToLuaTranspilerTest {
                 fun onSpellStart() {}
             }
             class Tracker(val total: Int)
+            fun main() {
+                val t = Tracker(0)
+            }
             """.trimIndent(),
             LuaClassMode.LUA_METATABLE,
         )
-        // @Dota2Class class uses class({}) even though project default is LUA_METATABLE
         assertContains(
             lua, """
             FireballAbility = class({})
 
             function FireballAbility:onSpellStart()
             end
-        """.trimIndent().trim()
-        )
-        // Non-annotated class uses LUA_METATABLE
-        assertContains(
-            lua, """
+
+
+            Tracker = {}
+            Tracker.__index = Tracker
+
             function Tracker:new(total)
                 local self = setmetatable({}, Tracker)
                 self.total = total
                 return self
             end
+
+
+            local t = Tracker:new(0)
         """.trimIndent().trim()
         )
     }

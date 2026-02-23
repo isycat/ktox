@@ -223,11 +223,11 @@ class FileTranspiler(
             ?.typeReference?.text
             ?.substringBefore("(")
 
-        // Class table setup
+        // Class table setup — global (no local) so the class can be required from other files
         if (superClass != null) {
-            writer.line("local $name = setmetatable({}, {__index = $superClass})")
+            writer.line("$name = setmetatable({}, {__index = $superClass})")
         } else {
-            writer.line("local $name = {}")
+            writer.line("$name = {}")
         }
         writer.line("$name.__index = $name")
         writer.line()
