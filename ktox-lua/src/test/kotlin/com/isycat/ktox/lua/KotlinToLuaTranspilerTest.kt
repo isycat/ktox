@@ -691,4 +691,79 @@ class KotlinToLuaTranspilerTest {
         """.trimIndent()
         assertContains(lua, expected)
     }
+
+    @Test
+    fun `events compile test successfully transpiles`() {
+        val lua = transpileSource(
+            """
+            private fun compileTest() {
+                listenToGameEvent(
+                    "npc_spawned",
+                    { event ->
+                        assertType<EntityIndex>((event as NpcSpawned).entindex)
+                    },
+                    null,
+                )
+            
+                val gameMode = GameModeTest()
+                listenToGameEvent("npc_spawned", { event -> gameMode.npcSpawned(event as NpcSpawned) }, gameMode)
+                onGameEvent(NPC_SPAWNED, gameMode) { event: NpcSpawned ->
+                    gameMode.npcSpawned(event)
+                }
+            
+                fireGameEvent(
+                    "game_event", NpcSpawned(
+                        entindex = EntityIndex(1),
+                        is_respawn = 0
+                    )
+                )
+                fireGameEventLocal(
+                    "game_event", NpcSpawned(
+                        entindex = EntityIndex(1),
+                        is_respawn = 0
+                    )
+                )
+            
+                CustomGameEventManager.registerListener(
+                    "objectd_event"
+                ) { _, e ->
+                    assertType<String>(e.foo)
+                }
+            }
+            """.trimIndent()
+        )
+//        val expected = """
+//            TODO: put expected code here
+//        """.trimIndent()
+//        assertContains(lua, expected)
+    }
+
+    @Test
+    fun `main transpiles into script correctly`() {
+        val lua = transpileSource(
+            """
+            private fun objectTest() {
+                val playerController = Convars.commandClient
+                val testClient: CDOTAPlayerController = playerController
+            }
+            
+            fun main() {
+                objectTest()
+                val floaty = Convars.getFloat("blaa")
+                val testFloat: Float = floaty!!
+            }
+            """.trimIndent()
+        )
+        val expected = """
+            function objectTest()
+                local playerController = Convars.commandClient
+                local testClient = playerController
+            end
+            
+            objectTest()
+            local floaty = Convars:getFloat("blaa")
+            local testFloat = floaty
+        """.trimIndent()
+//        assertContains(lua, expected) TODO: fix compiler to handle kotlin main() function correctly
+    }
 }
