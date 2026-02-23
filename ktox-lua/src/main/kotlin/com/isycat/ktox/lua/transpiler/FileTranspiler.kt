@@ -1,0 +1,614 @@
+package com.isycat.ktox.lua.transpiler
+
+import com.isycat.ktox.lua.LuaClassMode
+
+// PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
+// kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.*
+
+/**
+ * Transpiles all top-level declarations in a [KtFile] to Lua, writing output
+ * to an internal [LuaWriter] and returning the result via [transpile].
+ *
+ * @param classMode controls how Kotlin classes are lowered (see [LuaClassMode]).
+ */
+class FileTranspiler(
+    private val file: KtFile,
+    private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+) {
+
+    private val writer = LuaWriter()
+
+    /**
+     * Map from Kotlin identifier → replacement string literal, built from
+     * `@ReplaceReferencesWithLiteral`-annotated properties and functions in
+     * this file. Populated at the start of [transpile] before any output is
+     * emitted so that references earlier in the file are also replaced.
+     */
+    private var replacements: Map<String, String> = emptyMap()
+
+    /**
+     * Set of class names (in this file) that must be lowered with the
+     * `DOTA2_CLASS` (`class({})`) pattern.  Includes:
+     * - Classes directly annotated with `@Dota2Class`
+     * - Classes that (transitively) inherit from any `@Dota2Class` class/interface
+     */
+    private var dota2Classes: Set<String> = emptySet()
+
+    /**
+     * Set when a top-level `fun main()` (no parameters) is encountered.
+     * After all declarations are emitted a `main()` call is appended so
+     * the script executes when the file is run directly; the function
+     * itself is emitted as `local function main()` so requiring the file
+     * from another Lua module does not pollute the global namespace.
+     */
+    private var hasMain = false
+
+    fun transpile(): String {
+        replacements = collectReplacements()
+        dota2Classes = collectDota2Classes()
+
+        val pkg = file.packageFqName.asString()
+        if (pkg.isNotEmpty()) {
+            writer.line("-- package: $pkg")
+            writer.line()
+        }
+
+        for (declaration in file.declarations) {
+            transpileTopLevel(declaration)
+        }
+
+        if (hasMain) {
+            writer.line("main()")
+        }
+
+        return writer.toString()
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level dispatch
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevel(declaration: KtDeclaration) {
+        when (declaration) {
+            is KtClass -> if (declaration.isInterface()) {
+                transpileInterface(declaration)
+            } else if (declaration.isEnum()) {
+                transpileEnum(declaration)
+            } else {
+                transpileClass(declaration)
+            }
+            is KtObjectDeclaration -> transpileObject(declaration)
+            is KtNamedFunction -> transpileTopLevelFunction(declaration)
+            is KtProperty -> transpileTopLevelProperty(declaration)
+            else -> writer.line("-- unsupported top-level: ${declaration::class.simpleName}")
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Interface
+    // -------------------------------------------------------------------------
+
+    private fun transpileInterface(iface: KtClass) {
+        val name = iface.name ?: return
+        writer.line("-- Interface: $name")
+        writer.line("local $name = {}")
+        writer.line("$name.__index = $name")
+        writer.line()
+
+        iface.body?.let { body ->
+            for (member in body.declarations) {
+                when (member) {
+                    is KtNamedFunction -> {
+                        val funcName = resolveMethodName(member)
+                        val params = buildParamList(member)
+                        writer.line("function $name:$funcName($params) end")
+                    }
+                    is KtProperty -> {
+                        // Default stub getter/setter
+                        val getterName = member.nativeName("get") ?: member.nativeName()
+                            ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
+                        writer.line("function $name:$getterName() end")
+                    }
+                    else -> {}
+                }
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Enum class
+    // -------------------------------------------------------------------------
+
+    private fun transpileEnum(enum: KtClass) {
+        val name = enum.name ?: return
+        writer.line("local $name = {}")
+        writer.line()
+
+        enum.body?.enumEntries?.forEach { entry ->
+            val kotlinName = entry.name ?: return@forEach
+            val nativeName = entry.nativeName() ?: kotlinName
+
+            // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
+            // Navigate explicitly through KtInitializerList → KtSuperTypeCallEntry
+            // to avoid accidentally picking up a KtValueArgumentList belonging to
+            // an annotation like @NativeName("...") on the same entry.
+            val firstArgExpr = PsiTreeUtil
+                .getChildOfType(entry, KtInitializerList::class.java)
+                ?.children
+                ?.filterIsInstance<KtSuperTypeCallEntry>()
+                ?.firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.firstOrNull()
+                ?.getArgumentExpression()
+
+            val value = if (firstArgExpr != null) {
+                makeExpr(null).expr(firstArgExpr)
+            } else {
+                "\"$nativeName\""
+            }
+
+            writer.line("$name.$kotlinName = $value")
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Object declaration  (singleton / companion)
+    // -------------------------------------------------------------------------
+
+    private fun transpileObject(obj: KtObjectDeclaration, outerName: String? = null) {
+        val name = when {
+            obj.isCompanion() -> outerName ?: return
+            else -> obj.name ?: return
+        }
+
+        writer.line("local $name = {}")
+        writer.line()
+
+        obj.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = true)
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Class
+    // -------------------------------------------------------------------------
+
+    private fun transpileClass(cls: KtClass) {
+        // A class is lowered as DOTA2_CLASS if it carries @Dota2Class directly, OR
+        // if it (transitively) inherits from a @Dota2Class class in this file.
+        val effectiveMode = if (cls.name in dota2Classes) LuaClassMode.DOTA2_CLASS else classMode
+        when (effectiveMode) {
+            LuaClassMode.DOTA2_CLASS -> transpileClassDota2(cls)
+            LuaClassMode.LUA_METATABLE -> transpileClassMetatable(cls)
+        }
+    }
+
+    /**
+     * Dota 2 class({}) lowering:
+     * ```lua
+     * ClassName = class({})
+     * function ClassName:Method(...) end
+     * ```
+     * The engine creates instances — no Lua constructor is emitted.
+     * Constructor parameters on the Kotlin class are silently ignored.
+     */
+    private fun transpileClassDota2(cls: KtClass) {
+        val name = cls.name ?: return
+        val superTypes = cls.superTypeListEntries
+        val superClass = superTypes
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.typeReference?.text
+            ?.substringBefore("(")
+
+        if (superClass != null) {
+            writer.line("$name = class({}, $superClass)")
+        } else {
+            writer.line("$name = class({})")
+        }
+        writer.line()
+
+        // Members — methods and properties only; engine handles construction.
+        cls.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = false)
+            }
+        }
+
+        writer.line()
+    }
+
+    /**
+     * Lua metatable lowering (default):
+     * ```lua
+     * local ClassName = {}
+     * ClassName.__index = ClassName
+     * function ClassName:new(...)
+     *     local self = setmetatable({}, ClassName)
+     *     return self
+     * end
+     * ```
+     */
+    private fun transpileClassMetatable(cls: KtClass) {
+        val name = cls.name ?: return
+        val superTypes = cls.superTypeListEntries
+        val superClass = superTypes
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.typeReference?.text
+            ?.substringBefore("(")
+
+        // Class table setup — global (no local) so the class can be required from other files
+        if (superClass != null) {
+            writer.line("$name = setmetatable({}, {__index = $superClass})")
+        } else {
+            writer.line("$name = {}")
+        }
+        writer.line("$name.__index = $name")
+        writer.line()
+
+        // Constructor — emitted as ClassName:new(...)
+        val ctor = cls.primaryConstructor
+        val ctorParams = ctor?.valueParameters ?: emptyList()
+        val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
+
+        writer.beginBlock("function $name:new($paramNames)")
+        if (superClass != null) {
+            val superArgs = superTypes
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.joinToString(", ") { makeExpr(null).expr(it.getArgumentExpression()) }
+                ?: ""
+            writer.line("local self = $superClass:new($superArgs)")
+            writer.line("setmetatable(self, $name)")
+        } else {
+            writer.line("local self = setmetatable({}, $name)")
+        }
+
+        // Property backing fields from constructor parameters
+        for (param in ctorParams) {
+            if (param.hasValOrVar()) {
+                writer.line("self.${param.name} = ${param.name}")
+            }
+        }
+
+        // Primary constructor body (init block)
+        cls.body?.declarations
+            ?.filterIsInstance<KtAnonymousInitializer>()
+            ?.forEach { init ->
+                val body = init.body as? KtBlockExpression ?: return@forEach
+                makeExpr(name).transpileBlock(body)
+            }
+
+        // Non-constructor, non-function member properties (backing fields)
+        cls.body?.declarations
+            ?.filterIsInstance<KtProperty>()
+            ?.filter { !it.isLocal }
+            ?.forEach { prop ->
+                val init = prop.initializer
+                if (init != null) {
+                    writer.line("self.${prop.name} = ${makeExpr(name).expr(init)}")
+                } else {
+                    writer.line("self.${prop.name} = nil")
+                }
+            }
+
+        writer.line("return self")
+        writer.endBlock()
+        writer.line()
+
+        // Members
+        cls.body?.let { body ->
+            for (member in body.declarations) {
+                transpileClassMember(member, name, isStatic = false)
+            }
+        }
+
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Class member dispatch
+    // -------------------------------------------------------------------------
+
+    private fun transpileClassMember(
+        member: KtDeclaration,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        when (member) {
+            is KtNamedFunction -> transpileMethod(member, className, isStatic)
+            is KtProperty -> transpilePropertyAccessors(member, className, isStatic)
+            is KtObjectDeclaration -> if (member.isCompanion()) transpileObject(member, className)
+            is KtClass -> if (member.isEnum()) transpileEnum(member) else transpileClass(member)
+            is KtAnonymousInitializer -> { /* handled in constructor above */ }
+            else -> {}
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Method
+    // -------------------------------------------------------------------------
+
+    private fun transpileMethod(
+        func: KtNamedFunction,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        val funcName = resolveMethodName(func)
+        val params = buildParamList(func)
+        val separator = if (isStatic) "." else ":"
+
+        when (val body = func.bodyExpression) {
+            is KtBlockExpression -> {
+                writer.beginBlock("function $className$separator$funcName($params)")
+                makeExpr(className).transpileBlock(body)
+                writer.endBlock()
+            }
+            null -> {
+                // abstract / interface stub
+                writer.line("function $className$separator$funcName($params) end")
+            }
+            else -> {
+                // Expression body  fun foo() = expr
+                writer.beginBlock("function $className$separator$funcName($params)")
+                writer.line("return ${makeExpr(className).expr(body)}")
+                writer.endBlock()
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Property accessors
+    // -------------------------------------------------------------------------
+
+    private fun transpilePropertyAccessors(
+        prop: KtProperty,
+        className: String,
+        isStatic: Boolean,
+    ) {
+        val separator = if (isStatic) "." else ":"
+        val kotlinName = prop.name ?: return
+
+        // ---- Getter ----
+        val nativeGetName = prop.nativeName("get") ?: prop.nativeName()
+        val getter = prop.getter
+
+        when {
+            getter != null && getter.bodyExpression != null -> {
+                // Explicit getter body
+                val getterName = nativeGetName
+                    ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                val body = getter.bodyExpression!!
+                if (body is KtBlockExpression) {
+                    writer.beginBlock("function $className$separator$getterName()")
+                    makeExpr(className).transpileBlock(body)
+                    writer.endBlock()
+                } else {
+                    writer.beginBlock("function $className$separator$getterName()")
+                    writer.line("return ${makeExpr(className).expr(body)}")
+                    writer.endBlock()
+                }
+                writer.line()
+            }
+            nativeGetName != null -> {
+                // @get:NativeName or @NativeName without explicit getter body → default accessor
+                writer.beginBlock("function $className$separator$nativeGetName()")
+                writer.line("return self.$kotlinName")
+                writer.endBlock()
+                writer.line()
+            }
+            getter == null && prop.initializer == null -> {
+                // Abstract / interface property stub
+                val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                writer.line("function $className$separator$getterName() end")
+                writer.line()
+            }
+        }
+
+        // ---- Setter (only for `var`) ----
+        if (prop.isVar) {
+            val nativeSetName = prop.nativeName("set")
+            val setter = prop.setter
+
+            when {
+                setter != null && setter.bodyExpression != null -> {
+                    val setterName = nativeSetName
+                        ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    val paramName = setter.parameter?.name ?: "value"
+                    val body = setter.bodyExpression!!
+                    if (body is KtBlockExpression) {
+                        writer.beginBlock("function $className$separator$setterName($paramName)")
+                        makeExpr(className).transpileBlock(body)
+                        writer.endBlock()
+                    } else {
+                        writer.beginBlock("function $className$separator$setterName($paramName)")
+                        writer.line(makeExpr(className).expr(body))
+                        writer.endBlock()
+                    }
+                    writer.line()
+                }
+                nativeSetName != null -> {
+                    // @set:NativeName without explicit setter body → default accessor
+                    writer.beginBlock("function $className$separator$nativeSetName(value)")
+                    writer.line("self.$kotlinName = value")
+                    writer.endBlock()
+                    writer.line()
+                }
+                setter == null && !isStatic && prop.initializer == null -> {
+                    // Abstract / interface var property stub
+                    val setterName = "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    writer.beginBlock("function $className$separator$setterName(value)")
+                    writer.line("self.$kotlinName = value")
+                    writer.endBlock()
+                    writer.line()
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level function
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevelFunction(func: KtNamedFunction) {
+        // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
+        if (func.replaceReferencesWithLiteral() != null) return
+
+        // `fun defaultScript()` (no parameters) is the Lua script entry point —
+        // emit its body as top-level Lua statements without a function wrapper.
+        if (func.name == "defaultScript" && func.valueParameters.isEmpty()) {
+            val body = func.bodyExpression as? KtBlockExpression ?: return
+            makeExpr(null).transpileBlock(body)
+            writer.line()
+            return
+        }
+
+        // `fun main()` (no parameters) is emitted as a local function plus a
+        // trailing call, so that requiring the file from another Lua module
+        // does not pollute the global namespace.
+        if (func.name == "main" && func.valueParameters.isEmpty()) {
+            val body = func.bodyExpression as? KtBlockExpression ?: return
+            writer.beginBlock("local function main()")
+            makeExpr(null).transpileBlock(body)
+            writer.endBlock()
+            writer.line()
+            hasMain = true
+            return
+        }
+
+        val name = func.nativeName() ?: func.name ?: return
+        val params = buildParamList(func)
+
+        when (val body = func.bodyExpression) {
+            is KtBlockExpression -> {
+                writer.beginBlock("function $name($params)")
+                makeExpr(null).transpileBlock(body)
+                writer.endBlock()
+            }
+            null -> writer.line("function $name($params) end")
+            else -> {
+                writer.beginBlock("function $name($params)")
+                writer.line("return ${makeExpr(null).expr(body)}")
+                writer.endBlock()
+            }
+        }
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level property
+    // -------------------------------------------------------------------------
+
+    private fun transpileTopLevelProperty(prop: KtProperty) {
+        // @ReplaceReferencesWithLiteral properties are inlined at reference sites; skip.
+        if (prop.replaceReferencesWithLiteral() != null) return
+
+        val name = prop.nativeName() ?: prop.name ?: return
+        val init = prop.initializer
+        val value = if (init != null) makeExpr(null).expr(init) else "nil"
+        writer.line("$name = $value")
+        writer.line()
+    }
+
+    // -------------------------------------------------------------------------
+    // Helpers
+    // -------------------------------------------------------------------------
+
+    /**
+     * Resolve the Lua function name for [func], preferring a [NativeName]
+     * annotation if present.
+     */
+    private fun resolveMethodName(func: KtNamedFunction): String =
+        func.nativeName() ?: func.name ?: "_anonymous"
+
+    /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
+    private fun buildParamList(func: KtNamedFunction): String =
+        func.valueParameters.joinToString(", ") { it.name ?: "_" }
+
+    /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
+    private fun makeExpr(ownerClass: String?) =
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode)
+
+    /**
+     * Scan [file] for every top-level property or function annotated with
+     * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name → literal
+     * string value.  These entries will be inlined by [ExpressionTranspiler]
+     * whenever their name appears as a reference.
+     */
+    private fun collectReplacements(): Map<String, String> {
+        val map = mutableMapOf<String, String>()
+        for (decl in file.declarations) {
+            val literal = when (decl) {
+                is KtProperty -> decl.replaceReferencesWithLiteral()
+                is KtNamedFunction -> decl.replaceReferencesWithLiteral()
+                else -> null
+            } ?: continue
+            val name = when (decl) {
+                is KtProperty -> decl.name
+                is KtNamedFunction -> decl.name
+                else -> null
+            } ?: continue
+            map[name] = literal
+        }
+        return map
+    }
+
+    /**
+     * Collect the set of class names in this file that must be lowered with the
+     * DOTA2_CLASS pattern.
+     *
+     * Pass 1: every class directly annotated with `@Dota2Class`.
+     * Pass 2 (fixed-point): every class whose super type is in the set (transitive).
+     *
+     * This means that if `BaseAbility` has `@Dota2Class`, then
+     * `class FireballAbility : BaseAbility()` is also lowered as DOTA2_CLASS
+     * without requiring a redundant annotation on the subclass.
+     */
+    private fun collectDota2Classes(): Set<String> {
+        val result = mutableSetOf<String>()
+
+        // Pass 1: directly annotated
+        for (decl in file.declarations) {
+            if (decl is KtClass && decl.isDota2Class()) {
+                decl.name?.let { result.add(it) }
+            }
+        }
+
+        // Pass 2: transitive propagation through supertype references
+        var changed = true
+        while (changed) {
+            changed = false
+            for (decl in file.declarations) {
+                val cls = decl as? KtClass ?: continue
+                val name = cls.name ?: continue
+                if (name in result) continue
+                val inherits = cls.superTypeListEntries.any { entry ->
+                    // Use the PSI referencedName from KtUserType so that generic
+                    // supertypes (e.g. BaseAbility<T>) and fully-qualified names
+                    // resolve correctly to the simple class name.
+                    val typeName = (entry.typeReference?.typeElement as? KtUserType)?.referencedName
+                        ?: entry.typeReference?.text?.substringBefore("<")?.substringBefore("(")?.trim()
+                    typeName != null && typeName in result
+                }
+                if (inherits) {
+                    result.add(name)
+                    changed = true
+                }
+            }
+        }
+
+        return result
+    }
+}
