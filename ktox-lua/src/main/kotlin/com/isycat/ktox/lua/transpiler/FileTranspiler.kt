@@ -160,7 +160,9 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileClass(cls: KtClass) {
-        when (classMode) {
+        // A per-class @Dota2Class annotation overrides the project-level classMode.
+        val effectiveMode = if (cls.isDota2Class()) LuaClassMode.DOTA2_CLASS else classMode
+        when (effectiveMode) {
             LuaClassMode.DOTA2_CLASS -> transpileClassDota2(cls)
             LuaClassMode.LUA_METATABLE -> transpileClassMetatable(cls)
         }
@@ -172,7 +174,8 @@ class FileTranspiler(
      * ClassName = class({})
      * function ClassName:Method(...) end
      * ```
-     * Constructors are not supported in this mode.
+     * The engine creates instances — no Lua constructor is emitted.
+     * Constructor parameters on the Kotlin class are silently ignored.
      */
     private fun transpileClassDota2(cls: KtClass) {
         val name = cls.name ?: return
@@ -190,13 +193,7 @@ class FileTranspiler(
         }
         writer.line()
 
-        // Constructors are invalid in DOTA2_CLASS mode.
-        val ctor = cls.primaryConstructor
-        if (ctor != null && ctor.valueParameters.isNotEmpty()) {
-            writer.line("-- ERROR: constructors are not supported in DOTA2_CLASS mode for $name")
-        }
-
-        // Members — methods and properties only; no new() constructor.
+        // Members — methods and properties only; engine handles construction.
         cls.body?.let { body ->
             for (member in body.declarations) {
                 transpileClassMember(member, name, isStatic = false)

@@ -207,8 +207,6 @@ class ExpressionTranspiler(
         return when {
             isConstructorCall && classMode == LuaClassMode.LUA_METATABLE ->
                 "$callee:new($args)"
-            isConstructorCall && classMode == LuaClassMode.DOTA2_CLASS ->
-                "-- ERROR: constructor call to $callee not supported in DOTA2_CLASS mode"
             else -> "$callee($args)"
         }
     }

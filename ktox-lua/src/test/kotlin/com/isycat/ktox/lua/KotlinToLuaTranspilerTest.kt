@@ -848,16 +848,26 @@ class KotlinToLuaTranspilerTest {
     }
 
     @Test
-    fun `DOTA2_CLASS emits class-brace syntax without new`() {
+    fun `DOTA2_CLASS emits class-brace syntax and ignores constructor params`() {
         val lua = transpileSource(
             """
-            class Animal(val name: String)
+            class FireballAbility(val level: Int) {
+                fun onSpellStart() {
+                    val caster = getCaster()
+                }
+            }
             """.trimIndent(),
             LuaClassMode.DOTA2_CLASS,
         )
-        assertContains(lua, "Animal = class({})")
-        assertFalse(lua.contains("function Animal:new"))
-        assertFalse(lua.contains("function Animal.new"))
+        assertContains(
+            lua, """
+            FireballAbility = class({})
+
+            function FireballAbility:onSpellStart()
+                local caster = getCaster()
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -887,25 +897,71 @@ class KotlinToLuaTranspilerTest {
     fun `DOTA2_CLASS inherits with superclass argument`() {
         val lua = transpileSource(
             """
-            open class Animal
-            class Dog : Animal()
+            open class Ability
+            class FireballAbility : Ability()
             """.trimIndent(),
             LuaClassMode.DOTA2_CLASS,
         )
-        assertContains(lua, "Dog = class({}, Animal)")
+        assertContains(
+            lua, """
+            Ability = class({})
+
+
+            FireballAbility = class({}, Ability)
+        """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `DOTA2_CLASS constructor call emits error comment`() {
+    fun `DOTA2_CLASS constructor call site emits plain call`() {
         val lua = transpileSource(
             """
-            class Animal(val name: String)
+            class FireballAbility
             fun main() {
-                val a = Animal("Woofer")
+                val ability = FireballAbility()
             }
             """.trimIndent(),
             LuaClassMode.DOTA2_CLASS,
         )
-        assertContains(lua, "-- ERROR: constructor call to Animal not supported in DOTA2_CLASS mode")
+        assertContains(
+            lua, """
+            FireballAbility = class({})
+        """.trimIndent().trim()
+        )
+        assertContains(lua, """local ability = FireballAbility()""")
+    }
+
+    @Test
+    fun `Dota2Class annotation per-class overrides project classMode`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.Dota2Class
+            @Dota2Class
+            class FireballAbility {
+                fun onSpellStart() {}
+            }
+            class Tracker(val total: Int)
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        // @Dota2Class class uses class({}) even though project default is LUA_METATABLE
+        assertContains(
+            lua, """
+            FireballAbility = class({})
+
+            function FireballAbility:onSpellStart()
+            end
+        """.trimIndent().trim()
+        )
+        // Non-annotated class uses LUA_METATABLE
+        assertContains(
+            lua, """
+            function Tracker:new(total)
+                local self = setmetatable({}, Tracker)
+                self.total = total
+                return self
+            end
+        """.trimIndent().trim()
+        )
     }
 }
