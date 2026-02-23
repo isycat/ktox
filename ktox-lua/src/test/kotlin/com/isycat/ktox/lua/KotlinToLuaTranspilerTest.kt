@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 /**
@@ -613,5 +614,32 @@ class KotlinToLuaTranspilerTest {
                 end)
             end
         """.trimIndent().trim())
+    }
+
+    @Test
+    fun `inline function param handled and indented correctly`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            @ReplaceReferencesWithLiteral("test_event")
+            val TEST_EVENT: String = ""
+            
+            fun justDoingThingsOkay() {
+                listenForEvent(TEST_EVENT)
+                onGameEvent(TEST_EVENT) { event ->
+                    assertType<EntityIndex>(event.entindex)
+                }
+            }
+            """.trimIndent()
+        )
+        val expected = """
+            function justDoingThingsOkay()
+                listenForEvent("test_event")
+                onGameEvent("test_event", function(event)
+                    assertType(event.entindex)
+                end)
+            end
+        """.trimIndent()
+        assertContains(lua, expected)
     }
 }
