@@ -1079,4 +1079,90 @@ class KotlinToLuaTranspilerTest {
         """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `Dota2Class on superclass enforces DOTA2_CLASS on subclass`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.Dota2Class
+            @Dota2Class
+            open class BaseAbility
+            class FireballAbility : BaseAbility()
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            BaseAbility = class({})
+
+
+            FireballAbility = class({}, BaseAbility)
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `Dota2Class propagates transitively through inheritance chain`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.Dota2Class
+            @Dota2Class
+            open class BaseAbility
+            open class TargetedAbility : BaseAbility()
+            class FireballAbility : TargetedAbility()
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            BaseAbility = class({})
+
+
+            TargetedAbility = class({}, BaseAbility)
+
+
+            FireballAbility = class({}, TargetedAbility)
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `LUA_METATABLE super constructor call args are transpiled correctly`() {
+        val lua = transpileSource(
+            """
+            open class Animal(val name: String, val age: Int)
+            class Dog(name: String, age: Int) : Animal(name, age)
+            fun main() {
+                val d = Dog("Rex", 3)
+            }
+            """.trimIndent(),
+            LuaClassMode.LUA_METATABLE,
+        )
+        assertContains(
+            lua, """
+            Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name, age)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                self.age = age
+                return self
+            end
+
+
+            Dog = setmetatable({}, {__index = Animal})
+            Dog.__index = Dog
+
+            function Dog:new(name, age)
+                local self = Animal:new(name, age)
+                setmetatable(self, Dog)
+                return self
+            end
+
+
+            local d = Dog:new("Rex", 3)
+        """.trimIndent().trim()
+        )
+    }
 }

@@ -28,8 +28,17 @@ class FileTranspiler(
      */
     private var replacements: Map<String, String> = emptyMap()
 
+    /**
+     * Set of class names (in this file) that must be lowered with the
+     * `DOTA2_CLASS` (`class({})`) pattern.  Includes:
+     * - Classes directly annotated with `@Dota2Class`
+     * - Classes that (transitively) inherit from any `@Dota2Class` class
+     */
+    private var dota2Classes: Set<String> = emptySet()
+
     fun transpile(): String {
         replacements = collectReplacements()
+        dota2Classes = collectDota2Classes()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -160,8 +169,9 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileClass(cls: KtClass) {
-        // A per-class @Dota2Class annotation overrides the project-level classMode.
-        val effectiveMode = if (cls.isDota2Class()) LuaClassMode.DOTA2_CLASS else classMode
+        // A class is lowered as DOTA2_CLASS if it carries @Dota2Class directly, OR
+        // if it (transitively) inherits from a @Dota2Class class in this file.
+        val effectiveMode = if (cls.name in dota2Classes) LuaClassMode.DOTA2_CLASS else classMode
         when (effectiveMode) {
             LuaClassMode.DOTA2_CLASS -> transpileClassDota2(cls)
             LuaClassMode.LUA_METATABLE -> transpileClassMetatable(cls)
@@ -239,12 +249,13 @@ class FileTranspiler(
 
         writer.beginBlock("function $name:new($paramNames)")
         if (superClass != null) {
-            val superArgs = (superTypes
+            val superArgs = superTypes
                 .filterIsInstance<KtSuperTypeCallEntry>()
                 .firstOrNull()
                 ?.valueArgumentList
                 ?.arguments
-                ?.joinToString(", ") { it.getArgumentExpression()?.text ?: "nil" } ?: "")
+                ?.joinToString(", ") { makeExpr(null).expr(it.getArgumentExpression()) }
+                ?: ""
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
         } else {
@@ -526,5 +537,52 @@ class FileTranspiler(
             map[name] = literal
         }
         return map
+    }
+
+    /**
+     * Collect the set of class names in this file that must be lowered with the
+     * DOTA2_CLASS pattern.
+     *
+     * Pass 1: every class directly annotated with `@Dota2Class`.
+     * Pass 2 (fixed-point): every class whose super type is in the set (transitive).
+     *
+     * This means that if `BaseAbility` has `@Dota2Class`, then
+     * `class FireballAbility : BaseAbility()` is also lowered as DOTA2_CLASS
+     * without requiring a redundant annotation on the subclass.
+     */
+    private fun collectDota2Classes(): Set<String> {
+        val result = mutableSetOf<String>()
+
+        // Pass 1: directly annotated
+        for (decl in file.declarations) {
+            if (decl is KtClass && decl.isDota2Class()) {
+                decl.name?.let { result.add(it) }
+            }
+        }
+
+        // Pass 2: transitive propagation through supertype references
+        var changed = true
+        while (changed) {
+            changed = false
+            for (decl in file.declarations) {
+                val cls = decl as? KtClass ?: continue
+                val name = cls.name ?: continue
+                if (name in result) continue
+                val inherits = cls.superTypeListEntries.any { entry ->
+                    // Use the PSI referencedName from KtUserType so that generic
+                    // supertypes (e.g. BaseAbility<T>) and fully-qualified names
+                    // resolve correctly to the simple class name.
+                    val typeName = (entry.typeReference?.typeElement as? KtUserType)?.referencedName
+                        ?: entry.typeReference?.text?.substringBefore("<")?.substringBefore("(")?.trim()
+                    typeName != null && typeName in result
+                }
+                if (inherits) {
+                    result.add(name)
+                    changed = true
+                }
+            }
+        }
+
+        return result
     }
 }
