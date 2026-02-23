@@ -732,10 +732,26 @@ class KotlinToLuaTranspilerTest {
             }
             """.trimIndent()
         )
-//        val expected = """
-//            TODO: put expected code here
-//        """.trimIndent()
-//        assertContains(lua, expected)
+        val expected = """
+            function compileTest()
+                listenToGameEvent("npc_spawned", function(event)
+                    assertType((event).entindex)
+                end, nil)
+                local gameMode = GameModeTest()
+                listenToGameEvent("npc_spawned", function(event)
+                    gameMode:npcSpawned(event)
+                end, gameMode)
+                onGameEvent(NPC_SPAWNED, gameMode, function(event)
+                    gameMode:npcSpawned(event)
+                end)
+                fireGameEvent("game_event", NpcSpawned(EntityIndex(1), 0))
+                fireGameEventLocal("game_event", NpcSpawned(EntityIndex(1), 0))
+                CustomGameEventManager:registerListener("objectd_event", function(_, e)
+                    assertType(e.foo)
+                end)
+            end
+        """.trimIndent()
+        assertContains(lua, expected)
     }
 
     @Test
@@ -764,6 +780,6 @@ class KotlinToLuaTranspilerTest {
             local floaty = Convars:getFloat("blaa")
             local testFloat = floaty
         """.trimIndent()
-//        assertContains(lua, expected) TODO: fix compiler to handle kotlin main() function correctly
+        assertContains(lua, expected)
     }
 }

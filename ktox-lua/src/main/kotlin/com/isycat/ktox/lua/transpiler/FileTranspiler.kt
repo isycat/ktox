@@ -380,6 +380,15 @@ class FileTranspiler(private val file: KtFile) {
         // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
         if (func.replaceReferencesWithLiteral() != null) return
 
+        // `fun main()` (no parameters) is the Kotlin script entry point — emit
+        // its body as top-level Lua statements without a function wrapper.
+        if (func.name == "main" && func.valueParameters.isEmpty()) {
+            val body = func.bodyExpression as? KtBlockExpression ?: return
+            makeExpr(null).transpileBlock(body)
+            writer.line()
+            return
+        }
+
         val name = func.nativeName() ?: func.name ?: return
         val params = buildParamList(func)
 

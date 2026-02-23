@@ -99,12 +99,12 @@ class ExpressionTranspiler(
     // Constant / literal
     // -------------------------------------------------------------------------
 
-    private fun transpileConstant(e: KtConstantExpression): String = when {
-        e.node.elementType == KtTokens.NULL_KEYWORD -> "nil"
-        e.node.elementType == KtTokens.TRUE_KEYWORD -> "true"
-        e.node.elementType == KtTokens.FALSE_KEYWORD -> "false"
-        else -> e.text
-    }
+    // Note: KtTokens.NULL_KEYWORD / TRUE_KEYWORD / FALSE_KEYWORD do not match
+    // the actual PSI node elementType (which is NULL / BOOLEAN_CONSTANT), so we
+    // use text comparison instead. true/false happen to work via the else branch
+    // (e.text), but null must be mapped explicitly to Lua's `nil`.
+    private fun transpileConstant(e: KtConstantExpression): String =
+        if (e.text == "null") "nil" else e.text
 
     // -------------------------------------------------------------------------
     // String template
@@ -193,9 +193,7 @@ class ExpressionTranspiler(
 
     private fun transpileArgs(e: KtCallExpression): String =
         e.valueArguments.joinToString(", ") { arg ->
-            val label = arg.getArgumentName()?.asName?.asString()
-            val value = expr(arg.getArgumentExpression())
-            if (label != null) "-- $label = $value" else value
+            expr(arg.getArgumentExpression())
         }
 
     // -------------------------------------------------------------------------
