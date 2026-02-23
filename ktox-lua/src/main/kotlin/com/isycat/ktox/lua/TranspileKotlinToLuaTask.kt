@@ -15,6 +15,38 @@ import org.gradle.api.tasks.TaskAction
 import java.io.File
 
 /**
+ * Resolve the path of [file] relative to one of the given [sourceDirs],
+ * then strip the [rootNamespace] directory prefix (e.g. `"com/example"`) from
+ * the front of that relative path.
+ *
+ * Uses [File.invariantSeparatorsPath] so the result always uses `/` as the
+ * separator, regardless of the host OS (Windows returns `\` from
+ * [File.relativeTo]).  Falls back to [File.name] when [file] is not contained
+ * in any of [sourceDirs].
+ */
+internal fun resolveRelativePath(
+    file: File,
+    sourceDirs: Iterable<File>,
+    rootNamespace: String = "",
+): String {
+    for (srcDir in sourceDirs) {
+        if (file.startsWith(srcDir)) {
+            // invariantSeparatorsPath always uses '/' — safe to compare with our
+            // dot-to-slash converted prefix on any OS.
+            val relative = file.relativeTo(srcDir).invariantSeparatorsPath
+            if (rootNamespace.isNotEmpty()) {
+                val prefix = rootNamespace.replace('.', '/') + "/"
+                if (relative.startsWith(prefix)) {
+                    return relative.removePrefix(prefix)
+                }
+            }
+            return relative
+        }
+    }
+    return file.name
+}
+
+/**
  * Gradle task that transpiles Kotlin `.kt` source files to Lua `.lua` files.
  *
  * Input source directories are discovered from the `main` source set by
@@ -86,7 +118,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     }
                     val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg)
                     if (lua.isNotBlank()) {
-                        val relativePath = resolveRelativePath(ktFile, rootPkg)
+                        val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                         val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                         outFile.parentFile?.mkdirs()
                         outFile.writeText(lua)
@@ -97,21 +129,5 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                 }
             }
         }
-    }
-
-    private fun resolveRelativePath(file: File, rootNamespace: String = ""): String {
-        for (srcDir in sourceDirectories.files) {
-            if (file.startsWith(srcDir)) {
-                val relative = file.relativeTo(srcDir).path
-                if (rootNamespace.isNotEmpty()) {
-                    val prefix = rootNamespace.replace('.', '/') + "/"
-                    if (relative.startsWith(prefix)) {
-                        return relative.removePrefix(prefix)
-                    }
-                }
-                return relative
-            }
-        }
-        return file.name
     }
 }

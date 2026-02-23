@@ -3,6 +3,7 @@ package com.isycat.ktox.lua
 import com.isycat.ktox.lua.transpiler.FileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
@@ -22,6 +23,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
 
+        // Default output directory; overridable via `kotlinToLua { outputDirectory.set(...) }`.
+        extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/lua"))
+
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
             if (sourceSets != null) {
@@ -30,9 +34,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
                     task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
                 }
             }
-            task.outputDirectory.convention(
-                project.layout.buildDirectory.dir("generated/lua")
-            )
+            task.outputDirectory.convention(extension.outputDirectory)
             task.includePackages.convention(extension.includePackages)
             task.classMode.convention(extension.defaultClassMode)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
@@ -42,12 +44,10 @@ class KotlinToLuaPlugin : Plugin<Project> {
         }
 
         project.tasks.register("runLua", RunLuaTask::class.java) { task ->
-            task.luaDirectory.convention(
-                project.layout.buildDirectory.dir("generated/lua")
-            )
+            task.luaDirectory.convention(extension.outputDirectory)
             task.luaEntryPoint.convention(extension.luaEntryPoint)
             task.dependsOn("transpileKotlinToLua")
-            task.description = "Runs the transpiled Lua entry point with the system lua interpreter."
+            task.description = "Runs the transpiled Lua entry point using the bundled LuaJ interpreter."
             task.group = "build"
         }
 
@@ -84,12 +84,25 @@ abstract class KotlinToLuaExtension {
     abstract val rootNamespace: Property<String>
 
     /**
-     * Entry-point Lua file (relative to the generated Lua output directory)
-     * that the `runLua` task will execute.
+     * Entry-point Lua file (relative to [outputDirectory]) that the `runLua`
+     * task will execute.
      *
      * Example: `luaEntryPoint.set("Main.lua")`
      */
     abstract val luaEntryPoint: Property<String>
+
+    /**
+     * Directory where generated `.lua` files are written and where `runLua`
+     * executes scripts from.  Defaults to `<buildDir>/generated/lua`.
+     *
+     * Override to place Lua output anywhere convenient:
+     * ```kotlin
+     * kotlinToLua {
+     *     outputDirectory.set(layout.projectDirectory.dir("lua"))
+     * }
+     * ```
+     */
+    abstract val outputDirectory: DirectoryProperty
 
     init {
         includePackages.convention(emptyList())

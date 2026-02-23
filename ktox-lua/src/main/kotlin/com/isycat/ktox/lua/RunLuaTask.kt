@@ -77,8 +77,11 @@ abstract class RunLuaTask : DefaultTask() {
         // Kotlin code typically calls println(); alias it to Lua's print().
         globals["println"] = globals["print"]
 
+        // Read the script into memory first so the file handle is released
+        // before execution begins (avoids file-locking issues on Windows).
+        val source = scriptFile.readText()
         try {
-            globals.loadfile(scriptFile.absolutePath).call()
+            globals.load(source, "@${scriptFile.name}").call()
         } catch (e: LuaError) {
             throw GradleException("Lua execution error: ${e.message}", e)
         }
