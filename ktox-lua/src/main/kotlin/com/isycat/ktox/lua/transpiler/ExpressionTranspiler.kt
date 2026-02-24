@@ -28,6 +28,80 @@ class ExpressionTranspiler(
 ) {
 
     // -------------------------------------------------------------------------
+    // Null-safe chain data
+    // -------------------------------------------------------------------------
+
+    /**
+     * Represents a flattened Kotlin null-safe access chain.
+     *
+     * Given `aaa?.bbb?.replace("a", "b")`:
+     *  - [root] = `aaa`
+     *  - [steps] = `[bbb, replace("a","b")]`
+     *  - [elvisDefault] = `null`
+     *
+     * Given `aaa?.bbb ?: "x"`:
+     *  - [root] = `aaa`
+     *  - [steps] = `[bbb]`
+     *  - [elvisDefault] = `"x"`
+     */
+    private data class NullSafeChain(
+        val root: KtExpression,
+        val steps: List<KtExpression>,
+        val elvisDefault: KtExpression?,
+    )
+
+    /**
+     * If [expr] is a null-safe chain (optionally wrapped in `?:`), return the
+     * flattened [NullSafeChain].  Returns `null` for any other expression shape.
+     */
+    private fun extractNullSafeChain(expr: KtExpression?): NullSafeChain? {
+        val (chainExpr, default) = when {
+            expr is KtBinaryExpression && expr.operationToken == KtTokens.ELVIS ->
+                Pair(expr.left ?: return null, expr.right)
+            expr is KtSafeQualifiedExpression -> Pair(expr, null)
+            else -> return null
+        }
+        if (chainExpr !is KtSafeQualifiedExpression) return null
+        val steps = mutableListOf<KtExpression>()
+        var node: KtExpression = chainExpr
+        while (node is KtSafeQualifiedExpression) {
+            steps.add(0, node.selectorExpression ?: break)
+            node = node.receiverExpression
+        }
+        return NullSafeChain(node, steps, default)
+    }
+
+    /**
+     * Emit the `do...end` block for a null-safe chain, calling [onFinalVar]
+     * with the name of the last `__tN` local so the caller can emit the
+     * assignment or call.
+     */
+    private fun emitNullSafeBlock(chain: NullSafeChain, onFinalVar: (String) -> Unit) {
+        writer.beginBlock("do")
+        writer.line("local __t0 = ${expr(chain.root)}")
+        for ((i, step) in chain.steps.withIndex()) {
+            val prev = "__t$i"
+            val next = "__t${i + 1}"
+            val stepLua = when (step) {
+                is KtCallExpression -> {
+                    val name = (step.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName() ?: expr(step.calleeExpression)
+                    val args = transpileArgs(step)
+                    "($prev ~= nil) and $prev:$name($args) or nil"
+                }
+                is KtNameReferenceExpression ->
+                    "($prev ~= nil) and $prev.${step.getReferencedName()} or nil"
+                else ->
+                    "($prev ~= nil) and $prev.${expr(step)} or nil"
+            }
+            writer.line("local $next = $stepLua")
+        }
+        val finalVar = "__t${chain.steps.size}"
+        onFinalVar(finalVar)
+        writer.endBlock()
+    }
+
+    // -------------------------------------------------------------------------
     // Statements
     // -------------------------------------------------------------------------
 
@@ -59,11 +133,45 @@ class ExpressionTranspiler(
             is KtThrowExpression -> writer.line("error(${expr(stmt.thrownExpression!!)})")
             is KtTryExpression -> transpileTry(stmt)
             is KtBlockExpression -> transpileBlock(stmt)
+            // Top-level call expression: desugar if a single argument is a null-safe chain.
+            is KtCallExpression -> {
+                val chain = singleArgNullSafeChain(stmt)
+                if (chain != null) {
+                    val callee = (stmt.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName() ?: expr(stmt.calleeExpression)
+                    emitNullSafeBlock(chain) { finalVar ->
+                        if (chain.elvisDefault != null) {
+                            writer.beginBlock("if $finalVar ~= nil then")
+                            writer.line("$callee($finalVar)")
+                            writer.dedent()
+                            writer.line("else")
+                            writer.indent()
+                            writer.line("$callee(${expr(chain.elvisDefault)})")
+                            writer.endBlock()
+                        } else {
+                            writer.line("$callee($finalVar)")
+                        }
+                    }
+                } else {
+                    val text = expr(stmt)
+                    if (text.isNotEmpty()) writer.line(text)
+                }
+            }
             else -> {
                 val text = expr(stmt)
                 if (text.isNotEmpty()) writer.line(text)
             }
         }
+    }
+
+    /**
+     * If [call] has exactly one argument that is a null-safe chain (possibly
+     * wrapped in `?:`), return the chain; otherwise return null.
+     */
+    private fun singleArgNullSafeChain(call: KtCallExpression): NullSafeChain? {
+        val args = call.valueArguments
+        if (args.size != 1) return null
+        return extractNullSafeChain(args[0].getArgumentExpression())
     }
 
     // -------------------------------------------------------------------------
@@ -170,7 +278,10 @@ class ExpressionTranspiler(
     }
 
     private fun transpileSafeDot(e: KtSafeQualifiedExpression): String {
-        // Lua has no nil-safe operator; emit a guard comment.
+        // Flat fallback for safe access used in an expression context (e.g. inside
+        // an already-emitted do-block or as a return value). The full desugaring
+        // only triggers at statement level via transpileLocalProperty /
+        // transpileStatement.
         val receiver = expr(e.receiverExpression)
         val selector = e.selectorExpression ?: return receiver
         return when (selector) {
@@ -423,6 +534,29 @@ class ExpressionTranspiler(
     private fun transpileLocalProperty(prop: KtProperty) {
         val name = prop.name ?: return
         val init = prop.initializer
+
+        // Desugar null-safe chains into a do...end block.
+        if (init != null) {
+            val chain = extractNullSafeChain(init)
+            if (chain != null) {
+                writer.line("local $name")
+                emitNullSafeBlock(chain) { finalVar ->
+                    if (chain.elvisDefault != null) {
+                        writer.beginBlock("if $finalVar ~= nil then")
+                        writer.line("$name = $finalVar")
+                        writer.dedent()
+                        writer.line("else")
+                        writer.indent()
+                        writer.line("$name = ${expr(chain.elvisDefault)}")
+                        writer.endBlock()
+                    } else {
+                        writer.line("$name = $finalVar")
+                    }
+                }
+                return
+            }
+        }
+
         val delegate = prop.delegate
         val value = when {
             init != null -> expr(init)
@@ -443,11 +577,68 @@ class ExpressionTranspiler(
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
         val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode)
-        e.bodyExpression?.statements?.forEach { bodyTranspiler.transpileStatement(it) }
+        val statements = e.bodyExpression?.statements ?: emptyList()
+        // All statements except the last are transpiled normally.
+        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
+        // The last statement is the implicit return value in Kotlin lambdas.
+        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
         val body = bodyWriter.toString().trimEnd()
         // The closing `end` must align with the statement that opened the lambda,
         // i.e. at writer.currentIndent (not writer.currentIndent + 1).
         return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
+    }
+
+    /**
+     * Transpile [stmt] as the last expression of a lambda body, treating it as
+     * an implicit return when it produces a value.
+     *
+     * - Declarations (`val`/`var`) and pure control-flow (`while`, `for`, …)
+     *   are transpiled normally — they do not produce a return value.
+     * - `return` expressions are emitted unchanged (they already have `return`).
+     * - Null-safe chains (possibly wrapped in `?:`) are desugared into a
+     *   `do…end` block where the final step emits `return`.
+     * - Everything else gets a `return` prefix.
+     */
+    private fun transpileStatementAsImplicitReturn(stmt: KtExpression) {
+        when (stmt) {
+            // Already a return — delegate unchanged.
+            is KtReturnExpression,
+            // Declarations don't produce a value.
+            is KtProperty,
+            // Pure control-flow: no value to return.
+            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
+            is KtBreakExpression, is KtContinueExpression,
+            // These terminate, don't return a value.
+            is KtThrowExpression, is KtTryExpression,
+            // A bare block — delegate to normal statement handling.
+            is KtBlockExpression -> {
+                transpileStatement(stmt)
+                return
+            }
+            else -> Unit
+        }
+
+        // Null-safe chain → desugar into do…end block, with `return` at each exit.
+        val chain = extractNullSafeChain(stmt)
+        if (chain != null) {
+            emitNullSafeBlock(chain) { finalVar ->
+                if (chain.elvisDefault != null) {
+                    writer.beginBlock("if $finalVar ~= nil then")
+                    writer.line("return $finalVar")
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    writer.line("return ${expr(chain.elvisDefault)}")
+                    writer.endBlock()
+                } else {
+                    writer.line("return $finalVar")
+                }
+            }
+            return
+        }
+
+        // Regular value-producing expression.
+        writer.line("return ${expr(stmt)}")
     }
 
     // -------------------------------------------------------------------------
@@ -521,3 +712,4 @@ class ExpressionTranspiler(
         }
     }
 }
+

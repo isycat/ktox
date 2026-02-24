@@ -1,15 +1,50 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.transpiler.FileTranspiler
 import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import java.io.File
+
+/**
+ * Resolve the path of [file] relative to one of the given [sourceDirs],
+ * then strip the [rootNamespace] directory prefix (e.g. `"com/example"`) from
+ * the front of that relative path.
+ *
+ * Uses [File.invariantSeparatorsPath] so the result always uses `/` as the
+ * separator, regardless of the host OS (Windows returns `\` from
+ * [File.relativeTo]).  Falls back to [File.name] when [file] is not contained
+ * in any of [sourceDirs].
+ */
+internal fun resolveRelativePath(
+    file: File,
+    sourceDirs: Iterable<File>,
+    rootNamespace: String = "",
+): String {
+    for (srcDir in sourceDirs) {
+        if (file.startsWith(srcDir)) {
+            // invariantSeparatorsPath always uses '/' — safe to compare with our
+            // dot-to-slash converted prefix on any OS.
+            val relative = file.relativeTo(srcDir).invariantSeparatorsPath
+            if (rootNamespace.isNotEmpty()) {
+                val prefix = rootNamespace.replace('.', '/') + "/"
+                if (relative.startsWith(prefix)) {
+                    return relative.removePrefix(prefix)
+                }
+            }
+            return relative
+        }
+    }
+    return file.name
+}
 
 /**
  * Gradle task that transpiles Kotlin `.kt` source files to Lua `.lua` files.
@@ -34,7 +69,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
      * package starts with one of the listed prefixes are transpiled.
      */
     @get:Input
-    abstract val includePackages: Property<List<String>>
+    abstract val includePackages: ListProperty<String>
 
     /**
      * Class lowering strategy — see [LuaClassMode] for available options.
@@ -42,6 +77,26 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
      */
     @get:Input
     abstract val classMode: Property<LuaClassMode>
+
+    /**
+     * Import FQN prefixes that should NOT generate a `require()` call in the
+     * transpiled output.  Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     */
+    @get:Input
+    abstract val skipRequirePackages: SetProperty<String>
+
+    /**
+     * Root package namespace for this project. When non-empty, this prefix is
+     * stripped from both `require()` paths and output file paths so that all
+     * generated Lua is relative to the project root rather than the full
+     * package hierarchy.
+     *
+     * Example: with `rootNamespace = "com.isycat.pocket"`,
+     * `com.isycat.pocket.utils.UtilClass` becomes `utils/UtilClass.lua` and
+     * its require path becomes `"utils/UtilClass"`.
+     */
+    @get:Input
+    abstract val rootNamespace: Property<String>
 
     @TaskAction
     fun transpile() {
@@ -51,17 +106,26 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val transpiler = KotlinToLuaTranspiler()
         val packageFilter = includePackages.get()
         val mode = classMode.get()
+        val skipPackages = skipRequirePackages.get()
+        val rootPkg = rootNamespace.get()
 
         transpiler.use {
-            sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.forEach { ktFile ->
+            val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
+
+            // Build a project-wide symbol index once so that every file's
+            // emitRequires() can resolve function/property imports to their
+            // actual containing file and deduplicate require paths.
+            val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
+
+            allKtFiles.forEach { ktFile ->
                 try {
                     val pkg = transpiler.packageOf(ktFile)
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val lua = transpiler.transpile(ktFile, mode)
+                    val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg, symbolIndex)
                     if (lua.isNotBlank()) {
-                        val relativePath = resolveRelativePath(ktFile)
+                        val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                         val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                         outFile.parentFile?.mkdirs()
                         outFile.writeText(lua)
@@ -72,14 +136,5 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                 }
             }
         }
-    }
-
-    private fun resolveRelativePath(file: File): String {
-        for (srcDir in sourceDirectories.files) {
-            if (file.startsWith(srcDir)) {
-                return file.relativeTo(srcDir).path
-            }
-        }
-        return file.name
     }
 }

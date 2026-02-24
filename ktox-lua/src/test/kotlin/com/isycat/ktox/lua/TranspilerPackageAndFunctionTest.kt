@@ -1,0 +1,110 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerPackageAndFunctionTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    private fun transpileSource(source: String, rootNamespace: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, rootNamespace = rootNamespace)
+    }
+
+    @Test
+    fun `package declaration emitted as comment`() {
+        val lua = transpileSource(
+            """
+            package com.example
+            """.trimIndent()
+        )
+        assertContains(lua, "-- package: com.example")
+    }
+
+    @Test
+    fun `simple top-level function`() {
+        val lua = transpileSource(
+            """
+            fun greet(name: String): String {
+                return "Hello, " + name
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function greet(name)
+                return "Hello, " + name
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `top-level function with expression body`() {
+        val lua = transpileSource(
+            """
+            fun add(a: Int, b: Int) = a + b
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function add(a, b)
+                return a + b
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `NativeName on top-level function uses native name`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            @NativeName("AddNewModifier")
+            fun addNewModifier() {}
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function AddNewModifier()
+            end
+        """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("function addNewModifier"))
+    }
+
+    @Test
+    fun `top-level property`() {
+        val lua = transpileSource(
+            """
+            val VERSION = 42
+            """.trimIndent()
+        )
+        assertContains(lua, "VERSION = 42")
+    }
+}

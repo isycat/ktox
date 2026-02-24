@@ -1,9 +1,12 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.transpiler.FileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.SourceSetContainer
 
 /**
@@ -20,6 +23,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
 
+        // Default output directory; overridable via `kotlinToLua { outputDirectory.set(...) }`.
+        extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/lua"))
+
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
             if (sourceSets != null) {
@@ -28,12 +34,20 @@ class KotlinToLuaPlugin : Plugin<Project> {
                     task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
                 }
             }
-            task.outputDirectory.convention(
-                project.layout.buildDirectory.dir("generated/lua")
-            )
+            task.outputDirectory.convention(extension.outputDirectory)
             task.includePackages.convention(extension.includePackages)
             task.classMode.convention(extension.defaultClassMode)
+            task.skipRequirePackages.convention(extension.skipRequirePackages)
+            task.rootNamespace.convention(extension.rootNamespace)
             task.description = "Transpiles Kotlin source files to Lua."
+            task.group = "build"
+        }
+
+        project.tasks.register("runLua", RunLuaTask::class.java) { task ->
+            task.luaDirectory.convention(extension.outputDirectory)
+            task.luaEntryPoint.convention(extension.luaEntryPoint)
+            task.dependsOn("transpileKotlinToLua")
+            task.description = "Runs the transpiled Lua entry point using the bundled LuaJ interpreter."
             task.group = "build"
         }
 
@@ -46,7 +60,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
 /** Extension DSL exposed as `kotlinToLua { }` in the consumer build script. */
 abstract class KotlinToLuaExtension {
     /** Optional list of package prefixes to include; empty means include all. */
-    abstract val includePackages: Property<List<String>>
+    abstract val includePackages: ListProperty<String>
 
     /**
      * Class lowering strategy used when transpiling Kotlin classes to Lua.
@@ -54,10 +68,48 @@ abstract class KotlinToLuaExtension {
      */
     abstract val defaultClassMode: Property<LuaClassMode>
 
+    /**
+     * Import FQN prefixes that should NOT generate a `require()` call.
+     * Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     */
+    abstract val skipRequirePackages: SetProperty<String>
+
+    /**
+     * Root package namespace for this project. When set, this prefix is
+     * stripped from `require()` paths and output file paths so generated Lua
+     * is relative to the project root rather than the full package hierarchy.
+     *
+     * Example: `rootNamespace.set("com.isycat.pocket")`
+     */
+    abstract val rootNamespace: Property<String>
+
+    /**
+     * Entry-point Lua file (relative to [outputDirectory]) that the `runLua`
+     * task will execute.
+     *
+     * Example: `luaEntryPoint.set("Main.lua")`
+     */
+    abstract val luaEntryPoint: Property<String>
+
+    /**
+     * Directory where generated `.lua` files are written and where `runLua`
+     * executes scripts from.  Defaults to `<buildDir>/generated/lua`.
+     *
+     * Override to place Lua output anywhere convenient:
+     * ```kotlin
+     * kotlinToLua {
+     *     outputDirectory.set(layout.projectDirectory.dir("lua"))
+     * }
+     * ```
+     */
+    abstract val outputDirectory: DirectoryProperty
+
     init {
-        @Suppress("UNCHECKED_CAST")
-        (includePackages as Property<List<String>>).convention(emptyList())
+        includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
         (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
+        skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
+        rootNamespace.convention("")
+        luaEntryPoint.convention("")
     }
 }
