@@ -9,6 +9,7 @@ import com.example.features.demoObject
 import com.example.features.demoScopeFunctions
 import com.example.features.demoStringTemplate
 import com.example.features.demoWhen
+import com.example.features.demoWhenV2
 
 /**
  * Entry point for the example project.
@@ -42,6 +43,7 @@ fun main() {
 
     // ---------- when expression ----------
     println(demoWhen(2))            // two
+    println(demoWhenV2(5))            // four-to-six"
 
     // ---------- control flow (for/while/if-expr) ----------
     println(demoControlFlow())      // 20

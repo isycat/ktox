@@ -44,6 +44,22 @@ function demoWhen(n)
     return result
 end
 
+function demoWhenV2(n)
+    return (function()
+if n == 1 then
+    return "one"
+elseif n == 2 then
+    return "two"
+elseif n == 3 then
+    return "three"
+elseif n in {4, 6} then
+    return "four-to-six"
+else
+    return "other"
+end
+end)()
+end
+
 function demoWhenExpression(n)
     return (function()
 if n == 1 then

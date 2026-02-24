@@ -35,6 +35,15 @@ fun demoWhen(n: Int): String {
     return result
 }
 
+/** when with subject: equality checks and multiple conditions on one branch. */
+fun demoWhenV2(n: Int): String = when {
+    n == 1 -> "one"
+    n == 2 -> "two"
+    n == 3 -> "three"
+    n in 4..6 -> "four-to-six"
+    else -> "other"
+}
+
 /** when as an expression (returns a value directly). */
 fun demoWhenExpression(n: Int): String =
     when (n) {
