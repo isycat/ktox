@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.lua.LuaClassMode
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
@@ -26,6 +27,11 @@ class ExpressionTranspiler(
     private val replacements: Map<String, String> = emptyMap(),
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
 ) {
+
+    companion object {
+        /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
+        val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+    }
 
     // -------------------------------------------------------------------------
     // Null-safe chain data
@@ -269,6 +275,11 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver.${expr(selector)}"
+                // Kotlin scope functions: delegate to ktox-lib helpers
+                if (funcName in SCOPE_FUNCTIONS) {
+                    val args = transpileArgs(selector)
+                    return "ktox_$funcName($receiver, $args)"
+                }
                 val args = transpileArgs(selector)
                 "$receiver:$funcName($args)"
             }
@@ -288,6 +299,11 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver and $receiver.${expr(selector)}"
+                // Kotlin scope functions: delegate to ktox-lib helpers (nil-safe)
+                if (funcName in SCOPE_FUNCTIONS) {
+                    val args = transpileArgs(selector)
+                    return "$receiver ~= nil and ktox_$funcName($receiver, $args) or nil"
+                }
                 val args = transpileArgs(selector)
                 "$receiver and $receiver:$funcName($args)"
             }
@@ -450,16 +466,7 @@ class ExpressionTranspiler(
                 }
             } else {
                 val condStr = conditions.joinToString(" or ") { cond ->
-                    when (cond) {
-                        is KtWhenConditionWithExpression ->
-                            if (subject != null) "$subject == ${expr(cond.expression)}"
-                            else expr(cond.expression)
-                        is KtWhenConditionIsPattern ->
-                            "-- is ${cond.typeReference?.text ?: "?"}"
-                        is KtWhenConditionInRange ->
-                            "-- in range"
-                        else -> "true"
-                    }
+                    transpileWhenCondition(cond, subject)
                 }
                 if (first) {
                     writer.beginBlock("if $condStr then")
@@ -470,9 +477,83 @@ class ExpressionTranspiler(
                     writer.indent()
                 }
             }
-            transpileBody(entry.expression)
+            if (asStatement) {
+                transpileBody(entry.expression)
+            } else {
+                transpileBodyAsReturn(entry.expression)
+            }
         }
         writer.endBlock()
+    }
+
+    /**
+     * Emit Lua for a single `when` condition.
+     *
+     * @param cond the PSI condition node
+     * @param subject the transpiled subject expression (null for subject-less `when`)
+     */
+    private fun transpileWhenCondition(cond: KtWhenCondition, subject: String?): String =
+        when (cond) {
+            is KtWhenConditionWithExpression ->
+                if (subject != null) "$subject == ${expr(cond.expression)}"
+                else expr(cond.expression)
+            is KtWhenConditionIsPattern -> transpileIsCondition(cond, subject)
+            is KtWhenConditionInRange -> transpileInRangeCondition(cond, subject)
+            else -> "true"
+        }
+
+    private fun transpileIsCondition(cond: KtWhenConditionIsPattern, subject: String?): String {
+        val target = subject ?: "it"
+        val typeName = cond.typeReference?.text ?: "?"
+        val check = when (typeName) {
+            "String" -> "type($target) == \"string\""
+            "Int", "Long", "Short", "Byte", "Float", "Double", "Number" ->
+                "type($target) == \"number\""
+            "Boolean" -> "type($target) == \"boolean\""
+            else -> "true --[[ is $typeName ]]"
+        }
+        return if (cond.isNegated) "not ($check)" else check
+    }
+
+    private fun transpileInRangeCondition(cond: KtWhenConditionInRange, subject: String?): String {
+        val target = subject ?: "it"
+        val rangeExpr = cond.rangeExpression ?: return "true"
+        val check = when {
+            rangeExpr is KtBinaryExpression &&
+                (rangeExpr.operationToken == KtTokens.RANGE ||
+                    rangeExpr.operationReference.text == "rangeTo") -> {
+                val lo = expr(rangeExpr.left)
+                val hi = expr(rangeExpr.right)
+                "($target >= $lo and $target <= $hi)"
+            }
+            rangeExpr is KtBinaryExpression &&
+                rangeExpr.operationReference.text == "until" -> {
+                val lo = expr(rangeExpr.left)
+                val hi = expr(rangeExpr.right)
+                "($target >= $lo and $target < $hi)"
+            }
+            rangeExpr is KtBinaryExpression &&
+                rangeExpr.operationReference.text == "downTo" -> {
+                val lo = expr(rangeExpr.right)
+                val hi = expr(rangeExpr.left)
+                "($target >= $lo and $target <= $hi)"
+            }
+            else -> "true --[[ in ${expr(rangeExpr)} ]]"
+        }
+        return if (cond.isNegated) "not $check" else check
+    }
+
+    /** Transpile [body] ensuring the last value-producing expression emits `return`. */
+    private fun transpileBodyAsReturn(body: KtExpression?) {
+        if (body == null) return
+        when (body) {
+            is KtBlockExpression -> {
+                val stmts = body.statements
+                stmts.dropLast(1).forEach { transpileStatement(it) }
+                stmts.lastOrNull()?.let { transpileStatementAsImplicitReturn(it) }
+            }
+            else -> transpileStatementAsImplicitReturn(body)
+        }
     }
 
     private fun transpileWhenExpr(e: KtWhenExpression): String {
@@ -508,18 +589,45 @@ class ExpressionTranspiler(
     private fun transpileFor(e: KtForExpression) {
         val param = e.loopParameter?.name ?: "_"
         val range = e.loopRange
-        // Kotlin range a..b  → numeric for
-        if (range is KtBinaryExpression &&
-            (range.operationToken == KtTokens.RANGE ||
-                range.operationReference.text == "rangeTo" ||
-                range.operationReference.text == "until")
+
+        // Detect `step` wrapping: (coreRange) step n
+        val (coreRange, stepExpr) = if (range is KtBinaryExpression
+            && range.operationReference.text == "step"
         ) {
-            val start = expr(range.left)
-            val endInclusive = if (range.operationReference.text == "until")
-                "${expr(range.right)} - 1"
-            else
-                expr(range.right)
-            writer.beginBlock("for $param = $start, $endInclusive do")
+            Pair(range.left, expr(range.right))
+        } else {
+            Pair(range, null)
+        }
+
+        if (coreRange is KtBinaryExpression) {
+            val opRef = coreRange.operationReference.text
+            when {
+                coreRange.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
+                    val start = expr(coreRange.left)
+                    val end = expr(coreRange.right)
+                    if (stepExpr != null) {
+                        writer.beginBlock("for $param = $start, $end, $stepExpr do")
+                    } else {
+                        writer.beginBlock("for $param = $start, $end do")
+                    }
+                }
+                opRef == "until" -> {
+                    val start = expr(coreRange.left)
+                    val end = "${expr(coreRange.right)} - 1"
+                    if (stepExpr != null) {
+                        writer.beginBlock("for $param = $start, $end, $stepExpr do")
+                    } else {
+                        writer.beginBlock("for $param = $start, $end do")
+                    }
+                }
+                opRef == "downTo" -> {
+                    val start = expr(coreRange.left)
+                    val end = expr(coreRange.right)
+                    val step = if (stepExpr != null) "-$stepExpr" else "-1"
+                    writer.beginBlock("for $param = $start, $end, $step do")
+                }
+                else -> writer.beginBlock("for _, $param in ipairs(${expr(range)}) do")
+            }
         } else {
             writer.beginBlock("for _, $param in ipairs(${expr(range)}) do")
         }
@@ -571,7 +679,16 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileLambda(e: KtLambdaExpression): String {
-        val params = e.valueParameters.joinToString(", ") { it.name ?: "_" }
+        val params = if (e.valueParameters.isEmpty()) {
+            // Kotlin implicit lambda parameter: 'it'. Detect whether the body
+            // references the implicit 'it' name and inject it as a parameter.
+            val usesIt = PsiTreeUtil.findChildrenOfType(
+                e.bodyExpression, KtNameReferenceExpression::class.java,
+            ).any { ref -> ref.getReferencedName() == "it" }
+            if (usesIt) "it" else ""
+        } else {
+            e.valueParameters.joinToString(", ") { param -> param.name ?: "_" }
+        }
         // Start the body writer one level deeper than the current context so
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.

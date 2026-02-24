@@ -52,6 +52,9 @@ class FileTranspiler(
             "kotlinx.",
             "com.isycat.ktox.",
         )
+
+        /** Regex that matches `.also{`, `.let{`, `.takeIf{` and `(` variants. */
+        private val SCOPE_FN_REGEX = Regex("""\.(?:also|let|takeIf)\s*[\({]""")
     }
 
     private val writer = LuaWriter()
@@ -583,6 +586,10 @@ class FileTranspiler(
      */
     private fun emitRequires() {
         val paths = linkedSetOf<String>()
+        // Emit ktox-lib require whenever the file uses Kotlin scope functions.
+        if (SCOPE_FN_REGEX.containsMatchIn(file.text)) {
+            paths.add("ktox-lib")
+        }
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName ?: continue

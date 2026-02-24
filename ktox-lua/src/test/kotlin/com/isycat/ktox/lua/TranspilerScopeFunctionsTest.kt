@@ -1,0 +1,213 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerScopeFunctionsTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // ktox-lib require injection
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `file with also emits ktox-lib require`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any) {
+                x.also { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """require("ktox-lib")""")
+    }
+
+    @Test
+    fun `file without scope functions does not emit ktox-lib require`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int {
+                return x + 1
+            }
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("ktox-lib"), "No scope functions → no ktox-lib require")
+    }
+
+    // -------------------------------------------------------------------------
+    // also
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `also with implicit it`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any) {
+                x.also { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_also(x, function(it)")
+        assertContains(lua, "return println(it)")
+    }
+
+    @Test
+    fun `also with explicit param`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any) {
+                x.also { item -> println(item) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_also(x, function(item)")
+        assertContains(lua, "return println(item)")
+    }
+
+    @Test
+    fun `also with parenthesised lambda`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any) {
+                x.also({ println(it) })
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_also(x, function(it)")
+    }
+
+    @Test
+    fun `null-safe also`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any?) {
+                x?.also { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "x ~= nil and ktox_also(x, function(it)")
+        assertContains(lua, "or nil")
+    }
+
+    @Test
+    fun `also assigned to val`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int {
+                val result = x.also { println(it) }
+                return result
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local result = ktox_also(x, function(it)")
+    }
+
+    // -------------------------------------------------------------------------
+    // let
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `let with implicit it`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int {
+                return x.let { it * 2 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_let(x, function(it)")
+        assertContains(lua, "return it * 2")
+    }
+
+    @Test
+    fun `let with explicit param`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int {
+                return x.let { n -> n + 1 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_let(x, function(n)")
+        assertContains(lua, "return n + 1")
+    }
+
+    @Test
+    fun `null-safe let`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int?): Int {
+                return x?.let { it * 2 } ?: 0
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "x ~= nil and ktox_let(x, function(it)")
+    }
+
+    // -------------------------------------------------------------------------
+    // takeIf
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `takeIf with implicit it`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int? {
+                return x.takeIf { it > 0 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_takeIf(x, function(it)")
+        assertContains(lua, "return it > 0")
+    }
+
+    @Test
+    fun `takeIf with explicit param`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int? {
+                return x.takeIf { n -> n > 0 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_takeIf(x, function(n)")
+        assertContains(lua, "return n > 0")
+    }
+
+    @Test
+    fun `null-safe takeIf`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int?): Int? {
+                return x?.takeIf { it > 0 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "x ~= nil and ktox_takeIf(x, function(it)")
+    }
+}

@@ -109,6 +109,90 @@ class TranspilerControlFlowTest {
     }
 
     @Test
+    fun `for until range loop`() {
+        val lua = transpileSource(
+            """
+            fun countUp() {
+                for (i in 0 until 10) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = 0, 10 - 1 do")
+    }
+
+    @Test
+    fun `for downTo range loop`() {
+        val lua = transpileSource(
+            """
+            fun countDown() {
+                for (i in 5 downTo 1) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = 5, 1, -1 do")
+    }
+
+    @Test
+    fun `for range with step`() {
+        val lua = transpileSource(
+            """
+            fun evens() {
+                for (i in 0..10 step 2) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = 0, 10, 2 do")
+    }
+
+    @Test
+    fun `for downTo with step`() {
+        val lua = transpileSource(
+            """
+            fun odds() {
+                for (i in 9 downTo 1 step 2) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = 9, 1, -2 do")
+    }
+
+    @Test
+    fun `for range with variable bounds`() {
+        val lua = transpileSource(
+            """
+            fun rangeLoop(start: Int, end: Int) {
+                for (i in start..end) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = start, end do")
+    }
+
+    @Test
+    fun `for until with variable bound`() {
+        val lua = transpileSource(
+            """
+            fun untilLoop(n: Int) {
+                for (i in 0 until n) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for i = 0, n - 1 do")
+    }
+
+    @Test
     fun `trailing lambda is emitted as function argument with correct indentation`() {
         val lua = transpileSource(
             """
