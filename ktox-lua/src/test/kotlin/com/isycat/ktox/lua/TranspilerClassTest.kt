@@ -1,0 +1,299 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerClassTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    private fun transpileSource(source: String, rootNamespace: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, rootNamespace = rootNamespace)
+    }
+
+    @Test
+    fun `simple class produces table and constructor`() {
+        val lua = transpileSource(
+            """
+            class Animal(val name: String)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            Animal = {}
+            Animal.__index = Animal
+
+            function Animal:new(name)
+                local self = setmetatable({}, Animal)
+                self.name = name
+                return self
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `class with method`() {
+        val lua = transpileSource(
+            """
+            class Greeter(val greeting: String) {
+                fun greet(name: String): String {
+                    return greeting + name
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            Greeter = {}
+            Greeter.__index = Greeter
+
+            function Greeter:new(greeting)
+                local self = setmetatable({}, Greeter)
+                self.greeting = greeting
+                return self
+            end
+
+            function Greeter:greet(name)
+                return greeting + name
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `class inheritance uses setmetatable`() {
+        val lua = transpileSource(
+            """
+            open class Animal(val name: String)
+            class Dog(name: String) : Animal(name)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            Dog = setmetatable({}, {__index = Animal})
+            Dog.__index = Dog
+
+            function Dog:new(name)
+                local self = Animal:new(name)
+                setmetatable(self, Dog)
+                return self
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `NativeName on method uses native name`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            class Unit {
+                @NativeName("GetHealth")
+                fun getHealth(): Int = 0
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Unit:GetHealth()
+                return 0
+            end
+        """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("function Unit:getHealth"))
+    }
+
+    @Test
+    fun `property getter generated`() {
+        val lua = transpileSource(
+            """
+            class Foo {
+                val bar: String get() = "baz"
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Foo:getBar()
+                return "baz"
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `NativeName on property getter`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            class Hero {
+                @get:NativeName("GetHealth")
+                var health: Int = 0
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Hero:GetHealth()
+                return self.health
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `NativeName on property setter`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            class Hero {
+                @set:NativeName("SetHealth")
+                var health: Int = 0
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Hero:SetHealth(value)
+                self.health = value
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `enum class emits table with entries`() {
+        val lua = transpileSource(
+            """
+            enum class Color { RED, GREEN, BLUE }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            local Color = {}
+
+            Color.RED = "RED"
+            Color.GREEN = "GREEN"
+            Color.BLUE = "BLUE"
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `NativeName on enum entry uses native name as value`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            enum class DamageFlag {
+                @NativeName("DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR")
+                IGNORES_MAGIC_ARMOR
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            local DamageFlag = {}
+
+            DamageFlag.IGNORES_MAGIC_ARMOR = "DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR"
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `enum with constructor parameter uses argument as value`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.NativeName
+            enum class SteamUniverse(val value: Int) {
+                @NativeName("Invalid")
+                INVALID(0),
+                @NativeName("Internal")
+                INTERNAL(3),
+                @NativeName("Dev")
+                DEV(4),
+                @NativeName("Beta")
+                BETA(2),
+                @NativeName("Public")
+                PUBLIC(1);
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            local SteamUniverse = {}
+
+            SteamUniverse.INVALID = 0
+            SteamUniverse.INTERNAL = 3
+            SteamUniverse.DEV = 4
+            SteamUniverse.BETA = 2
+            SteamUniverse.PUBLIC = 1
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `interface emits table with stubs`() {
+        val lua = transpileSource(
+            """
+            interface Speakable {
+                fun speak(): String
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            -- Interface: Speakable
+            local Speakable = {}
+            Speakable.__index = Speakable
+
+            function Speakable:speak() end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `object declaration emits singleton table`() {
+        val lua = transpileSource(
+            """
+            object Registry {
+                val version = 1
+                fun reset() {}
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            local Registry = {}
+
+            function Registry.reset()
+            end
+        """.trimIndent().trim()
+        )
+    }
+}

@@ -9,7 +9,9 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
+import org.luaj.vm2.lib.OneArgFunction
 import org.luaj.vm2.lib.jse.JsePlatform
+import java.io.File
 
 /**
  * Gradle task that executes a transpiled Lua entry-point file using the
@@ -67,6 +69,29 @@ abstract class RunLuaTask : DefaultTask() {
         }
 
         val globals = JsePlatform.standardGlobals()
+
+        // Replace the default file-based package searcher (index 2 in
+        // package.searchers) with a version that reads files fully into memory
+        // before loading.  LuaJ's built-in loader wraps a FileInputStream that
+        // only gets closed when the chunk is GC'd — keeping the file locked on
+        // Windows and leaking OS file-descriptor slots on every require() call.
+        val luaDir = dir
+        val searchers = globals["package"]["searchers"]
+        searchers.rawset(2, object : OneArgFunction() {
+            override fun call(modName: LuaValue): LuaValue {
+                // Replace forward slashes with the OS separator so that
+                // "math/Calculator" → "math/Calculator.lua" on Unix
+                //                   → "math\Calculator.lua" on Windows.
+                val moduleRelPath = modName.tojstring().replace('/', File.separatorChar)
+                val file = luaDir.resolve("$moduleRelPath.lua")
+                    .takeIf { it.exists() }
+                    ?: luaDir.resolve("$moduleRelPath${File.separatorChar}init.lua")
+                        .takeIf { it.exists() }
+                    ?: return LuaValue.valueOf("\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'")
+                val source = file.readText()
+                return globals.load(source, "@${file.name}")
+            }
+        })
 
         // Append the generated Lua directory to the package search path so that
         // require("math/Calculator") resolves to <dir>/math/Calculator.lua
