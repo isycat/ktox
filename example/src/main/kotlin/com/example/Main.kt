@@ -6,6 +6,7 @@ import com.example.features.demoEnum
 import com.example.features.demoInheritance
 import com.example.features.demoNullSafety
 import com.example.features.demoObject
+import com.example.features.demoScopeFunctions
 import com.example.features.demoStringTemplate
 import com.example.features.demoWhen
 
@@ -50,5 +51,8 @@ fun main() {
 
     // ---------- null-safe chain (?. / ?:) ----------
     println(demoNullSafety())       // 10
+
+    // ---------- `also`, `let`, and `takeIf` scope functions ----------
+    println(demoScopeFunctions())
 }
 

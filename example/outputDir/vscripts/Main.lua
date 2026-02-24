@@ -17,6 +17,7 @@ local function main()
     println(demoControlFlow())
     println(demoStringTemplate())
     println(demoNullSafety())
+    println(demoScopeFunctions())
 end
 
 main()
