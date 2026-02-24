@@ -31,7 +31,46 @@ class ExpressionTranspiler(
     companion object {
         /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
         val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+
+        /**
+         * Kotlin collection / iterable functions mapped to `ktox_<name>` helpers
+         * in ktox-lib.lua. Routed the same way as [SCOPE_FUNCTIONS]:
+         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
+         */
+        val ITERABLE_FUNCTIONS: Set<String> = setOf(
+            "forEach", "forEachIndexed",
+            "map", "mapIndexed",
+            "filter", "filterIndexed",
+            "flatMap", "flatten",
+            "fold", "reduce",
+            "sum", "sumOf",
+            "any", "all", "none", "count",
+            "find", "first", "firstOrNull",
+            "last", "lastOrNull",
+            "minOrNull", "maxOrNull",
+            "minByOrNull", "maxByOrNull",
+            "distinct", "reversed",
+            "sortedBy", "sortedByDescending",
+            "groupBy", "associateBy",
+            "zip", "contains", "toList", "plus",
+            "take", "drop", "joinToString",
+        )
     }
+
+    // -------------------------------------------------------------------------
+    // ktox-lib dispatch helper
+    // -------------------------------------------------------------------------
+
+    /**
+     * Emit a `ktox_<name>(receiver, args)` call, handling the case where [args]
+     * is empty to avoid an invalid trailing comma: `ktox_sum(t, )`.
+     */
+    private fun ktoxCall(name: String, receiver: String, args: String): String =
+        if (args.isEmpty()) "ktox_$name($receiver)" else "ktox_$name($receiver, $args)"
+
+    /** True when [name] should be routed through a `ktox_<name>` helper. */
+    private fun isKtoxLibFunction(name: String): Boolean =
+        name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS
 
     // -------------------------------------------------------------------------
     // Null-safe chain data
@@ -93,8 +132,8 @@ class ExpressionTranspiler(
                     val name = (step.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: expr(step.calleeExpression)
                     val args = transpileArgs(step)
-                    if (name in SCOPE_FUNCTIONS) {
-                        "($prev ~= nil) and ktox_$name($prev, $args) or nil"
+                    if (isKtoxLibFunction(name)) {
+                        "($prev ~= nil) and ${ktoxCall(name, prev, args)} or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
@@ -279,10 +318,8 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver.${expr(selector)}"
-                // Kotlin scope functions: delegate to ktox-lib helpers
-                if (funcName in SCOPE_FUNCTIONS) {
-                    val args = transpileArgs(selector)
-                    return "ktox_$funcName($receiver, $args)"
+                if (isKtoxLibFunction(funcName)) {
+                    return ktoxCall(funcName, receiver, transpileArgs(selector))
                 }
                 val args = transpileArgs(selector)
                 "$receiver:$funcName($args)"
@@ -303,10 +340,9 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver and $receiver.${expr(selector)}"
-                // Kotlin scope functions: delegate to ktox-lib helpers (nil-safe)
-                if (funcName in SCOPE_FUNCTIONS) {
-                    val args = transpileArgs(selector)
-                    return "$receiver ~= nil and ktox_$funcName($receiver, $args) or nil"
+                if (isKtoxLibFunction(funcName)) {
+                    val call = ktoxCall(funcName, receiver, transpileArgs(selector))
+                    return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
                 "$receiver and $receiver:$funcName($args)"

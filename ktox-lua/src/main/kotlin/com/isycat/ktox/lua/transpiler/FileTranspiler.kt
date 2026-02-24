@@ -53,8 +53,20 @@ class FileTranspiler(
             "com.isycat.ktox.",
         )
 
-        /** Regex that matches `.also{`, `.let{`, `.takeIf{` and `(` variants. */
-        private val SCOPE_FN_REGEX = Regex("""\.(?:also|let|takeIf)\s*[\({]""")
+        /** Regex that matches any ktox-lib function call (scope or iterable). */
+        private val SCOPE_FN_REGEX = Regex(
+            """\.(?:""" +
+                """also|let|takeIf|""" +
+                """forEach|forEachIndexed|""" +
+                """map|mapIndexed|filter|filterIndexed|flatMap|flatten|""" +
+                """fold|reduce|sum|sumOf|""" +
+                """any|all|none|count|contains|""" +
+                """find|first|firstOrNull|last|lastOrNull|""" +
+                """minOrNull|maxOrNull|minByOrNull|maxByOrNull|""" +
+                """distinct|reversed|sortedBy|sortedByDescending|""" +
+                """groupBy|associateBy|zip|toList|plus|take|drop|joinToString""" +
+                """)\s*[\({]"""
+        )
     }
 
     private val writer = LuaWriter()

@@ -1,6 +1,7 @@
 -- package: com.example
 
 require("math/Calculator")
+require("features/CollectionDemo")
 require("features/ControlFlowDemo")
 require("features/Shapes")
 require("features/Animal")
@@ -19,6 +20,7 @@ local function main()
     println(demoStringTemplate())
     println(demoNullSafety())
     println(demoScopeFunctions())
+    println(demoCollections())
 end
 
 main()

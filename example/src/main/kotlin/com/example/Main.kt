@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.math.Calculator
+import com.example.features.demoCollections
 import com.example.features.demoControlFlow
 import com.example.features.demoEnum
 import com.example.features.demoInheritance
@@ -27,6 +28,7 @@ import com.example.features.demoWhenV2
  *   20
  *   Running on Lua 5
  *   -10
+ *   22
  */
 fun main() {
     // ---------- classes + methods ----------
@@ -56,5 +58,8 @@ fun main() {
 
     // ---------- `also`, `let`, and `takeIf` scope functions ----------
     println(demoScopeFunctions())
+
+    // ---------- collection functions (map, filter, forEach, etc.) ----------
+    println(demoCollections())      // 22
 }
 
