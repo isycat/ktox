@@ -577,11 +577,68 @@ class ExpressionTranspiler(
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
         val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode)
-        e.bodyExpression?.statements?.forEach { bodyTranspiler.transpileStatement(it) }
+        val statements = e.bodyExpression?.statements ?: emptyList()
+        // All statements except the last are transpiled normally.
+        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
+        // The last statement is the implicit return value in Kotlin lambdas.
+        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
         val body = bodyWriter.toString().trimEnd()
         // The closing `end` must align with the statement that opened the lambda,
         // i.e. at writer.currentIndent (not writer.currentIndent + 1).
         return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
+    }
+
+    /**
+     * Transpile [stmt] as the last expression of a lambda body, treating it as
+     * an implicit return when it produces a value.
+     *
+     * - Declarations (`val`/`var`) and pure control-flow (`while`, `for`, …)
+     *   are transpiled normally — they do not produce a return value.
+     * - `return` expressions are emitted unchanged (they already have `return`).
+     * - Null-safe chains (possibly wrapped in `?:`) are desugared into a
+     *   `do…end` block where the final step emits `return`.
+     * - Everything else gets a `return` prefix.
+     */
+    private fun transpileStatementAsImplicitReturn(stmt: KtExpression) {
+        when (stmt) {
+            // Already a return — delegate unchanged.
+            is KtReturnExpression,
+            // Declarations don't produce a value.
+            is KtProperty,
+            // Pure control-flow: no value to return.
+            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
+            is KtBreakExpression, is KtContinueExpression,
+            // These terminate, don't return a value.
+            is KtThrowExpression, is KtTryExpression,
+            // A bare block — delegate to normal statement handling.
+            is KtBlockExpression -> {
+                transpileStatement(stmt)
+                return
+            }
+            else -> Unit
+        }
+
+        // Null-safe chain → desugar into do…end block, with `return` at each exit.
+        val chain = extractNullSafeChain(stmt)
+        if (chain != null) {
+            emitNullSafeBlock(chain) { finalVar ->
+                if (chain.elvisDefault != null) {
+                    writer.beginBlock("if $finalVar ~= nil then")
+                    writer.line("return $finalVar")
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    writer.line("return ${expr(chain.elvisDefault)}")
+                    writer.endBlock()
+                } else {
+                    writer.line("return $finalVar")
+                }
+            }
+            return
+        }
+
+        // Regular value-producing expression.
+        writer.line("return ${expr(stmt)}")
     }
 
     // -------------------------------------------------------------------------

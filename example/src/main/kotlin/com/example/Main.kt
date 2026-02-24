@@ -24,7 +24,7 @@ import com.example.features.demoWhen
  *   two
  *   20
  *   Running on Lua 5
- *   10
+ *   -10
  */
 fun main() {
     // ---------- classes + methods ----------

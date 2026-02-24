@@ -110,13 +110,20 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val rootPkg = rootNamespace.get()
 
         transpiler.use {
-            sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.forEach { ktFile ->
+            val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
+
+            // Build a project-wide symbol index once so that every file's
+            // emitRequires() can resolve function/property imports to their
+            // actual containing file and deduplicate require paths.
+            val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
+
+            allKtFiles.forEach { ktFile ->
                 try {
                     val pkg = transpiler.packageOf(ktFile)
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg)
+                    val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg, symbolIndex)
                     if (lua.isNotBlank()) {
                         val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                         val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")

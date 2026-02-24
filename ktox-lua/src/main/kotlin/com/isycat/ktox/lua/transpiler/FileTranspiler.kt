@@ -25,6 +25,18 @@ class FileTranspiler(
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
     private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
     private val rootNamespace: String = "",
+    /**
+     * Optional project-wide symbol index built by [KotlinToLuaTranspiler.buildSymbolIndex].
+     * Maps the fully-qualified name of every top-level Kotlin declaration to the
+     * require path of the `.lua` file that contains it.
+     *
+     * Used by [emitRequires] so that imports of top-level *functions* or
+     * *properties* (whose last FQN segment is lower-camel) are mapped to the
+     * require path of the actual file that defines them rather than a
+     * non-existent per-symbol file.  Also enables deduplication: two imports
+     * that resolve to the same file emit only a single `require()`.
+     */
+    private val symbolIndex: Map<String, String> = emptyMap(),
 ) {
 
     companion object {
@@ -553,24 +565,35 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     /**
-     * Emit `require("com/example/path/ClassName")` lines for every non-wildcard
-     * import directive that is not covered by [skipRequirePackages].
-     * The [rootNamespace] prefix is stripped from each path so that intra-project
-     * requires are relative to the project root.
+     * Emit `require("…")` lines for every non-wildcard import directive that is
+     * not covered by [skipRequirePackages].
+     *
+     * Resolution order for each import FQN:
+     * 1. Look up [symbolIndex] — this maps any top-level declaration (including
+     *    functions and properties) to the require path of the file that contains
+     *    it, so `import com.example.features.demoControlFlow` correctly resolves
+     *    to `require("features/ControlFlowDemo")` rather than the non-existent
+     *    `require("features/demoControlFlow")`.
+     * 2. Fall back to the FQN-derived path via [requirePathFor] (for classes or
+     *    declarations not captured in the index).
+     *
+     * Paths are collected into a [LinkedHashSet] so that two imports resolving
+     * to the same file produce exactly one `require()` call (order is preserved).
      * A trailing blank line is added when at least one require is emitted.
      */
     private fun emitRequires() {
-        val lines = mutableListOf<String>()
+        val paths = linkedSetOf<String>()
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName ?: continue
             val fqnStr = fqn.asString()
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
-            val path = requirePathFor(fqnStr)
-            lines.add("require(\"$path\")")
+            // Symbol index wins (handles function/property imports correctly).
+            val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)
+            paths.add(path)
         }
-        if (lines.isNotEmpty()) {
-            lines.forEach { writer.line(it) }
+        if (paths.isNotEmpty()) {
+            paths.forEach { writer.line("require(\"$it\")") }
             writer.line()
         }
     }

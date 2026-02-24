@@ -187,4 +187,81 @@ class TranspilerRequireTest {
         )
         assertContains(lua, """require("com/example/math/Calculator")""")
     }
+
+    // -------------------------------------------------------------------------
+    // Symbol index — function import remapping
+    // -------------------------------------------------------------------------
+
+    private fun transpileSourceWithIndex(source: String, symbolIndex: Map<String, String>): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, symbolIndex = symbolIndex)
+    }
+
+    @Test
+    fun `function import is remapped to its containing file via symbol index`() {
+        val index = mapOf(
+            "com.example.features.demoControlFlow" to "features/ControlFlowDemo",
+        )
+        val lua = transpileSourceWithIndex(
+            """
+            import com.example.features.demoControlFlow
+            fun run() {
+                demoControlFlow()
+            }
+            """.trimIndent(),
+            symbolIndex = index,
+        )
+        assertContains(lua, """require("features/ControlFlowDemo")""")
+        assertFalse(lua.contains("""require("features/demoControlFlow")"""),
+            "should not require the function name as a file")
+    }
+
+    @Test
+    fun `two imports from the same file emit only one require`() {
+        val index = mapOf(
+            "com.example.features.demoControlFlow" to "features/ControlFlowDemo",
+            "com.example.features.demoStringTemplate" to "features/ControlFlowDemo",
+        )
+        val lua = transpileSourceWithIndex(
+            """
+            import com.example.features.demoControlFlow
+            import com.example.features.demoStringTemplate
+            fun run() {}
+            """.trimIndent(),
+            symbolIndex = index,
+        )
+        val count = lua.lines().count { it.trim() == """require("features/ControlFlowDemo")""" }
+        assert(count == 1) { "Expected exactly 1 require, got $count" }
+    }
+
+    @Test
+    fun `class import and function import from same file deduplicate to one require`() {
+        val index = mapOf(
+            "com.example.features.Animal" to "features/Animal",
+            "com.example.features.demoInheritance" to "features/Animal",
+        )
+        val lua = transpileSourceWithIndex(
+            """
+            import com.example.features.Animal
+            import com.example.features.demoInheritance
+            fun run() {}
+            """.trimIndent(),
+            symbolIndex = index,
+        )
+        val count = lua.lines().count { it.trim() == """require("features/Animal")""" }
+        assert(count == 1) { "Expected exactly 1 require, got $count" }
+    }
+
+    @Test
+    fun `import not in symbol index falls back to fqn path`() {
+        // Empty symbol index → falls back to FQN-based path (class name uppercase)
+        val lua = transpileSourceWithIndex(
+            """
+            import com.example.util.Utils
+            fun run() {}
+            """.trimIndent(),
+            symbolIndex = emptyMap(),
+        )
+        assertContains(lua, """require("com/example/util/Utils")""")
+    }
 }

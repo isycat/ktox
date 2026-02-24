@@ -123,7 +123,7 @@ class TranspilerControlFlowTest {
             lua, """
             function test()
                 onGameEvent(DEMO_STOP, function(event)
-                    assertType(event.entindex)
+                    return assertType(event.entindex)
                 end)
             end
         """.trimIndent().trim()
@@ -148,7 +148,7 @@ class TranspilerControlFlowTest {
             lua, """
             function test()
                 onGameEvent("demo_stop", function(event)
-                    assertType(event.entindex)
+                    return assertType(event.entindex)
                 end)
             end
         """.trimIndent().trim()
@@ -172,8 +172,8 @@ class TranspilerControlFlowTest {
             lua, """
             function test()
                 outer(function(x)
-                    inner(function(y)
-                        doThing(y)
+                    return inner(function(y)
+                        return doThing(y)
                     end)
                 end)
             end
@@ -201,7 +201,7 @@ class TranspilerControlFlowTest {
             function justDoingThingsOkay()
                 listenForEvent("test_event")
                 onGameEvent("test_event", function(event)
-                    assertType(event.entindex)
+                    return assertType(event.entindex)
                 end)
             end
         """.trimIndent()
@@ -251,19 +251,19 @@ class TranspilerControlFlowTest {
         val expected = """
             function compileTest()
                 listenToGameEvent("npc_spawned", function(event)
-                    assertType((event).entindex)
+                    return assertType((event).entindex)
                 end, nil)
                 local gameMode = GameModeTest:new()
                 listenToGameEvent("npc_spawned", function(event)
-                    gameMode:npcSpawned(event)
+                    return gameMode:npcSpawned(event)
                 end, gameMode)
                 onGameEvent(NPC_SPAWNED, gameMode, function(event)
-                    gameMode:npcSpawned(event)
+                    return gameMode:npcSpawned(event)
                 end)
                 fireGameEvent("game_event", NpcSpawned:new(EntityIndex:new(1), 0))
                 fireGameEventLocal("game_event", NpcSpawned:new(EntityIndex:new(1), 0))
                 CustomGameEventManager:registerListener("objectd_event", function(_, e)
-                    assertType(e.foo)
+                    return assertType(e.foo)
                 end)
             end
         """.trimIndent()
@@ -324,5 +324,94 @@ class TranspilerControlFlowTest {
             local x = 42
         """.trimIndent().trim()
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // Lambda implicit returns
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `single-expression lambda body has implicit return`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val square = { x: Int -> x * x }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "function(x)")
+        assertContains(lua, "return x * x")
+    }
+
+    @Test
+    fun `multi-statement lambda last expression is implicit return`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val compute = { x: Int ->
+                    val doubled = x * 2
+                    doubled + 1
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local doubled = x * 2")
+        assertContains(lua, "return doubled + 1")
+    }
+
+    @Test
+    fun `lambda with null-safe chain as implicit return desugars with return`() {
+        val lua = transpileSource(
+            """
+            fun test(calc: Calculator?) {
+                val get = { calc?.add(3, 7) ?: -1 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local __t0 = calc")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0:add(3, 7) or nil")
+        assertContains(lua, "if __t1 ~= nil then")
+        assertContains(lua, "return __t1")
+        assertContains(lua, "return -1")
+    }
+
+    @Test
+    fun `lambda with null-safe chain without elvis has return`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Foo?) {
+                val get = { a?.b }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local __t0 = a")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.b or nil")
+        assertContains(lua, "return __t1")
+        assertFalse(lua.contains("if __t1 ~= nil"), "no elvis → no if block")
+    }
+
+    @Test
+    fun `lambda with var declaration as last statement does not add return`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val init = { val x = 42 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local x = 42")
+        assertFalse(lua.contains("return local"), "var declaration should not be returned")
+    }
+
+    @Test
+    fun `zero-arg lambda with function call as last statement returns call result`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val get = { getValue() }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "return getValue()")
     }
 }

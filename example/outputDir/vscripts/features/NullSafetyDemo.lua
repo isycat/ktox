@@ -17,7 +17,15 @@ function demoNullSafety()
         calc = Calculator:new()
     end
     local testMe = function()
-        (calc and calc:add(3, 7) ~= nil and calc and calc:add(3, 7) or -1)
+        do
+            local __t0 = calc
+            local __t1 = (__t0 ~= nil) and __t0:add(3, 7) or nil
+            if __t1 ~= nil then
+                return __t1
+            else
+                return -1
+            end
+        end
     end
     local resultA = testMe()
     calc = nil

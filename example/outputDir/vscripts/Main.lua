@@ -1,13 +1,10 @@
 -- package: com.example
 
 require("math/Calculator")
-require("features/demoControlFlow")
-require("features/demoEnum")
-require("features/demoInheritance")
-require("features/demoNullSafety")
-require("features/demoObject")
-require("features/demoStringTemplate")
-require("features/demoWhen")
+require("features/ControlFlowDemo")
+require("features/Shapes")
+require("features/Animal")
+require("features/NullSafetyDemo")
 
 local function main()
     local calc = Calculator:new()
