@@ -93,7 +93,11 @@ class ExpressionTranspiler(
                     val name = (step.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: expr(step.calleeExpression)
                     val args = transpileArgs(step)
-                    "($prev ~= nil) and $prev:$name($args) or nil"
+                    if (name in SCOPE_FUNCTIONS) {
+                        "($prev ~= nil) and ktox_$name($prev, $args) or nil"
+                    } else {
+                        "($prev ~= nil) and $prev:$name($args) or nil"
+                    }
                 }
                 is KtNameReferenceExpression ->
                     "($prev ~= nil) and $prev.${step.getReferencedName()} or nil"

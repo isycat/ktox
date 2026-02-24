@@ -115,6 +115,20 @@ class TranspilerScopeFunctionsTest {
     }
 
     @Test
+    fun `null-safe also in local variable assignment uses ktox_also in null-safe chain`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any?): Any? {
+                val result = x?.also { println(it) }
+                return result
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_also(__t0, function(it)")
+        assertFalse(lua.contains("__t0:also"), "Scope function should use ktox_also, not :also")
+    }
+
+    @Test
     fun `also assigned to val`() {
         val lua = transpileSource(
             """

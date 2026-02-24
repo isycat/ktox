@@ -38,6 +38,48 @@ function demoWhen(n)
         result = "two"
     elseif n == 3 then
         result = "three"
+    elseif n == 4 or n == 5 or n == 6 then
+        result = "four-to-six"
+    end
+    return result
+end
+
+function demoWhenExpression(n)
+    return (function()
+if n == 1 then
+    return "one"
+elseif n == 2 then
+    return "two"
+else
+    return "other"
+end
+end)()
+end
+
+function demoWhenNoSubject(x)
+    local label = ""
+    if x > 100 then
+        label = "huge"
+    elseif x > 10 then
+        label = "big"
+    elseif x > 0 then
+        label = "positive"
+    else
+        label = "non-positive"
+    end
+    return label
+end
+
+function demoWhenRange(n)
+    local result = "unknown"
+    if (n >= 1 and n <= 3) then
+        result = "low"
+    elseif (n >= 4 and n < 8) then
+        result = "mid"
+    elseif not (n >= 1 and n <= 10) then
+        result = "out"
+    else
+        result = "high"
     end
     return result
 end
