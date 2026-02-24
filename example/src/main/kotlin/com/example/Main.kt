@@ -1,10 +1,13 @@
 package com.example
 
 import com.example.math.Calculator
-import com.example.features.Animal
-import com.example.features.Shapes
-import com.example.features.ControlFlowDemo
-import com.example.features.NullSafetyDemo
+import com.example.features.demoControlFlow
+import com.example.features.demoEnum
+import com.example.features.demoInheritance
+import com.example.features.demoNullSafety
+import com.example.features.demoObject
+import com.example.features.demoStringTemplate
+import com.example.features.demoWhen
 
 /**
  * Entry point for the example project.
