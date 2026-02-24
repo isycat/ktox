@@ -91,8 +91,8 @@ class TranspilerLineMappingTest {
         w.line()          // blank line
         w.line("c")
         assertEquals(4, w.lineCount)
-        assertEquals(4, w.toString().lines().filter { it.isNotEmpty() || true }.size - 1,
-            "toString() newline count should match lineCount")
+        // toString() has 4 lines followed by a trailing newline; split gives 5 tokens.
+        assertEquals(4, w.toString().trimEnd().lines().size)
     }
 
     @Test
