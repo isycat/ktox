@@ -98,6 +98,13 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val rootNamespace: Property<String>
 
+    /**
+     * When `true` (the default), the `ktox-lib.lua` runtime support file is
+     * copied into [outputDirectory].  Set to `false` to skip the copy.
+     */
+    @get:Input
+    abstract val copyKtoxLib: Property<Boolean>
+
     @TaskAction
     fun transpile() {
         val outDir = outputDirectory.get().asFile
@@ -105,9 +112,11 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
         // Copy the ktox runtime library into the output directory so that
         // transpiled files can `require("ktox-lib")` at runtime.
-        val ktoxLib = this::class.java.classLoader.getResourceAsStream("ktox-lib.lua")
-        if (ktoxLib != null) {
-            File(outDir, "ktox-lib.lua").outputStream().use { out -> ktoxLib.copyTo(out) }
+        if (copyKtoxLib.get()) {
+            val ktoxLib = this::class.java.classLoader.getResourceAsStream("ktox-lib.lua")
+            if (ktoxLib != null) {
+                File(outDir, "ktox-lib.lua").outputStream().use { out -> ktoxLib.copyTo(out) }
+            }
         }
 
         val transpiler = KotlinToLuaTranspiler()

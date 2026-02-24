@@ -39,6 +39,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.classMode.convention(extension.defaultClassMode)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
+            task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
         }
@@ -84,6 +85,16 @@ abstract class KotlinToLuaExtension {
     abstract val rootNamespace: Property<String>
 
     /**
+     * When `true` (the default), the `ktox-lib.lua` runtime support file is
+     * copied into [outputDirectory] alongside the transpiled Lua files so that
+     * `require("ktox-lib")` resolves at runtime.
+     *
+     * Set to `false` if you supply your own `ktox-lib.lua`, bundle it through a
+     * different mechanism, or simply do not need the runtime helpers.
+     */
+    abstract val copyKtoxLib: Property<Boolean>
+
+    /**
      * Entry-point Lua file (relative to [outputDirectory]) that the `runLua`
      * task will execute.
      *
@@ -111,5 +122,7 @@ abstract class KotlinToLuaExtension {
         skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
         rootNamespace.convention("")
         luaEntryPoint.convention("")
+        @Suppress("UNCHECKED_CAST")
+        (copyKtoxLib as Property<Boolean>).convention(true)
     }
 }
