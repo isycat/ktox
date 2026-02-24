@@ -96,6 +96,79 @@ class TranspilerWhenTest {
         assertContains(lua, "else")
     }
 
+    @Test
+    fun `when without subject with in-range condition emits range check`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String {
+                return when {
+                    n in 1..3  -> "low"
+                    n in 4..6  -> "mid"
+                    else       -> "high"
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "(n >= 1 and n <= 3)")
+        assertContains(lua, "(n >= 4 and n <= 6)")
+        assertFalse(lua.contains("n in {"), "should not contain invalid Lua 'n in {}'")
+    }
+
+    @Test
+    fun `when without subject with not-in range condition emits negated range check`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): Boolean {
+                return when {
+                    n !in 1..10 -> true
+                    else        -> false
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "not (n >= 1 and n <= 10)")
+    }
+
+    @Test
+    fun `when without subject with until range condition`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String {
+                return when {
+                    n in 0 until 5 -> "low"
+                    else           -> "high"
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "(n >= 0 and n < 5)")
+    }
+
+    @Test
+    fun `in range binary expression outside when emits range check`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): Boolean {
+                return n in 1..10
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "(n >= 1 and n <= 10)")
+        assertFalse(lua.contains("n in {"), "should not contain invalid Lua 'n in {}'")
+    }
+
+    @Test
+    fun `not-in range binary expression emits negated range check`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): Boolean {
+                return n !in 1..10
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "not (n >= 1 and n <= 10)")
+    }
+
     // -------------------------------------------------------------------------
     // when with in-range condition
     // -------------------------------------------------------------------------

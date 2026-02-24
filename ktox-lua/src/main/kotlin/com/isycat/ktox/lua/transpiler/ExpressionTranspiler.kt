@@ -380,9 +380,44 @@ class ExpressionTranspiler(
             KtTokens.PERCEQ -> return "$left = $left % $right"
             KtTokens.RANGE -> return "{$left, $right}" // simple range literal
             KtTokens.ELVIS -> return "($left ~= nil and $left or $right)"
+            KtTokens.IN_KEYWORD -> return transpileInExpr(left, e.right, negated = false)
+            KtTokens.NOT_IN -> return transpileInExpr(left, e.right, negated = true)
             else -> e.operationReference.text
         }
         return "$left $op $right"
+    }
+
+    /**
+     * Emit a Lua range-membership check for Kotlin's `x in range` / `x !in range`.
+     *
+     * Supports `..` / `rangeTo`, `until`, and `downTo` range expressions.
+     * Falls back to a comment for non-range right-hand sides.
+     */
+    private fun transpileInExpr(left: String, rangeExpr: KtExpression?, negated: Boolean): String {
+        if (rangeExpr == null) return "true"
+        val check = when {
+            rangeExpr is KtBinaryExpression &&
+                (rangeExpr.operationToken == KtTokens.RANGE ||
+                    rangeExpr.operationReference.text == "rangeTo") -> {
+                val lo = expr(rangeExpr.left)
+                val hi = expr(rangeExpr.right)
+                "($left >= $lo and $left <= $hi)"
+            }
+            rangeExpr is KtBinaryExpression &&
+                rangeExpr.operationReference.text == "until" -> {
+                val lo = expr(rangeExpr.left)
+                val hi = expr(rangeExpr.right)
+                "($left >= $lo and $left < $hi)"
+            }
+            rangeExpr is KtBinaryExpression &&
+                rangeExpr.operationReference.text == "downTo" -> {
+                val lo = expr(rangeExpr.right)
+                val hi = expr(rangeExpr.left)
+                "($left >= $lo and $left <= $hi)"
+            }
+            else -> "true --[[ $left in ${expr(rangeExpr)} ]]"
+        }
+        return if (negated) "not $check" else check
     }
 
     private fun transpilePrefix(e: KtPrefixExpression): String {

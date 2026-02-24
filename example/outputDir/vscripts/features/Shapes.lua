@@ -52,7 +52,7 @@ elseif n == 2 then
     return "two"
 elseif n == 3 then
     return "three"
-elseif n in {4, 6} then
+elseif (n >= 4 and n <= 6) then
     return "four-to-six"
 else
     return "other"
