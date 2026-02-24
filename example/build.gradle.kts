@@ -12,4 +12,6 @@ kotlinToLua {
     rootNamespace = "com.example"
     // Entry point executed by `./gradlew runLua`
     luaEntryPoint = "Main.lua"
+    // Output directory for generated Lua (committed to source control)
+    outputDirectory = layout.projectDirectory.dir("outputDir/vscripts")
 }
