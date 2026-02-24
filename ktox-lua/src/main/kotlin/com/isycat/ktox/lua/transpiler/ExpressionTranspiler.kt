@@ -162,6 +162,8 @@ class ExpressionTranspiler(
     }
 
     fun transpileStatement(stmt: KtExpression) {
+        // Tag the writer with the Kotlin source line so the mapping is populated.
+        writer.sourceLineHint = stmt.kotlinLine()
         when (stmt) {
             is KtReturnExpression -> {
                 val value = stmt.returnedExpression
@@ -792,6 +794,7 @@ class ExpressionTranspiler(
      * - Everything else gets a `return` prefix.
      */
     private fun transpileStatementAsImplicitReturn(stmt: KtExpression) {
+        writer.sourceLineHint = stmt.kotlinLine()
         when (stmt) {
             // Already a return — delegate unchanged.
             is KtReturnExpression,

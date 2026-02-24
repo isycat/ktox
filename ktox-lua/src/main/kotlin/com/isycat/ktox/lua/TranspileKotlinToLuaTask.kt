@@ -125,6 +125,9 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val skipPackages = skipRequirePackages.get()
         val rootPkg = rootNamespace.get()
 
+        // luaRelativePath → dense (luaLine, kotlinLine) mapping list
+        val allMappings = mutableMapOf<String, List<Pair<Int, Int>>>()
+
         transpiler.use {
             val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
 
@@ -139,18 +142,55 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val lua = transpiler.transpile(ktFile, mode, skipPackages, rootPkg, symbolIndex)
-                    if (lua.isNotBlank()) {
+                    val result = transpiler.transpileWithMapping(ktFile, mode, skipPackages, rootPkg, symbolIndex)
+                    if (result.lua.isNotBlank()) {
                         val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
-                        val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
+                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+                        val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
-                        outFile.writeText(lua)
+                        outFile.writeText(result.lua)
+                        allMappings[luaRelative] = result.mapping
                         logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
                     }
                 } catch (e: Exception) {
                     logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
                 }
             }
+        }
+
+        // Write the consolidated source mapping file.
+        writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
+    }
+
+    companion object {
+        /**
+         * Serialise [mappings] to a hand-written YAML file at [dest].
+         *
+         * Format:
+         * ```yaml
+         * # ktox-lua source mapping
+         * features/ControlFlowDemo.lua:
+         *   1: 1
+         *   2: 3
+         *   ...
+         * ```
+         */
+        internal fun writeMappingsYaml(
+            dest: File,
+            mappings: Map<String, List<Pair<Int, Int>>>,
+        ) {
+            val sb = StringBuilder()
+            sb.appendLine("# ktox-lua source mapping")
+            sb.appendLine("# Maps every generated Lua line to the originating Kotlin source line.")
+            sb.appendLine("# Format:  <lua_file>:  <lua_line>: <kotlin_line>")
+            sb.appendLine()
+            for ((luaFile, lines) in mappings.entries.sortedBy { it.key }) {
+                sb.appendLine("${luaFile.replace('\\', '/')}:")
+                for ((luaLine, kotlinLine) in lines) {
+                    sb.appendLine("  $luaLine: $kotlinLine")
+                }
+            }
+            dest.writeText(sb.toString())
         }
     }
 }
