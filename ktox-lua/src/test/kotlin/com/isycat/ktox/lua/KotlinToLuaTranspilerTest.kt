@@ -1411,4 +1411,114 @@ class KotlinToLuaTranspilerTest {
         )
         assertContains(lua, """require("com/example/math/Calculator")""")
     }
+
+    // -------------------------------------------------------------------------
+    // Null-safe chain desugaring  (?. and ?:)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `null-safe chain with elvis on local val`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val r = aaa?.bbb?.replace("a", "b") ?: "nothing!"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local r")
+        assertContains(lua, "do")
+        assertContains(lua, "local __t0 = aaa")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("a", "b") or nil""")
+        assertContains(lua, "if __t2 ~= nil then")
+        assertContains(lua, "r = __t2")
+        assertContains(lua, """r = "nothing!"""")
+        assertContains(lua, "end")
+    }
+
+    @Test
+    fun `null-safe chain without elvis on local val`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val r = a?.b?.c
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local r")
+        assertContains(lua, "do")
+        assertContains(lua, "local __t0 = a")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.b or nil")
+        assertContains(lua, "local __t2 = (__t1 ~= nil) and __t1.c or nil")
+        assertContains(lua, "r = __t2")
+        // No if/else: no elvis
+        assertFalse(lua.contains("if __t2 ~= nil"), "no elvis should produce no if block")
+    }
+
+    @Test
+    fun `null-safe chain with call and property access and elvis`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val r = a?.b()?.c ?: 0
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local __t0 = a")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0:b() or nil")
+        assertContains(lua, "local __t2 = (__t1 ~= nil) and __t1.c or nil")
+        assertContains(lua, "if __t2 ~= nil then")
+        assertContains(lua, "r = __t2")
+        assertContains(lua, "r = 0")
+    }
+
+    @Test
+    fun `null-safe chain with function call root`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val r = getThing()?.name?.replace("x", "y")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local __t0 = getThing()")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.name or nil")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("x", "y") or nil""")
+        assertContains(lua, "r = __t2")
+    }
+
+    @Test
+    fun `null-safe chain with parenthesized root and elvis`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val r = (aaa + bbb)?.toString() ?: "?"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local __t0 = (aaa + bbb)")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0:toString() or nil")
+        assertContains(lua, "if __t1 ~= nil then")
+        assertContains(lua, "r = __t1")
+        assertContains(lua, """r = "?"""")
+    }
+
+    @Test
+    fun `null-safe chain in single-arg call statement`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                print(aaa?.bbb?.replace("a", "b") ?: "nothing!")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "do")
+        assertContains(lua, "local __t0 = aaa")
+        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("a", "b") or nil""")
+        assertContains(lua, "if __t2 ~= nil then")
+        assertContains(lua, "print(__t2)")
+        assertContains(lua, """print("nothing!")""")
+    }
 }
+

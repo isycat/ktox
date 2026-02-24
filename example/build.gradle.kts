@@ -12,5 +12,4 @@ kotlinToLua {
     rootNamespace = "com.example"
     // Entry point executed by `./gradlew runLua`
     luaEntryPoint = "Main.lua"
-    outputDirectory = layout.projectDirectory.dir("asd")
 }
