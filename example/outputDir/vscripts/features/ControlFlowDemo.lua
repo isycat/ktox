@@ -25,6 +25,6 @@ end
 function demoStringTemplate()
     local lang = "Lua"
     local version = 5
-    return "Running on " .. tostring(lang) .. " " .. tostring(version)
+    return "Running on " .. tostring(lang) .. " " .. tostring(version + 0)
 end
 
