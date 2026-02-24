@@ -12,11 +12,47 @@ import org.jetbrains.kotlin.psi.*
  * to an internal [LuaWriter] and returning the result via [transpile].
  *
  * @param classMode controls how Kotlin classes are lowered (see [LuaClassMode]).
+ * @param skipRequirePackages import FQN prefixes that should NOT generate a
+ *   `require()` call (e.g. stdlib, annotation-only libraries).
+ *   Defaults to [DEFAULT_SKIP_REQUIRE_PACKAGES].
+ * @param rootNamespace package prefix that is stripped from `require()` paths,
+ *   producing shorter relative paths. Empty string means no stripping.
+ *   E.g., with `"com.isycat.pocket"`, the import `com.isycat.pocket.utils.Foo`
+ *   becomes `require("utils/Foo")` instead of `require("com/isycat/pocket/utils/Foo")`.
  */
 class FileTranspiler(
     private val file: KtFile,
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+    private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
+    private val rootNamespace: String = "",
+    /**
+     * Optional project-wide symbol index built by [KotlinToLuaTranspiler.buildSymbolIndex].
+     * Maps the fully-qualified name of every top-level Kotlin declaration to the
+     * require path of the `.lua` file that contains it.
+     *
+     * Used by [emitRequires] so that imports of top-level *functions* or
+     * *properties* (whose last FQN segment is lower-camel) are mapped to the
+     * require path of the actual file that defines them rather than a
+     * non-existent per-symbol file.  Also enables deduplication: two imports
+     * that resolve to the same file emit only a single `require()`.
+     */
+    private val symbolIndex: Map<String, String> = emptyMap(),
 ) {
+
+    companion object {
+        /**
+         * Default set of import FQN prefixes that are skipped when generating
+         * `require()` calls. Covers the Kotlin / Java standard libraries and
+         * the ktox annotation library.
+         */
+        val DEFAULT_SKIP_REQUIRE_PACKAGES: Set<String> = setOf(
+            "kotlin.",
+            "java.",
+            "javax.",
+            "kotlinx.",
+            "com.isycat.ktox.",
+        )
+    }
 
     private val writer = LuaWriter()
 
@@ -54,6 +90,8 @@ class FileTranspiler(
             writer.line("-- package: $pkg")
             writer.line()
         }
+
+        emitRequires()
 
         for (declaration in file.declarations) {
             transpileTopLevel(declaration)
@@ -525,6 +563,55 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    /**
+     * Emit `require("…")` lines for every non-wildcard import directive that is
+     * not covered by [skipRequirePackages].
+     *
+     * Resolution order for each import FQN:
+     * 1. Look up [symbolIndex] — this maps any top-level declaration (including
+     *    functions and properties) to the require path of the file that contains
+     *    it, so `import com.example.features.demoControlFlow` correctly resolves
+     *    to `require("features/ControlFlowDemo")` rather than the non-existent
+     *    `require("features/demoControlFlow")`.
+     * 2. Fall back to the FQN-derived path via [requirePathFor] (for classes or
+     *    declarations not captured in the index).
+     *
+     * Paths are collected into a [LinkedHashSet] so that two imports resolving
+     * to the same file produce exactly one `require()` call (order is preserved).
+     * A trailing blank line is added when at least one require is emitted.
+     */
+    private fun emitRequires() {
+        val paths = linkedSetOf<String>()
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            val fqn = import.importedFqName ?: continue
+            val fqnStr = fqn.asString()
+            if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
+            // Symbol index wins (handles function/property imports correctly).
+            val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)
+            paths.add(path)
+        }
+        if (paths.isNotEmpty()) {
+            paths.forEach { writer.line("require(\"$it\")") }
+            writer.line()
+        }
+    }
+
+    /**
+     * Convert a fully-qualified Kotlin name to the Lua require path, stripping
+     * the [rootNamespace] prefix when the FQN belongs to the same project.
+     */
+    private fun requirePathFor(fqnStr: String): String {
+        val fullPath = fqnStr.replace('.', '/')
+        if (rootNamespace.isNotEmpty()) {
+            val prefix = rootNamespace.replace('.', '/') + "/"
+            if (fullPath.startsWith(prefix)) {
+                return fullPath.removePrefix(prefix)
+            }
+        }
+        return fullPath
+    }
 
     /**
      * Resolve the Lua function name for [func], preferring a [NativeName]
