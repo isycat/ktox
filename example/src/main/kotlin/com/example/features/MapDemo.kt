@@ -27,8 +27,8 @@ fun demoMaps(): Int {
     val vals = scores.values   // [10, 20, 15]
 
     // mapValues / mapKeys
-    val doubled = scores.mapValues { k, v -> v * 2 }
-    val upper = scores.mapKeys { k, v -> k + "_player" }
+    val doubled = scores.mapValues { (k, v) -> v * 2 }
+    val upper = scores.mapKeys { (k, v) -> k + "_player" }
 
     // filterKeys / filterValues
     val filtered = scores.filterKeys { k -> k != "bob" }
