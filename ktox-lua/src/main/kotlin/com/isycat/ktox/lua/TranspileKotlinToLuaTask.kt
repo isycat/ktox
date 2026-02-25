@@ -125,8 +125,8 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val skipPackages = skipRequirePackages.get()
         val rootPkg = rootNamespace.get()
 
-        // luaRelativePath → dense (luaLine, kotlinLine) mapping list
-        val allMappings = mutableMapOf<String, List<Pair<Int, Int>>>()
+        // luaRelativePath → (kotlinRelativePath, dense mapping list)
+        val allMappings = mutableMapOf<String, Pair<String, List<Pair<Int, Int>>>>()
 
         transpiler.use {
             val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
@@ -149,7 +149,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
                         outFile.writeText(result.lua)
-                        allMappings[luaRelative] = result.mapping
+                        allMappings[luaRelative] = relativePath to result.mapping
                         logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
                     }
                 } catch (e: Exception) {
@@ -166,32 +166,36 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         /**
          * Serialise [mappings] to a hand-written YAML file at [dest].
          *
-         * Consecutive Lua lines that map to the **same** Kotlin source line are
-         * collapsed into a single range entry to keep the file compact:
+         * Each Lua file section opens with a `source:` key naming the Kotlin
+         * source file, followed by range-collapsed line mappings:
          *
          * ```yaml
          * # ktox-lua source mapping
          * features/ControlFlowDemo.lua:
+         *   source: features/ControlFlowDemo.kt
          *   1-9: 1
          *   10: 13
          *   11-14: 14
          *   ...
          * ```
          *
-         * A single Lua line is emitted as `N: K`; a run of two or more is
-         * emitted as `N-M: K`.
+         * A single Lua line is emitted as `N: K`; a run of two or more
+         * consecutive Lua lines mapping to the same Kotlin line is emitted as
+         * `N-M: K`.
          */
         internal fun writeMappingsYaml(
             dest: File,
-            mappings: Map<String, List<Pair<Int, Int>>>,
+            mappings: Map<String, Pair<String, List<Pair<Int, Int>>>>,
         ) {
             val sb = StringBuilder()
             sb.appendLine("# ktox-lua source mapping")
-            sb.appendLine("# Maps every generated Lua line to the originating Kotlin source line.")
-            sb.appendLine("# Format:  <lua_file>:  <lua_line_or_range>: <kotlin_line>")
+            sb.appendLine("# Maps every generated Lua line to the originating Kotlin source file and line.")
+            sb.appendLine("# Format:  <lua_file>:  source: <kotlin_file>  <lua_line_or_range>: <kotlin_line>")
             sb.appendLine()
-            for ((luaFile, lines) in mappings.entries.sortedBy { it.key }) {
+            for ((luaFile, entry) in mappings.entries.sortedBy { it.key }) {
+                val (kotlinFile, lines) = entry
                 sb.appendLine("${luaFile.replace('\\', '/')}:")
+                sb.appendLine("  source: ${kotlinFile.replace('\\', '/')}")
                 var i = 0
                 while (i < lines.size) {
                     val (startLua, kotlinLine) = lines[i]

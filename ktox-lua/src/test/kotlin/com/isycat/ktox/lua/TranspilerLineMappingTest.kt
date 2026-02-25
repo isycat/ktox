@@ -186,17 +186,42 @@ class TranspilerLineMappingTest {
             dest,
             mapOf(
                 // lines 1-2 both map to kotlin 5 → collapsed to range "1-2: 5"
-                "Main.lua" to listOf(1 to 5, 2 to 5, 3 to 10),
-                "features/Foo.lua" to listOf(1 to 1, 2 to 3),
+                "Main.lua" to ("Main.kt" to listOf(1 to 5, 2 to 5, 3 to 10)),
+                "features/Foo.lua" to ("features/Foo.kt" to listOf(1 to 1, 2 to 3)),
             ),
         )
         val text = dest.readText()
         assertTrue(text.contains("Main.lua:"), "should contain Main.lua section")
         assertTrue(text.contains("features/Foo.lua:"), "should contain features/Foo.lua section")
+        assertTrue(text.contains("  source: Main.kt"), "should include Kotlin source file for Main.lua")
+        assertTrue(text.contains("  source: features/Foo.kt"), "should include Kotlin source file for Foo.lua")
         assertTrue(text.contains("  1-2: 5"), "lines 1-2 both map to kotlin 5, should be collapsed to range")
         assertTrue(text.contains("  3: 10"), "single line 3 → kotlin 10 should remain as-is")
         assertTrue(text.contains("  1: 1"), "single line 1 → kotlin 1 in Foo.lua")
         assertTrue(text.contains("  2: 3"), "single line 2 → kotlin 3 in Foo.lua")
+    }
+
+    @Test
+    fun `writeMappingsYaml includes source kotlin file in each section`() {
+        val dest = File(tempDir, "mappings.yaml")
+        TranspileKotlinToLuaTask.writeMappingsYaml(
+            dest,
+            mapOf(
+                "out/Alpha.lua" to ("src/Alpha.kt" to listOf(1 to 1, 2 to 2)),
+                "out/Beta.lua" to ("src/Beta.kt" to listOf(1 to 5)),
+            ),
+        )
+        val text = dest.readText()
+        // Each section must have its own source: entry
+        assertTrue(text.contains("out/Alpha.lua:"), "Alpha section must be present")
+        assertTrue(text.contains("  source: src/Alpha.kt"), "Alpha source must reference src/Alpha.kt")
+        assertTrue(text.contains("out/Beta.lua:"), "Beta section must be present")
+        assertTrue(text.contains("  source: src/Beta.kt"), "Beta source must reference src/Beta.kt")
+        // source line must appear before the first line-mapping entry
+        val alphaSection = text.substringAfter("out/Alpha.lua:").substringBefore("out/Beta.lua:")
+        val sourceIdx = alphaSection.indexOf("source:")
+        val firstMappingIdx = alphaSection.indexOf("1:")
+        assertTrue(sourceIdx < firstMappingIdx, "source: must appear before first line mapping")
     }
 
     @Test
@@ -205,11 +230,11 @@ class TranspilerLineMappingTest {
         TranspileKotlinToLuaTask.writeMappingsYaml(
             dest,
             mapOf(
-                "Test.lua" to listOf(
+                "Test.lua" to ("Test.kt" to listOf(
                     1 to 1, 2 to 1, 3 to 1, 4 to 1, 5 to 1,  // 5-line run → 1-5: 1
                     6 to 7,                                      // single → 6: 7
                     7 to 9, 8 to 9,                              // 2-line run → 7-8: 9
-                ),
+                )),
             ),
         )
         val text = dest.readText()
@@ -228,9 +253,9 @@ class TranspilerLineMappingTest {
         TranspileKotlinToLuaTask.writeMappingsYaml(
             dest,
             mapOf(
-                "z/Z.lua" to listOf(1 to 1),
-                "a/A.lua" to listOf(1 to 1),
-                "m/M.lua" to listOf(1 to 1),
+                "z/Z.lua" to ("z/Z.kt" to listOf(1 to 1)),
+                "a/A.lua" to ("a/A.kt" to listOf(1 to 1)),
+                "m/M.lua" to ("m/M.kt" to listOf(1 to 1)),
             ),
         )
         val text = dest.readText()
@@ -245,11 +270,12 @@ class TranspilerLineMappingTest {
         val dest = File(tempDir, "mappings.yaml")
         TranspileKotlinToLuaTask.writeMappingsYaml(
             dest,
-            mapOf("features\\Windows.lua" to listOf(1 to 1)),
+            mapOf("features\\Windows.lua" to ("features\\Windows.kt" to listOf(1 to 1))),
         )
         val text = dest.readText()
         assertFalse(text.contains("features\\Windows"), "backslashes must be normalised to forward slashes")
-        assertTrue(text.contains("features/Windows.lua:"), "forward-slash path must be present")
+        assertTrue(text.contains("features/Windows.lua:"), "forward-slash path must be present in section header")
+        assertTrue(text.contains("source: features/Windows.kt"), "forward-slash path must be present in source:")
     }
 
     @Test
@@ -274,8 +300,11 @@ class TranspilerLineMappingTest {
             """.trimIndent()
         )
         val dest = File(tempDir, "mappings.yaml")
-        TranspileKotlinToLuaTask.writeMappingsYaml(dest, mapOf("Test.lua" to result.mapping))
+        TranspileKotlinToLuaTask.writeMappingsYaml(dest, mapOf("Test.lua" to ("Test.kt" to result.mapping)))
         val text = dest.readText()
+
+        // Must include source reference
+        assertTrue(text.contains("  source: Test.kt"), "YAML must reference Kotlin source file")
 
         // Every distinct Kotlin source line referenced in the mapping must appear
         // in the YAML.  With range collapsing, individual Lua lines within a run
