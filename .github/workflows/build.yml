@@ -24,6 +24,6 @@ jobs:
       - name: Build and test
         run: ./gradlew build
 
-      - name: Build example
+      - name: Build and test example
         working-directory: example
-        run: ./gradlew transpileKotlinToLua
+        run: ./gradlew build

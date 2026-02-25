@@ -14,7 +14,11 @@ import org.gradle.api.tasks.SourceSetContainer
  *
  * Apply this plugin to a Kotlin project to automatically generate Lua output
  * from Kotlin source files. The [TranspileKotlinToLuaTask] is registered and
- * wired to run after the `compileKotlin` task when Kotlin sources are present.
+ * wired to run as part of the `assemble` lifecycle task.
+ *
+ * When [KotlinToLuaExtension.failOnKotlinErrors] is `true` (the default),
+ * `transpileKotlinToLua` depends on `compileKotlin` so that the transpiler
+ * fails if there are Kotlin compilation errors.
  *
  * Plugin id: `com.isycat.ktox.lua`
  */
@@ -25,6 +29,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
 
         // Default output directory; overridable via `kotlinToLua { outputDirectory.set(...) }`.
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/lua"))
+
+        // Default Lua test directory.
+        extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/lua-test"))
 
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
@@ -52,8 +59,37 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.group = "build"
         }
 
-        project.tasks.matching { it.name == "compileKotlin" }.configureEach { compileKotlin ->
-            compileKotlin.finalizedBy("transpileKotlinToLua")
+        project.tasks.register("runLuaTests", RunLuaTestsTask::class.java) { task ->
+            task.luaDirectory.convention(extension.outputDirectory)
+            task.luaTestDirectory.convention(extension.luaTestDirectory)
+            task.dependsOn("transpileKotlinToLua")
+            task.description = "Runs Lua test files found in the lua test directory using the bundled LuaJ interpreter."
+            task.group = "verification"
+        }
+
+        // Wire transpileKotlinToLua into the assemble lifecycle so that
+        // `./gradlew build` always produces up-to-date Lua output.
+        project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
+            assemble.dependsOn("transpileKotlinToLua")
+        }
+
+        // Wire runLuaTests into the check lifecycle so that
+        // `./gradlew build` (which runs check) also runs the Lua test suite.
+        project.tasks.matching { it.name == "check" }.configureEach { check ->
+            check.dependsOn("runLuaTests")
+        }
+
+        // When failOnKotlinErrors is true (default), make transpileKotlinToLua
+        // depend on compileKotlin so that the transpiler task is skipped (and
+        // the build fails) when there are Kotlin compilation errors.
+        project.afterEvaluate {
+            if (extension.failOnKotlinErrors.get()) {
+                if (project.tasks.findByName("compileKotlin") != null) {
+                    project.tasks.named("transpileKotlinToLua").configure { task ->
+                        task.dependsOn("compileKotlin")
+                    }
+                }
+            }
         }
     }
 }
@@ -95,6 +131,17 @@ abstract class KotlinToLuaExtension {
     abstract val copyKtoxLib: Property<Boolean>
 
     /**
+     * When `true` (the default), `transpileKotlinToLua` is wired to depend on
+     * `compileKotlin` so that the build fails fast when there are Kotlin
+     * compilation errors instead of producing Lua from broken sources.
+     *
+     * Set to `false` to decouple the transpiler from Kotlin compilation (e.g.
+     * if you want transpilation to succeed even when the project does not
+     * compile fully).
+     */
+    abstract val failOnKotlinErrors: Property<Boolean>
+
+    /**
      * Entry-point Lua file (relative to [outputDirectory]) that the `runLua`
      * task will execute.
      *
@@ -115,6 +162,20 @@ abstract class KotlinToLuaExtension {
      */
     abstract val outputDirectory: DirectoryProperty
 
+    /**
+     * Directory containing Lua test files (`.lua`) executed by `runLuaTests`.
+     * Defaults to `src/lua-test` relative to the project directory.
+     *
+     * If the directory does not exist the `runLuaTests` task is skipped
+     * silently.  Override to use a different location:
+     * ```kotlin
+     * kotlinToLua {
+     *     luaTestDirectory.set(layout.projectDirectory.dir("lua-tests"))
+     * }
+     * ```
+     */
+    abstract val luaTestDirectory: DirectoryProperty
+
     init {
         includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
@@ -124,5 +185,7 @@ abstract class KotlinToLuaExtension {
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")
         (copyKtoxLib as Property<Boolean>).convention(true)
+        @Suppress("UNCHECKED_CAST")
+        (failOnKotlinErrors as Property<Boolean>).convention(true)
     }
 }
