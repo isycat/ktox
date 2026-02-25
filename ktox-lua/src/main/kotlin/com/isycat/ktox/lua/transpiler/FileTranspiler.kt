@@ -642,7 +642,11 @@ class FileTranspiler(
             paths.add(path)
         }
         if (paths.isNotEmpty()) {
-            paths.forEach { writer.line("require(\"$it\")") }
+            // ktox-lib is always loaded with a plain require so that ktox_require
+            // (defined in ktox-lib) is available for subsequent project requires.
+            writer.line("require(\"ktox-lib\")")
+            val projectPaths = paths - "ktox-lib"
+            projectPaths.forEach { writer.line("ktox_require(\"$it\")") }
             writer.line()
         }
     }
