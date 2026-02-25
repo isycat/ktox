@@ -460,7 +460,15 @@ class ExpressionTranspiler(
         val left = expr(e.left)
         val right = expr(e.right)
         val op = when (e.operationToken) {
-            KtTokens.PLUS -> "+"
+            KtTokens.PLUS -> {
+                // Kotlin uses `+` for both numeric addition and string concatenation.
+                // Lua uses `..` for string concatenation; detect string operands by
+                // checking whether either PSI child is a string template literal.
+                if (e.left is KtStringTemplateExpression || e.right is KtStringTemplateExpression) {
+                    return "$left .. $right"
+                }
+                "+"
+            }
             KtTokens.MINUS -> "-"
             KtTokens.MUL -> "*"
             KtTokens.DIV -> "/"
