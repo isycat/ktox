@@ -52,6 +52,21 @@ class FileTranspiler(
             "kotlinx.",
             "com.isycat.ktox.",
         )
+
+        /** Regex that matches any ktox-lib function call (scope or iterable). */
+        private val SCOPE_FN_REGEX = Regex(
+            """\.(?:""" +
+                """also|let|takeIf|""" +
+                """forEach|forEachIndexed|""" +
+                """map|mapIndexed|filter|filterIndexed|flatMap|flatten|""" +
+                """fold|reduce|sum|sumOf|""" +
+                """any|all|none|count|contains|""" +
+                """find|first|firstOrNull|last|lastOrNull|""" +
+                """minOrNull|maxOrNull|minByOrNull|maxByOrNull|""" +
+                """distinct|reversed|sortedBy|sortedByDescending|""" +
+                """groupBy|associateBy|zip|toList|plus|take|drop|joinToString""" +
+                """)\s*[\({]"""
+        )
     }
 
     private val writer = LuaWriter()
@@ -81,12 +96,27 @@ class FileTranspiler(
      */
     private var hasMain = false
 
-    fun transpile(): String {
+    fun transpile(): String = doTranspile().lua
+
+    /**
+     * Like [transpile] but also returns a dense [TranspileResult.mapping] that
+     * covers every Lua line (1-based) of the generated file.
+     *
+     * The mapping is built by forward-filling the [LuaWriter]'s sparse mapping:
+     * any Lua line that was produced without a hint (blank lines, structural
+     * `end` keywords, etc.) inherits the most recent Kotlin line seen.  The
+     * initial fallback is Kotlin line 1, so the file header is always covered.
+     */
+    fun transpileWithMapping(): TranspileResult = doTranspile()
+
+    private fun doTranspile(): TranspileResult {
         replacements = collectReplacements()
         dota2Classes = collectDota2Classes()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
+            // Attribute the package comment to the package declaration line.
+            writer.sourceLineHint = file.packageDirective?.kotlinLine() ?: 1
             writer.line("-- package: $pkg")
             writer.line()
         }
@@ -101,7 +131,20 @@ class FileTranspiler(
             writer.line("main()")
         }
 
-        return writer.toString()
+        val lua = writer.toString()
+
+        // Forward-fill the sparse mapping to achieve full Lua-line coverage.
+        val sparseMap = writer.sparseMapping.toMap()
+        val totalLines = writer.lineCount.coerceAtLeast(1)
+        val dense = ArrayList<Pair<Int, Int>>(totalLines)
+        var lastKotlin = 1
+        for (l in 1..totalLines) {
+            val k = sparseMap[l]
+            if (k != null) lastKotlin = k
+            dense.add(l to lastKotlin)
+        }
+
+        return TranspileResult(lua, dense)
     }
 
     // -------------------------------------------------------------------------
@@ -109,6 +152,7 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileTopLevel(declaration: KtDeclaration) {
+        writer.sourceLineHint = declaration.kotlinLine()
         when (declaration) {
             is KtClass -> if (declaration.isInterface()) {
                 transpileInterface(declaration)
@@ -364,6 +408,7 @@ class FileTranspiler(
         className: String,
         isStatic: Boolean,
     ) {
+        writer.sourceLineHint = member.kotlinLine()
         when (member) {
             is KtNamedFunction -> transpileMethod(member, className, isStatic)
             is KtProperty -> transpilePropertyAccessors(member, className, isStatic)
@@ -583,6 +628,10 @@ class FileTranspiler(
      */
     private fun emitRequires() {
         val paths = linkedSetOf<String>()
+        // Emit ktox-lib require whenever the file uses Kotlin scope functions.
+        if (SCOPE_FN_REGEX.containsMatchIn(file.text)) {
+            paths.add("ktox-lib")
+        }
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName ?: continue

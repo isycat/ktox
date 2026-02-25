@@ -22,6 +22,25 @@ function demoControlFlow()
     return result
 end
 
+function demoRanges()
+    local total = 0
+    for i = 0, 5 - 1 do
+        total = total + i
+    end
+    for i = 5, 1, -1 do
+        total = total + i
+    end
+    for i = 0, 4, 2 do
+        total = total + i
+    end
+    local lo = 1
+    local hi = 3
+    for i = lo, hi do
+        total = total + i
+    end
+    return total
+end
+
 function demoStringTemplate()
     local lang = "Lua"
     local version = 5
