@@ -173,16 +173,28 @@ end
 
 -- count: number of elements, or number matching fn when provided.
 function ktox_count(t, fn)
-    if fn == nil then return #t end
+    if fn == nil then
+        local n = #t
+        if n > 0 then return n end
+        -- t may be a string-keyed map; pairs() is safe for both cases.
+        for _ in pairs(t) do n = n + 1 end
+        return n
+    end
     local n = 0
     for i = 1, #t do if fn(t[i]) then n = n + 1 end end
     return n
 end
 
--- contains: true if value is present in the sequence.
+-- contains: true if value is present in the sequence or is a key in a map.
 function ktox_contains(t, value)
-    for i = 1, #t do if t[i] == value then return true end end
-    return false
+    local n = #t
+    if n > 0 then
+        for i = 1, n do if t[i] == value then return true end end
+        return false
+    end
+    -- Empty table → false; non-empty string-keyed map → key existence check.
+    if next(t) == nil then return false end
+    return t[value] ~= nil
 end
 
 -- -------------------------------------------------------------------------
@@ -361,12 +373,59 @@ function ktox_toList(t)
     return r
 end
 
--- plus: concatenates two sequences into a new table.
+-- plus: concatenates two sequences, appends a scalar to a list, or merges maps.
+-- • list + list   → concatenated list
+-- • list + scalar → list with scalar appended
+-- • map  + map    → merged map (right-hand entries win)
+-- • map  + pair   → map with the pair {key, value} inserted
 function ktox_plus(t1, t2)
+    if type(t2) ~= "table" then
+        -- List + scalar: append element.
+        local n = #t1
+        local r = {}
+        for i = 1, n do r[i] = t1[i] end
+        r[n + 1] = t2
+        return r
+    end
+    if #t1 == 0 and next(t1) ~= nil then
+        -- t1 is a non-empty map (string-keyed, no numeric index 1).
+        local r = {}
+        for k, v in pairs(t1) do r[k] = v end
+        if #t2 > 0 then
+            -- t2 is a Pair represented as {key, value}.
+            r[t2[1]] = t2[2]
+        else
+            -- t2 is another map.
+            for k, v in pairs(t2) do r[k] = v end
+        end
+        return r
+    end
+    -- List + List (default).
     local n1 = #t1
     local r = {}
     for i = 1, n1 do r[i] = t1[i] end
     for i = 1, #t2 do r[n1 + i] = t2[i] end
+    return r
+end
+
+-- minus: removes an element from a list or a key from a map.
+-- • list - scalar → new list with all occurrences of scalar removed
+-- • map  - key    → new map without the given key
+function ktox_minus(t, elem)
+    if #t == 0 then
+        -- Map: remove key.
+        local r = {}
+        for k, v in pairs(t) do
+            if k ~= elem then r[k] = v end
+        end
+        return r
+    end
+    -- List: remove all occurrences of elem.
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = t[i]
+        if v ~= elem then n = n + 1; r[n] = v end
+    end
     return r
 end
 
@@ -396,5 +455,192 @@ function ktox_joinToString(t, separator, fn)
         for i = 1, n do parts[i] = tostring(fn(t[i])) end
     end
     return table.concat(parts, separator)
+end
+
+-- -------------------------------------------------------------------------
+-- Map / table-as-dictionary
+-- -------------------------------------------------------------------------
+
+-- containsKey: true if the map has a non-nil value for key.
+function ktox_containsKey(m, key)
+    return m[key] ~= nil
+end
+
+-- containsValue: true if any value in the map equals value.
+function ktox_containsValue(m, value)
+    for _, v in pairs(m) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- getOrDefault: returns m[key] when present, otherwise default.
+function ktox_getOrDefault(m, key, default)
+    local v = m[key]
+    if v ~= nil then return v end
+    return default
+end
+
+-- getOrElse: returns m[key] when present, otherwise the result of fn().
+function ktox_getOrElse(m, key, fn)
+    local v = m[key]
+    if v ~= nil then return v end
+    return fn()
+end
+
+-- mapValues: creates a new map with the same keys but fn(key, value) as values.
+function ktox_mapValues(m, fn)
+    local r = {}
+    for k, v in pairs(m) do r[k] = fn(k, v) end
+    return r
+end
+
+-- mapKeys: creates a new map with fn(key, value) as keys and the same values.
+function ktox_mapKeys(m, fn)
+    local r = {}
+    for k, v in pairs(m) do r[fn(k, v)] = v end
+    return r
+end
+
+-- filterKeys: keeps only entries where fn(key) is truthy.
+function ktox_filterKeys(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(k) then r[k] = v end
+    end
+    return r
+end
+
+-- filterValues: keeps only entries where fn(value) is truthy.
+function ktox_filterValues(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(v) then r[k] = v end
+    end
+    return r
+end
+
+-- toMap: returns a shallow copy of the map table.
+function ktox_toMap(m)
+    local r = {}
+    for k, v in pairs(m) do r[k] = v end
+    return r
+end
+
+-- keys: returns an array of the map's keys.
+function ktox_keys(m)
+    local r, n = {}, 0
+    for k in pairs(m) do n = n + 1; r[n] = k end
+    return r
+end
+
+-- values: returns an array of the map's values.
+function ktox_values(m)
+    local r, n = {}, 0
+    for _, v in pairs(m) do n = n + 1; r[n] = v end
+    return r
+end
+
+-- entries: returns an array of {key, value} pairs.
+function ktox_entries(m)
+    local r, n = {}, 0
+    for k, v in pairs(m) do n = n + 1; r[n] = {k, v} end
+    return r
+end
+
+-- -------------------------------------------------------------------------
+-- Map / table-as-dictionary – functional programming
+-- -------------------------------------------------------------------------
+
+-- mapForEach: calls fn(key, value) for each map entry.
+function ktox_mapForEach(m, fn)
+    for k, v in pairs(m) do fn(k, v) end
+end
+
+-- mapFilter: returns a new map keeping entries where fn(key, value) is truthy.
+function ktox_mapFilter(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(k, v) then r[k] = v end
+    end
+    return r
+end
+
+-- mapTransform: collects fn(key, value) results into a list.
+function ktox_mapTransform(m, fn)
+    local r, n = {}, 0
+    for k, v in pairs(m) do n = n + 1; r[n] = fn(k, v) end
+    return r
+end
+
+-- mapFlatMap: flat-maps fn(key, value) → list into a single list.
+function ktox_mapFlatMap(m, fn)
+    local r, n = {}, 0
+    for k, v in pairs(m) do
+        local inner = fn(k, v)
+        for i = 1, #inner do n = n + 1; r[n] = inner[i] end
+    end
+    return r
+end
+
+-- mapAny: true if fn(key, value) is truthy for at least one entry.
+function ktox_mapAny(m, fn)
+    for k, v in pairs(m) do if fn(k, v) then return true end end
+    return false
+end
+
+-- mapAll: true if fn(key, value) is truthy for every entry.
+function ktox_mapAll(m, fn)
+    for k, v in pairs(m) do if not fn(k, v) then return false end end
+    return true
+end
+
+-- mapNone: true if fn(key, value) is falsy for every entry.
+function ktox_mapNone(m, fn)
+    for k, v in pairs(m) do if fn(k, v) then return false end end
+    return true
+end
+
+-- mapCount: number of entries, or number where fn(key, value) is truthy.
+function ktox_mapCount(m, fn)
+    local n = 0
+    if fn == nil then
+        for _ in pairs(m) do n = n + 1 end
+    else
+        for k, v in pairs(m) do if fn(k, v) then n = n + 1 end end
+    end
+    return n
+end
+
+-- isEmpty: true when the map has no entries.
+function ktox_isEmpty(m)
+    return next(m) == nil
+end
+
+-- isNotEmpty: true when the map has at least one entry.
+function ktox_isNotEmpty(m)
+    return next(m) ~= nil
+end
+
+-- isNullOrEmpty: true when t is nil or has no elements / entries.
+-- Works for both sequences (lists) and string-keyed maps.
+function ktox_isNullOrEmpty(t)
+    if t == nil then return true end
+    return next(t) == nil
+end
+
+-- putAll: copies all entries from other into m (mutating).
+function ktox_putAll(m, other)
+    for k, v in pairs(other) do m[k] = v end
+end
+
+-- getOrPut: returns m[key] when present; otherwise calls fn(), stores the
+-- result under key, and returns it.
+function ktox_getOrPut(m, key, fn)
+    local v = m[key]
+    if v ~= nil then return v end
+    v = fn()
+    m[key] = v
+    return v
 end
 

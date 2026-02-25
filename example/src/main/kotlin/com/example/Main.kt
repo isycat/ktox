@@ -5,6 +5,7 @@ import com.example.features.demoCollections
 import com.example.features.demoControlFlow
 import com.example.features.demoEnum
 import com.example.features.demoInheritance
+import com.example.features.demoMaps
 import com.example.features.demoNullSafety
 import com.example.features.demoObject
 import com.example.features.demoScopeFunctions
@@ -78,6 +79,11 @@ fun main() {
     // ---------- collection functions (map, filter, forEach, etc.) ----------
     println("demoCollections()")
     println(demoCollections())      // 22
+    println("-----------------------")
+
+    // ---------- map functions (mapOf, containsKey, mapValues, etc.) ----------
+    println("demoMaps()")
+    println(demoMaps())             // 67
     println("-----------------------")
 }
 
