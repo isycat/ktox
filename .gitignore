@@ -36,3 +36,6 @@ build/
 .idea/
 *.iml
 .DS_Store
+
+# Generated Lua output
+example/outputDir/

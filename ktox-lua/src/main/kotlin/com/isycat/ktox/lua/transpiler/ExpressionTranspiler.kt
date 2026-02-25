@@ -93,6 +93,28 @@ class ExpressionTranspiler(
             "mapValues", "mapKeys",
             "filterKeys", "filterValues",
             "toMap",
+            "isEmpty", "isNotEmpty",
+            "getOrPut",
+        )
+
+        /**
+         * Maps [ITERABLE_FUNCTIONS] names to their map-entry-aware Lua helper names.
+         *
+         * When a call to one of these functions has a lambda with a **destructuring**
+         * first parameter (e.g. `{ (k, v) -> … }`), the map variant is emitted so
+         * that `pairs()` iteration is used rather than the numeric-sequence loop.
+         *
+         * Example: `scores.forEach { (k, v) -> … }` → `ktox_mapForEach(scores, function(k, v) … end)`
+         */
+        val MAP_ENTRY_ROUTING: Map<String, String> = mapOf(
+            "forEach" to "mapForEach",
+            "filter" to "mapFilter",
+            "map" to "mapTransform",
+            "flatMap" to "mapFlatMap",
+            "any" to "mapAny",
+            "all" to "mapAll",
+            "none" to "mapNone",
+            "count" to "mapCount",
         )
     }
 
@@ -110,6 +132,20 @@ class ExpressionTranspiler(
     /** True when [name] should be routed through a `ktox_<name>` helper. */
     private fun isKtoxLibFunction(name: String): Boolean =
         name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS
+
+    /**
+     * Returns `true` when [call] has a lambda argument whose first parameter is a
+     * destructuring declaration – e.g. `{ (k, v) -> … }`.
+     *
+     * This signals that the lambda is iterating over map **entries** rather than
+     * plain sequence elements, allowing [transpileDot] to route to the appropriate
+     * `ktox_map*` helper instead of the numeric-sequence variant.
+     */
+    private fun hasDestructuringLambdaArg(call: KtCallExpression): Boolean {
+        val lambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+        return lambda?.valueParameters?.firstOrNull()?.destructuringDeclaration != null
+    }
 
     // -------------------------------------------------------------------------
     // Null-safe chain data
@@ -172,7 +208,10 @@ class ExpressionTranspiler(
                         ?.getReferencedName() ?: expr(step.calleeExpression)
                     val args = transpileArgs(step)
                     if (isKtoxLibFunction(name)) {
-                        "($prev ~= nil) and ${ktoxCall(name, prev, args)} or nil"
+                        val effectiveName = MAP_ENTRY_ROUTING[name]
+                            ?.takeIf { hasDestructuringLambdaArg(step) }
+                            ?: name
+                        "($prev ~= nil) and ${ktoxCall(effectiveName, prev, args)} or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
@@ -360,7 +399,10 @@ class ExpressionTranspiler(
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver.${expr(selector)}"
                 if (isKtoxLibFunction(funcName)) {
-                    return ktoxCall(funcName, receiver, transpileArgs(selector))
+                    val effectiveName = MAP_ENTRY_ROUTING[funcName]
+                        ?.takeIf { hasDestructuringLambdaArg(selector) }
+                        ?: funcName
+                    return ktoxCall(effectiveName, receiver, transpileArgs(selector))
                 }
                 val args = transpileArgs(selector)
                 "$receiver:$funcName($args)"
@@ -391,7 +433,10 @@ class ExpressionTranspiler(
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver and $receiver.${expr(selector)}"
                 if (isKtoxLibFunction(funcName)) {
-                    val call = ktoxCall(funcName, receiver, transpileArgs(selector))
+                    val effectiveName = MAP_ENTRY_ROUTING[funcName]
+                        ?.takeIf { hasDestructuringLambdaArg(selector) }
+                        ?: funcName
+                    val call = ktoxCall(effectiveName, receiver, transpileArgs(selector))
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
@@ -842,7 +887,17 @@ class ExpressionTranspiler(
             ).any { ref -> ref.getReferencedName() == "it" }
             if (usesIt) "it" else ""
         } else {
-            e.valueParameters.joinToString(", ") { param -> param.name ?: "_" }
+            e.valueParameters.joinToString(", ") { param ->
+                val destr = param.destructuringDeclaration
+                if (destr != null) {
+                    // Destructuring entry: { (k, v) -> } → function(k, v)
+                    // Lua's pairs() delivers key and value as separate arguments,
+                    // so we expand the entries directly into the parameter list.
+                    destr.entries.joinToString(", ") { entry -> entry.name ?: "_" }
+                } else {
+                    param.name ?: "_"
+                }
+            }
         }
         // Start the body writer one level deeper than the current context so
         // that the body lines are properly indented when the lambda string is

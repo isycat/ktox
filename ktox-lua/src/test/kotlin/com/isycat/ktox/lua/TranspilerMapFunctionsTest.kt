@@ -267,4 +267,159 @@ class TranspilerMapFunctionsTest {
         assertContains(lua, """{"hello", 42}""")
         assertFalse(lua.contains(""" to """), "`to` must not appear as infix in Lua output")
     }
+
+    // -------------------------------------------------------------------------
+    // forEach on map entries  { (k, v) -> }
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `forEach with destructuring lambda emits ktox_mapForEach`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>) { m.forEach { (k, v) -> println(k) } }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapForEach(m, function(k, v)")
+        assertFalse(lua.contains("ktox_forEach(m"), "should use map variant, not sequence variant")
+    }
+
+    @Test
+    fun `forEach without destructuring still emits ktox_forEach`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) { t.forEach { it -> println(it) } }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_forEach(t, function(it)")
+        assertFalse(lua.contains("ktox_mapForEach"), "plain lambda must not use map variant")
+    }
+
+    // -------------------------------------------------------------------------
+    // filter on map entries  { (k, v) -> }
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `filter with destructuring lambda emits ktox_mapFilter`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>) = m.filter { (k, v) -> v > 0 }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapFilter(m, function(k, v)")
+        assertFalse(lua.contains("ktox_filter(m"), "should use map variant")
+    }
+
+    // -------------------------------------------------------------------------
+    // any / all / none on map entries  { (k, v) -> }
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `any with destructuring lambda emits ktox_mapAny`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = m.any { (k, v) -> v > 10 }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapAny(m, function(k, v)")
+    }
+
+    @Test
+    fun `all with destructuring lambda emits ktox_mapAll`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = m.all { (k, v) -> v > 0 }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapAll(m, function(k, v)")
+    }
+
+    @Test
+    fun `none with destructuring lambda emits ktox_mapNone`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = m.none { (k, v) -> v < 0 }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapNone(m, function(k, v)")
+    }
+
+    // -------------------------------------------------------------------------
+    // count on map entries  { (k, v) -> }
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `count with destructuring lambda emits ktox_mapCount`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Int = m.count { (k, v) -> v >= 15 }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapCount(m, function(k, v)")
+    }
+
+    @Test
+    fun `count no-arg on map emits ktox_count`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Int = m.count()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_count(m)")
+    }
+
+    // -------------------------------------------------------------------------
+    // isEmpty / isNotEmpty
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `isEmpty emits ktox_isEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = m.isEmpty()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_isEmpty(m)")
+        assertContains(lua, """require("ktox-lib")""")
+    }
+
+    @Test
+    fun `isNotEmpty emits ktox_isNotEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = m.isNotEmpty()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_isNotEmpty(m)")
+    }
+
+    // -------------------------------------------------------------------------
+    // getOrPut
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `getOrPut emits ktox_getOrPut`() {
+        val lua = transpileSource(
+            """
+            fun test(m: MutableMap<String, Int>): Int = m.getOrPut("k") { 0 }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_getOrPut(m, "k", function()""")
+        assertContains(lua, """require("ktox-lib")""")
+    }
+
+    // -------------------------------------------------------------------------
+    // Destructuring lambda parameter expansion
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `destructuring lambda params are expanded to individual Lua params`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>) = m.mapValues { (k, v) -> v * 2 }
+            """.trimIndent()
+        )
+        // { (k, v) -> } must expand to function(k, v), not function(_)
+        assertContains(lua, "function(k, v)")
+        assertFalse(lua.contains("function(_)"), "destructuring must not collapse to underscore")
+    }
 }

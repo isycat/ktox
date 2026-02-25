@@ -37,6 +37,33 @@ fun demoMaps(): Int {
     // toMap
     val copy = scores.toMap()
 
-    return aliceScore + daveScore + elseScore + (if (hasAlice) 1 else 0) + (if (hasScore10) 1 else 0)
-    // 10 + 0 + (-1) + 1 + 1 = 11
+    // forEach: iterate over all entries
+    scores.forEach { (k, v) -> println(k) }
+
+    // filter: keep entries matching predicate
+    val high = scores.filter { (k, v) -> v >= 15 }   // {bob:20, carol:15}
+
+    // any / all / none on entries
+    val anyBig = scores.any { (k, v) -> v > 15 }     // true (bob=20)
+    val allPos = scores.all { (k, v) -> v > 0 }      // true
+    val noneNeg = scores.none { (k, v) -> v < 0 }    // true
+
+    // count: total entries and entries matching predicate
+    val total = scores.count()                         // 3
+    val bigCount = scores.count { (k, v) -> v >= 15 } // 2 (bob, carol)
+
+    // isEmpty / isNotEmpty
+    val emptyCheck = empty.isEmpty()                   // true
+    val notEmptyCheck = scores.isNotEmpty()            // true
+
+    // getOrPut: returns existing value or inserts the default
+    val putResult = mutable.getOrPut("x") { 99 }      // 1 (already exists)
+    val newPut = mutable.getOrPut("y") { 42 }         // 42 (inserted)
+
+    return aliceScore + daveScore + elseScore +
+        (if (hasAlice) 1 else 0) + (if (hasScore10) 1 else 0) +
+        (if (anyBig) 1 else 0) + (if (allPos) 1 else 0) + (if (noneNeg) 1 else 0) +
+        (if (emptyCheck) 1 else 0) + (if (notEmptyCheck) 1 else 0) +
+        total + bigCount + putResult + newPut
+    // 10 + 0 + (-1) + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 3 + 2 + 1 + 42 = 64
 }

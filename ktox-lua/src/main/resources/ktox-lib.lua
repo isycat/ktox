@@ -173,7 +173,13 @@ end
 
 -- count: number of elements, or number matching fn when provided.
 function ktox_count(t, fn)
-    if fn == nil then return #t end
+    if fn == nil then
+        local n = #t
+        if n > 0 then return n end
+        -- t may be a string-keyed map; pairs() is safe for both cases.
+        for _ in pairs(t) do n = n + 1 end
+        return n
+    end
     local n = 0
     for i = 1, #t do if fn(t[i]) then n = n + 1 end end
     return n
@@ -487,5 +493,89 @@ function ktox_entries(m)
     local r, n = {}, 0
     for k, v in pairs(m) do n = n + 1; r[n] = {k, v} end
     return r
+end
+
+-- -------------------------------------------------------------------------
+-- Map / table-as-dictionary – functional programming
+-- -------------------------------------------------------------------------
+
+-- mapForEach: calls fn(key, value) for each map entry.
+function ktox_mapForEach(m, fn)
+    for k, v in pairs(m) do fn(k, v) end
+end
+
+-- mapFilter: returns a new map keeping entries where fn(key, value) is truthy.
+function ktox_mapFilter(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(k, v) then r[k] = v end
+    end
+    return r
+end
+
+-- mapTransform: collects fn(key, value) results into a list.
+function ktox_mapTransform(m, fn)
+    local r, n = {}, 0
+    for k, v in pairs(m) do n = n + 1; r[n] = fn(k, v) end
+    return r
+end
+
+-- mapFlatMap: flat-maps fn(key, value) → list into a single list.
+function ktox_mapFlatMap(m, fn)
+    local r, n = {}, 0
+    for k, v in pairs(m) do
+        local inner = fn(k, v)
+        for i = 1, #inner do n = n + 1; r[n] = inner[i] end
+    end
+    return r
+end
+
+-- mapAny: true if fn(key, value) is truthy for at least one entry.
+function ktox_mapAny(m, fn)
+    for k, v in pairs(m) do if fn(k, v) then return true end end
+    return false
+end
+
+-- mapAll: true if fn(key, value) is truthy for every entry.
+function ktox_mapAll(m, fn)
+    for k, v in pairs(m) do if not fn(k, v) then return false end end
+    return true
+end
+
+-- mapNone: true if fn(key, value) is falsy for every entry.
+function ktox_mapNone(m, fn)
+    for k, v in pairs(m) do if fn(k, v) then return false end end
+    return true
+end
+
+-- mapCount: number of entries, or number where fn(key, value) is truthy.
+function ktox_mapCount(m, fn)
+    local n = 0
+    if fn == nil then
+        for _ in pairs(m) do n = n + 1 end
+    else
+        for k, v in pairs(m) do if fn(k, v) then n = n + 1 end end
+    end
+    return n
+end
+
+-- isEmpty: true when the map has no entries.
+function ktox_isEmpty(m)
+    return next(m) == nil
+end
+
+-- isNotEmpty: true when the map has at least one entry.
+function ktox_isNotEmpty(m)
+    return next(m) ~= nil
+end
+
+-- getOrPut: returns m[key] when present; otherwise calls fn(), stores the
+-- result under key, and returns it.
+function ktox_getOrPut(m, key, fn)
+    local v = m[key]
+    if v ~= nil then return v end
+    v = fn()
+    m[key] = v
+    return v
 end
 

@@ -65,7 +65,8 @@ class FileTranspiler(
                 """minOrNull|maxOrNull|minByOrNull|maxByOrNull|""" +
                 """distinct|reversed|sortedBy|sortedByDescending|""" +
                 """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
-                """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap""" +
+                """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap|""" +
+                """isEmpty|isNotEmpty|getOrPut""" +
                 """)\s*[\({]""" +
                 """|\.(?:keys|values|entries)\b"""
         )
