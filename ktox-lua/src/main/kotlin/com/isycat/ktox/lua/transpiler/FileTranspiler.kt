@@ -53,7 +53,7 @@ class FileTranspiler(
             "com.isycat.ktox.",
         )
 
-        /** Regex that matches any ktox-lib function call (scope or iterable). */
+        /** Regex that matches any ktox-lib function call (scope, iterable, or map). */
         private val SCOPE_FN_REGEX = Regex(
             """\.(?:""" +
                 """also|let|takeIf|""" +
@@ -64,8 +64,10 @@ class FileTranspiler(
                 """find|first|firstOrNull|last|lastOrNull|""" +
                 """minOrNull|maxOrNull|minByOrNull|maxByOrNull|""" +
                 """distinct|reversed|sortedBy|sortedByDescending|""" +
-                """groupBy|associateBy|zip|toList|plus|take|drop|joinToString""" +
-                """)\s*[\({]"""
+                """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
+                """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap""" +
+                """)\s*[\({]""" +
+                """|\.(?:keys|values|entries)\b"""
         )
     }
 

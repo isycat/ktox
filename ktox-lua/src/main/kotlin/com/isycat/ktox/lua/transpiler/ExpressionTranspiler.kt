@@ -70,6 +70,30 @@ class ExpressionTranspiler(
             "arrayOf", "arrayListOf",
             "emptyList", "emptySet", "emptyArray",
         )
+
+        /**
+         * Kotlin map constructor functions that are transpiled to Lua table
+         * literals with key-value syntax `{[key] = value, ...}`.
+         *
+         * `mapOf("a" to 1, "b" to 2)` → `{["a"] = 1, ["b"] = 2}`
+         * `emptyMap()`                 → `{}`
+         */
+        val MAP_CONSTRUCTORS: Set<String> = setOf(
+            "mapOf", "mutableMapOf", "emptyMap",
+        )
+
+        /**
+         * Kotlin map functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua.
+         * Routed the same way as [ITERABLE_FUNCTIONS]:
+         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
+         */
+        val MAP_FUNCTIONS: Set<String> = setOf(
+            "containsKey", "containsValue",
+            "getOrDefault", "getOrElse",
+            "mapValues", "mapKeys",
+            "filterKeys", "filterValues",
+            "toMap",
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -85,7 +109,7 @@ class ExpressionTranspiler(
 
     /** True when [name] should be routed through a `ktox_<name>` helper. */
     private fun isKtoxLibFunction(name: String): Boolean =
-        name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS
+        name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS
 
     // -------------------------------------------------------------------------
     // Null-safe chain data
@@ -344,8 +368,12 @@ class ExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 // .length / .size → Lua length operator #
                 val propName = selector.getReferencedName()
-                if (propName == "length" || propName == "size") "#$receiver"
-                else "$receiver.$propName"
+                when {
+                    propName == "length" || propName == "size" -> "#$receiver"
+                    propName == "keys" || propName == "values" || propName == "entries" ->
+                        "ktox_$propName($receiver)"
+                    else -> "$receiver.$propName"
+                }
             }
             else -> "$receiver.${expr(selector)}"
         }
@@ -387,6 +415,20 @@ class ExpressionTranspiler(
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && callee in LIST_CONSTRUCTORS) {
             return "{$args}"
+        }
+
+        // Kotlin map constructors → Lua table literal {[key] = value, ...}.
+        // Each argument should be a `key to value` pair expression.
+        if (calleeRef != null && callee in MAP_CONSTRUCTORS) {
+            val pairs = e.valueArguments.joinToString(", ") { arg ->
+                val argExpr = arg.getArgumentExpression()
+                if (argExpr is KtBinaryExpression && argExpr.operationReference.text == "to") {
+                    "[${expr(argExpr.left)}] = ${expr(argExpr.right)}"
+                } else {
+                    expr(argExpr)
+                }
+            }
+            return "{$pairs}"
         }
 
         // Detect constructor calls: an unqualified name with an upper-case first
@@ -445,7 +487,10 @@ class ExpressionTranspiler(
             KtTokens.ELVIS -> return "($left ~= nil and $left or $right)"
             KtTokens.IN_KEYWORD -> return transpileInExpr(left, e.right, negated = false)
             KtTokens.NOT_IN -> return transpileInExpr(left, e.right, negated = true)
-            else -> e.operationReference.text
+            else -> {
+                if (e.operationReference.text == "to") return "{$left, $right}" // Kotlin Pair
+                e.operationReference.text
+            }
         }
         return "$left $op $right"
     }
