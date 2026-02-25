@@ -6,6 +6,7 @@ ktox_require("features/CollectionDemo")
 ktox_require("features/ControlFlowDemo")
 ktox_require("features/Shapes")
 ktox_require("features/Animal")
+ktox_require("features/MapDemo")
 ktox_require("features/NullSafetyDemo")
 
 local function main()
@@ -39,6 +40,9 @@ local function main()
     println("-----------------------")
     println("demoCollections()")
     println(demoCollections())
+    println("-----------------------")
+    println("demoMaps()")
+    println(demoMaps())
     println("-----------------------")
 end
 

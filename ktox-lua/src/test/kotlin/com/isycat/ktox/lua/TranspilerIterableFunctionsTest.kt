@@ -631,4 +631,56 @@ class TranspilerIterableFunctionsTest {
         assertContains(lua, "#it")
         assertFalse(lua.contains("it.length"), ".length inside lambda must not appear in Lua output")
     }
+
+    // -------------------------------------------------------------------------
+    // minus on list
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `minus on list emits ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> = t.minus(3)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minus(t, 3)")
+    }
+
+    // -------------------------------------------------------------------------
+    // isNullOrEmpty on list
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `isNullOrEmpty on list emits ktox_isNullOrEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>?): Boolean = t.isNullOrEmpty()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_isNullOrEmpty(t)")
+    }
+
+    // -------------------------------------------------------------------------
+    // in operator on list
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `in operator on list emits ktox_contains`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): Boolean = 3 in t
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_contains(t, 3)")
+    }
+
+    @Test
+    fun `not-in operator on list emits not ktox_contains`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): Boolean = 3 !in t
+            """.trimIndent()
+        )
+        assertContains(lua, "not ktox_contains(t, 3)")
+    }
 }

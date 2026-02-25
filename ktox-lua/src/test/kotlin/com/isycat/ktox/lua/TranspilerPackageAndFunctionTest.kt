@@ -58,7 +58,7 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function greet(name)
-                return "Hello, " + name
+                return "Hello, " .. name
             end
         """.trimIndent().trim()
         )
