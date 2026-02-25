@@ -40,6 +40,11 @@ fun demoMaps(): Int {
     // forEach: iterate over all entries
     scores.forEach { (k, v) -> println(k) }
 
+    // for ((k, v) in map): destructuring loop
+    for ((k, v) in scores) {
+        println(k)
+    }
+
     // filter: keep entries matching predicate
     val high = scores.filter { (k, v) -> v >= 15 }   // {bob:20, carol:15}
 
@@ -52,18 +57,38 @@ fun demoMaps(): Int {
     val total = scores.count()                         // 3
     val bigCount = scores.count { (k, v) -> v >= 15 } // 2 (bob, carol)
 
-    // isEmpty / isNotEmpty
+    // isEmpty / isNotEmpty / isNullOrEmpty
     val emptyCheck = empty.isEmpty()                   // true
     val notEmptyCheck = scores.isNotEmpty()            // true
+    val nullOrEmptyCheck = empty.isNullOrEmpty()       // true
 
     // getOrPut: returns existing value or inserts the default
     val putResult = mutable.getOrPut("x") { 99 }      // 1 (already exists)
     val newPut = mutable.getOrPut("y") { 42 }         // 42 (inserted)
 
+    // plus: merge maps
+    val extras = mapOf("dave" to 5)
+    val merged = scores.plus(extras)                   // 4 entries
+
+    // minus: remove a key
+    val withoutBob = scores.minus("bob")               // 2 entries
+
+    // putAll: copy entries from another map (mutating)
+    mutable.putAll(mapOf("z" to 100))
+
+    // contains / in operator
+    val aliceIn = "alice" in scores                    // true
+    val daveIn = "dave" in scores                      // false
+
+    // linkedMapOf constructor
+    val linked = linkedMapOf("one" to 1, "two" to 2)
+
     return aliceScore + daveScore + elseScore +
         (if (hasAlice) 1 else 0) + (if (hasScore10) 1 else 0) +
         (if (anyBig) 1 else 0) + (if (allPos) 1 else 0) + (if (noneNeg) 1 else 0) +
         (if (emptyCheck) 1 else 0) + (if (notEmptyCheck) 1 else 0) +
-        total + bigCount + putResult + newPut
-    // 10 + 0 + (-1) + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 3 + 2 + 1 + 42 = 64
+        (if (nullOrEmptyCheck) 1 else 0) +
+        total + bigCount + putResult + newPut +
+        (if (aliceIn) 1 else 0) + (if (!daveIn) 1 else 0)
+    // 10 + 0 + (-1) + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 3 + 2 + 1 + 42 + 1 + 1 = 67
 }

@@ -52,8 +52,9 @@ class ExpressionTranspiler(
             "distinct", "reversed",
             "sortedBy", "sortedByDescending",
             "groupBy", "associateBy",
-            "zip", "contains", "toList", "plus",
+            "zip", "contains", "toList", "plus", "minus",
             "take", "drop", "joinToString",
+            "isNullOrEmpty",
         )
 
         /**
@@ -79,7 +80,7 @@ class ExpressionTranspiler(
          * `emptyMap()`                 → `{}`
          */
         val MAP_CONSTRUCTORS: Set<String> = setOf(
-            "mapOf", "mutableMapOf", "emptyMap",
+            "mapOf", "mutableMapOf", "linkedMapOf", "emptyMap",
         )
 
         /**
@@ -93,8 +94,9 @@ class ExpressionTranspiler(
             "mapValues", "mapKeys",
             "filterKeys", "filterValues",
             "toMap",
-            "isEmpty", "isNotEmpty",
+            "isEmpty", "isNotEmpty", "isNullOrEmpty",
             "getOrPut",
+            "putAll",
         )
 
         /**
@@ -576,7 +578,7 @@ class ExpressionTranspiler(
                 val hi = expr(rangeExpr.left)
                 "($left >= $lo and $left <= $hi)"
             }
-            else -> "true --[[ $left in ${expr(rangeExpr)} ]]"
+            else -> "ktox_contains(${expr(rangeExpr)}, $left)"
         }
         return if (negated) "not $check" else check
     }
@@ -787,7 +789,19 @@ class ExpressionTranspiler(
     }
 
     private fun transpileFor(e: KtForExpression) {
-        val param = e.loopParameter?.name ?: "_"
+        val loopParam = e.loopParameter
+        val destr = loopParam?.destructuringDeclaration
+
+        // Destructuring loop: for ((k, v) in map) → for k, v in pairs(map) do
+        if (destr != null) {
+            val params = destr.entries.joinToString(", ") { it.name ?: "_" }
+            writer.beginBlock("for $params in pairs(${expr(e.loopRange)}) do")
+            transpileBody(e.body)
+            writer.endBlock()
+            return
+        }
+
+        val param = loopParam?.name ?: "_"
         val range = e.loopRange
 
         // Detect `step` wrapping: (coreRange) step n

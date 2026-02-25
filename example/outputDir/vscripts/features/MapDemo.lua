@@ -40,6 +40,9 @@ function demoMaps()
     ktox_mapForEach(scores, function(k, v)
         return println(k)
     end)
+    for k, v in pairs(scores) do
+        println(k)
+    end
     local high = ktox_mapFilter(scores, function(k, v)
         return v >= 15
     end)
@@ -58,12 +61,20 @@ function demoMaps()
     end)
     local emptyCheck = ktox_isEmpty(empty)
     local notEmptyCheck = ktox_isNotEmpty(scores)
+    local nullOrEmptyCheck = ktox_isNullOrEmpty(empty)
     local putResult = ktox_getOrPut(mutable, "x", function()
         return 99
     end)
     local newPut = ktox_getOrPut(mutable, "y", function()
         return 42
     end)
-    return aliceScore + daveScore + elseScore + ((hasAlice and 1 or 0)) + ((hasScore10 and 1 or 0)) + ((anyBig and 1 or 0)) + ((allPos and 1 or 0)) + ((noneNeg and 1 or 0)) + ((emptyCheck and 1 or 0)) + ((notEmptyCheck and 1 or 0)) + total + bigCount + putResult + newPut
+    local extras = {["dave"] = 5}
+    local merged = ktox_plus(scores, extras)
+    local withoutBob = ktox_minus(scores, "bob")
+    ktox_putAll(mutable, {["z"] = 100})
+    local aliceIn = ktox_contains(scores, "alice")
+    local daveIn = ktox_contains(scores, "dave")
+    local linked = {["one"] = 1, ["two"] = 2}
+    return aliceScore + daveScore + elseScore + ((hasAlice and 1 or 0)) + ((hasScore10 and 1 or 0)) + ((anyBig and 1 or 0)) + ((allPos and 1 or 0)) + ((noneNeg and 1 or 0)) + ((emptyCheck and 1 or 0)) + ((notEmptyCheck and 1 or 0)) + ((nullOrEmptyCheck and 1 or 0)) + total + bigCount + putResult + newPut + ((aliceIn and 1 or 0)) + ((not daveIn and 1 or 0))
 end
 

@@ -83,7 +83,7 @@ fun main() {
 
     // ---------- map functions (mapOf, containsKey, mapValues, etc.) ----------
     println("demoMaps()")
-    println(demoMaps())             // 64
+    println(demoMaps())             // 67
     println("-----------------------")
 }
 

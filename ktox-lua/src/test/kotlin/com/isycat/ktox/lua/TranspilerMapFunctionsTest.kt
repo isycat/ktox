@@ -422,4 +422,102 @@ class TranspilerMapFunctionsTest {
         assertContains(lua, "function(k, v)")
         assertFalse(lua.contains("function(_)"), "destructuring must not collapse to underscore")
     }
+
+    // -------------------------------------------------------------------------
+    // linkedMapOf constructor
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `linkedMapOf emits Lua key-value table`() {
+        val lua = transpileSource(
+            """
+            fun test(): Map<String, Int> = linkedMapOf("a" to 1, "b" to 2)
+            """.trimIndent()
+        )
+        assertContains(lua, """["a"] = 1""")
+        assertContains(lua, """["b"] = 2""")
+        assertFalse(lua.contains("linkedMapOf("), "linkedMapOf must not appear in Lua output")
+    }
+
+    // -------------------------------------------------------------------------
+    // isNullOrEmpty
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `isNullOrEmpty on map emits ktox_isNullOrEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>?): Boolean = m.isNullOrEmpty()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_isNullOrEmpty(m)")
+    }
+
+    // -------------------------------------------------------------------------
+    // putAll
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `putAll emits ktox_putAll`() {
+        val lua = transpileSource(
+            """
+            fun test(m: MutableMap<String, Int>, other: Map<String, Int>) { m.putAll(other) }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_putAll(m, other)")
+        assertFalse(lua.contains("m:putAll"), "should not use colon syntax")
+    }
+
+    // -------------------------------------------------------------------------
+    // for ((k, v) in map) – destructuring loop
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `for loop with destructuring emits pairs iteration`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>) { for ((k, v) in m) { println(k) } }
+            """.trimIndent()
+        )
+        assertContains(lua, "for k, v in pairs(m) do")
+        assertFalse(lua.contains("ipairs"), "destructuring for-loop over map must not use ipairs")
+    }
+
+    // -------------------------------------------------------------------------
+    // key in map / key !in map
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `in operator on map emits ktox_contains`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = "alice" in m
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_contains(m, "alice")""")
+    }
+
+    @Test
+    fun `not-in operator on map emits not ktox_contains`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Boolean = "alice" !in m
+            """.trimIndent()
+        )
+        assertContains(lua, """not ktox_contains(m, "alice")""")
+    }
+
+    // -------------------------------------------------------------------------
+    // minus on map
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `minus on map emits ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Map<String, Int> = m.minus("alice")
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_minus(m, "alice")""")
+    }
 }
