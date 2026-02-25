@@ -61,6 +61,23 @@ class KotlinToLuaTranspiler : AutoCloseable {
     }
 
     /**
+     * Like [transpile] but also returns the source mapping.
+     *
+     * @see FileTranspiler.transpileWithMapping
+     */
+    fun transpileWithMapping(
+        sourceFile: File,
+        classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+        skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+    ): TranspileResult {
+        val ktFile = parseFile(sourceFile)
+        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex)
+            .transpileWithMapping()
+    }
+
+    /**
      * Build a symbol index mapping every top-level Kotlin declaration FQN to
      * the require path of the `.lua` file that will contain it.
      *
