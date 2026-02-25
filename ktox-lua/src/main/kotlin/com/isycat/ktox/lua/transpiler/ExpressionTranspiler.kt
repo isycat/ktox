@@ -55,6 +55,21 @@ class ExpressionTranspiler(
             "zip", "contains", "toList", "plus",
             "take", "drop", "joinToString",
         )
+
+        /**
+         * Kotlin collection / array constructor functions that are transpiled
+         * directly to Lua table literals `{...}` because no equivalent global
+         * function exists in Lua.
+         *
+         * `listOf(1, 2, 3)` → `{1, 2, 3}`
+         * `emptyList()`     → `{}`
+         */
+        val LIST_CONSTRUCTORS: Set<String> = setOf(
+            "listOf", "mutableListOf",
+            "setOf", "mutableSetOf",
+            "arrayOf", "arrayListOf",
+            "emptyList", "emptySet", "emptyArray",
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -326,7 +341,12 @@ class ExpressionTranspiler(
                 val args = transpileArgs(selector)
                 "$receiver:$funcName($args)"
             }
-            is KtNameReferenceExpression -> "$receiver.${selector.getReferencedName()}"
+            is KtNameReferenceExpression -> {
+                // .length / .size → Lua length operator #
+                val propName = selector.getReferencedName()
+                if (propName == "length" || propName == "size") "#$receiver"
+                else "$receiver.$propName"
+            }
             else -> "$receiver.${expr(selector)}"
         }
     }
@@ -363,6 +383,11 @@ class ExpressionTranspiler(
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: expr(e.calleeExpression)
         val args = transpileArgs(e)
+
+        // Kotlin collection / array constructors → Lua table literal {args}.
+        if (calleeRef != null && callee in LIST_CONSTRUCTORS) {
+            return "{$args}"
+        }
 
         // Detect constructor calls: an unqualified name with an upper-case first
         // letter that is NOT in the replacements map (those are string literals).

@@ -94,7 +94,7 @@ fun demoCollections(): Int {
 
     // joinToString
     val joined = numbers.joinToString(", ")         // "1, 2, 3, 4, 5"
-    val joinedFn = numbers.joinToString("-") { it * 2 }  // "2-4-6-8-10"
+    val joinedFn = numbers.joinToString("-") { "${it * 2}" }  // "2-4-6-8-10"
 
     // Return a checksum so the function is not pure dead-code
     return sum + evenCount + (if (hasEven) 1 else 0) + (if (allPositive) 1 else 0) +

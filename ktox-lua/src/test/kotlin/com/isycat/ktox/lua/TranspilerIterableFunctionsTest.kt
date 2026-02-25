@@ -506,9 +506,129 @@ class TranspilerIterableFunctionsTest {
     fun `joinToString with separator and transform`() {
         val lua = transpileSource(
             """
-            fun test(t: List<Int>): String = t.joinToString("-") { it * 2 }
+            fun test(t: List<Int>): String = t.joinToString("-") { "${'$'}{it * 2}" }
             """.trimIndent()
         )
         assertContains(lua, """ktox_joinToString(t, "-", function(it)""")
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection constructors → Lua table literals
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `listOf emits Lua table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2, 3)
+            """.trimIndent()
+        )
+        assertContains(lua, "{1, 2, 3}")
+        assertFalse(lua.contains("listOf("), "listOf must not appear in Lua output")
+    }
+
+    @Test
+    fun `listOf empty emits empty table`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf()
+            """.trimIndent()
+        )
+        assertContains(lua, "{}")
+        assertFalse(lua.contains("listOf("), "listOf must not appear in Lua output")
+    }
+
+    @Test
+    fun `mutableListOf emits Lua table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(): MutableList<Int> = mutableListOf(10, 20)
+            """.trimIndent()
+        )
+        assertContains(lua, "{10, 20}")
+        assertFalse(lua.contains("mutableListOf("), "mutableListOf must not appear in Lua output")
+    }
+
+    @Test
+    fun `setOf emits Lua table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(): Set<String> = setOf("a", "b")
+            """.trimIndent()
+        )
+        assertContains(lua, """{"a", "b"}""")
+        assertFalse(lua.contains("setOf("), "setOf must not appear in Lua output")
+    }
+
+    @Test
+    fun `arrayOf emits Lua table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(): Array<Int> = arrayOf(7, 8, 9)
+            """.trimIndent()
+        )
+        assertContains(lua, "{7, 8, 9}")
+        assertFalse(lua.contains("arrayOf("), "arrayOf must not appear in Lua output")
+    }
+
+    @Test
+    fun `emptyList emits empty table`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = emptyList()
+            """.trimIndent()
+        )
+        assertContains(lua, "{}")
+        assertFalse(lua.contains("emptyList("), "emptyList must not appear in Lua output")
+    }
+
+    @Test
+    fun `listOf inside flatMap lambda emits table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> = t.flatMap { listOf(it, it) }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_flatMap(t, function(it)")
+        assertContains(lua, "{it, it}")
+        assertFalse(lua.contains("listOf("), "listOf must not appear in Lua output")
+    }
+
+    // -------------------------------------------------------------------------
+    // .length / .size → Lua # operator
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `dot length property maps to Lua hash operator`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String): Int = s.length
+            """.trimIndent()
+        )
+        assertContains(lua, "#s")
+        assertFalse(lua.contains("s.length"), ".length must not appear in Lua output")
+    }
+
+    @Test
+    fun `dot size property maps to Lua hash operator`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): Int = t.size
+            """.trimIndent()
+        )
+        assertContains(lua, "#t")
+        assertFalse(lua.contains("t.size"), ".size must not appear in Lua output")
+    }
+
+    @Test
+    fun `length used inside lambda maps to hash operator`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>): List<String> = t.sortedBy { it.length }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_sortedBy(t, function(it)")
+        assertContains(lua, "#it")
+        assertFalse(lua.contains("it.length"), ".length inside lambda must not appear in Lua output")
     }
 }

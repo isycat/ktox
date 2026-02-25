@@ -12,7 +12,7 @@ end
 
 
 function demoCollections()
-    local numbers = listOf(1, 2, 3, 4, 5)
+    local numbers = {1, 2, 3, 4, 5}
     ktox_forEach(numbers, function(it)
         return println(it)
     end)
@@ -29,7 +29,7 @@ function demoCollections()
         return it % 2 == 0
     end)
     local flat = ktox_flatMap(numbers, function(it)
-        return listOf(it, it)
+        return {it, it}
     end)
     local sum = ktox_fold(numbers, 0, function(acc, v)
         return acc + v
@@ -65,21 +65,21 @@ function demoCollections()
     local lastEl = ktox_last(numbers)
     local minVal = ktox_minOrNull(numbers)
     local maxVal = ktox_maxOrNull(numbers)
-    local words = listOf("banana", "apple", "cherry")
+    local words = {"banana", "apple", "cherry"}
     local shortest = ktox_minByOrNull(words, function(it)
-        return it.length
+        return #it
     end)
     local longest = ktox_maxByOrNull(words, function(it)
-        return it.length
+        return #it
     end)
-    local dupes = listOf(1, 2, 2, 3, 3, 3)
+    local dupes = {1, 2, 2, 3, 3, 3}
     local unique = ktox_distinct(dupes)
     local rev = ktox_reversed(numbers)
     local sortedAsc = ktox_sortedBy(words, function(it)
-        return it.length
+        return #it
     end)
     local sortedDesc = ktox_sortedByDescending(words, function(it)
-        return it.length
+        return #it
     end)
     local grouped = ktox_groupBy(numbers, function(it)
         return (it % 2 == 0 and "even" or "odd")
@@ -95,7 +95,7 @@ function demoCollections()
     local combined = ktox_plus(firstTwo, afterTwo)
     local joined = ktox_joinToString(numbers, ", ")
     local joinedFn = ktox_joinToString(numbers, "-", function(it)
-        return it * 2
+        return tostring(it * 2)
     end)
     return sum + evenCount + ((hasEven and 1 or 0)) + ((allPositive and 1 or 0)) + ((noneNegative and 1 or 0)) + ((has3 and 1 or 0)) + ((not has9 and 1 or 0))
 end
