@@ -36,21 +36,46 @@ end
 
 function demoScopeFunctions()
     local base = 5
-    local logged = ktox_also(base, function(it)
-        return println(it)
-    end)
-    local doubled = ktox_let(logged, function(it)
-        return it * 2
-    end)
-    local tripled = ktox_let(doubled, function(n)
-        return n + doubled
-    end)
-    local positive = ktox_takeIf(tripled, function(it)
-        return it > 0
-    end)
-    local negative = ktox_takeIf(tripled, function(it)
-        return it < 0
-    end)
+    local logged
+    do
+        local __t0 = base
+        local __t1 = (__t0 ~= nil) and ktox_also(__t0, function(it)
+            return println(it)
+        end) or nil
+        logged = __t1
+    end
+    local doubled
+    do
+        local __t0 = logged
+        local __t1 = (__t0 ~= nil) and ktox_let(__t0, function(it)
+            return it * 2
+        end) or nil
+        doubled = __t1
+    end
+    local tripled
+    do
+        local __t0 = doubled
+        local __t1 = (__t0 ~= nil) and ktox_let(__t0, function(n)
+            return n + doubled
+        end) or nil
+        tripled = __t1
+    end
+    local positive
+    do
+        local __t0 = tripled
+        local __t1 = (__t0 ~= nil) and ktox_takeIf(__t0, function(it)
+            return it > 0
+        end) or nil
+        positive = __t1
+    end
+    local negative
+    do
+        local __t0 = tripled
+        local __t1 = (__t0 ~= nil) and ktox_takeIf(__t0, function(it)
+            return it < 0
+        end) or nil
+        negative = __t1
+    end
     local maybeNull = nil
     local safe
     do
