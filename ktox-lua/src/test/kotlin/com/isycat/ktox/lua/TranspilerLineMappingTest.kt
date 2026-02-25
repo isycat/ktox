@@ -185,6 +185,7 @@ class TranspilerLineMappingTest {
         TranspileKotlinToLuaTask.writeMappingsYaml(
             dest,
             mapOf(
+                // lines 1-2 both map to kotlin 5 → collapsed to range "1-2: 5"
                 "Main.lua" to listOf(1 to 5, 2 to 5, 3 to 10),
                 "features/Foo.lua" to listOf(1 to 1, 2 to 3),
             ),
@@ -192,9 +193,33 @@ class TranspilerLineMappingTest {
         val text = dest.readText()
         assertTrue(text.contains("Main.lua:"), "should contain Main.lua section")
         assertTrue(text.contains("features/Foo.lua:"), "should contain features/Foo.lua section")
-        assertTrue(text.contains("  1: 5"), "should contain lua line 1 → kotlin 5 for Main.lua")
-        assertTrue(text.contains("  3: 10"), "should contain lua line 3 → kotlin 10")
-        assertTrue(text.contains("  2: 3"), "should contain lua line 2 → kotlin 3 for Foo.lua")
+        assertTrue(text.contains("  1-2: 5"), "lines 1-2 both map to kotlin 5, should be collapsed to range")
+        assertTrue(text.contains("  3: 10"), "single line 3 → kotlin 10 should remain as-is")
+        assertTrue(text.contains("  1: 1"), "single line 1 → kotlin 1 in Foo.lua")
+        assertTrue(text.contains("  2: 3"), "single line 2 → kotlin 3 in Foo.lua")
+    }
+
+    @Test
+    fun `writeMappingsYaml collapses consecutive same-kotlin-line entries into ranges`() {
+        val dest = File(tempDir, "mappings.yaml")
+        TranspileKotlinToLuaTask.writeMappingsYaml(
+            dest,
+            mapOf(
+                "Test.lua" to listOf(
+                    1 to 1, 2 to 1, 3 to 1, 4 to 1, 5 to 1,  // 5-line run → 1-5: 1
+                    6 to 7,                                      // single → 6: 7
+                    7 to 9, 8 to 9,                              // 2-line run → 7-8: 9
+                ),
+            ),
+        )
+        val text = dest.readText()
+        assertTrue(text.contains("  1-5: 1"), "five-line run should be collapsed to 1-5: 1")
+        assertTrue(text.contains("  6: 7"),   "single entry should be emitted as 6: 7")
+        assertTrue(text.contains("  7-8: 9"), "two-line run should be collapsed to 7-8: 9")
+        // Must not emit per-line spam
+        assertFalse(text.contains("  2: 1"),  "individual line 2: 1 must not appear when collapsed")
+        assertFalse(text.contains("  3: 1"),  "individual line 3: 1 must not appear when collapsed")
+        assertFalse(text.contains("  8: 9"),  "individual line 8: 9 must not appear when collapsed")
     }
 
     @Test
@@ -252,12 +277,14 @@ class TranspilerLineMappingTest {
         TranspileKotlinToLuaTask.writeMappingsYaml(dest, mapOf("Test.lua" to result.mapping))
         val text = dest.readText()
 
-        // Every entry from the mapping must appear in the YAML
-        for ((luaLine, kotlinLine) in result.mapping) {
-            assertTrue(
-                text.contains("  $luaLine: $kotlinLine"),
-                "YAML must contain entry '$luaLine: $kotlinLine'",
-            )
+        // Every distinct Kotlin source line referenced in the mapping must appear
+        // in the YAML.  With range collapsing, individual Lua lines within a run
+        // are no longer emitted separately — we just verify source coverage.
+        val distinctKotlinLines = result.mapping.map { it.second }.toSet()
+        for (kotlinLine in distinctKotlinLines) {
+            assertTrue(text.contains(": $kotlinLine"), "YAML must reference kotlin line $kotlinLine")
         }
+        // The file must also have the section header.
+        assertTrue(text.contains("Test.lua:"), "YAML must contain Test.lua section")
     }
 }

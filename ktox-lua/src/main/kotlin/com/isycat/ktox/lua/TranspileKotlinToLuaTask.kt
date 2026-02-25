@@ -166,14 +166,20 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         /**
          * Serialise [mappings] to a hand-written YAML file at [dest].
          *
-         * Format:
+         * Consecutive Lua lines that map to the **same** Kotlin source line are
+         * collapsed into a single range entry to keep the file compact:
+         *
          * ```yaml
          * # ktox-lua source mapping
          * features/ControlFlowDemo.lua:
-         *   1: 1
-         *   2: 3
+         *   1-9: 1
+         *   10: 13
+         *   11-14: 14
          *   ...
          * ```
+         *
+         * A single Lua line is emitted as `N: K`; a run of two or more is
+         * emitted as `N-M: K`.
          */
         internal fun writeMappingsYaml(
             dest: File,
@@ -182,12 +188,29 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             val sb = StringBuilder()
             sb.appendLine("# ktox-lua source mapping")
             sb.appendLine("# Maps every generated Lua line to the originating Kotlin source line.")
-            sb.appendLine("# Format:  <lua_file>:  <lua_line>: <kotlin_line>")
+            sb.appendLine("# Format:  <lua_file>:  <lua_line_or_range>: <kotlin_line>")
             sb.appendLine()
             for ((luaFile, lines) in mappings.entries.sortedBy { it.key }) {
                 sb.appendLine("${luaFile.replace('\\', '/')}:")
-                for ((luaLine, kotlinLine) in lines) {
-                    sb.appendLine("  $luaLine: $kotlinLine")
+                var i = 0
+                while (i < lines.size) {
+                    val (startLua, kotlinLine) = lines[i]
+                    var endLua = startLua
+                    // Extend the run while the Kotlin line is the same and Lua
+                    // lines remain consecutive (dense forward-fill guarantees this).
+                    while (i + 1 < lines.size &&
+                        lines[i + 1].second == kotlinLine &&
+                        lines[i + 1].first == endLua + 1
+                    ) {
+                        i++
+                        endLua = lines[i].first
+                    }
+                    if (startLua == endLua) {
+                        sb.appendLine("  $startLua: $kotlinLine")
+                    } else {
+                        sb.appendLine("  $startLua-$endLua: $kotlinLine")
+                    }
+                    i++
                 }
             }
             dest.writeText(sb.toString())
