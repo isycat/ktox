@@ -2,7 +2,10 @@ package com.example
 
 import com.example.math.Calculator
 import com.example.features.demoCollections
+import com.example.features.demoCompoundAssignment
 import com.example.features.demoControlFlow
+import com.example.features.demoCounter
+import com.example.features.demoDoWhile
 import com.example.features.demoEnum
 import com.example.features.demoInheritance
 import com.example.features.demoMaps
@@ -10,6 +13,7 @@ import com.example.features.demoNullSafety
 import com.example.features.demoObject
 import com.example.features.demoScopeFunctions
 import com.example.features.demoStringTemplate
+import com.example.features.demoTypeWhen
 import com.example.features.demoWhen
 import com.example.features.demoWhenV2
 
@@ -18,18 +22,6 @@ import com.example.features.demoWhenV2
  *
  * Every supported language feature is exercised on the run path so that
  * `./gradlew runLua` proves all generated Lua is valid and correct.
- *
- * Expected output:
- *   5
- *   20
- *   Animal: Rex, Rex says: Woof!
- *   RED
- *   RED
- *   two
- *   20
- *   Running on Lua 5
- *   -10
- *   22
  */
 fun main() {
     // ---------- classes + methods ----------
@@ -53,7 +45,7 @@ fun main() {
     // ---------- when expression ----------
     println("demoWhen() & V2")
     println(demoWhen(2))            // two
-    println(demoWhenV2(5))            // four-to-six"
+    println(demoWhenV2(5))          // four-to-six
     println("-----------------------")
 
     // ---------- control flow (for/while/if-expr) ----------
@@ -68,12 +60,12 @@ fun main() {
 
     // ---------- null-safe chain (?. / ?:) ----------
     println("demoNullSafety()")
-    println(demoNullSafety())       // 10
+    println(demoNullSafety())       // -10
     println("-----------------------")
 
     // ---------- `also`, `let`, and `takeIf` scope functions ----------
     println("demoScopeFunctions()")
-    println(demoScopeFunctions())
+    println(demoScopeFunctions())   // 19
     println("-----------------------")
 
     // ---------- collection functions (map, filter, forEach, etc.) ----------
@@ -84,6 +76,22 @@ fun main() {
     // ---------- map functions (mapOf, containsKey, mapValues, etc.) ----------
     println("demoMaps()")
     println(demoMaps())             // 67
+    println("-----------------------")
+
+    // ---------- operators (compound assignment, ++/--, unary, do-while) ----------
+    println("demoCompoundAssignment()")
+    println(demoCompoundAssignment())  // 24
+    println("demoDoWhile()")
+    println(demoDoWhile())             // 5
+    println("-----------------------")
+
+    // ---------- class features (body properties, getter, setter, type-when) ----------
+    println("demoCounter()")
+    println(demoCounter())             // 3
+    println("demoTypeWhen")
+    println(demoTypeWhen("hello"))     // string
+    println(demoTypeWhen(42))          // number
+    println(demoTypeWhen(true))        // boolean
     println("-----------------------")
 }
 
