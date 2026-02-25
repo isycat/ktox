@@ -9,6 +9,18 @@
 -- counter rather than table.insert (avoids the function-call overhead).
 
 -- -------------------------------------------------------------------------
+-- Require deduplication
+-- -------------------------------------------------------------------------
+
+-- ktox_require: deduplicated require. Calls require() at most once per path.
+local _ktox_required = {}
+function ktox_require(path)
+    if _ktox_required[path] then return end
+    _ktox_required[path] = true
+    return require(path)
+end
+
+-- -------------------------------------------------------------------------
 -- Scope functions
 -- -------------------------------------------------------------------------
 

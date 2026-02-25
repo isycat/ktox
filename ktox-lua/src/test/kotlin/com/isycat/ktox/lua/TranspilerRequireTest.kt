@@ -46,7 +46,7 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """require("com/example/util/Utils")""")
+        assertContains(lua, """ktox_require("com/example/util/Utils")""")
     }
 
     @Test
@@ -59,7 +59,7 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """require("com/example/util/Utils")""")
+        assertContains(lua, """ktox_require("com/example/util/Utils")""")
         assertFalse(lua.contains("local U ="), "alias should not produce a local binding")
     }
 
@@ -119,8 +119,8 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """require("com/example/math/Calculator")""")
-        assertContains(lua, """require("com/example/io/Logger")""")
+        assertContains(lua, """ktox_require("com/example/math/Calculator")""")
+        assertContains(lua, """ktox_require("com/example/io/Logger")""")
     }
 
     @Test
@@ -147,7 +147,7 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """require("math/Calculator")""")
+        assertContains(lua, """ktox_require("math/Calculator")""")
     }
 
     @Test
@@ -160,8 +160,8 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """require("math/Calculator")""")
-        assertContains(lua, """require("com/other/Lib")""")
+        assertContains(lua, """ktox_require("math/Calculator")""")
+        assertContains(lua, """ktox_require("com/other/Lib")""")
     }
 
     @Test
@@ -173,7 +173,7 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """require("Main")""")
+        assertContains(lua, """ktox_require("Main")""")
     }
 
     @Test
@@ -185,7 +185,7 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "",
         )
-        assertContains(lua, """require("com/example/math/Calculator")""")
+        assertContains(lua, """ktox_require("com/example/math/Calculator")""")
     }
 
     // -------------------------------------------------------------------------
@@ -211,9 +211,11 @@ class TranspilerRequireTest {
             """.trimIndent(),
             symbolIndex = index,
         )
-        assertContains(lua, """require("features/ControlFlowDemo")""")
+        assertContains(lua, """ktox_require("features/ControlFlowDemo")""")
         assertFalse(lua.contains("""require("features/demoControlFlow")"""),
             "should not require the function name as a file")
+        assertFalse(lua.contains("""ktox_require("features/demoControlFlow")"""),
+            "should not ktox_require the function name as a file")
     }
 
     @Test
@@ -230,7 +232,7 @@ class TranspilerRequireTest {
             """.trimIndent(),
             symbolIndex = index,
         )
-        val count = lua.lines().count { it.trim() == """require("features/ControlFlowDemo")""" }
+        val count = lua.lines().count { it.trim() == """ktox_require("features/ControlFlowDemo")""" }
         assert(count == 1) { "Expected exactly 1 require, got $count" }
     }
 
@@ -248,7 +250,7 @@ class TranspilerRequireTest {
             """.trimIndent(),
             symbolIndex = index,
         )
-        val count = lua.lines().count { it.trim() == """require("features/Animal")""" }
+        val count = lua.lines().count { it.trim() == """ktox_require("features/Animal")""" }
         assert(count == 1) { "Expected exactly 1 require, got $count" }
     }
 
@@ -262,6 +264,6 @@ class TranspilerRequireTest {
             """.trimIndent(),
             symbolIndex = emptyMap(),
         )
-        assertContains(lua, """require("com/example/util/Utils")""")
+        assertContains(lua, """ktox_require("com/example/util/Utils")""")
     }
 }
