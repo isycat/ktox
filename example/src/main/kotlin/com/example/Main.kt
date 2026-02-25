@@ -32,34 +32,52 @@ import com.example.features.demoWhenV2
  */
 fun main() {
     // ---------- classes + methods ----------
+    println("Calculator()")
     val calc = Calculator()
     println(calc.add(2, 3))         // 5
     println(calc.multiply(4, 5))    // 20
 
     // ---------- inheritance ----------
+    println("demoInheritance()")
     println(demoInheritance())      // Animal: Rex, Rex says: Woof!
+    println("-----------------------")
 
     // ---------- enum + object ----------
+    println("demoEnum()")
     println(demoEnum())             // RED
+    println("demoObject()")
     println(demoObject())           // RED
+    println("-----------------------")
 
     // ---------- when expression ----------
+    println("demoWhen() & V2")
     println(demoWhen(2))            // two
     println(demoWhenV2(5))            // four-to-six"
+    println("-----------------------")
 
     // ---------- control flow (for/while/if-expr) ----------
+    println("demoControlFlow()")
     println(demoControlFlow())      // 20
+    println("-----------------------")
 
     // ---------- string template ----------
+    println("demoStringTemplate()")
     println(demoStringTemplate())   // Running on Lua 5
+    println("-----------------------")
 
     // ---------- null-safe chain (?. / ?:) ----------
+    println("demoNullSafety()")
     println(demoNullSafety())       // 10
+    println("-----------------------")
 
     // ---------- `also`, `let`, and `takeIf` scope functions ----------
+    println("demoScopeFunctions()")
     println(demoScopeFunctions())
+    println("-----------------------")
 
     // ---------- collection functions (map, filter, forEach, etc.) ----------
+    println("demoCollections()")
     println(demoCollections())      // 22
+    println("-----------------------")
 }
 
