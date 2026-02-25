@@ -66,9 +66,11 @@ class FileTranspiler(
                 """distinct|reversed|sortedBy|sortedByDescending|""" +
                 """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
                 """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap|""" +
-                """isEmpty|isNotEmpty|getOrPut""" +
+                """isEmpty|isNotEmpty|getOrPut|""" +
+                """matches""" +
                 """)\s*[\({]""" +
-                """|\.(?:keys|values|entries)\b"""
+                """|\.(?:keys|values|entries)\b""" +
+                """|\smatches\s"""    // infix matches: a matches pattern
         )
     }
 
@@ -89,6 +91,13 @@ class FileTranspiler(
      * - Classes that (transitively) inherit from any `@Dota2Class` class/interface
      */
     private var dota2Classes: Set<String> = emptySet()
+
+    /**
+     * Set of names of top-level extension functions declared in this file.
+     * Used by [ExpressionTranspiler] to route `receiver.funcName(args)` calls
+     * to `funcName(receiver, args)` instead of `receiver:funcName(args)`.
+     */
+    private var extensionFunctions: Set<String> = emptySet()
 
     /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
@@ -115,6 +124,7 @@ class FileTranspiler(
     private fun doTranspile(): TranspileResult {
         replacements = collectReplacements()
         dota2Classes = collectDota2Classes()
+        extensionFunctions = collectExtensionFunctions()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -575,7 +585,9 @@ class FileTranspiler(
         }
 
         val name = func.nativeName() ?: func.name ?: return
-        val params = buildParamList(func)
+        // Extension functions receive the receiver object as `self` (first parameter).
+        val isExtension = func.receiverTypeReference != null
+        val params = if (isExtension) buildExtensionParamList(func) else buildParamList(func)
 
         when (val body = func.bodyExpression) {
             is KtBlockExpression -> {
@@ -680,9 +692,18 @@ class FileTranspiler(
     private fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { it.name ?: "_" }
 
+    /**
+     * Build a comma-separated parameter list for an extension function,
+     * prepending `self` to represent the extension receiver.
+     */
+    private fun buildExtensionParamList(func: KtNamedFunction): String {
+        val valueParams = func.valueParameters.joinToString(", ") { it.name ?: "_" }
+        return if (valueParams.isEmpty()) "self" else "self, $valueParams"
+    }
+
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -754,4 +775,20 @@ class FileTranspiler(
 
         return result
     }
+
+    /**
+     * Collect the names of all top-level extension functions declared in this file.
+     * These are functions with a non-null [KtNamedFunction.receiverTypeReference].
+     *
+     * When [ExpressionTranspiler] encounters `receiver.funcName(args)` and
+     * `funcName` is in this set, it emits `funcName(receiver, args)` instead of
+     * `receiver:funcName(args)`, matching the Lua function signature that includes
+     * `self` as the first parameter.
+     */
+    private fun collectExtensionFunctions(): Set<String> =
+        file.declarations
+            .filterIsInstance<KtNamedFunction>()
+            .filter { it.receiverTypeReference != null }
+            .mapNotNull { it.nativeName() ?: it.name }
+            .toSet()
 }
