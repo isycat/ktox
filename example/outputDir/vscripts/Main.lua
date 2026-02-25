@@ -1,11 +1,12 @@
 -- package: com.example
 
-require("math/Calculator")
-require("features/CollectionDemo")
-require("features/ControlFlowDemo")
-require("features/Shapes")
-require("features/Animal")
-require("features/NullSafetyDemo")
+require("ktox-lib")
+ktox_require("math/Calculator")
+ktox_require("features/CollectionDemo")
+ktox_require("features/ControlFlowDemo")
+ktox_require("features/Shapes")
+ktox_require("features/Animal")
+ktox_require("features/NullSafetyDemo")
 
 local function main()
     println("Calculator()")

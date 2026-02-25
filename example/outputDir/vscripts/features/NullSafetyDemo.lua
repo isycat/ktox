@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-require("math/Calculator")
+ktox_require("math/Calculator")
 
 NullSafetyDemo = {}
 NullSafetyDemo.__index = NullSafetyDemo
