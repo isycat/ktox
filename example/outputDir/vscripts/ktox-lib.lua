@@ -9,6 +9,18 @@
 -- counter rather than table.insert (avoids the function-call overhead).
 
 -- -------------------------------------------------------------------------
+-- Require deduplication
+-- -------------------------------------------------------------------------
+
+-- ktox_require: deduplicated require. Calls require() at most once per path.
+local _ktox_required = {}
+function ktox_require(path)
+    if _ktox_required[path] then return end
+    _ktox_required[path] = true
+    return require(path)
+end
+
+-- -------------------------------------------------------------------------
 -- Scope functions
 -- -------------------------------------------------------------------------
 
@@ -384,5 +396,96 @@ function ktox_joinToString(t, separator, fn)
         for i = 1, n do parts[i] = tostring(fn(t[i])) end
     end
     return table.concat(parts, separator)
+end
+
+-- -------------------------------------------------------------------------
+-- Map / table-as-dictionary
+-- -------------------------------------------------------------------------
+
+-- containsKey: true if the map has a non-nil value for key.
+function ktox_containsKey(m, key)
+    return m[key] ~= nil
+end
+
+-- containsValue: true if any value in the map equals value.
+function ktox_containsValue(m, value)
+    for _, v in pairs(m) do
+        if v == value then return true end
+    end
+    return false
+end
+
+-- getOrDefault: returns m[key] when present, otherwise default.
+function ktox_getOrDefault(m, key, default)
+    local v = m[key]
+    if v ~= nil then return v end
+    return default
+end
+
+-- getOrElse: returns m[key] when present, otherwise the result of fn().
+function ktox_getOrElse(m, key, fn)
+    local v = m[key]
+    if v ~= nil then return v end
+    return fn()
+end
+
+-- mapValues: creates a new map with the same keys but fn(key, value) as values.
+function ktox_mapValues(m, fn)
+    local r = {}
+    for k, v in pairs(m) do r[k] = fn(k, v) end
+    return r
+end
+
+-- mapKeys: creates a new map with fn(key, value) as keys and the same values.
+function ktox_mapKeys(m, fn)
+    local r = {}
+    for k, v in pairs(m) do r[fn(k, v)] = v end
+    return r
+end
+
+-- filterKeys: keeps only entries where fn(key) is truthy.
+function ktox_filterKeys(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(k) then r[k] = v end
+    end
+    return r
+end
+
+-- filterValues: keeps only entries where fn(value) is truthy.
+function ktox_filterValues(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(v) then r[k] = v end
+    end
+    return r
+end
+
+-- toMap: returns a shallow copy of the map table.
+function ktox_toMap(m)
+    local r = {}
+    for k, v in pairs(m) do r[k] = v end
+    return r
+end
+
+-- keys: returns an array of the map's keys.
+function ktox_keys(m)
+    local r, n = {}, 0
+    for k in pairs(m) do n = n + 1; r[n] = k end
+    return r
+end
+
+-- values: returns an array of the map's values.
+function ktox_values(m)
+    local r, n = {}, 0
+    for _, v in pairs(m) do n = n + 1; r[n] = v end
+    return r
+end
+
+-- entries: returns an array of {key, value} pairs.
+function ktox_entries(m)
+    local r, n = {}, 0
+    for k, v in pairs(m) do n = n + 1; r[n] = {k, v} end
+    return r
 end
 
