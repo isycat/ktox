@@ -26,6 +26,30 @@ import com.example.features.demoVec2Operators
 import com.example.features.demoWhen
 import com.example.features.demoWhenV2
 import com.example.features.demoWith
+import com.example.features.demoMultiLineString
+import com.example.features.demoTrimMargin
+import com.example.features.demoStringCase
+import com.example.features.demoStringTrim
+import com.example.features.demoStringSearch
+import com.example.features.demoStringSubstring
+import com.example.features.demoStringSplit
+import com.example.features.demoStringLines
+import com.example.features.demoStringReplace
+import com.example.features.demoStringReplaceRegex
+import com.example.features.demoStringRepeat
+import com.example.features.demoStringPad
+import com.example.features.demoStringRemove
+import com.example.features.demoStringConvert
+import com.example.features.demoStringBlank
+import com.example.features.demoStringFormat
+import com.example.features.demoStringReversed
+import com.example.features.demoStringContainsAndCount
+import com.example.features.demoThrowAndCatch
+import com.example.features.demoTryCatchFinally
+import com.example.features.demoTrySuccess
+import com.example.features.demoTryWithNumericOp
+import com.example.features.demoTryConversionError
+import com.example.features.demoNestedTryCatch
 
 /**
  * Entry point for the example project.
@@ -143,6 +167,59 @@ fun main() {
     println(demoSingleton())           // LOG[1]: start | LOG[2]: end
     println("demoDataClass()")
     println(demoDataClass())           // Vector2(x=1, y=2) / Vector2(x=3, y=2) / 3:2
+    println("-----------------------")
+
+    // ---------- string functions ----------------------------------------------------
+    println("demoMultiLineString()")
+    println(demoMultiLineString())     // Roses are red,
+    println("demoTrimMargin()")
+    println(demoTrimMargin())          // Hello,\nWorld!
+    println("demoStringCase()")
+    println(demoStringCase())          // HELLO WORLD/hello world
+    println("demoStringTrim()")
+    println(demoStringTrim())          // hello
+    println("demoStringSearch()")
+    println(demoStringSearch())        // 7/true/true/true
+    println("demoStringSubstring()")
+    println(demoStringSubstring())     // World
+    println("demoStringSplit()")
+    println(demoStringSplit())         // 3
+    println("demoStringLines()")
+    println(demoStringLines())         // 3
+    println("demoStringReplace()")
+    println(demoStringReplace())       // Hello, Kotlin!
+    println("demoStringReplaceRegex()")
+    println(demoStringReplaceRegex())  // foo#bar#
+    println("demoStringRepeat()")
+    println(demoStringRepeat())        // ababab
+    println("demoStringPad()")
+    println(demoStringPad())           // 00042/42---
+    println("demoStringRemove()")
+    println(demoStringRemove())        // Hello/Hello
+    println("demoStringConvert()")
+    println(demoStringConvert())       // 42/true/true
+    println("demoStringBlank()")
+    println(demoStringBlank())         // true/true
+    println("demoStringFormat()")
+    println(demoStringFormat())        // Hello, World! You are 30 years old.
+    println("demoStringReversed()")
+    println(demoStringReversed())      // olleH
+    println("demoStringContainsAndCount()")
+    println(demoStringContainsAndCount()) // true/13
+    println("-----------------------")
+
+    // ---------- exception handling ---------------------------------------------------
+    println("demoThrowAndCatch()")
+    println(demoThrowAndCatch())       // caught: error
+    println("demoTryCatchFinally()")
+    println(demoTryCatchFinally())     // try+catch+finally
+    println("demoTrySuccess()")
+    println(demoTrySuccess())          // success: 42    println("demoTryWithNumericOp()")
+    println(demoTryWithNumericOp())    // 123
+    println("demoTryConversionError()")
+    println(demoTryConversionError())  // -1
+    println("demoNestedTryCatch()")
+    println(demoNestedTryCatch())      // outer-try inner-catch after-inner
     println("-----------------------")
 }
 
