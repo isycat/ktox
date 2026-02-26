@@ -554,9 +554,22 @@ class ExpressionTranspiler(
                 if (e.left is KtStringTemplateExpression || e.right is KtStringTemplateExpression) {
                     return "$left .. $right"
                 }
+                // Kotlin's `+` on collections / maps calls the operator overload which
+                // we route to ktox helpers.  Detect list/map constructors on either side.
+                when {
+                    isMapConstructorExpr(e.left) -> return "ktox_mapPlus($left, $right)"
+                    isListConstructorExpr(e.left) || isListConstructorExpr(e.right) ->
+                        return "ktox_plus($left, $right)"
+                }
                 "+"
             }
-            KtTokens.MINUS -> "-"
+            KtTokens.MINUS -> {
+                // Kotlin's `-` on collections routes to ktox_minus.
+                if (isListConstructorExpr(e.left) || isMapConstructorExpr(e.left)) {
+                    return "ktox_minus($left, $right)"
+                }
+                "-"
+            }
             KtTokens.MUL -> "*"
             KtTokens.DIV -> "/"
             KtTokens.PERC -> "%"
@@ -598,6 +611,28 @@ class ExpressionTranspiler(
             }
         }
         return "$left $op $right"
+    }
+
+    /**
+     * Returns `true` when [e] is a direct call to a list/array/set constructor
+     * (e.g. `listOf(...)`, `mutableListOf(...)`, `arrayOf(...)`) so that the
+     * binary `+` operator can be routed to `ktox_plus` instead of Lua `+`.
+     */
+    private fun isListConstructorExpr(e: KtExpression?): Boolean {
+        if (e !is KtCallExpression) return false
+        val name = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return name in LIST_CONSTRUCTORS
+    }
+
+    /**
+     * Returns `true` when [e] is a direct call to a map constructor
+     * (e.g. `mapOf(...)`, `mutableMapOf(...)`) so that the binary `+` operator
+     * can be routed to `ktox_mapPlus` and `-` to `ktox_minus`.
+     */
+    private fun isMapConstructorExpr(e: KtExpression?): Boolean {
+        if (e !is KtCallExpression) return false
+        val name = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return name in MAP_CONSTRUCTORS
     }
 
     /**

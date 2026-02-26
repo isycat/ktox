@@ -5,6 +5,7 @@ import com.isycat.ktox.lua.LuaClassMode
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
 // kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -348,6 +349,8 @@ class FileTranspiler(
             writer.line("$name = {}")
         }
         writer.line("$name.__index = $name")
+        // Operator metamethods (e.g. __add, __sub) for any `operator fun` in the class.
+        emitOperatorMetamethods(cls, name)
         writer.line()
 
         // Constructor — emitted as ClassName:new(...)
@@ -410,6 +413,65 @@ class FileTranspiler(
         }
 
         writer.line()
+    }
+
+    /**
+     * Emit Lua metamethods for every `operator fun` defined in [cls].
+     *
+     * Kotlin operator function names are mapped to standard Lua metamethods:
+     * - `plus`      → `__add`
+     * - `minus`     → `__sub`
+     * - `times`     → `__mul`
+     * - `div`       → `__div`
+     * - `rem`       → `__mod`
+     * - `unaryMinus`→ `__unm`
+     * - `equals`    → `__eq`
+     * - `compareTo` → `__lt` and `__le`
+     * - `toString`  → `__tostring`
+     * - `invoke`    → `__call`
+     * - `set`       → `__newindex`
+     *
+     * For `get`, an `__index` function is emitted that first checks for methods
+     * via `rawget` (preserving normal `:method()` dispatch) before delegating
+     * to `obj:get(key)`.
+     */
+    private fun emitOperatorMetamethods(cls: KtClass, className: String) {
+        val funcs = cls.body?.declarations
+            ?.filterIsInstance<KtNamedFunction>()
+            ?.filter { it.hasModifier(KtTokens.OPERATOR_KEYWORD) }
+            ?: return
+
+        var hasGetOperator = false
+        for (func in funcs) {
+            val funcName = func.nativeName() ?: func.name ?: continue
+            when (funcName) {
+                "plus"       -> writer.line("$className.__add = function(a, b) return a:$funcName(b) end")
+                "minus"      -> writer.line("$className.__sub = function(a, b) return a:$funcName(b) end")
+                "times"      -> writer.line("$className.__mul = function(a, b) return a:$funcName(b) end")
+                "div"        -> writer.line("$className.__div = function(a, b) return a:$funcName(b) end")
+                "rem"        -> writer.line("$className.__mod = function(a, b) return a:$funcName(b) end")
+                "unaryMinus" -> writer.line("$className.__unm = function(a) return a:$funcName() end")
+                "equals"     -> writer.line("$className.__eq = function(a, b) return a:$funcName(b) end")
+                "compareTo"  -> {
+                    writer.line("$className.__lt = function(a, b) return a:$funcName(b) < 0 end")
+                    writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
+                }
+                "toString"   -> writer.line("$className.__tostring = function(a) return a:$funcName() end")
+                "invoke"     -> writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
+                "get"        -> hasGetOperator = true
+                "set"        -> writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
+            }
+        }
+
+        // `get` operator: override __index with a function that preserves method
+        // dispatch while delegating unknown keys to obj:get(key).
+        if (hasGetOperator) {
+            writer.line("$className.__index = function(obj, key)")
+            writer.line("    local v = rawget($className, key)")
+            writer.line("    if v ~= nil then return v end")
+            writer.line("    return obj:get(key)")
+            writer.line("end")
+        }
     }
 
     // -------------------------------------------------------------------------

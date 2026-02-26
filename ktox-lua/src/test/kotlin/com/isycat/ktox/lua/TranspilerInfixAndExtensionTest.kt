@@ -271,4 +271,264 @@ class TranspilerInfixAndExtensionTest {
         assertContains(lua, """prefix(s, "hello")""")
         assertFalse(lua.contains("s:prefix("), "extension function call must not use colon syntax")
     }
+
+    // -------------------------------------------------------------------------
+    // Operator overloads — Lua metamethods
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator plus emits __add metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+    }
+
+    @Test
+    fun `operator minus emits __sub metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
+    }
+
+    @Test
+    fun `operator times emits __mul metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun times(scalar: Int): Vec2 = Vec2(x * scalar, y * scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
+    }
+
+    @Test
+    fun `operator div emits __div metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun div(scalar: Int): Vec2 = Vec2(x / scalar, y / scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__div = function(a, b) return a:div(b) end")
+    }
+
+    @Test
+    fun `operator rem emits __mod metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun rem(other: Vec2): Vec2 = Vec2(x % other.x, y % other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mod = function(a, b) return a:rem(b) end")
+    }
+
+    @Test
+    fun `operator unaryMinus emits __unm metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
+    }
+
+    @Test
+    fun `operator equals emits __eq metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x && y == other.y
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+    }
+
+    @Test
+    fun `operator compareTo emits __lt and __le metamethods`() {
+        val lua = transpileSource(
+            """
+            class Magnitude(val value: Int) {
+                operator fun compareTo(other: Magnitude): Int = value - other.value
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Magnitude.__lt = function(a, b) return a:compareTo(b) < 0 end")
+        assertContains(lua, "Magnitude.__le = function(a, b) return a:compareTo(b) <= 0 end")
+    }
+
+    @Test
+    fun `operator toString emits __tostring metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun toString(): String = "Vec2(${'$'}x, ${'$'}y)"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+    }
+
+    @Test
+    fun `operator invoke emits __call metamethod`() {
+        val lua = transpileSource(
+            """
+            class Multiplier(val factor: Int) {
+                operator fun invoke(x: Int): Int = factor * x
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Multiplier.__call = function(a, ...) return a:invoke(...) end")
+    }
+
+    @Test
+    fun `operator get emits __index function preserving method dispatch`() {
+        val lua = transpileSource(
+            """
+            class Matrix(val data: List<Int>) {
+                operator fun get(i: Int): Int = data[i]
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Matrix.__index = function(obj, key)")
+        assertContains(lua, "rawget(Matrix, key)")
+        assertContains(lua, "obj:get(key)")
+    }
+
+    @Test
+    fun `operator set emits __newindex metamethod`() {
+        val lua = transpileSource(
+            """
+            class Bag {
+                val items = mutableMapOf<String, Int>()
+                operator fun set(key: String, value: Int) { items[key] = value }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Bag.__newindex = function(obj, k, v) obj:set(k, v) end")
+    }
+
+    @Test
+    fun `class with multiple operators emits all corresponding metamethods`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+                operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
+                operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
+                operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
+                operator fun compareTo(other: Vec2): Int = (x * x + y * y) - (other.x * other.x + other.y * other.y)
+                operator fun toString(): String = "(${'$'}x, ${'$'}y)"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
+        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+        assertContains(lua, "Vec2.__lt = function(a, b) return a:compareTo(b) < 0 end")
+        assertContains(lua, "Vec2.__le = function(a, b) return a:compareTo(b) <= 0 end")
+        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+    }
+
+    @Test
+    fun `class without operator functions emits no metamethods`() {
+        val lua = transpileSource(
+            """
+            class Plain(val x: Int) {
+                fun double(): Int = x * 2
+            }
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("__add"), "no operator plus → no __add")
+        assertFalse(lua.contains("__sub"), "no operator minus → no __sub")
+        assertFalse(lua.contains("__eq"), "no operator equals → no __eq")
+    }
+
+    @Test
+    fun `operator methods themselves are still emitted as normal functions`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+            }
+            """.trimIndent()
+        )
+        // The metamethod should be emitted
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        // The actual plus method should also be present for direct method calls
+        assertContains(lua, "function Vec2:plus(other)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection binary operators routed to ktox helpers
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `list plus list using binary operator routes to ktox_plus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2) + listOf(3, 4)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plus(")
+        assertFalse(lua.contains("{1, 2} + {3, 4}"), "table + table must not appear in Lua")
+    }
+
+    @Test
+    fun `list plus element using binary operator routes to ktox_plus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2) + 3
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plus(")
+    }
+
+    @Test
+    fun `list minus element using binary operator routes to ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2, 3) - 2
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minus(")
+    }
+
+    @Test
+    fun `map plus pair using binary operator routes to ktox_mapPlus`() {
+        val lua = transpileSource(
+            """
+            fun test(): Map<String, Int> = mapOf("a" to 1) + ("b" to 2)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapPlus(")
+        assertFalse(lua.contains("""mapOf("a"] = 1} +"""), "raw Lua table + must not appear")
+    }
+
+    @Test
+    fun `map minus key using binary operator routes to ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(): Map<String, Int> = mapOf("a" to 1, "b" to 2) - "a"
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minus(")
+    }
 }
