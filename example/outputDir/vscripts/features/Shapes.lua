@@ -6,7 +6,7 @@ Color.RED = "RED"
 Color.GREEN = "GREEN"
 Color.BLUE = "BLUE"
 
-local ShapeRegistry = {}
+ShapeRegistry = {}
 
 function ShapeRegistry.getDefaultColor()
     return "RED"
@@ -27,7 +27,7 @@ function demoEnum()
 end
 
 function demoObject()
-    return ShapeRegistry:getDefaultColor()
+    return ShapeRegistry.getDefaultColor()
 end
 
 function demoWhen(n)

@@ -11,3 +11,8 @@ end)
 ktox_test("demoObject() returns 'RED' via ShapeRegistry", function()
     ktox_assert_eq(demoObject(), "RED")
 end)
+
+-- Singleton: ShapeRegistry is a global object (no local), directly accessible
+ktox_test("ShapeRegistry.getDefaultColor() is callable directly (singleton)", function()
+    ktox_assert_eq(ShapeRegistry.getDefaultColor(), "RED")
+end)

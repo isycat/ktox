@@ -27,6 +27,12 @@ class ExpressionTranspiler(
     private val replacements: Map<String, String> = emptyMap(),
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
     private val extensionFunctions: Set<String> = emptySet(),
+    /**
+     * Names of top-level object declarations (singletons) and classes that own a
+     * companion object.  Method calls on these receivers use `.` (dot) syntax
+     * instead of `:` (colon) syntax because there is no implicit `self` argument.
+     */
+    private val staticReceivers: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -419,7 +425,12 @@ class ExpressionTranspiler(
                     return if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
                 }
                 val args = transpileArgs(selector)
-                "$receiver:$funcName($args)"
+                // Static receivers (singletons / companion objects) use dot syntax
+                if (receiver in staticReceivers) {
+                    "$receiver.$funcName($args)"
+                } else {
+                    "$receiver:$funcName($args)"
+                }
             }
             is KtNameReferenceExpression -> {
                 // .length / .size → Lua length operator #
@@ -468,7 +479,12 @@ class ExpressionTranspiler(
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
-                "$receiver and $receiver:$funcName($args)"
+                // Static receivers (singletons / companion objects) use dot syntax
+                if (receiver in staticReceivers) {
+                    "$receiver ~= nil and $receiver.$funcName($args) or nil"
+                } else {
+                    "$receiver and $receiver:$funcName($args)"
+                }
             }
             is KtNameReferenceExpression ->
                 "$receiver and $receiver.${selector.getReferencedName()}"
