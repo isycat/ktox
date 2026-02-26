@@ -26,6 +26,7 @@ class ExpressionTranspiler(
     private val ownerClass: String?,
     private val replacements: Map<String, String> = emptyMap(),
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
+    private val extensionFunctions: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -55,6 +56,7 @@ class ExpressionTranspiler(
             "zip", "contains", "toList", "plus", "minus",
             "take", "drop", "joinToString",
             "isNullOrEmpty",
+            "matches",
         )
 
         /**
@@ -400,11 +402,21 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver.${expr(selector)}"
+                // Kotlin Pair constructor: a.to(b) → {a, b}
+                if (funcName == "to") {
+                    val args = transpileArgs(selector)
+                    return "{$receiver, $args}"
+                }
                 if (isKtoxLibFunction(funcName)) {
                     val effectiveName = MAP_ENTRY_ROUTING[funcName]
                         ?.takeIf { hasDestructuringLambdaArg(selector) }
                         ?: funcName
                     return ktoxCall(effectiveName, receiver, transpileArgs(selector))
+                }
+                // Extension function: emit as funcName(receiver, args)
+                if (funcName in extensionFunctions) {
+                    val args = transpileArgs(selector)
+                    return if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
                 }
                 val args = transpileArgs(selector)
                 "$receiver:$funcName($args)"
@@ -416,6 +428,9 @@ class ExpressionTranspiler(
                     propName == "length" || propName == "size" -> "#$receiver"
                     propName == "keys" || propName == "values" || propName == "entries" ->
                         "ktox_$propName($receiver)"
+                    // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
+                    propName == "first" -> "$receiver[1]"
+                    propName == "second" -> "$receiver[2]"
                     else -> "$receiver.$propName"
                 }
             }
@@ -434,11 +449,22 @@ class ExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
                     ?.getReferencedName() ?: return "$receiver and $receiver.${expr(selector)}"
+                // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil
+                if (funcName == "to") {
+                    val args = transpileArgs(selector)
+                    return "$receiver ~= nil and {$receiver, $args} or nil"
+                }
                 if (isKtoxLibFunction(funcName)) {
                     val effectiveName = MAP_ENTRY_ROUTING[funcName]
                         ?.takeIf { hasDestructuringLambdaArg(selector) }
                         ?: funcName
                     val call = ktoxCall(effectiveName, receiver, transpileArgs(selector))
+                    return "$receiver ~= nil and $call or nil"
+                }
+                // Extension function: emit as funcName(receiver, args)
+                if (funcName in extensionFunctions) {
+                    val args = transpileArgs(selector)
+                    val call = if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
@@ -459,6 +485,23 @@ class ExpressionTranspiler(
         val callee = calleeRef?.getReferencedName() ?: expr(e.calleeExpression)
         val args = transpileArgs(e)
 
+        // with(receiver) { ... } → (function(self) body end)(receiver)
+        if (callee == "with" && e.valueArguments.isNotEmpty()) {
+            val receiverExpr = expr(e.valueArguments[0].getArgumentExpression())
+            val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
+            if (lambda != null) {
+                val bodyWriter = LuaWriter(writer.currentIndent + 1)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
+                val statements = lambda.bodyExpression?.statements ?: emptyList()
+                statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
+                statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
+                val body = bodyWriter.toString().trimEnd()
+                val indent = writer.indentOf(writer.currentIndent)
+                return "(function(self)\n$body\n${indent}end)($receiverExpr)"
+            }
+        }
+
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && callee in LIST_CONSTRUCTORS) {
             return "{$args}"
@@ -476,6 +519,19 @@ class ExpressionTranspiler(
                 }
             }
             return "{$pairs}"
+        }
+
+        // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
+        // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
+        if (callee == "Regex" && e.valueArguments.size == 1) {
+            return expr(e.valueArguments[0].getArgumentExpression())
+        }
+
+        // Kotlin Pair(a, b) constructor → Lua 2-element table {a, b}
+        if (callee == "Pair" && e.valueArguments.size == 2) {
+            val a = expr(e.valueArguments[0].getArgumentExpression())
+            val b = expr(e.valueArguments[1].getArgumentExpression())
+            return "{$a, $b}"
         }
 
         // Detect constructor calls: an unqualified name with an upper-case first
@@ -514,9 +570,22 @@ class ExpressionTranspiler(
                 if (e.left is KtStringTemplateExpression || e.right is KtStringTemplateExpression) {
                     return "$left .. $right"
                 }
+                // Kotlin's `+` on collections / maps calls the operator overload which
+                // we route to ktox helpers.  Detect list/map constructors on either side.
+                when {
+                    isMapConstructorExpr(e.left) -> return "ktox_mapPlus($left, $right)"
+                    isListConstructorExpr(e.left) || isListConstructorExpr(e.right) ->
+                        return "ktox_plus($left, $right)"
+                }
                 "+"
             }
-            KtTokens.MINUS -> "-"
+            KtTokens.MINUS -> {
+                // Kotlin's `-` on collections routes to ktox_minus.
+                if (isListConstructorExpr(e.left) || isMapConstructorExpr(e.left)) {
+                    return "ktox_minus($left, $right)"
+                }
+                "-"
+            }
             KtTokens.MUL -> "*"
             KtTokens.DIV -> "/"
             KtTokens.PERC -> "%"
@@ -543,11 +612,43 @@ class ExpressionTranspiler(
             KtTokens.IN_KEYWORD -> return transpileInExpr(left, e.right, negated = false)
             KtTokens.NOT_IN -> return transpileInExpr(left, e.right, negated = true)
             else -> {
-                if (e.operationReference.text == "to") return "{$left, $right}" // Kotlin Pair
-                e.operationReference.text
+                val opText = e.operationReference.text
+                return when (opText) {
+                    "to" -> "{$left, $right}"                    // Kotlin Pair
+                    "xor" -> "$left ~ $right"                    // bitwise XOR (Lua 5.3+)
+                    "and" -> "$left & $right"                    // bitwise AND (Lua 5.3+)
+                    "or"  -> "$left | $right"                    // bitwise OR (Lua 5.3+)
+                    "shl" -> "$left << $right"                   // left shift
+                    "shr", "ushr" -> "$left >> $right"           // right shift
+                    "zip" -> ktoxCall("zip", left, right)        // Kotlin zip → ktox_zip
+                    "matches" -> "ktox_matches($left, $right)"   // String.matches(Regex)
+                    else -> "$opText($left, $right)"             // generic custom infix
+                }
             }
         }
         return "$left $op $right"
+    }
+
+    /**
+     * Returns `true` when [e] is a direct call to a list/array/set constructor
+     * (e.g. `listOf(...)`, `mutableListOf(...)`, `arrayOf(...)`) so that the
+     * binary `+` operator can be routed to `ktox_plus` instead of Lua `+`.
+     */
+    private fun isListConstructorExpr(e: KtExpression?): Boolean {
+        if (e !is KtCallExpression) return false
+        val name = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return name in LIST_CONSTRUCTORS
+    }
+
+    /**
+     * Returns `true` when [e] is a direct call to a map constructor
+     * (e.g. `mapOf(...)`, `mutableMapOf(...)`) so that the binary `+` operator
+     * can be routed to `ktox_mapPlus` and `-` to `ktox_minus`.
+     */
+    private fun isMapConstructorExpr(e: KtExpression?): Boolean {
+        if (e !is KtCallExpression) return false
+        val name = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return name in MAP_CONSTRUCTORS
     }
 
     /**
@@ -766,7 +867,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -917,7 +1018,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1001,7 +1102,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

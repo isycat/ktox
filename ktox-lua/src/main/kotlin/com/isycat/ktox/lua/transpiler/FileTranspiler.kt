@@ -5,6 +5,7 @@ import com.isycat.ktox.lua.LuaClassMode
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
 // kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -66,9 +67,11 @@ class FileTranspiler(
                 """distinct|reversed|sortedBy|sortedByDescending|""" +
                 """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
                 """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap|""" +
-                """isEmpty|isNotEmpty|getOrPut""" +
+                """isEmpty|isNotEmpty|getOrPut|""" +
+                """matches""" +
                 """)\s*[\({]""" +
-                """|\.(?:keys|values|entries)\b"""
+                """|\.(?:keys|values|entries)\b""" +
+                """|\smatches\s"""    // infix matches: a matches pattern
         )
     }
 
@@ -89,6 +92,13 @@ class FileTranspiler(
      * - Classes that (transitively) inherit from any `@Dota2Class` class/interface
      */
     private var dota2Classes: Set<String> = emptySet()
+
+    /**
+     * Set of names of top-level extension functions declared in this file.
+     * Used by [ExpressionTranspiler] to route `receiver.funcName(args)` calls
+     * to `funcName(receiver, args)` instead of `receiver:funcName(args)`.
+     */
+    private var extensionFunctions: Set<String> = emptySet()
 
     /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
@@ -115,6 +125,7 @@ class FileTranspiler(
     private fun doTranspile(): TranspileResult {
         replacements = collectReplacements()
         dota2Classes = collectDota2Classes()
+        extensionFunctions = collectExtensionFunctions()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -338,6 +349,8 @@ class FileTranspiler(
             writer.line("$name = {}")
         }
         writer.line("$name.__index = $name")
+        // Operator metamethods (e.g. __add, __sub) for any `operator fun` in the class.
+        emitOperatorMetamethods(cls, name)
         writer.line()
 
         // Constructor — emitted as ClassName:new(...)
@@ -400,6 +413,72 @@ class FileTranspiler(
         }
 
         writer.line()
+    }
+
+    /**
+     * Emit Lua metamethods for every `operator fun` (or override of special
+     * functions like `toString` / `equals`) defined in [cls].
+     *
+     * Kotlin operator function names are mapped to standard Lua metamethods:
+     * - `plus`      → `__add`
+     * - `minus`     → `__sub`
+     * - `times`     → `__mul`
+     * - `div`       → `__div`
+     * - `rem`       → `__mod`
+     * - `unaryMinus`→ `__unm`
+     * - `equals`    → `__eq`  (also triggered by `override fun equals`)
+     * - `compareTo` → `__lt` and `__le`
+     * - `toString`  → `__tostring`  (also triggered by `override fun toString`)
+     * - `invoke`    → `__call`
+     * - `set`       → `__newindex`
+     *
+     * For `get`, an `__index` function is emitted that first checks for methods
+     * via `rawget` (preserving normal `:method()` dispatch) before delegating
+     * to `obj:get(key)`.
+     */
+    private fun emitOperatorMetamethods(cls: KtClass, className: String) {
+        // Collect operator functions AND override toString/equals (which have
+        // Lua metamethod equivalents even though they're not `operator` in Kotlin).
+        val funcs = cls.body?.declarations
+            ?.filterIsInstance<KtNamedFunction>()
+            ?.filter { func ->
+                func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
+                    (func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
+                        (func.name == "toString" || func.name == "equals" || func.name == "hashCode"))
+            }
+            ?: return
+
+        var hasGetOperator = false
+        for (func in funcs) {
+            val funcName = func.nativeName() ?: func.name ?: continue
+            when (funcName) {
+                "plus"       -> writer.line("$className.__add = function(a, b) return a:$funcName(b) end")
+                "minus"      -> writer.line("$className.__sub = function(a, b) return a:$funcName(b) end")
+                "times"      -> writer.line("$className.__mul = function(a, b) return a:$funcName(b) end")
+                "div"        -> writer.line("$className.__div = function(a, b) return a:$funcName(b) end")
+                "rem"        -> writer.line("$className.__mod = function(a, b) return a:$funcName(b) end")
+                "unaryMinus" -> writer.line("$className.__unm = function(a) return a:$funcName() end")
+                "equals"     -> writer.line("$className.__eq = function(a, b) return a:$funcName(b) end")
+                "compareTo"  -> {
+                    writer.line("$className.__lt = function(a, b) return a:$funcName(b) < 0 end")
+                    writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
+                }
+                "toString"   -> writer.line("$className.__tostring = function(a) return a:$funcName() end")
+                "invoke"     -> writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
+                "get"        -> hasGetOperator = true
+                "set"        -> writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
+            }
+        }
+
+        // `get` operator: override __index with a function that preserves method
+        // dispatch while delegating unknown keys to obj:get(key).
+        if (hasGetOperator) {
+            writer.line("$className.__index = function(obj, key)")
+            writer.line("    local v = rawget($className, key)")
+            writer.line("    if v ~= nil then return v end")
+            writer.line("    return obj:get(key)")
+            writer.line("end")
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -575,7 +654,9 @@ class FileTranspiler(
         }
 
         val name = func.nativeName() ?: func.name ?: return
-        val params = buildParamList(func)
+        // Extension functions receive the receiver object as `self` (first parameter).
+        val isExtension = func.receiverTypeReference != null
+        val params = if (isExtension) buildExtensionParamList(func) else buildParamList(func)
 
         when (val body = func.bodyExpression) {
             is KtBlockExpression -> {
@@ -680,9 +761,18 @@ class FileTranspiler(
     private fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { it.name ?: "_" }
 
+    /**
+     * Build a comma-separated parameter list for an extension function,
+     * prepending `self` to represent the extension receiver.
+     */
+    private fun buildExtensionParamList(func: KtNamedFunction): String {
+        val valueParams = func.valueParameters.joinToString(", ") { it.name ?: "_" }
+        return if (valueParams.isEmpty()) "self" else "self, $valueParams"
+    }
+
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -754,4 +844,20 @@ class FileTranspiler(
 
         return result
     }
+
+    /**
+     * Collect the names of all top-level extension functions declared in this file.
+     * These are functions with a non-null [KtNamedFunction.receiverTypeReference].
+     *
+     * When [ExpressionTranspiler] encounters `receiver.funcName(args)` and
+     * `funcName` is in this set, it emits `funcName(receiver, args)` instead of
+     * `receiver:funcName(args)`, matching the Lua function signature that includes
+     * `self` as the first parameter.
+     */
+    private fun collectExtensionFunctions(): Set<String> =
+        file.declarations
+            .filterIsInstance<KtNamedFunction>()
+            .filter { it.receiverTypeReference != null }
+            .mapNotNull { it.nativeName() ?: it.name }
+            .toSet()
 }

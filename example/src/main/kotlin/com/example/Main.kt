@@ -2,20 +2,27 @@ package com.example
 
 import com.example.math.Calculator
 import com.example.features.demoCollections
+import com.example.features.demoCollectionOperators
 import com.example.features.demoCompoundAssignment
 import com.example.features.demoControlFlow
 import com.example.features.demoCounter
+import com.example.features.demoCustomInfix
 import com.example.features.demoDoWhile
 import com.example.features.demoEnum
+import com.example.features.demoExtensionFunction
 import com.example.features.demoInheritance
+import com.example.features.demoInvokeOperator
 import com.example.features.demoMaps
+import com.example.features.demoMatches
 import com.example.features.demoNullSafety
 import com.example.features.demoObject
 import com.example.features.demoScopeFunctions
 import com.example.features.demoStringTemplate
 import com.example.features.demoTypeWhen
+import com.example.features.demoVec2Operators
 import com.example.features.demoWhen
 import com.example.features.demoWhenV2
+import com.example.features.demoWith
 
 /**
  * Entry point for the example project.
@@ -92,6 +99,38 @@ fun main() {
     println(demoTypeWhen("hello"))     // string
     println(demoTypeWhen(42))          // number
     println(demoTypeWhen(true))        // boolean
+    println("-----------------------")
+
+    // ---------- operator overloads (Vec2: +, -, *, unary-, compareTo, toString) ----
+    println("demoVec2Operators()")
+    println(demoVec2Operators())       // 10
+    println("demoInvokeOperator()")
+    println(demoInvokeOperator())      // 21
+    println("-----------------------")
+
+    // ---------- extension function -------------------------------------------------
+    println("demoExtensionFunction()")
+    println(demoExtensionFunction())   // hello !
+    println("-----------------------")
+
+    // ---------- custom infix function -----------------------------------------------
+    println("demoCustomInfix()")
+    println(demoCustomInfix())         // 1
+    println("-----------------------")
+
+    // ---------- with() scope function -----------------------------------------------
+    println("demoWith()")
+    println(demoWith())                // 30
+    println("-----------------------")
+
+    // ---------- collection binary operators (+, -) ----------------------------------
+    println("demoCollectionOperators()")
+    println(demoCollectionOperators()) // 10
+    println("-----------------------")
+
+    // ---------- matches (dot and infix) ---------------------------------------------
+    println("demoMatches()")
+    println(demoMatches())             // 3
     println("-----------------------")
 }
 
