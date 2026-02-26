@@ -438,15 +438,17 @@ class TranspilerInfixAndExtensionTest {
 
     @Test
     fun `class with multiple operators emits all corresponding metamethods`() {
+        // Uses valid Kotlin syntax: equals needs 'override operator', toString needs 'override'
+        // This also validates that the override path triggers __eq and __tostring.
         val lua = transpileSource(
             """
             class Vec2(val x: Int, val y: Int) {
                 operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
                 operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
                 operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
-                operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
                 operator fun compareTo(other: Vec2): Int = (x * x + y * y) - (other.x * other.x + other.y * other.y)
-                operator fun toString(): String = "(${'$'}x, ${'$'}y)"
+                override fun toString(): String = "(${'$'}x, ${'$'}y)"
             }
             """.trimIndent()
         )
