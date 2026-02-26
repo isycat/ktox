@@ -3,10 +3,12 @@ package com.example
 import com.example.math.Calculator
 import com.example.features.demoCollections
 import com.example.features.demoCollectionOperators
+import com.example.features.demoCompanion
 import com.example.features.demoCompoundAssignment
 import com.example.features.demoControlFlow
 import com.example.features.demoCounter
 import com.example.features.demoCustomInfix
+import com.example.features.demoDataClass
 import com.example.features.demoDoWhile
 import com.example.features.demoEnum
 import com.example.features.demoExtensionFunction
@@ -17,6 +19,7 @@ import com.example.features.demoMatches
 import com.example.features.demoNullSafety
 import com.example.features.demoObject
 import com.example.features.demoScopeFunctions
+import com.example.features.demoSingleton
 import com.example.features.demoStringTemplate
 import com.example.features.demoTypeWhen
 import com.example.features.demoVec2Operators
@@ -131,6 +134,15 @@ fun main() {
     // ---------- matches (dot and infix) ---------------------------------------------
     println("demoMatches()")
     println(demoMatches())             // 3
+    println("-----------------------")
+
+    // ---------- companion object + singleton + data class ───────────────────────
+    println("demoCompanion()")
+    println(demoCompanion())           // localhost:8080 / example.com:443
+    println("demoSingleton()")
+    println(demoSingleton())           // LOG[1]: start | LOG[2]: end
+    println("demoDataClass()")
+    println(demoDataClass())           // Vector2(x=1, y=2) / Vector2(x=3, y=2) / 3:2
     println("-----------------------")
 }
 

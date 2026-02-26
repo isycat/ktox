@@ -287,13 +287,130 @@ class TranspilerClassTest {
             }
             """.trimIndent()
         )
+        // Objects are global singletons (no `local`) so they are accessible from other files.
         assertContains(
             lua, """
-            local Registry = {}
+            Registry = {}
+
+            Registry.version = 1
 
             function Registry.reset()
             end
         """.trimIndent().trim()
         )
+        assertFalse(lua.contains("local Registry"))
+    }
+
+    @Test
+    fun `object method call uses dot syntax`() {
+        val lua = transpileSource(
+            """
+            object Counter {
+                var count = 0
+                fun increment() { count++ }
+                fun getCount(): Int = count
+            }
+            fun test(): Int = Counter.getCount()
+            """.trimIndent()
+        )
+        assertContains(lua, "Counter.getCount()")
+        assertFalse(lua.contains("Counter:getCount()"))
+    }
+
+    @Test
+    fun `companion object emits static members on class table`() {
+        val lua = transpileSource(
+            """
+            class MyClass(val value: Int) {
+                companion object {
+                    val TAG = "MyClass"
+                    fun create(v: Int): MyClass = MyClass(v)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "MyClass.TAG = \"MyClass\"")
+        assertContains(lua, "function MyClass.create(v)")
+        assertFalse(lua.contains("local MyClass = {}"))
+    }
+
+    @Test
+    fun `companion object call uses dot syntax`() {
+        val lua = transpileSource(
+            """
+            class Factory {
+                companion object {
+                    fun build(): Factory = Factory()
+                }
+            }
+            fun test(): Factory = Factory.build()
+            """.trimIndent()
+        )
+        assertContains(lua, "Factory.build()")
+        assertFalse(lua.contains("Factory:build()"))
+    }
+
+    @Test
+    fun `data class emits equals toString copy componentN`() {
+        val lua = transpileSource(
+            """
+            data class Point(val x: Int, val y: Int)
+            """.trimIndent()
+        )
+        assertContains(lua, "function Point:equals(other)")
+        assertContains(lua, "return self.x == other.x and self.y == other.y")
+        assertContains(lua, "Point.__eq = function(a, b) return a:equals(b) end")
+        assertContains(lua, "function Point:toString()")
+        assertContains(lua, "Point.__tostring = function(a) return a:toString() end")
+        assertContains(lua, "function Point:copy(x, y)")
+        assertContains(lua, "function Point:component1()")
+        assertContains(lua, "return self.x")
+        assertContains(lua, "function Point:component2()")
+        assertContains(lua, "return self.y")
+    }
+
+    @Test
+    fun `data class copy fills nil fields from self`() {
+        val lua = transpileSource(
+            """
+            data class Point(val x: Int, val y: Int)
+            """.trimIndent()
+        )
+        assertContains(lua, "if x == nil then x = self.x end")
+        assertContains(lua, "if y == nil then y = self.y end")
+        assertContains(lua, "return Point:new(x, y)")
+    }
+
+    @Test
+    fun `data class toString includes class name and field values`() {
+        val lua = transpileSource(
+            """
+            data class Point(val x: Int, val y: Int)
+            """.trimIndent()
+        )
+        assertContains(lua, "\"Point(\" ..")
+        assertContains(lua, "\"x=\" .. tostring(self.x)")
+        assertContains(lua, "\"y=\" .. tostring(self.y)")
+    }
+
+    @Test
+    fun `data class does not override explicitly defined methods`() {
+        val lua = transpileSource(
+            """
+            data class Item(val name: String) {
+                override fun toString(): String = "Item[${'$'}{this.name}]"
+                override fun equals(other: Any?): Boolean = other is Item && this.name == other.name
+            }
+            """.trimIndent()
+        )
+        // Custom toString() is in the body: data class must NOT emit a second toString function
+        val toStringCount = lua.split("function Item:toString()").size - 1
+        assert(toStringCount == 1) { "Expected exactly 1 Item:toString() but found $toStringCount in:\n$lua" }
+        // Custom equals() is in the body: data class must NOT emit a second equals function
+        val equalsCount = lua.split("function Item:equals(").size - 1
+        assert(equalsCount == 1) { "Expected exactly 1 Item:equals() but found $equalsCount in:\n$lua" }
+        // copy() and componentN() should still be generated
+        assertContains(lua, "function Item:copy(name)")
+        assertContains(lua, "function Item:component1()")
     }
 }
