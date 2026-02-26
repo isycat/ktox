@@ -127,7 +127,8 @@ Main.lua:
   137: 220
   138: 221
   139: 222
-  140-143: 223
+  140: 223
+  141-144: 224
 features/AdvancedClassDemo.lua:
   source: features/AdvancedClassDemo.kt
   1-2: 1

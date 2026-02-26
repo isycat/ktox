@@ -214,7 +214,8 @@ fun main() {
     println("demoTryCatchFinally()")
     println(demoTryCatchFinally())     // try+catch+finally
     println("demoTrySuccess()")
-    println(demoTrySuccess())          // success: 42    println("demoTryWithNumericOp()")
+    println(demoTrySuccess())          // success: 42
+    println("demoTryWithNumericOp()")
     println(demoTryWithNumericOp())    // 123
     println("demoTryConversionError()")
     println(demoTryConversionError())  // -1
