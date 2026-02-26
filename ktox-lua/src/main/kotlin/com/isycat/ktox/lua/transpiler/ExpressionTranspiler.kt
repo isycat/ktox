@@ -428,6 +428,9 @@ class ExpressionTranspiler(
                     propName == "length" || propName == "size" -> "#$receiver"
                     propName == "keys" || propName == "values" || propName == "entries" ->
                         "ktox_$propName($receiver)"
+                    // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
+                    propName == "first" -> "$receiver[1]"
+                    propName == "second" -> "$receiver[2]"
                     else -> "$receiver.$propName"
                 }
             }
@@ -516,6 +519,19 @@ class ExpressionTranspiler(
                 }
             }
             return "{$pairs}"
+        }
+
+        // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
+        // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
+        if (callee == "Regex" && e.valueArguments.size == 1) {
+            return expr(e.valueArguments[0].getArgumentExpression())
+        }
+
+        // Kotlin Pair(a, b) constructor → Lua 2-element table {a, b}
+        if (callee == "Pair" && e.valueArguments.size == 2) {
+            val a = expr(e.valueArguments[0].getArgumentExpression())
+            val b = expr(e.valueArguments[1].getArgumentExpression())
+            return "{$a, $b}"
         }
 
         // Detect constructor calls: an unqualified name with an upper-case first

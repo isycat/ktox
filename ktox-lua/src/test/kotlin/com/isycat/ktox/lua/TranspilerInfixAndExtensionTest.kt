@@ -353,7 +353,7 @@ class TranspilerInfixAndExtensionTest {
         val lua = transpileSource(
             """
             class Vec2(val x: Int, val y: Int) {
-                operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x && y == other.y
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x && y == other.y
             }
             """.trimIndent()
         )
@@ -374,15 +374,27 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `operator toString emits __tostring metamethod`() {
+    fun `override toString emits __tostring metamethod`() {
         val lua = transpileSource(
             """
             class Vec2(val x: Int, val y: Int) {
-                operator fun toString(): String = "Vec2(${'$'}x, ${'$'}y)"
+                override fun toString(): String = "(${'$'}x, ${'$'}y)"
             }
             """.trimIndent()
         )
         assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+    }
+
+    @Test
+    fun `override operator equals emits __eq metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
     }
 
     @Test

@@ -416,7 +416,8 @@ class FileTranspiler(
     }
 
     /**
-     * Emit Lua metamethods for every `operator fun` defined in [cls].
+     * Emit Lua metamethods for every `operator fun` (or override of special
+     * functions like `toString` / `equals`) defined in [cls].
      *
      * Kotlin operator function names are mapped to standard Lua metamethods:
      * - `plus`      → `__add`
@@ -425,9 +426,9 @@ class FileTranspiler(
      * - `div`       → `__div`
      * - `rem`       → `__mod`
      * - `unaryMinus`→ `__unm`
-     * - `equals`    → `__eq`
+     * - `equals`    → `__eq`  (also triggered by `override fun equals`)
      * - `compareTo` → `__lt` and `__le`
-     * - `toString`  → `__tostring`
+     * - `toString`  → `__tostring`  (also triggered by `override fun toString`)
      * - `invoke`    → `__call`
      * - `set`       → `__newindex`
      *
@@ -436,9 +437,15 @@ class FileTranspiler(
      * to `obj:get(key)`.
      */
     private fun emitOperatorMetamethods(cls: KtClass, className: String) {
+        // Collect operator functions AND override toString/equals (which have
+        // Lua metamethod equivalents even though they're not `operator` in Kotlin).
         val funcs = cls.body?.declarations
             ?.filterIsInstance<KtNamedFunction>()
-            ?.filter { it.hasModifier(KtTokens.OPERATOR_KEYWORD) }
+            ?.filter { func ->
+                func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
+                    (func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
+                        (func.name == "toString" || func.name == "equals" || func.name == "hashCode"))
+            }
             ?: return
 
         var hasGetOperator = false
