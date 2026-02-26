@@ -1,0 +1,559 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerInfixAndExtensionTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // Infix bitwise operators
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `infix xor maps to Lua bitwise XOR`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int): Int = a xor b
+            """.trimIndent()
+        )
+        assertContains(lua, "a ~ b")
+        assertFalse(lua.contains("a xor b"), "infix xor must not appear in Lua output")
+    }
+
+    @Test
+    fun `infix and maps to Lua bitwise AND`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int): Int = a and b
+            """.trimIndent()
+        )
+        assertContains(lua, "a & b")
+        assertFalse(lua.contains("a and b"), "infix and (bitwise) must not appear verbatim")
+    }
+
+    @Test
+    fun `infix or maps to Lua bitwise OR`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int): Int = a or b
+            """.trimIndent()
+        )
+        assertContains(lua, "a | b")
+        assertFalse(lua.contains("a or b"), "infix or (bitwise) must not appear verbatim")
+    }
+
+    @Test
+    fun `infix shl maps to Lua left shift`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, n: Int): Int = a shl n
+            """.trimIndent()
+        )
+        assertContains(lua, "a << n")
+        assertFalse(lua.contains("shl("), "shl must be a Lua operator not a function call")
+    }
+
+    @Test
+    fun `infix shr maps to Lua right shift`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, n: Int): Int = a shr n
+            """.trimIndent()
+        )
+        assertContains(lua, "a >> n")
+        assertFalse(lua.contains("shr("), "shr must be a Lua operator not a function call")
+    }
+
+    @Test
+    fun `infix ushr maps to Lua right shift`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, n: Int): Int = a ushr n
+            """.trimIndent()
+        )
+        assertContains(lua, "a >> n")
+    }
+
+    // -------------------------------------------------------------------------
+    // Infix zip
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `infix zip maps to ktox_zip`() {
+        val lua = transpileSource(
+            """
+            fun test(a: List<Int>, b: List<Int>) = a zip b
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_zip(a, b)")
+        assertFalse(lua.contains("a zip b"), "infix zip must not appear verbatim")
+    }
+
+    // -------------------------------------------------------------------------
+    // Infix / method matches
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `infix matches emits ktox_matches`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String, pattern: String): Boolean = s matches pattern
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_matches(s, pattern)")
+        assertFalse(lua.contains("s matches"), "infix matches must not appear verbatim")
+    }
+
+    @Test
+    fun `dot matches emits ktox_matches`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String): Boolean = s.matches("hello".toRegex())
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_matches(s,")
+        assertFalse(lua.contains("s:matches"), "s:matches must not appear in Lua output")
+    }
+
+    @Test
+    fun `file using infix matches emits ktox-lib require`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String, p: String) = s matches p
+            """.trimIndent()
+        )
+        assertContains(lua, """require("ktox-lib")""")
+    }
+
+    @Test
+    fun `file using dot matches emits ktox-lib require`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String) = s.matches(".*")
+            """.trimIndent()
+        )
+        assertContains(lua, """require("ktox-lib")""")
+    }
+
+    // -------------------------------------------------------------------------
+    // Custom infix functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `custom infix function emits funcName(left, right)`() {
+        val lua = transpileSource(
+            """
+            infix fun Int.myOp(other: Int): Int = this + other
+            fun test(a: Int, b: Int): Int = a myOp b
+            """.trimIndent()
+        )
+        assertContains(lua, "myOp(a, b)")
+        assertFalse(lua.contains("a myOp b"), "custom infix must not appear verbatim")
+    }
+
+    // -------------------------------------------------------------------------
+    // "to" as a method call
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `to as method call emits Lua pair table`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int) = a.to(b)
+            """.trimIndent()
+        )
+        assertContains(lua, "{a, b}")
+        assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
+    }
+
+    @Test
+    fun `to as infix call emits Lua pair table`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int) = a to b
+            """.trimIndent()
+        )
+        assertContains(lua, "{a, b}")
+        assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
+    }
+
+    // -------------------------------------------------------------------------
+    // with(x) { ... } scope function
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `with emits Lua anonymous function call`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any) {
+                with(x) {
+                    println("hello")
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "(function(self)")
+        assertContains(lua, "end)(x)")
+        assertFalse(lua.contains("with("), "with(...) must not appear in Lua output")
+    }
+
+    @Test
+    fun `with returns value of last expression`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int = with(x) { this + 1 }
+            """.trimIndent()
+        )
+        assertContains(lua, "(function(self)")
+        assertContains(lua, "end)(x)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Extension functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension function definition includes self parameter`() {
+        val lua = transpileSource(
+            """
+            fun String.myExtension(): String = this + "!"
+            """.trimIndent()
+        )
+        assertContains(lua, "function myExtension(self)")
+        assertFalse(lua.contains("function myExtension()"), "extension function must have self param")
+    }
+
+    @Test
+    fun `extension function with extra params includes self and params`() {
+        val lua = transpileSource(
+            """
+            fun String.repeat(n: Int): String = this + n.toString()
+            """.trimIndent()
+        )
+        assertContains(lua, "function repeat(self, n)")
+    }
+
+    @Test
+    fun `call to same-file extension function uses funcName(receiver, args)`() {
+        val lua = transpileSource(
+            """
+            fun String.myExt(): String = this + "!"
+            fun test(s: String): String = s.myExt()
+            """.trimIndent()
+        )
+        assertContains(lua, "myExt(s)")
+        assertFalse(lua.contains("s:myExt("), "extension function call must not use colon syntax")
+    }
+
+    @Test
+    fun `call to extension function with args uses funcName(receiver, args)`() {
+        val lua = transpileSource(
+            """
+            fun String.prefix(p: String): String = p + this
+            fun test(s: String): String = s.prefix("hello")
+            """.trimIndent()
+        )
+        assertContains(lua, """prefix(s, "hello")""")
+        assertFalse(lua.contains("s:prefix("), "extension function call must not use colon syntax")
+    }
+
+    // -------------------------------------------------------------------------
+    // Operator overloads — Lua metamethods
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator plus emits __add metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+    }
+
+    @Test
+    fun `operator minus emits __sub metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
+    }
+
+    @Test
+    fun `operator times emits __mul metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun times(scalar: Int): Vec2 = Vec2(x * scalar, y * scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
+    }
+
+    @Test
+    fun `operator div emits __div metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun div(scalar: Int): Vec2 = Vec2(x / scalar, y / scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__div = function(a, b) return a:div(b) end")
+    }
+
+    @Test
+    fun `operator rem emits __mod metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun rem(other: Vec2): Vec2 = Vec2(x % other.x, y % other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mod = function(a, b) return a:rem(b) end")
+    }
+
+    @Test
+    fun `operator unaryMinus emits __unm metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
+    }
+
+    @Test
+    fun `operator equals emits __eq metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x && y == other.y
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+    }
+
+    @Test
+    fun `operator compareTo emits __lt and __le metamethods`() {
+        val lua = transpileSource(
+            """
+            class Magnitude(val value: Int) {
+                operator fun compareTo(other: Magnitude): Int = value - other.value
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Magnitude.__lt = function(a, b) return a:compareTo(b) < 0 end")
+        assertContains(lua, "Magnitude.__le = function(a, b) return a:compareTo(b) <= 0 end")
+    }
+
+    @Test
+    fun `override toString emits __tostring metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                override fun toString(): String = "(${'$'}x, ${'$'}y)"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+    }
+
+    @Test
+    fun `override operator equals emits __eq metamethod`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+    }
+
+    @Test
+    fun `operator invoke emits __call metamethod`() {
+        val lua = transpileSource(
+            """
+            class Multiplier(val factor: Int) {
+                operator fun invoke(x: Int): Int = factor * x
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Multiplier.__call = function(a, ...) return a:invoke(...) end")
+    }
+
+    @Test
+    fun `operator get emits __index function preserving method dispatch`() {
+        val lua = transpileSource(
+            """
+            class Matrix(val data: List<Int>) {
+                operator fun get(i: Int): Int = data[i]
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Matrix.__index = function(obj, key)")
+        assertContains(lua, "rawget(Matrix, key)")
+        assertContains(lua, "obj:get(key)")
+    }
+
+    @Test
+    fun `operator set emits __newindex metamethod`() {
+        val lua = transpileSource(
+            """
+            class Bag {
+                val items = mutableMapOf<String, Int>()
+                operator fun set(key: String, value: Int) { items[key] = value }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Bag.__newindex = function(obj, k, v) obj:set(k, v) end")
+    }
+
+    @Test
+    fun `class with multiple operators emits all corresponding metamethods`() {
+        // Uses valid Kotlin syntax: equals needs 'override operator', toString needs 'override'
+        // This also validates that the override path triggers __eq and __tostring.
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+                operator fun minus(other: Vec2): Vec2 = Vec2(x - other.x, y - other.y)
+                operator fun unaryMinus(): Vec2 = Vec2(-x, -y)
+                override operator fun equals(other: Any?): Boolean = other is Vec2 && x == other.x
+                operator fun compareTo(other: Vec2): Int = (x * x + y * y) - (other.x * other.x + other.y * other.y)
+                override fun toString(): String = "(${'$'}x, ${'$'}y)"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
+        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
+        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+        assertContains(lua, "Vec2.__lt = function(a, b) return a:compareTo(b) < 0 end")
+        assertContains(lua, "Vec2.__le = function(a, b) return a:compareTo(b) <= 0 end")
+        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+    }
+
+    @Test
+    fun `class without operator functions emits no metamethods`() {
+        val lua = transpileSource(
+            """
+            class Plain(val x: Int) {
+                fun double(): Int = x * 2
+            }
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("__add"), "no operator plus → no __add")
+        assertFalse(lua.contains("__sub"), "no operator minus → no __sub")
+        assertFalse(lua.contains("__eq"), "no operator equals → no __eq")
+    }
+
+    @Test
+    fun `operator methods themselves are still emitted as normal functions`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun plus(other: Vec2): Vec2 = Vec2(x + other.x, y + other.y)
+            }
+            """.trimIndent()
+        )
+        // The metamethod should be emitted
+        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        // The actual plus method should also be present for direct method calls
+        assertContains(lua, "function Vec2:plus(other)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection binary operators routed to ktox helpers
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `list plus list using binary operator routes to ktox_plus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2) + listOf(3, 4)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plus(")
+        assertFalse(lua.contains("{1, 2} + {3, 4}"), "table + table must not appear in Lua")
+    }
+
+    @Test
+    fun `list plus element using binary operator routes to ktox_plus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2) + 3
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plus(")
+    }
+
+    @Test
+    fun `list minus element using binary operator routes to ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2, 3) - 2
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minus(")
+    }
+
+    @Test
+    fun `map plus pair using binary operator routes to ktox_mapPlus`() {
+        val lua = transpileSource(
+            """
+            fun test(): Map<String, Int> = mapOf("a" to 1) + ("b" to 2)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapPlus(")
+        assertFalse(lua.contains("""mapOf("a"] = 1} +"""), "raw Lua table + must not appear")
+    }
+
+    @Test
+    fun `map minus key using binary operator routes to ktox_minus`() {
+        val lua = transpileSource(
+            """
+            fun test(): Map<String, Int> = mapOf("a" to 1, "b" to 2) - "a"
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minus(")
+    }
+}

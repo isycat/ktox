@@ -408,6 +408,25 @@ function ktox_plus(t1, t2)
     return r
 end
 
+-- mapPlus: explicitly map + pair/map operation.
+-- Use this (emitted by the transpiler) when the left-hand side is known to be
+-- a map at compile time, including the empty-map case that ktox_plus cannot
+-- distinguish from an empty list.
+-- • map + pair  → new map with the pair {key, value} inserted
+-- • map + map   → new map merged (right-hand entries win)
+function ktox_mapPlus(m1, m2)
+    local r = {}
+    for k, v in pairs(m1) do r[k] = v end
+    if #m2 > 0 then
+        -- m2 is a Pair represented as {key, value}.
+        r[m2[1]] = m2[2]
+    else
+        -- m2 is another map.
+        for k, v in pairs(m2) do r[k] = v end
+    end
+    return r
+end
+
 -- minus: removes an element from a list or a key from a map.
 -- • list - scalar → new list with all occurrences of scalar removed
 -- • map  - key    → new map without the given key
@@ -642,5 +661,15 @@ function ktox_getOrPut(m, key, fn)
     v = fn()
     m[key] = v
     return v
+end
+
+-- -------------------------------------------------------------------------
+-- String functions
+-- -------------------------------------------------------------------------
+
+-- matches: returns true if the entire string s matches the Lua pattern p.
+-- Corresponds to Kotlin's String.matches(Regex) / infix `matches`.
+function ktox_matches(s, p)
+    return string.match(s, "^" .. p .. "$") ~= nil
 end
 
