@@ -644,3 +644,13 @@ function ktox_getOrPut(m, key, fn)
     return v
 end
 
+-- -------------------------------------------------------------------------
+-- String functions
+-- -------------------------------------------------------------------------
+
+-- matches: returns true if the entire string s matches the Lua pattern p.
+-- Corresponds to Kotlin's String.matches(Regex) / infix `matches`.
+function ktox_matches(s, p)
+    return string.match(s, "^" .. p .. "$") ~= nil
+end
+
