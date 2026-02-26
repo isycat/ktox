@@ -192,6 +192,17 @@ class TranspilerInfixAndExtensionTest {
         assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
     }
 
+    @Test
+    fun `to as infix call emits Lua pair table`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int) = a to b
+            """.trimIndent()
+        )
+        assertContains(lua, "{a, b}")
+        assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
+    }
+
     // -------------------------------------------------------------------------
     // with(x) { ... } scope function
     // -------------------------------------------------------------------------

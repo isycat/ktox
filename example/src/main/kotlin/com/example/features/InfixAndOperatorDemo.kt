@@ -122,7 +122,7 @@ fun demoWith(): Int {
  * Exercises `to` as a method call.
  */
 fun demoToMethod(): List<Any> {
-    val pair = "key".to(42)   // {key, 42} in Lua
+    val pair = "key" to 42   // {key, 42} in Lua
     return listOf(pair)
 }
 
