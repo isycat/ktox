@@ -9,6 +9,7 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
+import org.luaj.vm2.lib.DebugLib
 import org.luaj.vm2.lib.OneArgFunction
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
@@ -56,7 +57,7 @@ abstract class RunLuaTask : DefaultTask() {
         if (entryPoint.isNullOrBlank()) {
             throw GradleException(
                 "No Lua entry point configured. " +
-                    "Set `kotlinToLua { luaEntryPoint.set(\"Main.lua\") }` in your build script."
+                        "Set `kotlinToLua { luaEntryPoint.set(\"Main.lua\") }` in your build script."
             )
         }
 
@@ -104,11 +105,14 @@ abstract class RunLuaTask : DefaultTask() {
 
         // Read the script into memory first so the file handle is released
         // before execution begins (avoids file-locking issues on Windows).
-        val source = scriptFile.readText()
+        globals.load(DebugLib())
         try {
-            globals.load(source, "@${scriptFile.name}").call()
+            globals.load(scriptFile.readText(), "@${scriptFile.name}").call()
         } catch (e: LuaError) {
-            throw GradleException("Lua execution error: ${e.message}", e)
+            throw globals.get("debug")
+                .get("traceback")
+                .call(LuaValue.valueOf(e.message), LuaValue.valueOf(2))
+                .let { LuaError(it) }
         }
     }
 }
