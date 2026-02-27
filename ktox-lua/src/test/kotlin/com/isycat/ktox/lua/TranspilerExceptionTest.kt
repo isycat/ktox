@@ -32,7 +32,7 @@ class TranspilerExceptionTest {
     }
 
     @Test
-    fun `throw transpiles to error()`() {
+    fun `throw transpiles to Lua error() call`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -40,30 +40,17 @@ class TranspilerExceptionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "error(")
-    }
-
-    @Test
-    fun `try-catch with single catch uses pcall`() {
-        val lua = transpileSource(
-            """
-            fun test() {
-                try {
-                    println("try")
-                } catch (e: Exception) {
-                    println("catch")
-                }
-            }
-            """.trimIndent()
+        assertContains(
+            lua, """
+            function test()
+                error(RuntimeException:new("oops"))
+            end
+            """.trimIndent().trim()
         )
-        assertContains(lua, "pcall(function()")
-        assertContains(lua, "local e = __err")
-        assertContains(lua, "if not __ok then")
-        assertFalse(lua.contains("-- try"), "old comment-based try should not be present")
     }
 
     @Test
-    fun `try-catch body and handler are emitted`() {
+    fun `try-catch transpiles to pcall with if-not-ok handler`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -75,30 +62,24 @@ class TranspilerExceptionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """println("try body")""")
-        assertContains(lua, """println("catch body")""")
-    }
-
-    @Test
-    fun `try-finally without catch runs finally and re-throws`() {
-        val lua = transpileSource(
-            """
-            fun test() {
-                try {
-                    println("try")
-                } finally {
-                    println("finally")
-                }
-            }
-            """.trimIndent()
+        assertContains(
+            lua, """
+            function test()
+                local __ok, __err = pcall(function()
+                    println("try body")
+                end)
+                if not __ok then
+                    local e = __err
+                    println("catch body")
+                end
+            end
+            """.trimIndent().trim()
         )
-        assertContains(lua, "pcall(function()")
-        assertContains(lua, """println("finally")""")
-        assertContains(lua, "error(__err")
+        assertFalse(lua.contains("-- try"), "old comment-based try stub must not appear")
     }
 
     @Test
-    fun `try-catch-finally emits all three sections`() {
+    fun `try-catch-finally transpiles to pcall with handler then finally block`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -112,15 +93,52 @@ class TranspilerExceptionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "pcall(function()")
-        assertContains(lua, "local e = __err")
-        assertContains(lua, """println("try")""")
-        assertContains(lua, """println("catch")""")
-        assertContains(lua, """println("finally")""")
+        assertContains(
+            lua, """
+            function test()
+                local __ok, __err = pcall(function()
+                    println("try")
+                end)
+                if not __ok then
+                    local e = __err
+                    println("catch")
+                end
+                println("finally")
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `multiple catch clauses are emitted with comments`() {
+    fun `try-finally without catch runs cleanup then re-throws`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                try {
+                    println("try")
+                } finally {
+                    println("finally")
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test()
+                local __ok, __err = pcall(function()
+                    println("try")
+                end)
+                println("finally")
+                if not __ok then
+                    error(__err, 0)
+                end
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `multiple catch clauses emit type comments and each handler in order`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -134,8 +152,22 @@ class TranspilerExceptionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "pcall(function()")
-        assertContains(lua, "-- catch (IllegalArgumentException)")
-        assertContains(lua, "-- catch (Exception)")
+        assertContains(
+            lua, """
+            function test()
+                local __ok, __err = pcall(function()
+                    println("try")
+                end)
+                if not __ok then
+                    -- catch (IllegalArgumentException)
+                    local e = __err
+                    println("illegal")
+                    -- catch (Exception)
+                    local e = __err
+                    println("general")
+                end
+            end
+            """.trimIndent().trim()
+        )
     }
 }

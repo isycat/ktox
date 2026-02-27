@@ -36,37 +36,40 @@ class TranspilerStringTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `multiline raw string with newlines is escaped`() {
+    fun `multiline raw string is encoded as a single Lua string with escaped newlines`() {
         val lua = transpileSource(
-            """
-            fun test() {
-                val s = ${"\"\"\""}Hello
-World${"\"\"\""}
-            }
-            """.trimIndent()
+            // Kotlin source: val s = """Hello\nWorld"""  (literal newline in the raw string)
+            "fun test() {\n    val s = \"\"\"Hello\nWorld\"\"\"\n}"
         )
-        // Newlines in raw strings must be escaped as \n in the Lua output.
-        assertContains(lua, "\"Hello\\nWorld\"")
-        assertFalse(lua.contains("\"Hello\nWorld\""), "raw newline inside Lua string would be a syntax error")
+        // Newlines in raw strings are escaped as \n in a single Lua string literal.
+        assertContains(
+            lua, """
+            function test()
+                local s = "Hello\nWorld"
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("\"Hello\nWorld\""), "raw newline inside a Lua string is a syntax error")
     }
 
     @Test
-    fun `multiline raw string with interpolation`() {
+    fun `multiline raw string with interpolation escapes literal newlines between parts`() {
         val lua = transpileSource(
-            """
-            fun test(name: String) {
-                val s = ${"\"\"\""}Hello
-${'$'}name${"\"\"\""}
-            }
-            """.trimIndent()
+            // Kotlin source: val s = """Hello\n${name}"""  (literal newline, then interpolation)
+            "fun test(name: String) {\n    val s = \"\"\"Hello\n\${name}\"\"\"\n}"
         )
-        // Literal newline becomes \n escape; interpolation becomes tostring(name)
-        assertContains(lua, "\"\\n\"")
-        assertContains(lua, "tostring(name)")
+        // The literal newline becomes its own "\n" string part in the concatenation.
+        assertContains(
+            lua, """
+            function test(name)
+                local s = "Hello" .. "\n" .. tostring(name)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `trimIndent routed to ktox_trimIndent`() {
+    fun `trimIndent call receives fully escaped multiline raw string content`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -77,11 +80,19 @@ ${'$'}name${"\"\"\""}
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_trimIndent(")
+        // The raw string content (\n + indented lines) is escaped into a Lua string literal,
+        // then passed verbatim to ktox_trimIndent so the runtime can strip common indent.
+        assertContains(
+            lua, """
+            function test()
+                local s = ktox_trimIndent("\n        Hello\n        World\n    ")
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `trimMargin routed to ktox_trimMargin`() {
+    fun `trimMargin call receives fully escaped multiline raw string content`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -92,11 +103,18 @@ ${'$'}name${"\"\"\""}
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_trimMargin(")
+        // Same escaping as trimIndent: newlines → \n, margin chars kept intact.
+        assertContains(
+            lua, """
+            function test()
+                local s = ktox_trimMargin("\n        |Hello\n        |World\n    ")
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `escaped tab and newline in regular string`() {
+    fun `escaped tab and newline in regular string produce Lua escape sequences`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -104,11 +122,15 @@ ${'$'}name${"\"\"\""}
             }
             """.trimIndent()
         )
-        // Kotlin \n and \t escape sequences become "\n" and "\t" Lua literals.
-        // They are emitted as separate parts in a concatenation.
-        assertContains(lua, "\"\\n\"")
-        assertContains(lua, "\"\\t\"")
-        assertFalse(lua.contains("\n\""), "literal newlines inside Lua strings are syntax errors")
+        // \n and \t Kotlin escapes become separate "\n" / "\t" Lua string parts.
+        assertContains(
+            lua, """
+            function test()
+                local s = "line1" .. "\n" .. "line2" .. "\t" .. "tabbed"
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("\n\""), "literal newlines inside Lua string literals are syntax errors")
     }
 
     // -------------------------------------------------------------------------
