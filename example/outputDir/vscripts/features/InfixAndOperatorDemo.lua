@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-23"]=13,["24-27"]=15,["28-31"]=18,["32-35"]=21,["36-39"]=24,["40-43"]=27,["44-47"]=30,["48-51"]=33,["52-55"]=36,["56-60"]=39,["61-70"]=46,["71-75"]=47,["76-79"]=53,["80-83"]=58,["84"]=67,["85"]=68,["86"]=69,["87"]=70,["88"]=71,["89"]=72,["90"]=73,["91"]=76,["92"]=77,["93-95"]=79,["96"]=87,["97"]=88,["98-100"]=89,["101"]=95,["102"]=96,["103-105"]=97,["106"]=103,["107"]=104,["108"]=105,["109"]=106,["110-112"]=107,["113"]=114,["114"]=115,["115-119"]=116,["120"]=124,["121"]=125,["122-124"]=126,["125"]=134,["126"]=136,["127"]=138,["128"]=140,["129"]=142,["130-132"]=143,["133"]=151,["134"]=152,["135"]=153,["136"]=154,["137"]=155,["138"]=156,["139-141"]=157})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-23"]=13,["24-27"]=15,["28-31"]=18,["32-35"]=21,["36-39"]=24,["40-43"]=27,["44-47"]=30,["48-51"]=33,["52-55"]=36,["56-60"]=39,["61-70"]=46,["71-75"]=47,["76-84"]=50,["85-89"]=51,["90-93"]=56,["94-97"]=59,["98-101"]=63,["102-105"]=72,["106-109"]=79,["110-113"]=85,["114"]=94,["115"]=95,["116"]=96,["117"]=97,["118"]=98,["119"]=99,["120"]=100,["121"]=103,["122"]=104,["123-125"]=106,["126"]=114,["127"]=115,["128-130"]=116,["131"]=122,["132"]=123,["133-135"]=124,["136"]=130,["137"]=131,["138"]=132,["139"]=133,["140-142"]=134,["143"]=141,["144"]=142,["145-149"]=143,["150"]=151,["151"]=152,["152-154"]=153,["155"]=161,["156"]=163,["157"]=165,["158"]=167,["159"]=169,["160-162"]=170,["163"]=178,["164"]=179,["165"]=180,["166"]=181,["167"]=182,["168"]=183,["169-171"]=184,["172"]=193,["173"]=194,["174"]=195,["175"]=196,["176"]=198,["177"]=199,["178"]=200,["179-181"]=202,["182"]=206,["183"]=207,["184-186"]=208,["187"]=215,["188"]=216,["189-191"]=217})
 
 Vec2 = {}
 Vec2.__index = Vec2
@@ -73,11 +73,41 @@ function Multiplier:invoke(x)
 end
 
 
-function shout(self)
+CoolCat = {}
+CoolCat.__index = CoolCat
+
+function CoolCat:new(name)
+    local self = setmetatable({}, CoolCat)
+    self.name = name
+    return self
+end
+
+function CoolCat:sayHello()
+    return println("Hello, I'm " .. tostring(name) .. "!")
+end
+
+
+function CoolCat:printName()
+    return println(self.name)
+end
+
+function CoolCat:greeting()
+    return "Hello, I'm " .. tostring(self.name) .. "!"
+end
+
+function string_shout(self)
     return self .. " !"
 end
 
-function isBetween(self, range)
+function string_wordCount(self)
+    return #ktox_split(self, " ")
+end
+
+function string_lastChar(self)
+    return ktox_substring(self, #self - 1)
+end
+
+function int_isBetween(self, range)
     return self > range[1] and self < range[2]
 end
 
@@ -100,13 +130,13 @@ end
 
 function demoExtensionFunction()
     local word = "hello"
-    return shout(word)
+    return string_shout(word)
 end
 
 function demoCustomInfix()
     local x = 5
-    local inRange = isBetween(x, {0, 10})
-    local notIn = isBetween(x, {5, 10})
+    local inRange = int_isBetween(x, {0, 10})
+    local notIn = int_isBetween(x, {5, 10})
     return ((inRange and 1 or 0)) + ((notIn and 1 or 0))
 end
 
@@ -137,5 +167,25 @@ function demoMatches()
     local infixForm = ktox_matches(s, "[a-z]+[0-9]+")
     local noMatch = ktox_matches(s, "[0-9]+")
     return ((dotForm and 1 or 0)) + ((infixForm and 1 or 0)) + ((noMatch and 0 or 1))
+end
+
+function demoExtensionProperty()
+    local phrase = "hello world foo"
+    local wc = string_wordCount(phrase)
+    local lc = string_lastChar(phrase)
+    local single = "one"
+    local wc2 = string_wordCount(single)
+    local lc2 = string_lastChar(single)
+    return wc + ((lc == "o" and 1 or 0)) + wc2 + ((lc2 == "e" and 1 or 0))
+end
+
+function demoExtensionFunctionOnUserDefined()
+    local awesomeCat = CoolCat:new("teacup")
+    awesomeCat:printName()
+end
+
+function demoClassExtensionProperty()
+    local cat = CoolCat:new("Whiskers")
+    return cat:greeting()
 end
 

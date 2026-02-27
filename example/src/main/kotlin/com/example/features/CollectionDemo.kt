@@ -101,3 +101,28 @@ fun demoCollections(): Int {
         (if (noneNegative) 1 else 0) + (if (has3) 1 else 0) + (if (!has9) 1 else 0)
     // 15 + 2 + 1 + 1 + 1 + 1 + 1 = 22
 }
+
+/**
+ * Demonstrates `+=` (plusAssign) and `-=` (minusAssign) on mutable lists.
+ *
+ * `demoCollectionPlusAssign()` returns 9 = size5 + size4 + sumOf9
+ * where sum = 1+3+4+5-3 items + item6 = [1,3,4,5,6] sum=19 → just count checks
+ */
+fun demoCollectionPlusAssign(): Int {
+    var list = mutableListOf(1, 2, 3, 4, 5)
+
+    // list += listOf(6, 7) → compile-time detected list constructor → ktox_plus
+    list += listOf(6, 7)
+    val sizeAfterAdd = list.size   // 7
+
+    // list -= 2 → runtime dispatch → ktox_minusAssign → ktox_minus (removes element)
+    list -= 2
+    val sizeAfterRemove = list.size  // 6
+
+    // Verify first and last element
+    val hasFirst = list.contains(1)   // true
+    val hasRemoved = list.contains(2) // false (was removed)
+
+    return sizeAfterAdd + sizeAfterRemove + (if (hasFirst) 1 else 0) + (if (!hasRemoved) 1 else 0)
+    // 7 + 6 + 1 + 1 = 15
+}

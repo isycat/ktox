@@ -4,7 +4,7 @@
 --         count, find/firstOrNull/lastOrNull, first/last, min/max,
 --         minByOrNull/maxByOrNull, distinct, reversed, sortedBy,
 --         groupBy, associateBy, take, drop, contains, toList, plus,
---         joinToString.
+--         joinToString, plusAssign (+=), minusAssign (-=).
 
 require("ktox-lib")
 ktox_require("features/CollectionDemo")
@@ -14,6 +14,12 @@ ktox_test("demoCollections() returns 22", function()
     -- sum=15, evenCount=2, hasEven=1, allPositive=1, noneNegative=1, has3=1, !has9=1
     -- 15+2+1+1+1+1+1 = 22
     ktox_assert_eq(demoCollections(), 22)
+end)
+
+-- plusAssign / minusAssign on collections
+ktox_test("demoCollectionPlusAssign() returns 15", function()
+    -- sizeAfterAdd=7, sizeAfterRemove=6, hasFirst=1, !hasRemoved=1 → 15
+    ktox_assert_eq(demoCollectionPlusAssign(), 15)
 end)
 
 -- Individual helpers ---------------------------------------------------------
@@ -191,4 +197,42 @@ ktox_test("ktox_toList returns a shallow copy", function()
     local copy = ktox_toList(orig)
     ktox_assert_eq(#copy, 3)
     ktox_assert_eq(copy[1], orig[1])
+end)
+
+-- ktox_plusAssign / ktox_minusAssign on lists ----------------------------------
+
+ktox_test("ktox_plusAssign appends a scalar to a list", function()
+    local list = {1, 2, 3}
+    list = ktox_plusAssign(list, 4)
+    ktox_assert_eq(#list, 4)
+    ktox_assert_eq(list[4], 4)
+end)
+
+ktox_test("ktox_plusAssign concatenates two lists", function()
+    local list = {1, 2}
+    list = ktox_plusAssign(list, {3, 4, 5})
+    ktox_assert_eq(#list, 5)
+    ktox_assert_eq(list[3], 3)
+    ktox_assert_eq(list[5], 5)
+end)
+
+ktox_test("ktox_minusAssign removes all occurrences of element from list", function()
+    local list = {1, 2, 3, 2, 4}
+    list = ktox_minusAssign(list, 2)
+    ktox_assert_eq(#list, 3)
+    ktox_assert_eq(list[1], 1)
+    ktox_assert_eq(list[2], 3)
+    ktox_assert_eq(list[3], 4)
+end)
+
+ktox_test("ktox_minusAssign on a number subtracts correctly", function()
+    local x = 100
+    x = ktox_minusAssign(x, 37)
+    ktox_assert_eq(x, 63)
+end)
+
+ktox_test("ktox_plusAssign on a number adds correctly", function()
+    local n = 0
+    n = ktox_plusAssign(n, 42)
+    ktox_assert_eq(n, 42)
 end)

@@ -451,15 +451,17 @@ function ktox_plus(t1, t2)
         r[n + 1] = t2
         return r
     end
-    if #t1 == 0 and next(t1) ~= nil then
-        -- t1 is a non-empty map (string-keyed, no numeric index 1).
+    local t1_is_map = #t1 == 0 and next(t1) ~= nil
+    local t2_is_map = #t2 == 0 and next(t2) ~= nil
+    if t1_is_map or t2_is_map then
+        -- At least one operand is a string-keyed map: perform map merge.
+        -- This also covers the edge case of an empty map + a map (e.g. {} + mapOf("a" to 1)).
         local r = {}
         for k, v in pairs(t1) do r[k] = v end
         if #t2 > 0 then
             -- t2 is a Pair represented as {key, value}.
             r[t2[1]] = t2[2]
         else
-            -- t2 is another map.
             for k, v in pairs(t2) do r[k] = v end
         end
         return r
@@ -510,6 +512,49 @@ function ktox_minus(t, elem)
         if v ~= elem then n = n + 1; r[n] = v end
     end
     return r
+end
+
+-- plusAssign: implements Kotlin's `+=` operator for both numeric and collection types.
+-- • number += number → arithmetic addition
+-- • list   += element → new list with element appended  (rebinds the variable)
+-- • list   += list    → concatenated list               (rebinds the variable)
+-- • map    += pair    → new map with the pair inserted  (rebinds the variable)
+-- • map    += map     → merged map                      (rebinds the variable)
+-- Intended usage: `left = ktox_plusAssign(left, right)`
+function ktox_plusAssign(left, right)
+    if type(left) ~= "table" then
+        return left + right
+    end
+    -- left is a table (list or map). Determine table kind using # and next().
+    if #left > 0 then
+        -- Non-empty sequence: list += element or list += list
+        return ktox_plus(left, right)
+    end
+    if next(left) ~= nil then
+        -- Non-empty string-keyed map: map += pair or map += map
+        return ktox_mapPlus(left, right)
+    end
+    -- Empty table: infer intended operation from the right-hand side.
+    if type(right) == "table" then
+        if #right == 0 and next(right) ~= nil then
+            -- right is a non-empty string-keyed map → treat as map merge
+            return ktox_mapPlus(left, right)
+        end
+    end
+    -- Default: treat as list += element / list += list
+    return ktox_plus(left, right)
+end
+
+-- minusAssign: implements Kotlin's `-=` operator for both numeric and collection types.
+-- • number -= number → arithmetic subtraction
+-- • list   -= element → new list with all occurrences of element removed (rebinds)
+-- • map    -= key     → new map without the given key                    (rebinds)
+-- Intended usage: `left = ktox_minusAssign(left, right)`
+function ktox_minusAssign(left, right)
+    if type(left) ~= "table" then
+        return left - right
+    end
+    return ktox_minus(left, right)
 end
 
 -- take: returns the first n elements.

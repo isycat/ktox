@@ -3,7 +3,8 @@
 -- Covers: containsKey, containsValue, getOrDefault, getOrElse, keys, values,
 --         mapValues, mapKeys, filterKeys, filterValues, toMap, forEach,
 --         filter (map), any/all/none, count, isEmpty/isNotEmpty/isNullOrEmpty,
---         getOrPut, plus (map), minus (map), putAll, contains (in operator).
+--         getOrPut, plus (map), minus (map), putAll, contains (in operator),
+--         plusAssign (+=), minusAssign (-=), ktox_mapPlus edge cases.
 
 require("ktox-lib")
 ktox_require("features/MapDemo")
@@ -11,6 +12,11 @@ ktox_require("features/MapDemo")
 -- Full integration test
 ktox_test("demoMaps() returns 67", function()
     ktox_assert_eq(demoMaps(), 67)
+end)
+
+-- plusAssign / minusAssign on maps
+ktox_test("demoMapPlusAssign() returns 7", function()
+    ktox_assert_eq(demoMapPlusAssign(), 7)
 end)
 
 -- Individual helpers ---------------------------------------------------------
@@ -160,3 +166,58 @@ ktox_test("ktox_toMap returns a shallow copy of the map", function()
     ktox_assert_eq(copy["a"], 1)
     ktox_assert_eq(copy["b"], 2)
 end)
+
+-- ktox_plusAssign / ktox_minusAssign ------------------------------------------
+
+ktox_test("ktox_plusAssign on a non-empty map merges a pair into the map", function()
+    local m = {["a"] = 1}
+    m = ktox_plusAssign(m, {"b", 2})
+    ktox_assert_eq(m["a"], 1)
+    ktox_assert_eq(m["b"], 2)
+end)
+
+ktox_test("ktox_plusAssign on a non-empty map merges another map", function()
+    local m = {["a"] = 1}
+    m = ktox_plusAssign(m, {["b"] = 2, ["c"] = 3})
+    ktox_assert_eq(m["a"], 1)
+    ktox_assert_eq(m["b"], 2)
+    ktox_assert_eq(m["c"], 3)
+end)
+
+ktox_test("ktox_plusAssign on an empty table with a string-keyed map acts as map merge", function()
+    local m = {}
+    m = ktox_plusAssign(m, {["x"] = 10})
+    ktox_assert_eq(m["x"], 10)
+end)
+
+ktox_test("ktox_minusAssign on a map removes the given key", function()
+    local m = {["a"] = 1, ["b"] = 2}
+    m = ktox_minusAssign(m, "a")
+    ktox_assert_nil(m["a"])
+    ktox_assert_eq(m["b"], 2)
+end)
+
+ktox_test("ktox_minusAssign on a number performs arithmetic subtraction", function()
+    local x = 10
+    x = ktox_minusAssign(x, 3)
+    ktox_assert_eq(x, 7)
+end)
+
+ktox_test("ktox_plusAssign on a number performs arithmetic addition", function()
+    local x = 5
+    x = ktox_plusAssign(x, 4)
+    ktox_assert_eq(x, 9)
+end)
+
+-- ktox_plus edge case: empty map + non-empty map --------------------------------
+
+ktox_test("ktox_plus with empty left and string-keyed right merges correctly", function()
+    local result = ktox_plus({}, {["key"] = 42})
+    ktox_assert_eq(result["key"], 42)
+end)
+
+ktox_test("ktox_mapPlus on empty left map merges pair correctly", function()
+    local result = ktox_mapPlus({}, {"newKey", 99})
+    ktox_assert_eq(result["newKey"], 99)
+end)
+

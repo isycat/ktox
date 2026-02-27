@@ -2,8 +2,11 @@
 -- Tests for:
 --   • Vec2 class operator overloads (+, -, *, unary-, compareTo, toString, equals)
 --   • Multiplier invoke operator (__call)
---   • Extension function (shout)
---   • Custom infix function (isBetween)
+--   • Primitive extension function (string_shout)
+--   • Primitive extension properties (string_wordCount, string_lastChar)
+--   • Class extension function (CoolCat:printName)
+--   • Class extension property (CoolCat:greeting)
+--   • Custom infix function on Int (int_isBetween)
 --   • with() scope function (demoWith)
 --   • Collection binary operators (+ and - routed to ktox_plus / ktox_minus)
 --   • Map binary operator + (routed to ktox_mapPlus)
@@ -45,6 +48,10 @@ end)
 
 ktox_test("demoMatches() returns 3 (two matches + one non-match)", function()
     ktox_assert_eq(demoMatches(), 3)
+end)
+
+ktox_test("demoExtensionProperty() returns 6 (3 words + 1 + 1 word + 1)", function()
+    ktox_assert_eq(demoExtensionProperty(), 6)
 end)
 
 -- ─── Vec2 operator metamethods — direct Lua tests ────────────────────────────
@@ -120,33 +127,33 @@ ktox_test("Multiplier __call: double(7) returns 14", function()
     ktox_assert_eq(double:invoke(7), 14)
 end)
 
--- ─── Extension function: shout ────────────────────────────────────────────────
+-- ─── Extension function: string_shout ────────────────────────────────────────
 
-ktox_test("shout extension function appends ' !' to string", function()
-    ktox_assert_eq(shout("world"), "world !")
+ktox_test("string_shout extension function appends ' !' to string", function()
+    ktox_assert_eq(string_shout("world"), "world !")
 end)
 
-ktox_test("shout extension function on empty string", function()
-    ktox_assert_eq(shout(""), " !")
+ktox_test("string_shout extension function on empty string", function()
+    ktox_assert_eq(string_shout(""), " !")
 end)
 
--- ─── Custom infix function: isBetween ────────────────────────────────────────
+-- ─── Custom infix function: int_isBetween ────────────────────────────────────
 
-ktox_test("isBetween returns true when value is strictly between bounds", function()
-    ktox_assert_true(isBetween(5, {1, 10}))
+ktox_test("int_isBetween returns true when value is strictly between bounds", function()
+    ktox_assert_true(int_isBetween(5, {1, 10}))
 end)
 
-ktox_test("isBetween returns false when value equals lower bound (strict)", function()
-    ktox_assert_false(isBetween(1, {1, 10}))
+ktox_test("int_isBetween returns false when value equals lower bound (strict)", function()
+    ktox_assert_false(int_isBetween(1, {1, 10}))
 end)
 
-ktox_test("isBetween returns false when value equals upper bound (strict)", function()
-    ktox_assert_false(isBetween(10, {1, 10}))
+ktox_test("int_isBetween returns false when value equals upper bound (strict)", function()
+    ktox_assert_false(int_isBetween(10, {1, 10}))
 end)
 
-ktox_test("isBetween returns false when value is outside range", function()
-    ktox_assert_false(isBetween(0, {1, 10}))
-    ktox_assert_false(isBetween(11, {1, 10}))
+ktox_test("int_isBetween returns false when value is outside range", function()
+    ktox_assert_false(int_isBetween(0, {1, 10}))
+    ktox_assert_false(int_isBetween(11, {1, 10}))
 end)
 
 -- ─── with() scope function ────────────────────────────────────────────────────
@@ -229,4 +236,46 @@ end)
 
 ktox_test("demoMatches integration: dotForm, infixForm=true, noMatch=false → 3", function()
     ktox_assert_eq(demoMatches(), 3)
+end)
+
+-- ─── Extension properties ─────────────────────────────────────────────────────
+
+ktox_test("string_wordCount extension property: 'hello world foo' has 3 words", function()
+    ktox_assert_eq(string_wordCount("hello world foo"), 3)
+end)
+
+ktox_test("string_wordCount extension property: single word has count 1", function()
+    ktox_assert_eq(string_wordCount("hello"), 1)
+end)
+
+ktox_test("string_lastChar extension property: last char of 'hello' is 'o'", function()
+    ktox_assert_eq(string_lastChar("hello"), "o")
+end)
+
+ktox_test("string_lastChar extension property: last char of 'world' is 'd'", function()
+    ktox_assert_eq(string_lastChar("world"), "d")
+end)
+
+ktox_test("string_lastChar extension property: single char string returns itself", function()
+    ktox_assert_eq(string_lastChar("z"), "z")
+end)
+
+-- ─── Class extension function and property ────────────────────────────────────
+
+ktox_test("CoolCat:printName() class extension method runs without error", function()
+    local cat = CoolCat:new("teacup")
+    cat:printName()  -- should not error
+end)
+
+ktox_test("CoolCat:greeting() class extension property returns correct greeting", function()
+    local cat = CoolCat:new("Whiskers")
+    ktox_assert_eq(cat:greeting(), "Hello, I'm Whiskers!")
+end)
+
+ktox_test("demoClassExtensionProperty() returns greeting for Whiskers", function()
+    ktox_assert_eq(demoClassExtensionProperty(), "Hello, I'm Whiskers!")
+end)
+
+ktox_test("demoExtensionFunctionOnUserDefined() runs without error", function()
+    demoExtensionFunctionOnUserDefined()  -- just verifies no runtime error
 end)

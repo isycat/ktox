@@ -173,7 +173,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(a: Int, b: Int): Int = a myOp b
             """.trimIndent()
         )
-        assertContains(lua, "myOp(a, b)")
+        assertContains(lua, "int_myOp(a, b)")
         assertFalse(lua.contains("a myOp b"), "custom infix must not appear verbatim")
     }
 
@@ -245,7 +245,7 @@ class TranspilerInfixAndExtensionTest {
             fun String.myExtension(): String = this + "!"
             """.trimIndent()
         )
-        assertContains(lua, "function myExtension(self)")
+        assertContains(lua, "function string_myExtension(self)")
         assertFalse(lua.contains("function myExtension()"), "extension function must have self param")
     }
 
@@ -256,7 +256,7 @@ class TranspilerInfixAndExtensionTest {
             fun String.repeat(n: Int): String = this + n.toString()
             """.trimIndent()
         )
-        assertContains(lua, "function repeat(self, n)")
+        assertContains(lua, "function string_repeat(self, n)")
     }
 
     @Test
@@ -267,7 +267,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(s: String): String = s.myExt()
             """.trimIndent()
         )
-        assertContains(lua, "myExt(s)")
+        assertContains(lua, "string_myExt(s)")
         assertFalse(lua.contains("s:myExt("), "extension function call must not use colon syntax")
     }
 
@@ -279,7 +279,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(s: String): String = s.prefix("hello")
             """.trimIndent()
         )
-        assertContains(lua, """prefix(s, "hello")""")
+        assertContains(lua, """string_prefix(s, "hello")""")
         assertFalse(lua.contains("s:prefix("), "extension function call must not use colon syntax")
     }
 
@@ -512,8 +512,11 @@ class TranspilerInfixAndExtensionTest {
             fun test(): List<Int> = listOf(1, 2) + listOf(3, 4)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_plus(")
-        assertFalse(lua.contains("{1, 2} + {3, 4}"), "table + table must not appear in Lua")
+        // Full call expression must be present
+        assertContains(lua, "ktox_plus({1, 2}, {3, 4})")
+        // Raw Lua table arithmetic must not appear
+        assertFalse(lua.contains("{1, 2} + {3, 4}"), "raw table + table must not appear")
+        assertFalse(lua.contains("+ {3, 4}"), "raw + operator must not appear")
     }
 
     @Test
@@ -523,7 +526,9 @@ class TranspilerInfixAndExtensionTest {
             fun test(): List<Int> = listOf(1, 2) + 3
             """.trimIndent()
         )
-        assertContains(lua, "ktox_plus(")
+        // Full call: list + scalar
+        assertContains(lua, "ktox_plus({1, 2}, 3)")
+        assertFalse(lua.contains("{1, 2} + 3"), "raw table + scalar must not appear")
     }
 
     @Test
@@ -533,7 +538,9 @@ class TranspilerInfixAndExtensionTest {
             fun test(): List<Int> = listOf(1, 2, 3) - 2
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minus(")
+        // Full call: list - scalar
+        assertContains(lua, "ktox_minus({1, 2, 3}, 2)")
+        assertFalse(lua.contains("{1, 2, 3} - 2"), "raw table - scalar must not appear")
     }
 
     @Test
@@ -543,8 +550,10 @@ class TranspilerInfixAndExtensionTest {
             fun test(): Map<String, Int> = mapOf("a" to 1) + ("b" to 2)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_mapPlus(")
-        assertFalse(lua.contains("""mapOf("a"] = 1} +"""), "raw Lua table + must not appear")
+        // Full call: map + pair — the pair is parenthesised in the output
+        assertContains(lua, """ktox_mapPlus({["a"] = 1},""")
+        assertContains(lua, """"b", 2""") // the pair contents
+        assertFalse(lua.contains("""["a"] = 1} +"""), "raw table + must not appear")
     }
 
     @Test
@@ -554,6 +563,292 @@ class TranspilerInfixAndExtensionTest {
             fun test(): Map<String, Int> = mapOf("a" to 1, "b" to 2) - "a"
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minus(")
+        // Full call: map - key
+        assertContains(lua, """ktox_minus({["a"] = 1, ["b"] = 2}, "a")""")
+        assertFalse(lua.contains("""} - "a""""), "raw table - must not appear")
+    }
+
+    // -------------------------------------------------------------------------
+    // += / -= augmented assignment for collections and maps
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `list plusAssign listOf emits full ktox_plus assignment (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2)
+                list += listOf(3, 4)
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment statement: variable = ktox_plus(variable, rhs)
+        assertContains(lua, "list = ktox_plus(list, {3, 4})")
+        // Neither raw Kotlin syntax nor partial Lua arithmetic must appear
+        assertFalse(lua.contains("list += "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("list + {"), "raw table + must not appear")
+    }
+
+    @Test
+    fun `list plusAssign single element emits full ktox_plusAssign assignment`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2)
+                list += 3
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment: variable = ktox_plusAssign(variable, scalar)
+        assertContains(lua, "list = ktox_plusAssign(list, 3)")
+        assertFalse(lua.contains("list += "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("list + 3"), "raw arithmetic must not appear")
+        // Variable initialisation must still be emitted correctly
+        assertContains(lua, "local list = {1, 2}")
+    }
+
+    @Test
+    fun `list minusAssign element emits full ktox_minusAssign assignment`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2, 3)
+                list -= 2
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment: variable = ktox_minusAssign(variable, scalar)
+        assertContains(lua, "list = ktox_minusAssign(list, 2)")
+        assertFalse(lua.contains("list -= "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("list - 2"), "raw arithmetic must not appear")
+        assertContains(lua, "local list = {1, 2, 3}")
+    }
+
+    @Test
+    fun `map plusAssign pair emits full ktox_mapPlus assignment (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1)
+                m += "b" to 2
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment: variable = ktox_mapPlus(variable, pair-table)
+        assertContains(lua, """m = ktox_mapPlus(m, {"b", 2})""")
+        assertFalse(lua.contains("m += "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("m + {"), "raw table + must not appear")
+        assertContains(lua, """local m = {["a"] = 1}""")
+    }
+
+    @Test
+    fun `map plusAssign mapOf emits full ktox_mapPlus assignment (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1)
+                m += mapOf("b" to 2)
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment: variable = ktox_mapPlus(variable, rhs-map-table)
+        assertContains(lua, """m = ktox_mapPlus(m, {["b"] = 2})""")
+        assertFalse(lua.contains("m += "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("m + {"), "raw table + must not appear")
+    }
+
+    @Test
+    fun `map minusAssign key emits full ktox_minusAssign assignment`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1, "b" to 2)
+                m -= "a"
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment: variable = ktox_minusAssign(variable, key)
+        assertContains(lua, """m = ktox_minusAssign(m, "a")""")
+        assertFalse(lua.contains("m -= "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("""m - "a""""), "raw arithmetic must not appear")
+        assertContains(lua, """local m = {["a"] = 1, ["b"] = 2}""")
+    }
+
+    @Test
+    fun `numeric plusAssign emits full ktox_plusAssign assignment`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var x = 0
+                x += 5
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment statement
+        assertContains(lua, "x = ktox_plusAssign(x, 5)")
+        // Original local declaration must still be correct
+        assertContains(lua, "local x = 0")
+        assertFalse(lua.contains("x += "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("x + 5"), "raw arithmetic must not appear")
+    }
+
+    @Test
+    fun `numeric minusAssign emits full ktox_minusAssign assignment`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var x = 10
+                x -= 3
+            }
+            """.trimIndent()
+        )
+        // Full re-assignment statement
+        assertContains(lua, "x = ktox_minusAssign(x, 3)")
+        assertContains(lua, "local x = 10")
+        assertFalse(lua.contains("x -= "), "augmented-assign syntax must not appear in Lua")
+        assertFalse(lua.contains("x - 3"), "raw arithmetic must not appear")
+    }
+
+    // -------------------------------------------------------------------------
+    // Extension properties
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension property definition emits getter function with self parameter and body`() {
+        val lua = transpileSource(
+            """
+            val String.wordCount: Int
+                get() = this.split(" ").size
+            """.trimIndent()
+        )
+        // Function signature must use `self` (not a class method or global variable)
+        assertContains(lua, "function string_wordCount(self)")
+        // Body must delegate to the split helper and take the # length
+        assertContains(lua, "return #ktox_split(self, \" \")")
+        assertContains(lua, "end")
+        // Must NOT appear as a global variable assignment
+        assertFalse(lua.contains("wordCount ="), "extension property must not be emitted as a global variable")
+        // Must NOT use colon-style method syntax
+        assertFalse(lua.contains("function string_wordCount:"), "extension property must not use method colon syntax")
+    }
+
+    @Test
+    fun `extension property access routes to full getter function call`() {
+        val lua = transpileSource(
+            """
+            val String.wordCount: Int
+                get() = this.split(" ").size
+            fun test(s: String): Int = s.wordCount
+            """.trimIndent()
+        )
+        // Call site: return String_wordCount(s)  — receiver passed as argument, no field access
+        assertContains(lua, "return string_wordCount(s)")
+        // Must NOT emit a Lua field access
+        assertFalse(lua.contains("s.wordCount"), "extension property access must not be a field access")
+        // Must NOT emit colon-call syntax
+        assertFalse(lua.contains("s:wordCount"), "extension property access must not use colon syntax")
+    }
+
+    @Test
+    fun `extension property with block getter emits full function body and correct call site`() {
+        val lua = transpileSource(
+            """
+            val String.lastChar: String
+                get() {
+                    return this.substring(this.length - 1)
+                }
+            fun test(s: String): String = s.lastChar
+            """.trimIndent()
+        )
+        // Getter function definition
+        assertContains(lua, "function string_lastChar(self)")
+        // Body must be emitted (uses substring helper)
+        assertContains(lua, "ktox_substring(self, #self - 1)")
+        // Call site: return string_lastChar(s)
+        assertContains(lua, "return string_lastChar(s)")
+        assertFalse(lua.contains("s.lastChar"), "extension property access must not be a field access")
+    }
+
+    @Test
+    fun `extension property access in expression emits full getter call`() {
+        val lua = transpileSource(
+            """
+            val List<Int>.secondOrNull: Int?
+                get() = if (this.size >= 2) this[1] else null
+            fun test(t: List<Int>): Int? = t.secondOrNull
+            """.trimIndent()
+        )
+        // Getter function signature
+        assertContains(lua, "function list_secondOrNull(self)")
+        // Call site must be a plain function call with receiver as first arg
+        assertContains(lua, "return list_secondOrNull(t)")
+        assertFalse(lua.contains("t.secondOrNull"), "extension property must be called as a function, not a field")
+        assertFalse(lua.contains("t:secondOrNull"), "extension property must not use colon syntax")
+    }
+
+    // -------------------------------------------------------------------------
+    // Class receiver extension functions and properties
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension function on user class emits colon-style method`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String) {
+                fun sayHello() = println("Hi")
+            }
+            fun CoolCat.printName() = println(this.name)
+            """.trimIndent()
+        )
+        // Must be defined as a class method, not a global function
+        assertContains(lua, "function CoolCat:printName()")
+        // Must NOT be defined as a global function with explicit self
+        assertFalse(lua.contains("function printName(self)"), "class extension must not be a global function with self param")
+    }
+
+    @Test
+    fun `call to class extension function uses colon syntax`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            fun CoolCat.printName() = println(this.name)
+            fun test(cat: CoolCat) = cat.printName()
+            """.trimIndent()
+        )
+        // Call site must use colon syntax like a regular method call
+        assertContains(lua, "cat:printName()")
+        // Must NOT use the old global-function-with-receiver style
+        assertFalse(lua.contains("printName(cat)"), "class extension call must not pass receiver as argument")
+    }
+
+    @Test
+    fun `extension property on user class emits colon-style getter`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            val CoolCat.greeting: String
+                get() = "Hello, " + this.name + "!"
+            """.trimIndent()
+        )
+        // Must be defined as a class method (colon style)
+        assertContains(lua, "function CoolCat:greeting()")
+        // Must NOT be a global function with explicit self
+        assertFalse(lua.contains("function greeting(self)"), "class extension property must not be a global function")
+    }
+
+    @Test
+    fun `extension property access on user class uses colon call`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            val CoolCat.greeting: String
+                get() = "Hello, " + this.name + "!"
+            fun test(cat: CoolCat): String = cat.greeting
+            """.trimIndent()
+        )
+        // Call site: cat:greeting()
+        assertContains(lua, "cat:greeting()")
+        // Must NOT use field access
+        assertFalse(lua.contains("cat.greeting"), "class extension property access must not be a field access")
     }
 }
