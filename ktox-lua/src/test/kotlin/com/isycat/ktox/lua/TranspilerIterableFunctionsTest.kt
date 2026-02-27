@@ -46,13 +46,13 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `file with no iterable functions does not emit ktox-lib require`() {
+    fun `file always emits ktox-lib require for sourcemap registration`() {
         val lua = transpileSource(
             """
             fun test(x: Int): Int = x + 1
             """.trimIndent()
         )
-        assertFalse(lua.contains("ktox-lib"), "no collection usage → no ktox-lib require")
+        assertContains(lua, """require("ktox-lib")""")
     }
 
     // -------------------------------------------------------------------------

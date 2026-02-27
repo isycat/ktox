@@ -105,6 +105,23 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val copyKtoxLib: Property<Boolean>
 
+    /**
+     * When `true`, a `mappings.yaml` source-map file is written alongside the
+     * generated Lua files.  Defaults to `false` — the YAML is off by default
+     * because the per-module `ktox_sourcemap_traceback(...)` call already
+     * embeds all necessary mapping data at runtime.
+     *
+     * Enable to produce a human-readable Lua→Kotlin line-mapping file useful
+     * for offline debugging tools:
+     * ```kotlin
+     * kotlinToLua {
+     *     writeMappingsYaml.set(true)
+     * }
+     * ```
+     */
+    @get:Input
+    abstract val writeMappingsYaml: Property<Boolean>
+
     @TaskAction
     fun transpile() {
         val outDir = outputDirectory.get().asFile
@@ -142,9 +159,9 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val result = transpiler.transpileWithMapping(ktFile, mode, skipPackages, rootPkg, symbolIndex)
+                    val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+                    val result = transpiler.transpileWithMapping(ktFile, mode, skipPackages, rootPkg, symbolIndex, relativePath)
                     if (result.lua.isNotBlank()) {
-                        val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
@@ -158,8 +175,10 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             }
         }
 
-        // Write the consolidated source mapping file.
-        writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
+        // Write the consolidated source mapping file only when explicitly enabled.
+        if (writeMappingsYaml.get()) {
+            writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
+        }
     }
 
     companion object {

@@ -55,9 +55,10 @@ class KotlinToLuaTranspiler : AutoCloseable {
         skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
+        kotlinRelativePath: String = sourceFile.name,
     ): String {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex).transpile()
+        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath).transpile()
     }
 
     /**
@@ -71,9 +72,10 @@ class KotlinToLuaTranspiler : AutoCloseable {
         skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
+        kotlinRelativePath: String = sourceFile.name,
     ): TranspileResult {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex)
+        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath)
             .transpileWithMapping()
     }
 
