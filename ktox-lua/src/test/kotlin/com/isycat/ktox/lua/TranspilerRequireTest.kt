@@ -64,47 +64,47 @@ class TranspilerRequireTest {
     }
 
     @Test
-    fun `kotlin stdlib import does not emit require`() {
+    fun `kotlin stdlib import does not emit project require`() {
         val lua = transpileSource(
             """
             import kotlin.collections.List
             fun doThing() {}
             """.trimIndent()
         )
-        assertFalse(lua.contains("require("), "stdlib import should not emit require")
+        assertFalse(lua.contains("ktox_require("), "stdlib import should not emit ktox_require for the package")
     }
 
     @Test
-    fun `ktox annotation import does not emit require`() {
+    fun `ktox annotation import does not emit project require`() {
         val lua = transpileSource(
             """
             import com.isycat.ktox.NativeName
             fun doThing() {}
             """.trimIndent()
         )
-        assertFalse(lua.contains("require("), "annotation import should not emit require")
+        assertFalse(lua.contains("ktox_require("), "annotation import should not emit ktox_require")
     }
 
     @Test
-    fun `java stdlib import does not emit require`() {
+    fun `java stdlib import does not emit project require`() {
         val lua = transpileSource(
             """
             import java.util.ArrayList
             fun doThing() {}
             """.trimIndent()
         )
-        assertFalse(lua.contains("require("), "java import should not emit require")
+        assertFalse(lua.contains("ktox_require("), "java import should not emit ktox_require")
     }
 
     @Test
-    fun `wildcard import does not emit require`() {
+    fun `wildcard import does not emit project require`() {
         val lua = transpileSource(
             """
             import com.example.util.*
             fun doThing() {}
             """.trimIndent()
         )
-        assertFalse(lua.contains("require("), "wildcard import should not emit require")
+        assertFalse(lua.contains("ktox_require("), "wildcard import should not emit ktox_require")
     }
 
     @Test

@@ -48,7 +48,7 @@ class TranspilerScopeFunctionsTest {
     }
 
     @Test
-    fun `file without scope functions does not emit ktox-lib require`() {
+    fun `file always emits ktox-lib require for sourcemap registration`() {
         val lua = transpileSource(
             """
             fun test(x: Int): Int {
@@ -56,7 +56,7 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertFalse(lua.contains("ktox-lib"), "No scope functions → no ktox-lib require")
+        assertContains(lua, """require("ktox-lib")""")
     }
 
     // -------------------------------------------------------------------------
