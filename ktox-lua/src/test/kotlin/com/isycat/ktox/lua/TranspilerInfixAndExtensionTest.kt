@@ -556,4 +556,171 @@ class TranspilerInfixAndExtensionTest {
         )
         assertContains(lua, "ktox_minus(")
     }
+
+    // -------------------------------------------------------------------------
+    // += / -= augmented assignment for collections and maps
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `list plusAssign listOf emits ktox_plus (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2)
+                list += listOf(3, 4)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plus(list,")
+        assertFalse(lua.contains("list + {"), "raw + must not appear for list +=")
+    }
+
+    @Test
+    fun `list plusAssign single element uses ktox_plusAssign runtime dispatch`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2)
+                list += 3
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plusAssign(list, 3)")
+    }
+
+    @Test
+    fun `list minusAssign element uses ktox_minusAssign runtime dispatch`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var list = mutableListOf(1, 2, 3)
+                list -= 2
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minusAssign(list, 2)")
+    }
+
+    @Test
+    fun `map plusAssign pair emits ktox_mapPlus (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1)
+                m += "b" to 2
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapPlus(m,")
+        assertFalse(lua.contains("m + {"), "raw + must not appear for map +=")
+    }
+
+    @Test
+    fun `map plusAssign mapOf emits ktox_mapPlus (compile-time detected)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1)
+                m += mapOf("b" to 2)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapPlus(m,")
+    }
+
+    @Test
+    fun `map minusAssign key uses ktox_minusAssign runtime dispatch`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var m = mutableMapOf("a" to 1, "b" to 2)
+                m -= "a"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minusAssign(m,")
+    }
+
+    @Test
+    fun `numeric plusAssign uses ktox_plusAssign (safe for numbers via runtime dispatch)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var x = 0
+                x += 5
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_plusAssign(x, 5)")
+    }
+
+    @Test
+    fun `numeric minusAssign uses ktox_minusAssign (safe for numbers via runtime dispatch)`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var x = 10
+                x -= 3
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_minusAssign(x, 3)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Extension properties
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension property definition emits getter function with self parameter`() {
+        val lua = transpileSource(
+            """
+            val String.wordCount: Int
+                get() = this.split(" ").size
+            """.trimIndent()
+        )
+        assertContains(lua, "function wordCount(self)")
+        assertFalse(lua.contains("wordCount = "), "extension property must not emit as a global variable")
+    }
+
+    @Test
+    fun `extension property access routes to getter function call`() {
+        val lua = transpileSource(
+            """
+            val String.wordCount: Int
+                get() = this.split(" ").size
+            fun test(s: String): Int = s.wordCount
+            """.trimIndent()
+        )
+        assertContains(lua, "wordCount(s)")
+        assertFalse(lua.contains("s.wordCount"), "extension property access must not emit as field access")
+    }
+
+    @Test
+    fun `extension property with block getter emits full function body`() {
+        val lua = transpileSource(
+            """
+            val String.lastChar: String
+                get() {
+                    return this.substring(this.length - 1)
+                }
+            fun test(s: String): String = s.lastChar
+            """.trimIndent()
+        )
+        assertContains(lua, "function lastChar(self)")
+        assertContains(lua, "lastChar(s)")
+    }
+
+    @Test
+    fun `extension property access in expression emits getter call`() {
+        val lua = transpileSource(
+            """
+            val List<Int>.secondOrNull: Int?
+                get() = if (this.size >= 2) this[1] else null
+            fun test(t: List<Int>): Int? = t.secondOrNull
+            """.trimIndent()
+        )
+        assertContains(lua, "secondOrNull(t)")
+        assertFalse(lua.contains("t.secondOrNull"), "extension property must be called as a function")
+    }
 }

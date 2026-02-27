@@ -33,6 +33,13 @@ class ExpressionTranspiler(
      * instead of `:` (colon) syntax because there is no implicit `self` argument.
      */
     private val staticReceivers: Set<String> = emptySet(),
+    /**
+     * Names of top-level extension properties declared in this file.
+     * When [transpileDot] encounters `receiver.propName` and `propName` is in
+     * this set, it emits `propName(receiver)` (calling the generated getter
+     * function) instead of a plain field access `receiver.propName`.
+     */
+    private val extensionProperties: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -487,6 +494,8 @@ class ExpressionTranspiler(
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
                     propName == "first" -> "$receiver[1]"
                     propName == "second" -> "$receiver[2]"
+                    // Extension property: receiver.propName → propName(receiver)
+                    propName in extensionProperties -> "$propName($receiver)"
                     else -> "$receiver.$propName"
                 }
             }
@@ -553,7 +562,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -663,8 +672,24 @@ class ExpressionTranspiler(
                 // appears in for initialisers etc.
                 return "$left = $right"
             }
-            KtTokens.PLUSEQ -> return "$left = $left + $right"
-            KtTokens.MINUSEQ -> return "$left = $left - $right"
+            KtTokens.PLUSEQ -> {
+                // Kotlin `+=` on collections / maps uses operator overloads that need
+                // ktox helpers.  Detect the operation kind at compile time when possible;
+                // fall back to a runtime-dispatching helper for ambiguous receivers.
+                val rhs = e.right
+                return when {
+                    // map += "key" to value  (pair literal)
+                    rhs is KtBinaryExpression && rhs.operationReference.text == "to" ->
+                        "$left = ktox_mapPlus($left, $right)"
+                    // map += mapOf(...)
+                    isMapConstructorExpr(rhs) -> "$left = ktox_mapPlus($left, $right)"
+                    // list += listOf(...) / list += setOf(...)
+                    isListConstructorExpr(rhs) -> "$left = ktox_plus($left, $right)"
+                    // Ambiguous receiver: runtime dispatch handles numeric, list, and map cases
+                    else -> "$left = ktox_plusAssign($left, $right)"
+                }
+            }
+            KtTokens.MINUSEQ -> return "$left = ktox_minusAssign($left, $right)"
             KtTokens.MULTEQ -> return "$left = $left * $right"
             KtTokens.DIVEQ -> return "$left = $left / $right"
             KtTokens.PERCEQ -> return "$left = $left % $right"
@@ -942,7 +967,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1093,7 +1118,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1177,7 +1202,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

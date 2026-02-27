@@ -125,6 +125,14 @@ class FileTranspiler(
     private var extensionFunctions: Set<String> = emptySet()
 
     /**
+     * Set of names of top-level extension properties declared in this file.
+     * Used by [ExpressionTranspiler] to route `receiver.propName` property
+     * accesses to `propName(receiver)` (calling the generated getter function)
+     * instead of a plain field access `receiver.propName`.
+     */
+    private var extensionProperties: Set<String> = emptySet()
+
+    /**
      * Names of top-level object declarations (singletons) and classes that own a
      * companion object in this file.  Passed to [ExpressionTranspiler] so that
      * method calls on these names use `.` (dot) rather than `:` (colon) syntax.
@@ -157,6 +165,7 @@ class FileTranspiler(
         replacements = collectReplacements()
         dota2Classes = collectDota2Classes()
         extensionFunctions = collectExtensionFunctions()
+        extensionProperties = collectExtensionProperties()
         staticReceivers = collectStaticReceivers()
 
         val pkg = file.packageFqName.asString()
@@ -823,6 +832,40 @@ class FileTranspiler(
         // @ReplaceReferencesWithLiteral properties are inlined at reference sites; skip.
         if (prop.replaceReferencesWithLiteral() != null) return
 
+        // Extension property: `val ReceiverType.propName: T get() = ...`
+        // Emitted as a getter function `function propName(self) return expr end`
+        // so that `receiver.propName` can be routed to `propName(receiver)`.
+        if (prop.receiverTypeReference != null) {
+            val name = prop.nativeName() ?: prop.name ?: return
+            val getter = prop.getter
+            when {
+                getter != null && getter.bodyExpression != null -> {
+                    val body = getter.bodyExpression!!
+                    if (body is KtBlockExpression) {
+                        writer.beginBlock("function $name(self)")
+                        makeExpr(null).transpileBlock(body)
+                        writer.endBlock()
+                    } else {
+                        writer.beginBlock("function $name(self)")
+                        writer.line("return ${makeExpr(null).expr(body)}")
+                        writer.endBlock()
+                    }
+                }
+                prop.initializer != null -> {
+                    // Extension property with delegated/initial value (unusual but valid).
+                    writer.beginBlock("function $name(self)")
+                    writer.line("return ${makeExpr(null).expr(prop.initializer!!)}")
+                    writer.endBlock()
+                }
+                else -> {
+                    // Abstract / interface stub — emit empty function.
+                    writer.line("function $name(self) end")
+                }
+            }
+            writer.line()
+            return
+        }
+
         val name = prop.nativeName() ?: prop.name ?: return
         val init = prop.initializer
         val value = if (init != null) makeExpr(null).expr(init) else "nil"
@@ -941,7 +984,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1026,6 +1069,21 @@ class FileTranspiler(
     private fun collectExtensionFunctions(): Set<String> =
         file.declarations
             .filterIsInstance<KtNamedFunction>()
+            .filter { it.receiverTypeReference != null }
+            .mapNotNull { it.nativeName() ?: it.name }
+            .toSet()
+
+    /**
+     * Collect the names of all top-level extension properties declared in this file.
+     * These are [KtProperty] declarations with a non-null [KtProperty.receiverTypeReference].
+     *
+     * When [ExpressionTranspiler] encounters `receiver.propName` and `propName` is in
+     * this set, it emits `propName(receiver)` (calling the generated getter function)
+     * instead of a plain Lua field access `receiver.propName`.
+     */
+    private fun collectExtensionProperties(): Set<String> =
+        file.declarations
+            .filterIsInstance<KtProperty>()
             .filter { it.receiverTypeReference != null }
             .mapNotNull { it.nativeName() ?: it.name }
             .toSet()

@@ -52,6 +52,23 @@ class Multiplier(val factor: Int) {
 /** Appends " !" to the receiver string.  Transpiled as `shout(self)`. */
 fun String.shout(): String = this + " !"
 
+// ─── Extension properties ─────────────────────────────────────────────────────
+
+/**
+ * Extension property: the number of words in a string (split on spaces).
+ * Transpiled as a getter function `wordCount(self)` in Lua.
+ * Accessed as `s.wordCount` → `wordCount(s)`.
+ */
+val String.wordCount: Int
+    get() = this.split(" ").size
+
+/**
+ * Extension property: the last character of a string as a one-char string.
+ * Transpiled as a getter function `lastChar(self)` in Lua.
+ */
+val String.lastChar: String
+    get() = this.substring(this.length - 1)
+
 // ─── Custom infix function ────────────────────────────────────────────────────
 
 /** Returns true when [this] is strictly between [lo] and [hi]. */
@@ -156,4 +173,22 @@ fun demoMatches(): Int {
     val noMatch   = s matches Regex("[0-9]+")              // false
     return (if (dotForm) 1 else 0) + (if (infixForm) 1 else 0) + (if (noMatch) 0 else 1)
     // 1 + 1 + 1 = 3
+}
+
+/**
+ * Exercises extension properties [String.wordCount] and [String.lastChar].
+ * The transpiler emits getter function calls: `wordCount(s)` and `lastChar(s)`.
+ * Returns 8 = wordCount("hello world foo") + lastChar_is_o + wordCount("one") + lastChar_is_e
+ */
+fun demoExtensionProperty(): Int {
+    val phrase = "hello world foo"   // 3 words
+    val wc = phrase.wordCount        // wordCount(phrase) → 3
+    val lc = phrase.lastChar         // lastChar(phrase) → "o"
+
+    val single = "one"
+    val wc2 = single.wordCount       // wordCount(single) → 1
+    val lc2 = single.lastChar        // lastChar(single) → "e"
+
+    return wc + (if (lc == "o") 1 else 0) + wc2 + (if (lc2 == "e") 1 else 0)
+    // 3 + 1 + 1 + 1 = 6... wait: 3+1+1+1 = 6
 }

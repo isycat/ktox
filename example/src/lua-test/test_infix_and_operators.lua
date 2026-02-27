@@ -3,6 +3,7 @@
 --   • Vec2 class operator overloads (+, -, *, unary-, compareTo, toString, equals)
 --   • Multiplier invoke operator (__call)
 --   • Extension function (shout)
+--   • Extension properties (wordCount, lastChar)
 --   • Custom infix function (isBetween)
 --   • with() scope function (demoWith)
 --   • Collection binary operators (+ and - routed to ktox_plus / ktox_minus)
@@ -45,6 +46,10 @@ end)
 
 ktox_test("demoMatches() returns 3 (two matches + one non-match)", function()
     ktox_assert_eq(demoMatches(), 3)
+end)
+
+ktox_test("demoExtensionProperty() returns 6 (3 words + 1 + 1 word + 1)", function()
+    ktox_assert_eq(demoExtensionProperty(), 6)
 end)
 
 -- ─── Vec2 operator metamethods — direct Lua tests ────────────────────────────
@@ -229,4 +234,26 @@ end)
 
 ktox_test("demoMatches integration: dotForm, infixForm=true, noMatch=false → 3", function()
     ktox_assert_eq(demoMatches(), 3)
+end)
+
+-- ─── Extension properties ─────────────────────────────────────────────────────
+
+ktox_test("wordCount extension property: 'hello world foo' has 3 words", function()
+    ktox_assert_eq(wordCount("hello world foo"), 3)
+end)
+
+ktox_test("wordCount extension property: single word has count 1", function()
+    ktox_assert_eq(wordCount("hello"), 1)
+end)
+
+ktox_test("lastChar extension property: last char of 'hello' is 'o'", function()
+    ktox_assert_eq(lastChar("hello"), "o")
+end)
+
+ktox_test("lastChar extension property: last char of 'world' is 'd'", function()
+    ktox_assert_eq(lastChar("world"), "d")
+end)
+
+ktox_test("lastChar extension property: single char string returns itself", function()
+    ktox_assert_eq(lastChar("z"), "z")
 end)
