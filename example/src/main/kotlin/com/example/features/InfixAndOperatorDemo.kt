@@ -47,7 +47,13 @@ class Multiplier(val factor: Int) {
     operator fun invoke(x: Int): Int = this.factor * x
 }
 
+class CoolCat(val name: String) {
+    fun sayHello() = println("Hello, I'm $name!")
+}
+
 // ─── Extension function ───────────────────────────────────────────────────────
+
+fun CoolCat.printName() = println(this.name)
 
 /** Appends " !" to the receiver string.  Transpiled as `shout(self)`. */
 fun String.shout(): String = this + " !"
@@ -191,4 +197,9 @@ fun demoExtensionProperty(): Int {
 
     return wc + (if (lc == "o") 1 else 0) + wc2 + (if (lc2 == "e") 1 else 0)
     // 3 + 1 + 1 + 1 = 6... wait: 3+1+1+1 = 6
+}
+
+fun demoExtensionFunctionOnUserDefined() {
+    val awesomeCat = CoolCat("teacup")
+    awesomeCat.printName()
 }

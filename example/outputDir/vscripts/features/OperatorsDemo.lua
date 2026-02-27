@@ -14,8 +14,8 @@ end
 
 function demoCompoundAssignment()
     local x = 10
-    x = x + 5
-    x = x - 3
+    x = ktox_plusAssign(x, 5)
+    x = ktox_minusAssign(x, 3)
     x = x * 2
     return x
 end
@@ -97,7 +97,7 @@ function demoForList()
     local items = {10, 20, 30, 40}
     local total = 0
     for _, item in ipairs(items) do
-        total = total + item
+        total = ktox_plusAssign(total, item)
     end
     return total
 end
@@ -121,7 +121,7 @@ function demoDestructuringFor()
     local scores = {["a"] = 10, ["b"] = 20, ["c"] = 30}
     local total = 0
     for k, v in pairs(scores) do
-        total = total + v
+        total = ktox_plusAssign(total, v)
     end
     return total
 end

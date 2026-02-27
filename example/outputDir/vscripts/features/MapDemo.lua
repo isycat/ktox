@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/MapDemo.kt", {["1-5"]=1,["6-14"]=9,["15"]=11,["16"]=12,["17"]=13,["18"]=14,["19"]=17,["20"]=18,["21"]=21,["22"]=22,["23-25"]=23,["26"]=26,["27"]=27,["28-30"]=30,["31-33"]=31,["34-36"]=34,["37-39"]=35,["40"]=38,["41-43"]=41,["44"]=44,["45-46"]=45,["47-49"]=49,["50-52"]=52,["53-55"]=53,["56-58"]=54,["59"]=57,["60-62"]=58,["63"]=61,["64"]=62,["65"]=63,["66-68"]=66,["69-71"]=67,["72"]=70,["73"]=71,["74"]=74,["75"]=77,["76"]=80,["77"]=81,["78"]=84,["79-81"]=86})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/MapDemo.kt", {["1-5"]=1,["6-14"]=9,["15"]=11,["16"]=12,["17"]=13,["18"]=14,["19"]=17,["20"]=18,["21"]=21,["22"]=22,["23-25"]=23,["26"]=26,["27"]=27,["28-30"]=30,["31-33"]=31,["34-36"]=34,["37-39"]=35,["40"]=38,["41-43"]=41,["44"]=44,["45-46"]=45,["47-49"]=49,["50-52"]=52,["53-55"]=53,["56-58"]=54,["59"]=57,["60-62"]=58,["63"]=61,["64"]=62,["65"]=63,["66-68"]=66,["69-71"]=67,["72"]=70,["73"]=71,["74"]=74,["75"]=77,["76"]=80,["77"]=81,["78"]=84,["79-81"]=86,["82"]=101,["83"]=102,["84"]=105,["85"]=106,["86"]=109,["87"]=110,["88"]=113,["89"]=114,["90-92"]=116})
 
 MapDemo = {}
 MapDemo.__index = MapDemo
@@ -77,5 +77,16 @@ function demoMaps()
     local daveIn = ktox_contains(scores, "dave")
     local linked = {["one"] = 1, ["two"] = 2}
     return aliceScore + daveScore + elseScore + ((hasAlice and 1 or 0)) + ((hasScore10 and 1 or 0)) + ((anyBig and 1 or 0)) + ((allPos and 1 or 0)) + ((noneNeg and 1 or 0)) + ((emptyCheck and 1 or 0)) + ((notEmptyCheck and 1 or 0)) + ((nullOrEmptyCheck and 1 or 0)) + total + bigCount + putResult + newPut + ((aliceIn and 1 or 0)) + ((not daveIn and 1 or 0))
+end
+
+function demoMapPlusAssign()
+    local m = {["a"] = 1, ["b"] = 2}
+    m = ktox_mapPlus(m, {"c", 3})
+    local sizeAfterAdd = ktox_count(m)
+    m = ktox_minusAssign(m, "b")
+    local sizeAfterRemove = ktox_count(m)
+    local hasNew = ktox_containsKey(m, "c")
+    local hasOld = ktox_containsKey(m, "b")
+    return sizeAfterAdd + sizeAfterRemove + ((hasNew and 1 or 0)) + ((not hasOld and 1 or 0))
 end
 

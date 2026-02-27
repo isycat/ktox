@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-23"]=13,["24-27"]=15,["28-31"]=18,["32-35"]=21,["36-39"]=24,["40-43"]=27,["44-47"]=30,["48-51"]=33,["52-55"]=36,["56-60"]=39,["61-70"]=46,["71-75"]=47,["76-79"]=53,["80-83"]=58,["84"]=67,["85"]=68,["86"]=69,["87"]=70,["88"]=71,["89"]=72,["90"]=73,["91"]=76,["92"]=77,["93-95"]=79,["96"]=87,["97"]=88,["98-100"]=89,["101"]=95,["102"]=96,["103-105"]=97,["106"]=103,["107"]=104,["108"]=105,["109"]=106,["110-112"]=107,["113"]=114,["114"]=115,["115-119"]=116,["120"]=124,["121"]=125,["122-124"]=126,["125"]=134,["126"]=136,["127"]=138,["128"]=140,["129"]=142,["130-132"]=143,["133"]=151,["134"]=152,["135"]=153,["136"]=154,["137"]=155,["138"]=156,["139-141"]=157})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-23"]=13,["24-27"]=15,["28-31"]=18,["32-35"]=21,["36-39"]=24,["40-43"]=27,["44-47"]=30,["48-51"]=33,["52-55"]=36,["56-60"]=39,["61-70"]=46,["71-75"]=47,["76-84"]=50,["85-89"]=51,["90-93"]=56,["94-97"]=59,["98-101"]=68,["102-105"]=75,["106-109"]=81,["110"]=90,["111"]=91,["112"]=92,["113"]=93,["114"]=94,["115"]=95,["116"]=96,["117"]=99,["118"]=100,["119-121"]=102,["122"]=110,["123"]=111,["124-126"]=112,["127"]=118,["128"]=119,["129-131"]=120,["132"]=126,["133"]=127,["134"]=128,["135"]=129,["136-138"]=130,["139"]=137,["140"]=138,["141-145"]=139,["146"]=147,["147"]=148,["148-150"]=149,["151"]=157,["152"]=159,["153"]=161,["154"]=163,["155"]=165,["156-158"]=166,["159"]=174,["160"]=175,["161"]=176,["162"]=177,["163"]=178,["164"]=179,["165-167"]=180,["168"]=189,["169"]=190,["170"]=191,["171"]=192,["172"]=194,["173"]=195,["174"]=196,["175-177"]=198,["178"]=202,["179"]=203,["180-182"]=204})
 
 Vec2 = {}
 Vec2.__index = Vec2
@@ -73,8 +73,34 @@ function Multiplier:invoke(x)
 end
 
 
+CoolCat = {}
+CoolCat.__index = CoolCat
+
+function CoolCat:new(name)
+    local self = setmetatable({}, CoolCat)
+    self.name = name
+    return self
+end
+
+function CoolCat:sayHello()
+    return println("Hello, I'm " .. tostring(name) .. "!")
+end
+
+
+function printName(self)
+    return println(self.name)
+end
+
 function shout(self)
     return self .. " !"
+end
+
+function wordCount(self)
+    return #ktox_split(self, " ")
+end
+
+function lastChar(self)
+    return ktox_substring(self, #self - 1)
 end
 
 function isBetween(self, range)
@@ -137,5 +163,20 @@ function demoMatches()
     local infixForm = ktox_matches(s, "[a-z]+[0-9]+")
     local noMatch = ktox_matches(s, "[0-9]+")
     return ((dotForm and 1 or 0)) + ((infixForm and 1 or 0)) + ((noMatch and 0 or 1))
+end
+
+function demoExtensionProperty()
+    local phrase = "hello world foo"
+    local wc = wordCount(phrase)
+    local lc = lastChar(phrase)
+    local single = "one"
+    local wc2 = wordCount(single)
+    local lc2 = lastChar(single)
+    return wc + ((lc == "o" and 1 or 0)) + wc2 + ((lc2 == "e" and 1 or 0))
+end
+
+function demoExtensionFunctionOnUserDefined()
+    local awesomeCat = CoolCat:new("teacup")
+    printName(awesomeCat)
 end
 
