@@ -45,7 +45,11 @@ end
 function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap)
     _G.ktox_sourcemap = _G.ktox_sourcemap or {}
     _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap}
-    if _G.ktox_originalTraceback == nil and debug and debug.traceback then
+    if _G.ktox_originalTraceback == nil then
+        if not (debug and debug.traceback) then
+            print("WARNING: debug.traceback is not defined in this environment. Source traceback will not function.")
+            return nil
+        end
         _G.ktox_originalTraceback = debug.traceback
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
