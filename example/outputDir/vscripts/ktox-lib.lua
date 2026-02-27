@@ -172,7 +172,9 @@ function ktox_none(t, fn)
 end
 
 -- count: number of elements, or number matching fn when provided.
+-- For strings, returns the length (#s).
 function ktox_count(t, fn)
+    if type(t) == "string" then return #t end
     if fn == nil then
         local n = #t
         if n > 0 then return n end
@@ -185,8 +187,12 @@ function ktox_count(t, fn)
     return n
 end
 
--- contains: true if value is present in the sequence or is a key in a map.
+-- contains: true if value is present in the sequence, is a key in a map, or is
+-- a substring of a string.
 function ktox_contains(t, value)
+    if type(t) == "string" then
+        return t:find(value, 1, true) ~= nil
+    end
     local n = #t
     if n > 0 then
         for i = 1, n do if t[i] == value then return true end end
@@ -299,8 +305,9 @@ function ktox_distinct(t)
     return r
 end
 
--- reversed: returns a new table with elements in reverse order.
+-- reversed: returns a new table with elements in reverse order, or a reversed string.
 function ktox_reversed(t)
+    if type(t) == "string" then return t:reverse() end
     local n = #t
     local r = {}
     for i = 1, n do r[i] = t[n - i + 1] end
@@ -631,20 +638,23 @@ function ktox_mapCount(m, fn)
     return n
 end
 
--- isEmpty: true when the map has no entries.
+-- isEmpty: true when the map has no entries or the string is empty.
 function ktox_isEmpty(m)
+    if type(m) == "string" then return #m == 0 end
     return next(m) == nil
 end
 
--- isNotEmpty: true when the map has at least one entry.
+-- isNotEmpty: true when the map has at least one entry or the string is non-empty.
 function ktox_isNotEmpty(m)
+    if type(m) == "string" then return #m > 0 end
     return next(m) ~= nil
 end
 
--- isNullOrEmpty: true when t is nil or has no elements / entries.
--- Works for both sequences (lists) and string-keyed maps.
+-- isNullOrEmpty: true when t is nil, empty string, or has no elements / entries.
+-- Works for strings, sequences (lists) and string-keyed maps.
 function ktox_isNullOrEmpty(t)
     if t == nil then return true end
+    if type(t) == "string" then return #t == 0 end
     return next(t) == nil
 end
 
@@ -671,5 +681,295 @@ end
 -- Corresponds to Kotlin's String.matches(Regex) / infix `matches`.
 function ktox_matches(s, p)
     return string.match(s, "^" .. p .. "$") ~= nil
+end
+
+-- uppercase / toUpperCase: returns the string in upper case.
+function ktox_uppercase(s)
+    return string.upper(s)
+end
+ktox_toUpperCase = ktox_uppercase
+
+-- lowercase / toLowerCase: returns the string in lower case.
+function ktox_lowercase(s)
+    return string.lower(s)
+end
+ktox_toLowerCase = ktox_lowercase
+
+-- trim: removes leading and trailing whitespace.
+function ktox_trim(s)
+    return (s:match("^%s*(.-)%s*$"))
+end
+
+-- trimStart: removes leading whitespace.
+function ktox_trimStart(s)
+    return (s:match("^%s*(.*)$"))
+end
+
+-- trimEnd: removes trailing whitespace.
+function ktox_trimEnd(s)
+    return (s:match("^(.-)%s*$"))
+end
+
+-- trimIndent: removes common leading whitespace from all non-blank lines,
+-- and strips leading/trailing blank lines.
+-- Corresponds to Kotlin's String.trimIndent().
+function ktox_trimIndent(s)
+    local raw_lines = {}
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        raw_lines[#raw_lines + 1] = line
+    end
+    -- Find the minimum indentation among non-blank lines.
+    local min_indent = math.huge
+    for _, line in ipairs(raw_lines) do
+        if line:match("%S") then
+            local indent = #(line:match("^(%s*)"))
+            if indent < min_indent then min_indent = indent end
+        end
+    end
+    if min_indent == math.huge then min_indent = 0 end
+    -- Strip leading blank lines.
+    local start_i = 1
+    while start_i <= #raw_lines and not raw_lines[start_i]:match("%S") do
+        start_i = start_i + 1
+    end
+    -- Strip trailing blank lines.
+    local end_i = #raw_lines
+    while end_i >= 1 and not raw_lines[end_i]:match("%S") do
+        end_i = end_i - 1
+    end
+    local result = {}
+    for i = start_i, end_i do
+        result[#result + 1] = raw_lines[i]:sub(min_indent + 1)
+    end
+    return table.concat(result, "\n")
+end
+
+-- trimMargin: removes leading whitespace up to and including a margin prefix
+-- from each line, and strips leading/trailing blank lines.
+-- Corresponds to Kotlin's String.trimMargin(marginPrefix = "|").
+function ktox_trimMargin(s, marginPrefix)
+    if marginPrefix == nil then marginPrefix = "|" end
+    local raw_lines = {}
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        raw_lines[#raw_lines + 1] = line
+    end
+    local result_lines = {}
+    for _, line in ipairs(raw_lines) do
+        local pos = line:find(marginPrefix, 1, true)
+        if pos then
+            result_lines[#result_lines + 1] = line:sub(pos + #marginPrefix)
+        else
+            result_lines[#result_lines + 1] = line
+        end
+    end
+    -- Strip leading blank lines.
+    local start_i = 1
+    while start_i <= #result_lines and not result_lines[start_i]:match("%S") do
+        start_i = start_i + 1
+    end
+    -- Strip trailing blank lines.
+    local end_i = #result_lines
+    while end_i >= 1 and not result_lines[end_i]:match("%S") do
+        end_i = end_i - 1
+    end
+    local result = {}
+    for i = start_i, end_i do
+        result[#result + 1] = result_lines[i]
+    end
+    return table.concat(result, "\n")
+end
+
+-- substring: returns a substring using 0-based start (inclusive) and optional
+-- end (exclusive) indices, matching Kotlin's String.substring().
+function ktox_substring(s, startIndex, endIndex)
+    local lua_start = startIndex + 1
+    local lua_end = endIndex  -- Kotlin endIndex exclusive = Lua end inclusive
+    return s:sub(lua_start, lua_end)
+end
+
+-- indexOf: returns the 0-based index of the first occurrence of sub in s,
+-- starting at optional startIndex (0-based). Returns -1 if not found.
+function ktox_indexOf(s, sub, startIndex)
+    local lua_start = startIndex and (startIndex + 1) or 1
+    local pos = s:find(sub, lua_start, true)
+    if pos == nil then return -1 end
+    return pos - 1
+end
+
+-- lastIndexOf: returns the 0-based index of the last occurrence of sub in s,
+-- or -1 if not found.
+function ktox_lastIndexOf(s, sub)
+    local result = -1
+    local pos = 1
+    while true do
+        local found = s:find(sub, pos, true)
+        if found == nil then break end
+        result = found - 1
+        pos = found + 1
+    end
+    return result
+end
+
+-- startsWith: returns true if s starts with the given prefix.
+function ktox_startsWith(s, prefix)
+    return s:sub(1, #prefix) == prefix
+end
+
+-- endsWith: returns true if s ends with the given suffix.
+function ktox_endsWith(s, suffix)
+    if #suffix == 0 then return true end
+    return s:sub(-#suffix) == suffix
+end
+
+-- replace: replaces all plain-text occurrences of old with new in s.
+-- Corresponds to Kotlin's String.replace(old: String, new: String).
+function ktox_replace(s, old, new_val)
+    if #old == 0 then return s end
+    local escaped_old = old:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
+    local escaped_new = new_val:gsub("%%", "%%%%")
+    return (s:gsub(escaped_old, escaped_new))
+end
+
+-- replaceRegex: replaces all pattern matches of pattern with replacement in s.
+-- Corresponds to Kotlin's String.replace(regex: Regex, replacement: String).
+function ktox_replaceRegex(s, pattern, replacement)
+    local escaped_repl = replacement:gsub("%%", "%%%%")
+    return (s:gsub(pattern, escaped_repl))
+end
+
+-- replaceFirst: replaces the first plain-text occurrence of old with new in s.
+-- Corresponds to Kotlin's String.replaceFirst(old: String, new: String).
+function ktox_replaceFirst(s, old, new_val)
+    if #old == 0 then return s end
+    local escaped_old = old:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
+    local escaped_new = new_val:gsub("%%", "%%%%")
+    return (s:gsub(escaped_old, escaped_new, 1))
+end
+
+-- split: splits s by the given delimiter string, returning a list.
+-- Corresponds to Kotlin's String.split(delimiter: String).
+function ktox_split(s, delimiter)
+    if delimiter == nil then delimiter = " " end
+    local r, n = {}, 0
+    if #delimiter == 0 then
+        for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
+        return r
+    end
+    local escaped = delimiter:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
+    local search_pos = 1
+    while true do
+        local found_start, found_end = s:find(escaped, search_pos)
+        if not found_start then
+            n = n + 1; r[n] = s:sub(search_pos)
+            break
+        end
+        n = n + 1; r[n] = s:sub(search_pos, found_start - 1)
+        search_pos = found_end + 1
+    end
+    return r
+end
+
+-- lines: splits s into a list of lines (splitting on \n).
+-- Corresponds to Kotlin's String.lines().
+function ktox_lines(s)
+    local r, n = {}, 0
+    for line in (s .. "\n"):gmatch("([^\n]*)\n") do
+        n = n + 1; r[n] = line
+    end
+    -- Remove the trailing empty entry added by our sentinel "\n" if the
+    -- original string already ended with a newline.
+    if n > 0 and r[n] == "" then r[n] = nil end
+    return r
+end
+
+-- repeat: repeats the string n times.
+-- Corresponds to Kotlin's String.repeat(n: Int).
+function ktox_repeat(s, n)
+    return string.rep(s, n)
+end
+
+-- padStart: pads s on the left with padChar (default ' ') to reach the given length.
+function ktox_padStart(s, length, padChar)
+    if padChar == nil then padChar = " " end
+    local pad = length - #s
+    if pad <= 0 then return s end
+    return string.rep(padChar, pad) .. s
+end
+
+-- padEnd: pads s on the right with padChar (default ' ') to reach the given length.
+function ktox_padEnd(s, length, padChar)
+    if padChar == nil then padChar = " " end
+    local pad = length - #s
+    if pad <= 0 then return s end
+    return s .. string.rep(padChar, pad)
+end
+
+-- removePrefix: removes prefix from the start of s if present.
+function ktox_removePrefix(s, prefix)
+    if s:sub(1, #prefix) == prefix then
+        return s:sub(#prefix + 1)
+    end
+    return s
+end
+
+-- removeSuffix: removes suffix from the end of s if present.
+function ktox_removeSuffix(s, suffix)
+    if #suffix == 0 then return s end
+    if s:sub(-#suffix) == suffix then
+        return s:sub(1, -#suffix - 1)
+    end
+    return s
+end
+
+-- toInt / toLong: converts the string to an integer; errors if not convertible.
+function ktox_toInt(s)
+    local n = tonumber(s)
+    if n == nil then error("NumberFormatException: For input string: \"" .. tostring(s) .. "\"") end
+    return math.floor(n)
+end
+ktox_toLong = ktox_toInt
+
+-- toIntOrNull / toLongOrNull: converts the string to an integer, or nil.
+function ktox_toIntOrNull(s)
+    local n = tonumber(s)
+    if n == nil then return nil end
+    return math.floor(n)
+end
+ktox_toLongOrNull = ktox_toIntOrNull
+
+-- toDouble / toFloat: converts the string to a number; errors if not convertible.
+function ktox_toDouble(s)
+    local n = tonumber(s)
+    if n == nil then error("NumberFormatException: For input string: \"" .. tostring(s) .. "\"") end
+    return n
+end
+ktox_toFloat = ktox_toDouble
+
+-- toDoubleOrNull / toFloatOrNull: converts the string to a number, or nil.
+function ktox_toDoubleOrNull(s)
+    return tonumber(s)
+end
+ktox_toFloatOrNull = ktox_toDoubleOrNull
+
+-- isBlank: returns true if s is empty or contains only whitespace.
+function ktox_isBlank(s)
+    return s:match("^%s*$") ~= nil
+end
+
+-- isNotBlank: returns true if s contains at least one non-whitespace character.
+function ktox_isNotBlank(s)
+    return s:match("^%s*$") == nil
+end
+
+-- isNullOrBlank: returns true if s is nil, empty, or contains only whitespace.
+function ktox_isNullOrBlank(s)
+    if s == nil then return true end
+    return s:match("^%s*$") ~= nil
+end
+
+-- format: formats the string as a printf-style format string.
+-- Corresponds to Kotlin's String.format(vararg args).
+function ktox_format(fmt, ...)
+    return string.format(fmt, ...)
 end
 

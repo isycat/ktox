@@ -108,6 +108,36 @@ class ExpressionTranspiler(
         )
 
         /**
+         * Kotlin String functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua.
+         * Routed the same way as [ITERABLE_FUNCTIONS]:
+         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
+         *
+         * Note: `isEmpty`, `isNotEmpty`, `isNullOrEmpty`, `contains`, `reversed`, and
+         * `count` are already in [MAP_FUNCTIONS] / [ITERABLE_FUNCTIONS]; the ktox-lib
+         * implementations of those functions handle string receivers transparently.
+         */
+        val STRING_FUNCTIONS: Set<String> = setOf(
+            "uppercase", "toUpperCase",
+            "lowercase", "toLowerCase",
+            "trim", "trimStart", "trimEnd", "trimIndent", "trimMargin",
+            "substring",
+            "indexOf", "lastIndexOf",
+            "startsWith", "endsWith",
+            "replace", "replaceFirst",
+            "split",
+            "lines",
+            "repeat",
+            "padStart", "padEnd",
+            "removePrefix", "removeSuffix",
+            "toInt", "toIntOrNull",
+            "toDouble", "toDoubleOrNull",
+            "toFloat", "toFloatOrNull",
+            "toLong", "toLongOrNull",
+            "isBlank", "isNotBlank", "isNullOrBlank",
+            "format",
+        )
+
+        /**
          * Maps [ITERABLE_FUNCTIONS] names to their map-entry-aware Lua helper names.
          *
          * When a call to one of these functions has a lambda with a **destructuring**
@@ -141,7 +171,7 @@ class ExpressionTranspiler(
 
     /** True when [name] should be routed through a `ktox_<name>` helper. */
     private fun isKtoxLibFunction(name: String): Boolean =
-        name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS
+        name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS || name in STRING_FUNCTIONS
 
     /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a
@@ -363,28 +393,39 @@ class ExpressionTranspiler(
     // String template
     // -------------------------------------------------------------------------
 
+    /** Escape a raw string value so it is safe to embed inside Lua double-quoted string literals. */
+    private fun escapeLuaString(s: String): String =
+        s.replace("\\", "\\\\")
+         .replace("\"", "\\\"")
+         .replace("\n", "\\n")
+         .replace("\r", "\\r")
+         .replace("\t", "\\t")
+         .replace("\u0000", "\\0")
+
     private fun transpileStringTemplate(e: KtStringTemplateExpression): String {
         if (e.entries.isEmpty()) return "\"\""
         // If there are only literal entries, emit a quoted string directly.
         if (e.entries.all { it is KtLiteralStringTemplateEntry }) {
             val raw = e.entries.joinToString("") { it.text }
-            return "\"${raw.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+            return "\"${escapeLuaString(raw)}\""
         }
-        // Otherwise build a concatenation.
-        val parts = e.entries.map { entry ->
+        // Otherwise build a concatenation, filtering out empty literal parts.
+        val parts = e.entries.mapNotNull { entry ->
             when (entry) {
-                is KtLiteralStringTemplateEntry ->
-                    "\"${entry.text.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+                is KtLiteralStringTemplateEntry -> {
+                    val escaped = escapeLuaString(entry.text)
+                    if (escaped.isEmpty()) null else "\"$escaped\""
+                }
                 is KtEscapeStringTemplateEntry ->
-                    "\"${entry.unescapedValue.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+                    "\"${escapeLuaString(entry.unescapedValue)}\""
                 is KtSimpleNameStringTemplateEntry ->
                     "tostring(${entry.expression?.text ?: "nil"})"
                 is KtBlockStringTemplateEntry ->
                     "tostring(${expr(entry.expression)})"
-                else -> "\"${entry.text}\""
+                else -> "\"${escapeLuaString(entry.text)}\""
             }
         }
-        return parts.joinToString(" .. ")
+        return if (parts.isEmpty()) "\"\"" else parts.joinToString(" .. ")
     }
 
     // -------------------------------------------------------------------------
@@ -412,6 +453,10 @@ class ExpressionTranspiler(
                 if (funcName == "to") {
                     val args = transpileArgs(selector)
                     return "{$receiver, $args}"
+                }
+                // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
+                if ((funcName == "replace" || funcName == "replaceFirst") && isFirstArgRegex(selector)) {
+                    return ktoxCall("replaceRegex", receiver, transpileArgs(selector))
                 }
                 if (isKtoxLibFunction(funcName)) {
                     val effectiveName = MAP_ENTRY_ROUTING[funcName]
@@ -665,6 +710,20 @@ class ExpressionTranspiler(
         if (e !is KtCallExpression) return false
         val name = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
         return name in MAP_CONSTRUCTORS
+    }
+
+    /**
+     * Returns `true` when the first argument of [call] is a `Regex(…)` constructor,
+     * so that `String.replace(Regex, replacement)` is routed to `ktox_replaceRegex`
+     * instead of the plain-text `ktox_replace`.
+     */
+    private fun isFirstArgRegex(call: KtCallExpression): Boolean {
+        val firstArg = call.valueArguments.firstOrNull()?.getArgumentExpression()
+        if (firstArg is KtCallExpression) {
+            val name = (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            return name == "Regex"
+        }
+        return false
     }
 
     /**
@@ -1147,15 +1206,45 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileTry(e: KtTryExpression) {
-        writer.line("-- try")
+        val hasCatch = e.catchClauses.isNotEmpty()
+        val hasFinally = e.finallyBlock != null
+
+        // Wrap the try-body in pcall so that Lua errors are catchable.
+        writer.beginBlock("local __ok, __err = pcall(function()")
         transpileBody(e.tryBlock)
-        for (catch in e.catchClauses) {
-            writer.line("-- catch ${catch.catchParameter?.name ?: "_"}")
-            transpileBody(catch.catchBody)
+        writer.endBlock("end)")
+
+        if (hasCatch) {
+            writer.beginBlock("if not __ok then")
+            if (e.catchClauses.size == 1) {
+                val catch = e.catchClauses[0]
+                val param = catch.catchParameter?.name ?: "_"
+                writer.line("local $param = __err")
+                transpileBody(catch.catchBody)
+            } else {
+                // Multiple catch clauses – emit each with a comment; Lua has no typed
+                // exceptions so all branches see the same __err value.
+                for (catch in e.catchClauses) {
+                    val param = catch.catchParameter?.name ?: "_"
+                    val typeName = catch.catchParameter?.typeReference?.text ?: "Exception"
+                    writer.line("-- catch ($typeName)")
+                    writer.line("local $param = __err")
+                    transpileBody(catch.catchBody)
+                }
+            }
+            writer.endBlock()
         }
+
+        // finally block always runs.
         e.finallyBlock?.let {
-            writer.line("-- finally")
             transpileBody(it.finalExpression)
+        }
+
+        // If there is a finally but no catch, re-throw the original error after cleanup.
+        if (hasFinally && !hasCatch) {
+            writer.beginBlock("if not __ok then")
+            writer.line("error(__err, 0)")
+            writer.endBlock()
         }
     }
 
