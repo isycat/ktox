@@ -26,13 +26,32 @@ class ExpressionTranspiler(
     private val ownerClass: String?,
     private val replacements: Map<String, String> = emptyMap(),
     private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
-    private val extensionFunctions: Set<String> = emptySet(),
+    /**
+     * Maps Kotlin extension function name → Lua name for **primitive-receiver**
+     * extensions only (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Class-receiver extensions are NOT in this map; they fall through to the
+     * normal colon-call dispatch path.
+     */
+    private val extensionFunctions: Map<String, String> = emptyMap(),
     /**
      * Names of top-level object declarations (singletons) and classes that own a
      * companion object.  Method calls on these receivers use `.` (dot) syntax
      * instead of `:` (colon) syntax because there is no implicit `self` argument.
      */
     private val staticReceivers: Set<String> = emptySet(),
+    /**
+     * Maps Kotlin extension property name → Lua getter-function name for
+     * **primitive-receiver** extension properties only
+     * (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Class-receiver extension properties are in [classExtensionProperties].
+     */
+    private val extensionProperties: Map<String, String> = emptyMap(),
+    /**
+     * Names of top-level extension properties whose receiver is a user-defined
+     * (non-primitive) class.  Access `receiver.propName` is routed to
+     * `receiver:propName()` (colon getter call) for these.
+     */
+    private val classExtensionProperties: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -464,10 +483,11 @@ class ExpressionTranspiler(
                         ?: funcName
                     return ktoxCall(effectiveName, receiver, transpileArgs(selector))
                 }
-                // Extension function: emit as funcName(receiver, args)
-                if (funcName in extensionFunctions) {
+                // Primitive extension function: emit as luaName(receiver, args)
+                val extLuaName = extensionFunctions[funcName]
+                if (extLuaName != null) {
                     val args = transpileArgs(selector)
-                    return if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
+                    return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                 }
                 val args = transpileArgs(selector)
                 // Static receivers (singletons / companion objects) use dot syntax
@@ -487,6 +507,10 @@ class ExpressionTranspiler(
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
                     propName == "first" -> "$receiver[1]"
                     propName == "second" -> "$receiver[2]"
+                    // Primitive extension property: receiver.propName → luaName(receiver)
+                    extensionProperties[propName] != null -> "${extensionProperties[propName]}($receiver)"
+                    // Class extension property: receiver.propName → receiver:propName()
+                    propName in classExtensionProperties -> "$receiver:$propName()"
                     else -> "$receiver.$propName"
                 }
             }
@@ -517,10 +541,11 @@ class ExpressionTranspiler(
                     val call = ktoxCall(effectiveName, receiver, transpileArgs(selector))
                     return "$receiver ~= nil and $call or nil"
                 }
-                // Extension function: emit as funcName(receiver, args)
-                if (funcName in extensionFunctions) {
+                // Primitive extension function: emit as luaName(receiver, args)
+                val extLuaName = extensionFunctions[funcName]
+                if (extLuaName != null) {
                     val args = transpileArgs(selector)
-                    val call = if (args.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $args)"
+                    val call = if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
@@ -553,7 +578,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -663,8 +688,24 @@ class ExpressionTranspiler(
                 // appears in for initialisers etc.
                 return "$left = $right"
             }
-            KtTokens.PLUSEQ -> return "$left = $left + $right"
-            KtTokens.MINUSEQ -> return "$left = $left - $right"
+            KtTokens.PLUSEQ -> {
+                // Kotlin `+=` on collections / maps uses operator overloads that need
+                // ktox helpers.  Detect the operation kind at compile time when possible;
+                // fall back to a runtime-dispatching helper for ambiguous receivers.
+                val rhs = e.right
+                return when {
+                    // map += "key" to value  (pair literal)
+                    rhs is KtBinaryExpression && rhs.operationReference.text == "to" ->
+                        "$left = ktox_mapPlus($left, $right)"
+                    // map += mapOf(...)
+                    isMapConstructorExpr(rhs) -> "$left = ktox_mapPlus($left, $right)"
+                    // list += listOf(...) / list += setOf(...)
+                    isListConstructorExpr(rhs) -> "$left = ktox_plus($left, $right)"
+                    // Ambiguous receiver: runtime dispatch handles numeric, list, and map cases
+                    else -> "$left = ktox_plusAssign($left, $right)"
+                }
+            }
+            KtTokens.MINUSEQ -> return "$left = ktox_minusAssign($left, $right)"
             KtTokens.MULTEQ -> return "$left = $left * $right"
             KtTokens.DIVEQ -> return "$left = $left / $right"
             KtTokens.PERCEQ -> return "$left = $left % $right"
@@ -683,7 +724,11 @@ class ExpressionTranspiler(
                     "shr", "ushr" -> "$left >> $right"           // right shift
                     "zip" -> ktoxCall("zip", left, right)        // Kotlin zip → ktox_zip
                     "matches" -> "ktox_matches($left, $right)"   // String.matches(Regex)
-                    else -> "$opText($left, $right)"             // generic custom infix
+                    else -> {
+                        // Generic custom infix: look up renamed extension function name
+                        val luaName = extensionFunctions[opText] ?: opText
+                        "$luaName($left, $right)"
+                    }
                 }
             }
         }
@@ -942,7 +987,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1093,7 +1138,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1177,7 +1222,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

@@ -15,7 +15,7 @@ end
 function demoControlFlow()
     local sum = 0
     for i = 1, 5 do
-        sum = sum + i
+        sum = ktox_plusAssign(sum, i)
     end
     local x = 10
     while x > 5 do
@@ -28,18 +28,18 @@ end
 function demoRanges()
     local total = 0
     for i = 0, 5 - 1 do
-        total = total + i
+        total = ktox_plusAssign(total, i)
     end
     for i = 5, 1, -1 do
-        total = total + i
+        total = ktox_plusAssign(total, i)
     end
     for i = 0, 4, 2 do
-        total = total + i
+        total = ktox_plusAssign(total, i)
     end
     local lo = 1
     local hi = 3
     for i = lo, hi do
-        total = total + i
+        total = ktox_plusAssign(total, i)
     end
     return total
 end

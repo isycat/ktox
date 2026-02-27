@@ -92,3 +92,27 @@ fun demoMaps(): Int {
         (if (aliceIn) 1 else 0) + (if (!daveIn) 1 else 0)
     // 10 + 0 + (-1) + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 3 + 2 + 1 + 42 + 1 + 1 = 67
 }
+
+/**
+ * Demonstrates `+=` (plusAssign) and `-=` (minusAssign) on mutable maps.
+ *
+ * `demoMapPlusAssign()` returns 7 = sizeAfterAdd(3) + sizeAfterRemove(2) + hasNew(1) + missingOld(1)
+ */
+fun demoMapPlusAssign(): Int {
+    var m = mutableMapOf("a" to 1, "b" to 2)
+
+    // map += "key" to value  → ktox_mapPlus (compile-time detected pair)
+    m += "c" to 3
+    val sizeAfterAdd = m.count()   // 3
+
+    // map -= key  → ktox_minusAssign → ktox_minus
+    m -= "b"
+    val sizeAfterRemove = m.count()  // 2
+
+    // Verify contents
+    val hasNew  = m.containsKey("c")   // true  (added)
+    val hasOld  = m.containsKey("b")   // false (removed)
+
+    return sizeAfterAdd + sizeAfterRemove + (if (hasNew) 1 else 0) + (if (!hasOld) 1 else 0)
+    // 3 + 2 + 1 + 1 = 7
+}
