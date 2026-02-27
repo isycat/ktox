@@ -55,6 +55,10 @@ class CoolCat(val name: String) {
 
 fun CoolCat.printName() = println(this.name)
 
+/** Extension property: a greeting string using the cat's name. */
+val CoolCat.greeting: String
+    get() = "Hello, I'm ${this.name}!"
+
 /** Appends " !" to the receiver string.  Transpiled as `shout(self)`. */
 fun String.shout(): String = this + " !"
 
@@ -202,4 +206,13 @@ fun demoExtensionProperty(): Int {
 fun demoExtensionFunctionOnUserDefined() {
     val awesomeCat = CoolCat("teacup")
     awesomeCat.printName()
+}
+
+/**
+ * Exercises the class extension property [CoolCat.greeting].
+ * Returns the greeting string so the test can verify its value.
+ */
+fun demoClassExtensionProperty(): String {
+    val cat = CoolCat("Whiskers")
+    return cat.greeting
 }

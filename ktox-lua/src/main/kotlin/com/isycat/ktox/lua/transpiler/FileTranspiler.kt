@@ -97,6 +97,39 @@ class FileTranspiler(
                 """|\.(?:keys|values|entries)\b""" +
                 """|\smatches\s"""    // infix matches: a matches pattern
         )
+
+        /**
+         * Kotlin types that are considered "primitive-ish" in Lua (strings, numbers,
+         * booleans, tables).  Extension functions/properties whose receiver is one of
+         * these types are emitted as global Lua functions with a `type_` prefix
+         * (e.g. `fun String.wordCount` → `function string_wordCount(self)`).
+         *
+         * Extension functions/properties whose receiver is NOT in this set are
+         * treated as user-defined class extensions and emitted as class methods
+         * using colon syntax (e.g. `fun CoolCat.printName` → `function CoolCat:printName()`).
+         */
+        val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> = setOf(
+            "String",
+            "Int", "Long", "Short", "Byte", "Float", "Double", "Number", "Char",
+            "Boolean",
+            "Any", "Unit",
+            "List", "MutableList", "Set", "MutableSet", "Array", "ArrayList",
+            "Map", "MutableMap", "HashMap", "LinkedHashMap", "HashSet", "LinkedHashSet",
+            "Pair", "Triple",
+        )
+
+        /**
+         * Returns the Lua function-name prefix for an extension on [receiverTypeText],
+         * or `null` when the receiver is a user-defined (non-primitive) class.
+         *
+         * The base type name (stripping generic parameters and nullability) is
+         * lower-cased to match Lua naming conventions, e.g.:
+         *   `"String"` → `"string"`,  `"List<Int>"` → `"list"`.
+         */
+        fun luaExtensionPrefix(receiverTypeText: String): String? {
+            val base = receiverTypeText.substringBefore("<").substringBefore("?").trim()
+            return if (base in KOTLIN_PRIMITIVE_RECEIVER_TYPES) base.lowercase() else null
+        }
     }
 
     private val writer = LuaWriter()
@@ -118,19 +151,27 @@ class FileTranspiler(
     private var dota2Classes: Set<String> = emptySet()
 
     /**
-     * Set of names of top-level extension functions declared in this file.
-     * Used by [ExpressionTranspiler] to route `receiver.funcName(args)` calls
-     * to `funcName(receiver, args)` instead of `receiver:funcName(args)`.
+     * Maps Kotlin extension function name → Lua name for **primitive-receiver**
+     * extensions only (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Class-receiver extensions fall through to normal colon-call dispatch.
+     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
-    private var extensionFunctions: Set<String> = emptySet()
+    private var extensionFunctions: Map<String, String> = emptyMap()
 
     /**
-     * Set of names of top-level extension properties declared in this file.
-     * Used by [ExpressionTranspiler] to route `receiver.propName` property
-     * accesses to `propName(receiver)` (calling the generated getter function)
-     * instead of a plain field access `receiver.propName`.
+     * Maps Kotlin extension property name → Lua getter-function name for
+     * **primitive-receiver** extension properties only
+     * (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
-    private var extensionProperties: Set<String> = emptySet()
+    private var extensionProperties: Map<String, String> = emptyMap()
+
+    /**
+     * Names of top-level extension properties whose receiver is a user-defined
+     * (non-primitive) class.  `receiver.propName` at the call site is routed to
+     * `receiver:propName()`.
+     */
+    private var classExtensionProperties: Set<String> = emptySet()
 
     /**
      * Names of top-level object declarations (singletons) and classes that own a
@@ -166,6 +207,7 @@ class FileTranspiler(
         dota2Classes = collectDota2Classes()
         extensionFunctions = collectExtensionFunctions()
         extensionProperties = collectExtensionProperties()
+        classExtensionProperties = collectClassExtensionProperties()
         staticReceivers = collectStaticReceivers()
 
         val pkg = file.packageFqName.asString()
@@ -803,10 +845,54 @@ class FileTranspiler(
             return
         }
 
-        val name = func.nativeName() ?: func.name ?: return
-        // Extension functions receive the receiver object as `self` (first parameter).
-        val isExtension = func.receiverTypeReference != null
-        val params = if (isExtension) buildExtensionParamList(func) else buildParamList(func)
+        val kotlinName = func.nativeName() ?: func.name ?: return
+        val receiverTypeRef = func.receiverTypeReference
+
+        if (receiverTypeRef != null) {
+            // Extension function: dispatch on receiver type.
+            val receiverText = receiverTypeRef.text
+            val prefix = luaExtensionPrefix(receiverText)
+            if (prefix != null) {
+                // Primitive receiver: emit as `function prefix_name(self, ...)`
+                val luaName = "${prefix}_$kotlinName"
+                val params = buildExtensionParamList(func)
+                when (val body = func.bodyExpression) {
+                    is KtBlockExpression -> {
+                        writer.beginBlock("function $luaName($params)")
+                        makeExpr(null).transpileBlock(body)
+                        writer.endBlock()
+                    }
+                    null -> writer.line("function $luaName($params) end")
+                    else -> {
+                        writer.beginBlock("function $luaName($params)")
+                        writer.line("return ${makeExpr(null).expr(body)}")
+                        writer.endBlock()
+                    }
+                }
+            } else {
+                // Class receiver: emit as `function ClassName:name(...)` (colon style)
+                val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
+                val params = buildParamList(func)  // self is implicit via colon syntax
+                when (val body = func.bodyExpression) {
+                    is KtBlockExpression -> {
+                        writer.beginBlock("function $baseType:$kotlinName($params)")
+                        makeExpr(null).transpileBlock(body)
+                        writer.endBlock()
+                    }
+                    null -> writer.line("function $baseType:$kotlinName($params) end")
+                    else -> {
+                        writer.beginBlock("function $baseType:$kotlinName($params)")
+                        writer.line("return ${makeExpr(null).expr(body)}")
+                        writer.endBlock()
+                    }
+                }
+            }
+            writer.line()
+            return
+        }
+
+        val name = kotlinName
+        val params = buildParamList(func)
 
         when (val body = func.bodyExpression) {
             is KtBlockExpression -> {
@@ -833,33 +919,58 @@ class FileTranspiler(
         if (prop.replaceReferencesWithLiteral() != null) return
 
         // Extension property: `val ReceiverType.propName: T get() = ...`
-        // Emitted as a getter function `function propName(self) return expr end`
-        // so that `receiver.propName` can be routed to `propName(receiver)`.
+        // Dispatch on receiver type to determine the Lua naming/style.
         if (prop.receiverTypeReference != null) {
-            val name = prop.nativeName() ?: prop.name ?: return
+            val kotlinName = prop.nativeName() ?: prop.name ?: return
+            val receiverText = prop.receiverTypeReference!!.text
+            val prefix = luaExtensionPrefix(receiverText)
             val getter = prop.getter
-            when {
-                getter != null && getter.bodyExpression != null -> {
-                    val body = getter.bodyExpression!!
-                    if (body is KtBlockExpression) {
-                        writer.beginBlock("function $name(self)")
-                        makeExpr(null).transpileBlock(body)
-                        writer.endBlock()
-                    } else {
-                        writer.beginBlock("function $name(self)")
-                        writer.line("return ${makeExpr(null).expr(body)}")
+
+            if (prefix != null) {
+                // Primitive receiver: emit as `function prefix_name(self)`
+                val luaName = "${prefix}_$kotlinName"
+                when {
+                    getter != null && getter.bodyExpression != null -> {
+                        val body = getter.bodyExpression!!
+                        if (body is KtBlockExpression) {
+                            writer.beginBlock("function $luaName(self)")
+                            makeExpr(null).transpileBlock(body)
+                            writer.endBlock()
+                        } else {
+                            writer.beginBlock("function $luaName(self)")
+                            writer.line("return ${makeExpr(null).expr(body)}")
+                            writer.endBlock()
+                        }
+                    }
+                    prop.initializer != null -> {
+                        writer.beginBlock("function $luaName(self)")
+                        writer.line("return ${makeExpr(null).expr(prop.initializer!!)}")
                         writer.endBlock()
                     }
+                    else -> writer.line("function $luaName(self) end")
                 }
-                prop.initializer != null -> {
-                    // Extension property with delegated/initial value (unusual but valid).
-                    writer.beginBlock("function $name(self)")
-                    writer.line("return ${makeExpr(null).expr(prop.initializer!!)}")
-                    writer.endBlock()
-                }
-                else -> {
-                    // Abstract / interface stub — emit empty function.
-                    writer.line("function $name(self) end")
+            } else {
+                // Class receiver: emit as `function ClassName:name()` (colon style)
+                val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
+                when {
+                    getter != null && getter.bodyExpression != null -> {
+                        val body = getter.bodyExpression!!
+                        if (body is KtBlockExpression) {
+                            writer.beginBlock("function $baseType:$kotlinName()")
+                            makeExpr(null).transpileBlock(body)
+                            writer.endBlock()
+                        } else {
+                            writer.beginBlock("function $baseType:$kotlinName()")
+                            writer.line("return ${makeExpr(null).expr(body)}")
+                            writer.endBlock()
+                        }
+                    }
+                    prop.initializer != null -> {
+                        writer.beginBlock("function $baseType:$kotlinName()")
+                        writer.line("return ${makeExpr(null).expr(prop.initializer!!)}")
+                        writer.endBlock()
+                    }
+                    else -> writer.line("function $baseType:$kotlinName() end")
                 }
             }
             writer.line()
@@ -984,7 +1095,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1058,33 +1169,55 @@ class FileTranspiler(
     }
 
     /**
-     * Collect the names of all top-level extension functions declared in this file.
-     * These are functions with a non-null [KtNamedFunction.receiverTypeReference].
+     * Collect the mapping of Kotlin extension function name → Lua name for all
+     * top-level extension functions declared in this file whose receiver is a
+     * primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
      *
-     * When [ExpressionTranspiler] encounters `receiver.funcName(args)` and
-     * `funcName` is in this set, it emits `funcName(receiver, args)` instead of
-     * `receiver:funcName(args)`, matching the Lua function signature that includes
-     * `self` as the first parameter.
+     * Class-receiver extensions are NOT included; they are emitted with colon
+     * syntax and dispatched normally at the call site.
      */
-    private fun collectExtensionFunctions(): Set<String> =
-        file.declarations
-            .filterIsInstance<KtNamedFunction>()
-            .filter { it.receiverTypeReference != null }
-            .mapNotNull { it.nativeName() ?: it.name }
-            .toSet()
+    private fun collectExtensionFunctions(): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
+            val receiverText = func.receiverTypeReference?.text ?: continue
+            val prefix = luaExtensionPrefix(receiverText) ?: continue
+            val kotlinName = func.nativeName() ?: func.name ?: continue
+            result[kotlinName] = "${prefix}_$kotlinName"
+        }
+        return result
+    }
 
     /**
-     * Collect the names of all top-level extension properties declared in this file.
-     * These are [KtProperty] declarations with a non-null [KtProperty.receiverTypeReference].
+     * Collect the mapping of Kotlin extension property name → Lua getter-function
+     * name for all top-level extension properties declared in this file whose
+     * receiver is a primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
      *
-     * When [ExpressionTranspiler] encounters `receiver.propName` and `propName` is in
-     * this set, it emits `propName(receiver)` (calling the generated getter function)
-     * instead of a plain Lua field access `receiver.propName`.
+     * Class-receiver extension properties are NOT included here; they are tracked
+     * separately in [collectClassExtensionProperties].
      */
-    private fun collectExtensionProperties(): Set<String> =
+    private fun collectExtensionProperties(): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        for (prop in file.declarations.filterIsInstance<KtProperty>()) {
+            val receiverText = prop.receiverTypeReference?.text ?: continue
+            val prefix = luaExtensionPrefix(receiverText) ?: continue
+            val kotlinName = prop.nativeName() ?: prop.name ?: continue
+            result[kotlinName] = "${prefix}_$kotlinName"
+        }
+        return result
+    }
+
+    /**
+     * Collect the names of top-level extension properties whose receiver is a
+     * user-defined (non-primitive) class.  At the call site, `receiver.propName`
+     * is routed to `receiver:propName()` (colon getter call).
+     */
+    private fun collectClassExtensionProperties(): Set<String> =
         file.declarations
             .filterIsInstance<KtProperty>()
-            .filter { it.receiverTypeReference != null }
+            .filter { prop ->
+                val receiverText = prop.receiverTypeReference?.text ?: return@filter false
+                luaExtensionPrefix(receiverText) == null
+            }
             .mapNotNull { it.nativeName() ?: it.name }
             .toSet()
 

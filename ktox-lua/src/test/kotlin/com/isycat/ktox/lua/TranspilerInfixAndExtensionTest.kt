@@ -173,7 +173,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(a: Int, b: Int): Int = a myOp b
             """.trimIndent()
         )
-        assertContains(lua, "myOp(a, b)")
+        assertContains(lua, "int_myOp(a, b)")
         assertFalse(lua.contains("a myOp b"), "custom infix must not appear verbatim")
     }
 
@@ -245,7 +245,7 @@ class TranspilerInfixAndExtensionTest {
             fun String.myExtension(): String = this + "!"
             """.trimIndent()
         )
-        assertContains(lua, "function myExtension(self)")
+        assertContains(lua, "function string_myExtension(self)")
         assertFalse(lua.contains("function myExtension()"), "extension function must have self param")
     }
 
@@ -256,7 +256,7 @@ class TranspilerInfixAndExtensionTest {
             fun String.repeat(n: Int): String = this + n.toString()
             """.trimIndent()
         )
-        assertContains(lua, "function repeat(self, n)")
+        assertContains(lua, "function string_repeat(self, n)")
     }
 
     @Test
@@ -267,7 +267,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(s: String): String = s.myExt()
             """.trimIndent()
         )
-        assertContains(lua, "myExt(s)")
+        assertContains(lua, "string_myExt(s)")
         assertFalse(lua.contains("s:myExt("), "extension function call must not use colon syntax")
     }
 
@@ -279,7 +279,7 @@ class TranspilerInfixAndExtensionTest {
             fun test(s: String): String = s.prefix("hello")
             """.trimIndent()
         )
-        assertContains(lua, """prefix(s, "hello")""")
+        assertContains(lua, """string_prefix(s, "hello")""")
         assertFalse(lua.contains("s:prefix("), "extension function call must not use colon syntax")
     }
 
@@ -722,14 +722,14 @@ class TranspilerInfixAndExtensionTest {
             """.trimIndent()
         )
         // Function signature must use `self` (not a class method or global variable)
-        assertContains(lua, "function wordCount(self)")
+        assertContains(lua, "function string_wordCount(self)")
         // Body must delegate to the split helper and take the # length
         assertContains(lua, "return #ktox_split(self, \" \")")
         assertContains(lua, "end")
         // Must NOT appear as a global variable assignment
         assertFalse(lua.contains("wordCount ="), "extension property must not be emitted as a global variable")
         // Must NOT use colon-style method syntax
-        assertFalse(lua.contains("function wordCount:"), "extension property must not use method colon syntax")
+        assertFalse(lua.contains("function string_wordCount:"), "extension property must not use method colon syntax")
     }
 
     @Test
@@ -741,8 +741,8 @@ class TranspilerInfixAndExtensionTest {
             fun test(s: String): Int = s.wordCount
             """.trimIndent()
         )
-        // Call site: return wordCount(s)  — receiver passed as argument, no field access
-        assertContains(lua, "return wordCount(s)")
+        // Call site: return String_wordCount(s)  — receiver passed as argument, no field access
+        assertContains(lua, "return string_wordCount(s)")
         // Must NOT emit a Lua field access
         assertFalse(lua.contains("s.wordCount"), "extension property access must not be a field access")
         // Must NOT emit colon-call syntax
@@ -761,11 +761,11 @@ class TranspilerInfixAndExtensionTest {
             """.trimIndent()
         )
         // Getter function definition
-        assertContains(lua, "function lastChar(self)")
+        assertContains(lua, "function string_lastChar(self)")
         // Body must be emitted (uses substring helper)
         assertContains(lua, "ktox_substring(self, #self - 1)")
-        // Call site: return lastChar(s)
-        assertContains(lua, "return lastChar(s)")
+        // Call site: return string_lastChar(s)
+        assertContains(lua, "return string_lastChar(s)")
         assertFalse(lua.contains("s.lastChar"), "extension property access must not be a field access")
     }
 
@@ -779,10 +779,76 @@ class TranspilerInfixAndExtensionTest {
             """.trimIndent()
         )
         // Getter function signature
-        assertContains(lua, "function secondOrNull(self)")
+        assertContains(lua, "function list_secondOrNull(self)")
         // Call site must be a plain function call with receiver as first arg
-        assertContains(lua, "return secondOrNull(t)")
+        assertContains(lua, "return list_secondOrNull(t)")
         assertFalse(lua.contains("t.secondOrNull"), "extension property must be called as a function, not a field")
         assertFalse(lua.contains("t:secondOrNull"), "extension property must not use colon syntax")
+    }
+
+    // -------------------------------------------------------------------------
+    // Class receiver extension functions and properties
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension function on user class emits colon-style method`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String) {
+                fun sayHello() = println("Hi")
+            }
+            fun CoolCat.printName() = println(this.name)
+            """.trimIndent()
+        )
+        // Must be defined as a class method, not a global function
+        assertContains(lua, "function CoolCat:printName()")
+        // Must NOT be defined as a global function with explicit self
+        assertFalse(lua.contains("function printName(self)"), "class extension must not be a global function with self param")
+    }
+
+    @Test
+    fun `call to class extension function uses colon syntax`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            fun CoolCat.printName() = println(this.name)
+            fun test(cat: CoolCat) = cat.printName()
+            """.trimIndent()
+        )
+        // Call site must use colon syntax like a regular method call
+        assertContains(lua, "cat:printName()")
+        // Must NOT use the old global-function-with-receiver style
+        assertFalse(lua.contains("printName(cat)"), "class extension call must not pass receiver as argument")
+    }
+
+    @Test
+    fun `extension property on user class emits colon-style getter`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            val CoolCat.greeting: String
+                get() = "Hello, " + this.name + "!"
+            """.trimIndent()
+        )
+        // Must be defined as a class method (colon style)
+        assertContains(lua, "function CoolCat:greeting()")
+        // Must NOT be a global function with explicit self
+        assertFalse(lua.contains("function greeting(self)"), "class extension property must not be a global function")
+    }
+
+    @Test
+    fun `extension property access on user class uses colon call`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String)
+            val CoolCat.greeting: String
+                get() = "Hello, " + this.name + "!"
+            fun test(cat: CoolCat): String = cat.greeting
+            """.trimIndent()
+        )
+        // Call site: cat:greeting()
+        assertContains(lua, "cat:greeting()")
+        // Must NOT use field access
+        assertFalse(lua.contains("cat.greeting"), "class extension property access must not be a field access")
     }
 }
