@@ -49,7 +49,7 @@ class TranspilerNullSafetyTest {
         assertContains(lua, "do")
         assertContains(lua, "local __t0 = aaa")
         assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("a", "b") or nil""")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil""")
         assertContains(lua, "if __t2 ~= nil then")
         assertContains(lua, "r = __t2")
         assertContains(lua, """r = "nothing!"""")
@@ -103,7 +103,7 @@ class TranspilerNullSafetyTest {
         )
         assertContains(lua, "local __t0 = getThing()")
         assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.name or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("x", "y") or nil""")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "x", "y") or nil""")
         assertContains(lua, "r = __t2")
     }
 
@@ -135,7 +135,7 @@ class TranspilerNullSafetyTest {
         assertContains(lua, "do")
         assertContains(lua, "local __t0 = aaa")
         assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and __t1:replace("a", "b") or nil""")
+        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil""")
         assertContains(lua, "if __t2 ~= nil then")
         assertContains(lua, "print(__t2)")
         assertContains(lua, """print("nothing!")""")

@@ -54,7 +54,7 @@ class FileTranspiler(
             "com.isycat.ktox.",
         )
 
-        /** Regex that matches any ktox-lib function call (scope, iterable, or map). */
+        /** Regex that matches any ktox-lib function call (scope, iterable, map, or string). */
         private val SCOPE_FN_REGEX = Regex(
             """\.(?:""" +
                 """also|let|takeIf|""" +
@@ -68,7 +68,14 @@ class FileTranspiler(
                 """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
                 """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap|""" +
                 """isEmpty|isNotEmpty|getOrPut|""" +
-                """matches""" +
+                """matches|""" +
+                """uppercase|toUpperCase|lowercase|toLowerCase|""" +
+                """trim|trimStart|trimEnd|trimIndent|trimMargin|""" +
+                """substring|indexOf|lastIndexOf|startsWith|endsWith|""" +
+                """replace|replaceFirst|split|lines|repeat|padStart|padEnd|""" +
+                """removePrefix|removeSuffix|""" +
+                """toInt|toIntOrNull|toDouble|toDoubleOrNull|toFloat|toFloatOrNull|toLong|toLongOrNull|""" +
+                """isBlank|isNotBlank|isNullOrBlank|format""" +
                 """)\s*[\({]""" +
                 """|\.(?:keys|values|entries)\b""" +
                 """|\smatches\s"""    // infix matches: a matches pattern
