@@ -9,6 +9,15 @@
 -- counter rather than table.insert (avoids the function-call overhead).
 
 -- -------------------------------------------------------------------------
+-- Module guard – prevent re-executing on repeated require() calls.
+-- Lua's require() caches via package.loaded, but this guard also protects
+-- against dofile() or manual re-loading in embedded environments.
+-- -------------------------------------------------------------------------
+
+if _G.ktox_lib_loaded then return end
+_G.ktox_lib_loaded = true
+
+-- -------------------------------------------------------------------------
 -- Require deduplication
 -- -------------------------------------------------------------------------
 
@@ -18,6 +27,37 @@ function ktox_require(path)
     if _ktox_required[path] then return end
     _ktox_required[path] = true
     return require(path)
+end
+
+-- -------------------------------------------------------------------------
+-- Source-map traceback
+-- -------------------------------------------------------------------------
+
+-- ktox_sourcemap_traceback: register a Lua→Kotlin source map for fileName
+-- and install a debug.traceback wrapper that rewrites ".lua:N" references
+-- in tracebacks to ".kt:M" using the registered maps.
+--
+-- sourceMap is a table of {["luaLine"] = kotlinLine, ...} (string keys).
+-- Called once per module, at module load time.
+function ktox_sourcemap_traceback(fileName, sourceMap)
+    _G.ktox_sourcemap = _G.ktox_sourcemap or {}
+    _G.ktox_sourcemap[fileName] = sourceMap
+    if _G.ktox_originalTraceback == nil and debug and debug.traceback then
+        _G.ktox_originalTraceback = debug.traceback
+        debug.traceback = function(...)
+            local tb = _G.ktox_originalTraceback(...)
+            if type(tb) ~= "string" then return tb end
+            return (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
+                local sm = _G.ktox_sourcemap[tostring(file) .. ".lua"]
+                local mapped = sm and sm[line]
+                if mapped then
+                    return file .. ".kt:" .. tostring(mapped)
+                else
+                    return file .. ".lua:" .. line
+                end
+            end))
+        end
+    end
 end
 
 -- -------------------------------------------------------------------------

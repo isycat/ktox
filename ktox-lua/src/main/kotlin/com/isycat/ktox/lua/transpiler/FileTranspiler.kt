@@ -54,6 +54,14 @@ class FileTranspiler(
             "com.isycat.ktox.",
         )
 
+        /**
+         * Placeholder emitted by [emitRequires] immediately after `require("ktox-lib")`.
+         * After full transpilation the dense source mapping is available and this token
+         * is replaced in-place with the real `ktox_sourcemap_traceback(...)` call.
+         * Uses Lua long-comment syntax so the file remains valid Lua even if replacement fails.
+         */
+        const val SOURCEMAP_PLACEHOLDER = "--[[SOURCEMAP_PLACEHOLDER]]"
+
         /** Regex that matches any ktox-lib function call (scope, iterable, map, or string). */
         private val SCOPE_FN_REGEX = Regex(
             """\.(?:""" +
@@ -173,7 +181,16 @@ class FileTranspiler(
             dense.add(l to lastKotlin)
         }
 
-        return TranspileResult(lua, dense)
+        // Replace the sourcemap placeholder with the actual registration call.
+        // The placeholder occupies exactly one line so line numbers stay correct.
+        // The filename expression is written defensively so it degrades gracefully
+        // in environments (e.g. LuaJ) where debug.getinfo may return nil.
+        val sourcemapCall = "ktox_sourcemap_traceback(" +
+            "debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or \"\", " +
+            "${buildSourcemapTable(dense)})"
+        val finalLua = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
+
+        return TranspileResult(finalLua, dense)
     }
 
     // -------------------------------------------------------------------------
@@ -821,14 +838,17 @@ class FileTranspiler(
      *
      * Paths are collected into a [LinkedHashSet] so that two imports resolving
      * to the same file produce exactly one `require()` call (order is preserved).
-     * A trailing blank line is added when at least one require is emitted.
+     * A trailing blank line is always added after the require block.
      */
     private fun emitRequires() {
+        // Always emit ktox-lib require for sourcemap registration support.
+        // ktox_require (defined in ktox-lib) is used for all subsequent project requires.
+        writer.line("require(\"ktox-lib\")")
+        // Placeholder replaced with the sourcemap registration call after the full
+        // dense mapping is computed at the end of doTranspile().
+        writer.line(SOURCEMAP_PLACEHOLDER)
+
         val paths = linkedSetOf<String>()
-        // Emit ktox-lib require whenever the file uses Kotlin scope functions.
-        if (SCOPE_FN_REGEX.containsMatchIn(file.text)) {
-            paths.add("ktox-lib")
-        }
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
             val fqn = import.importedFqName ?: continue
@@ -836,16 +856,10 @@ class FileTranspiler(
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
             // Symbol index wins (handles function/property imports correctly).
             val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)
-            paths.add(path)
+            if (path != "ktox-lib") paths.add(path)
         }
-        if (paths.isNotEmpty()) {
-            // ktox-lib is always loaded with a plain require so that ktox_require
-            // (defined in ktox-lib) is available for subsequent project requires.
-            writer.line("require(\"ktox-lib\")")
-            val projectPaths = paths - "ktox-lib"
-            projectPaths.forEach { writer.line("ktox_require(\"$it\")") }
-            writer.line()
-        }
+        paths.forEach { writer.line("ktox_require(\"$it\")") }
+        writer.line()
     }
 
     /**
@@ -861,6 +875,18 @@ class FileTranspiler(
             }
         }
         return fullPath
+    }
+
+    /**
+     * Build a Lua table literal mapping every Lua line in [mapping] to its
+     * corresponding Kotlin source line.  Keys are emitted as strings (e.g.
+     * `["4"]`) to match the string captures produced by `gsub("…%.lua:(%d+)")`.
+     *
+     * Example output: `{["1"]=1,["2"]=1,["3"]=2}`
+     */
+    private fun buildSourcemapTable(mapping: List<Pair<Int, Int>>): String {
+        if (mapping.isEmpty()) return "{}"
+        return "{" + mapping.joinToString(",") { (lua, kotlin) -> "[\"$lua\"]=$kotlin" } + "}"
     }
 
     /**
