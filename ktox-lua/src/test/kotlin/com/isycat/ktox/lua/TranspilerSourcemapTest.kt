@@ -18,8 +18,12 @@ import kotlin.test.assertTrue
 class TranspilerSourcemapTest {
 
     companion object {
-        /** Pattern that matches a sourcemap table entry like `["4"]=2`. */
-        private val ENTRY_PATTERN = Regex("""\["(\d+)"\]=(\d+)""")
+        /** Pattern that matches a single-line range entry like `["4"]=2`. */
+        private val SINGLE_ENTRY_PATTERN = Regex("""\["(\d+)"\]=(\d+)""")
+        /** Pattern that matches a multi-line range entry like `["4-7"]=2`. */
+        private val RANGE_ENTRY_PATTERN = Regex("""\["(\d+)-(\d+)"\]=(\d+)""")
+        /** Pattern that matches either a single or range entry. */
+        private val ANY_ENTRY_PATTERN = Regex("""\["(\d+(?:-\d+)?)"\]=(\d+)""")
     }
 
     private lateinit var transpiler: KotlinToLuaTranspiler
@@ -67,6 +71,15 @@ class TranspilerSourcemapTest {
     }
 
     @Test
+    fun `sourcemap call includes kotlin filename as second argument`() {
+        val file = File(tempDir, "MyModule.kt").apply {
+            writeText("fun hello(): String = \"hi\"")
+        }
+        val lua = transpiler.transpile(file, kotlinRelativePath = "features/MyModule.kt")
+        assertContains(lua, "\"features/MyModule.kt\"")
+    }
+
+    @Test
     fun `sourcemap call appears right after require ktox-lib`() {
         val lua = transpileSource(
             """
@@ -89,8 +102,8 @@ class TranspilerSourcemapTest {
             fun hello(): String = "hi"
             """.trimIndent()
         )
-        // Keys must be quoted strings like ["1"], ["2"], ...
-        assertTrue(lua.contains("[\"1\"]"), "sourcemap table must have string keys like [\"1\"]")
+        // Keys must start with a number inside quotes, e.g. ["1"] or ["1-5"]
+        assertTrue(lua.contains("[\"1"), "sourcemap table must have string keys starting with [\"1")
     }
 
     @Test
@@ -100,10 +113,10 @@ class TranspilerSourcemapTest {
             fun hello(): String = "hi"
             """.trimIndent()
         )
-        // The table must contain at least one mapping entry with pattern ["N"]=M
+        // The table must contain at least one mapping entry
         assertTrue(
-            ENTRY_PATTERN.containsMatchIn(lua),
-            "sourcemap table must contain at least one [\"N\"]=M entry",
+            ANY_ENTRY_PATTERN.containsMatchIn(lua),
+            "sourcemap table must contain at least one entry",
         )
     }
 
@@ -116,12 +129,75 @@ class TranspilerSourcemapTest {
             }
             """.trimIndent()
         )
-        // The sourcemap table must contain at least one ["N"]=M entry for a non-trivial file
-        val tablePattern = Regex("""ktox_sourcemap_traceback\(.*\{(\["[0-9]+"\]=[0-9]+,?)+\}\)""")
+        // The sourcemap table must contain at least one entry for a non-trivial file
         assertTrue(
-            tablePattern.containsMatchIn(lua),
+            ANY_ENTRY_PATTERN.containsMatchIn(lua),
             "sourcemap table should not be empty for a non-trivial file",
         )
+    }
+
+    @Test
+    fun `sourcemap table uses range entries for consecutive same-kotlin-line lua lines`() {
+        // A function with multiple Lua lines mapping to the same Kotlin line
+        // must produce range entries rather than per-line entries.
+        val lua = transpileSource(
+            """
+            fun greet(name: String): String {
+                return "Hello, " + name
+            }
+            """.trimIndent()
+        )
+        // At least one range entry (N-M) must be present — this confirms condensing works.
+        assertTrue(
+            RANGE_ENTRY_PATTERN.containsMatchIn(lua),
+            "sourcemap table must contain at least one range entry like [\"N-M\"]=K",
+        )
+    }
+
+    @Test
+    fun `sourcemap table is more compact than per-line encoding`() {
+        val source = """
+            fun add(a: Int, b: Int): Int {
+                return a + b
+            }
+        """.trimIndent()
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        val result = transpiler.transpileWithMapping(file)
+        val entryCount = ANY_ENTRY_PATTERN.findAll(result.lua).count()
+        // With range condensing there must be fewer entries than total Lua lines
+        assertTrue(
+            entryCount < result.mapping.size,
+            "range-condensed table ($entryCount entries) must have fewer entries than total Lua lines (${result.mapping.size})",
+        )
+    }
+
+    @Test
+    fun `sourcemap table covers all dense mapping lines`() {
+        val source = """
+            fun add(a: Int, b: Int): Int {
+                return a + b
+            }
+        """.trimIndent()
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        val result = transpiler.transpileWithMapping(file)
+        val totalLines = result.mapping.size
+        // Every Lua line from 1..totalLines must be covered by some entry in the table.
+        // Build covered ranges from the table entries.
+        val covered = mutableSetOf<Int>()
+        for (match in ANY_ENTRY_PATTERN.findAll(result.lua)) {
+            val key = match.groupValues[1]
+            val dashIdx = key.indexOf('-')
+            if (dashIdx >= 0) {
+                val from = key.substring(0, dashIdx).toInt()
+                val to = key.substring(dashIdx + 1).toInt()
+                for (l in from..to) covered.add(l)
+            } else {
+                covered.add(key.toInt())
+            }
+        }
+        for (l in 1..totalLines) {
+            assertTrue(l in covered, "Lua line $l must be covered by a sourcemap table entry")
+        }
     }
 
     @Test
@@ -162,28 +238,6 @@ class TranspilerSourcemapTest {
         assertContains(lua, """require("ktox-lib")""")
         assertContains(lua, "ktox_sourcemap_traceback(")
         assertContains(lua, """ktox_require("com/example/util/Helper")""")
-    }
-
-    // -------------------------------------------------------------------------
-    // TranspileResult mapping and sourcemap table consistency
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `sourcemap table line count matches dense mapping line count`() {
-        val source = """
-            fun add(a: Int, b: Int): Int {
-                return a + b
-            }
-        """.trimIndent()
-        val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        val result = transpiler.transpileWithMapping(file)
-        val tableMatches = ENTRY_PATTERN.findAll(result.lua).toList()
-        // The number of entries in the table must equal the total lua line count
-        // (dense mapping covers every line).
-        assertTrue(
-            tableMatches.size == result.mapping.size,
-            "sourcemap table entries (${tableMatches.size}) must match dense mapping size (${result.mapping.size})",
-        )
     }
 
     @Test

@@ -47,6 +47,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
+            task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
         }
@@ -176,6 +177,20 @@ abstract class KotlinToLuaExtension {
      */
     abstract val luaTestDirectory: DirectoryProperty
 
+    /**
+     * When `true`, a `mappings.yaml` source-map file is written to
+     * [outputDirectory] after transpilation.  Defaults to `false`.
+     *
+     * Enable for offline debugging tools that need a human-readable
+     * Lua→Kotlin line-mapping file:
+     * ```kotlin
+     * kotlinToLua {
+     *     writeMappingsYaml.set(true)
+     * }
+     * ```
+     */
+    abstract val writeMappingsYaml: Property<Boolean>
+
     init {
         includePackages.convention(emptyList())
         @Suppress("UNCHECKED_CAST")
@@ -187,5 +202,7 @@ abstract class KotlinToLuaExtension {
         (copyKtoxLib as Property<Boolean>).convention(true)
         @Suppress("UNCHECKED_CAST")
         (failOnKotlinErrors as Property<Boolean>).convention(true)
+        @Suppress("UNCHECKED_CAST")
+        (writeMappingsYaml as Property<Boolean>).convention(false)
     }
 }

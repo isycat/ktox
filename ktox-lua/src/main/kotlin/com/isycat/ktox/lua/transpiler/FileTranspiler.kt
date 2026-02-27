@@ -38,6 +38,15 @@ class FileTranspiler(
      * that resolve to the same file emit only a single `require()`.
      */
     private val symbolIndex: Map<String, String> = emptyMap(),
+    /**
+     * Relative path to the originating Kotlin source file (e.g.
+     * `"features/ControlFlowDemo.kt"`).  Included verbatim in the
+     * `ktox_sourcemap_traceback(...)` call so that error tracebacks show the
+     * full Kotlin path rather than just the base file name.
+     *
+     * Defaults to [KtFile.name] (bare file name) when not supplied.
+     */
+    private val kotlinRelativePath: String = file.name,
 ) {
 
     companion object {
@@ -185,8 +194,10 @@ class FileTranspiler(
         // The placeholder occupies exactly one line so line numbers stay correct.
         // The filename expression is written defensively so it degrades gracefully
         // in environments (e.g. LuaJ) where debug.getinfo may return nil.
+        val escapedKtPath = kotlinRelativePath.replace("\\", "\\\\").replace("\"", "\\\"")
         val sourcemapCall = "ktox_sourcemap_traceback(" +
             "debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or \"\", " +
+            "\"$escapedKtPath\", " +
             "${buildSourcemapTable(dense)})"
         val finalLua = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
 
@@ -878,15 +889,34 @@ class FileTranspiler(
     }
 
     /**
-     * Build a Lua table literal mapping every Lua line in [mapping] to its
-     * corresponding Kotlin source line.  Keys are emitted as strings (e.g.
-     * `["4"]`) to match the string captures produced by `gsub("…%.lua:(%d+)")`.
+     * Build a Lua table literal mapping Lua line ranges to Kotlin source lines.
      *
-     * Example output: `{["1"]=1,["2"]=1,["3"]=2}`
+     * Consecutive Lua lines that map to the same Kotlin line are collapsed into
+     * a single range entry, e.g. `["1-5"]=1`.  A run of exactly one line is
+     * stored as `["N"]=K` (no dash).  Keys are quoted strings to match the
+     * string captures produced by `gsub("…%.lua:(%d+)")`.
+     *
+     * Example output: `{["1-5"]=1,["6"]=2,["7-9"]=3}`
      */
     private fun buildSourcemapTable(mapping: List<Pair<Int, Int>>): String {
         if (mapping.isEmpty()) return "{}"
-        return "{" + mapping.joinToString(",") { (lua, kotlin) -> "[\"$lua\"]=$kotlin" } + "}"
+        val entries = mutableListOf<String>()
+        var i = 0
+        while (i < mapping.size) {
+            val (startLua, kotlinLine) = mapping[i]
+            var endLua = startLua
+            while (i + 1 < mapping.size &&
+                mapping[i + 1].second == kotlinLine &&
+                mapping[i + 1].first == endLua + 1
+            ) {
+                i++
+                endLua = mapping[i].first
+            }
+            val key = if (startLua == endLua) "\"$startLua\"" else "\"$startLua-$endLua\""
+            entries.add("[$key]=$kotlinLine")
+            i++
+        }
+        return "{" + entries.joinToString(",") + "}"
     }
 
     /**

@@ -35,26 +35,39 @@ end
 
 -- ktox_sourcemap_traceback: register a Lua→Kotlin source map for fileName
 -- and install a debug.traceback wrapper that rewrites ".lua:N" references
--- in tracebacks to ".kt:M" using the registered maps.
+-- in tracebacks to "<kotlinFile>:M" using the registered maps.
 --
--- sourceMap is a table of {["luaLine"] = kotlinLine, ...} (string keys).
+-- fileName:    the Lua file name (from debug.getinfo(1).short_src).
+-- kotlinFile:  the full Kotlin source file path (e.g. "features/Foo.kt").
+-- sourceMap:   range-keyed table {["N"]=K, ["N-M"]=K, ...} where N/M are Lua
+--              line numbers and K is the corresponding Kotlin line number.
 -- Called once per module, at module load time.
-function ktox_sourcemap_traceback(fileName, sourceMap)
+function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap)
     _G.ktox_sourcemap = _G.ktox_sourcemap or {}
-    _G.ktox_sourcemap[fileName] = sourceMap
+    _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap}
     if _G.ktox_originalTraceback == nil and debug and debug.traceback then
         _G.ktox_originalTraceback = debug.traceback
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
             return (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-                local sm = _G.ktox_sourcemap[tostring(file) .. ".lua"]
-                local mapped = sm and sm[line]
-                if mapped then
-                    return file .. ".kt:" .. tostring(mapped)
-                else
-                    return file .. ".lua:" .. line
+                local entry = _G.ktox_sourcemap[tostring(file) .. ".lua"]
+                if entry then
+                    local n = tonumber(line)
+                    for key, val in pairs(entry.map) do
+                        local rangeStart, rangeEnd = key:match("^(%d+)-(%d+)$")
+                        if rangeStart then
+                            if n >= tonumber(rangeStart) and n <= tonumber(rangeEnd) then
+                                return entry.ktFile .. ":" .. tostring(val)
+                            end
+                        else
+                            if tonumber(key) == n then
+                                return entry.ktFile .. ":" .. tostring(val)
+                            end
+                        end
+                    end
                 end
+                return file .. ".lua:" .. line
             end))
         end
     end
