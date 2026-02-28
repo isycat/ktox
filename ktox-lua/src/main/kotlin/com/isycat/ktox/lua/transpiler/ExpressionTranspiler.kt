@@ -200,6 +200,44 @@ class ExpressionTranspiler(
             "none" to "mapNone",
             "count" to "mapCount",
         )
+
+        /**
+         * Property names that map to the Lua length operator `#receiver`.
+         * Both `length` (String) and `size` (collection) lower to `#`.
+         */
+        val LENGTH_PROPERTIES: Set<String> = setOf("length", "size")
+
+        /**
+         * Property names that map to a built-in Lua table-access function
+         * `ktox_PROP(receiver)`.  The Lua function name is the property name
+         * itself, lower-cased (already lower-case for all entries here).
+         */
+        val KTOX_TABLE_PROPERTIES: Set<String> = setOf("keys", "values", "entries")
+
+        /**
+         * Maps Kotlin [Pair] property names to their zero-based Lua table index
+         * (`first` → index 1, `second` → index 2).
+         */
+        val PAIR_INDEX_PROPERTIES: Map<String, Int> = mapOf("first" to 1, "second" to 2)
+
+        /**
+         * Maps Kotlin primitive type names (as they appear in `is` / `when is` checks)
+         * to the Lua `type()` string they correspond to.
+         *
+         * Types absent from this map fall back to a `true --[[ is TYPE ]]` stub.
+         * To add support for a new type mapping, add an entry here.
+         */
+        val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> = mapOf(
+            "String"  to "string",
+            "Int"     to "number",
+            "Long"    to "number",
+            "Short"   to "number",
+            "Byte"    to "number",
+            "Float"   to "number",
+            "Double"  to "number",
+            "Number"  to "number",
+            "Boolean" to "boolean",
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -523,15 +561,12 @@ class ExpressionTranspiler(
                 }
             }
             is KtNameReferenceExpression -> {
-                // .length / .size → Lua length operator #
                 val propName = selector.getReferencedName()
                 when {
-                    propName == "length" || propName == "size" -> "#$receiver"
-                    propName == "keys" || propName == "values" || propName == "entries" ->
-                        "ktox_$propName($receiver)"
+                    propName in LENGTH_PROPERTIES -> "#$receiver"
+                    propName in KTOX_TABLE_PROPERTIES -> "ktox_$propName($receiver)"
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
-                    propName == "first" -> "$receiver[1]"
-                    propName == "second" -> "$receiver[2]"
+                    PAIR_INDEX_PROPERTIES[propName] != null -> "$receiver[${PAIR_INDEX_PROPERTIES[propName]}]"
                     // Primitive extension property: receiver.propName → luaName(receiver)
                     extensionProperties[propName] != null -> "${extensionProperties[propName]}($receiver)"
                     // Class extension property: receiver.propName → receiver:propName()
@@ -714,7 +749,7 @@ class ExpressionTranspiler(
                 return "$left = $right"
             }
             KtTokens.PLUSEQ -> {
-                // First: check if the LHS resolves to a class with a custom plusAssign overload.
+                // Check if the LHS resolves to a class with a custom plusAssign overload.
                 resolveCompoundAssignOverload("plusAssign", left, right, e.left)
                     ?.let { return it }
                 // Kotlin `+=` on collections / maps uses operator overloads that need
@@ -871,33 +906,41 @@ class ExpressionTranspiler(
      * Emit a Lua range-membership check for Kotlin's `x in range` / `x !in range`.
      *
      * Supports `..` / `rangeTo`, `until`, and `downTo` range expressions.
-     * Falls back to a comment for non-range right-hand sides.
+     * Falls back to `ktox_contains` for non-range right-hand sides (lists, maps, etc.).
      */
     private fun transpileInExpr(left: String, rangeExpr: KtExpression?, negated: Boolean): String {
         if (rangeExpr == null) return "true"
-        val check = when {
-            rangeExpr is KtBinaryExpression &&
-                (rangeExpr.operationToken == KtTokens.RANGE ||
-                    rangeExpr.operationReference.text == "rangeTo") -> {
+        val check = transpileBoundedRangeCheck(left, rangeExpr)
+            ?: "ktox_contains(${expr(rangeExpr)}, $left)"
+        return if (negated) "not $check" else check
+    }
+
+    /**
+     * If [rangeExpr] is a bounded range expression (`..`/`rangeTo`, `until`, `downTo`),
+     * returns the Lua membership check string for [target] (e.g. `"(x >= 1 and x <= 5)"`).
+     * Returns `null` for any other expression (caller provides their own fallback).
+     */
+    private fun transpileBoundedRangeCheck(target: String, rangeExpr: KtExpression?): String? {
+        if (rangeExpr !is KtBinaryExpression) return null
+        val opRef = rangeExpr.operationReference.text
+        return when {
+            rangeExpr.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
                 val lo = expr(rangeExpr.left)
                 val hi = expr(rangeExpr.right)
-                "($left >= $lo and $left <= $hi)"
+                "($target >= $lo and $target <= $hi)"
             }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "until" -> {
+            opRef == "until" -> {
                 val lo = expr(rangeExpr.left)
                 val hi = expr(rangeExpr.right)
-                "($left >= $lo and $left < $hi)"
+                "($target >= $lo and $target < $hi)"
             }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "downTo" -> {
+            opRef == "downTo" -> {
                 val lo = expr(rangeExpr.right)
                 val hi = expr(rangeExpr.left)
-                "($left >= $lo and $left <= $hi)"
+                "($target >= $lo and $target <= $hi)"
             }
-            else -> "ktox_contains(${expr(rangeExpr)}, $left)"
+            else -> null
         }
-        return if (negated) "not $check" else check
     }
 
     private fun transpilePrefix(e: KtPrefixExpression): String {
@@ -1024,12 +1067,11 @@ class ExpressionTranspiler(
     private fun transpileIsCondition(cond: KtWhenConditionIsPattern, subject: String?): String {
         val target = subject ?: "it"
         val typeName = cond.typeReference?.text ?: "?"
-        val check = when (typeName) {
-            "String" -> "type($target) == \"string\""
-            "Int", "Long", "Short", "Byte", "Float", "Double", "Number" ->
-                "type($target) == \"number\""
-            "Boolean" -> "type($target) == \"boolean\""
-            else -> "true --[[ is $typeName ]]"
+        val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+        val check = if (luaType != null) {
+            "type($target) == \"$luaType\""
+        } else {
+            "true --[[ is $typeName ]]"
         }
         return if (cond.isNegated) "not ($check)" else check
     }
@@ -1037,28 +1079,8 @@ class ExpressionTranspiler(
     private fun transpileInRangeCondition(cond: KtWhenConditionInRange, subject: String?): String {
         val target = subject ?: "it"
         val rangeExpr = cond.rangeExpression ?: return "true"
-        val check = when {
-            rangeExpr is KtBinaryExpression &&
-                (rangeExpr.operationToken == KtTokens.RANGE ||
-                    rangeExpr.operationReference.text == "rangeTo") -> {
-                val lo = expr(rangeExpr.left)
-                val hi = expr(rangeExpr.right)
-                "($target >= $lo and $target <= $hi)"
-            }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "until" -> {
-                val lo = expr(rangeExpr.left)
-                val hi = expr(rangeExpr.right)
-                "($target >= $lo and $target < $hi)"
-            }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "downTo" -> {
-                val lo = expr(rangeExpr.right)
-                val hi = expr(rangeExpr.left)
-                "($target >= $lo and $target <= $hi)"
-            }
-            else -> "true --[[ in ${expr(rangeExpr)} ]]"
-        }
+        val check = transpileBoundedRangeCheck(target, rangeExpr)
+            ?: "true --[[ in ${expr(rangeExpr)} ]]"
         return if (cond.isNegated) "not $check" else check
     }
 

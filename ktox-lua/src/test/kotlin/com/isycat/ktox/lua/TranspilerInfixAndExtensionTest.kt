@@ -869,4 +869,288 @@ class TranspilerInfixAndExtensionTest {
         // Must NOT use field access
         assertFalse(lua.contains("cat.greeting"), "class extension property access must not be a field access")
     }
+
+    // -------------------------------------------------------------------------
+    // All compound-assign operator overloads (generic dispatch via operatorOverloadClasses)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator minusAssign on object emits colon method call`() {
+        val lua = transpileSource(
+            """
+            class Counter(var value: Int) {
+                operator fun minusAssign(amount: Int) { this.value -= amount }
+            }
+            fun demo() {
+                val c = Counter(10)
+                c -= 3
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "c:minusAssign(3)")
+        assertFalse(lua.contains("c = ktox_minusAssign"), "object minusAssign must not re-assign via ktox helper")
+    }
+
+    @Test
+    fun `operator timesAssign on object emits colon method call`() {
+        val lua = transpileSource(
+            """
+            class Scaler(var factor: Int) {
+                operator fun timesAssign(multiplier: Int) { this.factor *= multiplier }
+            }
+            fun demo() {
+                val s = Scaler(2)
+                s *= 4
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "s:timesAssign(4)")
+        assertFalse(lua.contains("s = s * 4"), "object timesAssign must not emit raw Lua multiplication")
+    }
+
+    @Test
+    fun `operator divAssign on object emits colon method call`() {
+        val lua = transpileSource(
+            """
+            class Fraction(var num: Int) {
+                operator fun divAssign(divisor: Int) { this.num /= divisor }
+            }
+            fun demo() {
+                val f = Fraction(12)
+                f /= 3
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "f:divAssign(3)")
+        assertFalse(lua.contains("f = f / 3"), "object divAssign must not emit raw Lua division")
+    }
+
+    @Test
+    fun `operator remAssign on object emits colon method call`() {
+        val lua = transpileSource(
+            """
+            class Modular(var value: Int) {
+                operator fun remAssign(mod: Int) { this.value %= mod }
+            }
+            fun demo() {
+                val m = Modular(17)
+                m %= 5
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "m:remAssign(5)")
+        assertFalse(lua.contains("m = m % 5"), "object remAssign must not emit raw Lua modulo")
+    }
+
+    @Test
+    fun `class with all compound-assign operator overloads routes all of them generically`() {
+        val lua = transpileSource(
+            """
+            class Vec(var x: Int) {
+                operator fun plusAssign(n: Int)  { this.x += n }
+                operator fun minusAssign(n: Int) { this.x -= n }
+                operator fun timesAssign(n: Int) { this.x *= n }
+                operator fun divAssign(n: Int)   { this.x /= n }
+                operator fun remAssign(n: Int)   { this.x %= n }
+            }
+            fun demo() {
+                val v = Vec(10)
+                v += 1
+                v -= 2
+                v *= 3
+                v /= 4
+                v %= 5
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "v:plusAssign(1)")
+        assertContains(lua, "v:minusAssign(2)")
+        assertContains(lua, "v:timesAssign(3)")
+        assertContains(lua, "v:divAssign(4)")
+        assertContains(lua, "v:remAssign(5)")
+        // None of the raw re-assignment patterns must appear
+        assertFalse(lua.contains("v = ktox_plusAssign"), "plusAssign overload must not use ktox helper")
+        assertFalse(lua.contains("v = ktox_minusAssign"), "minusAssign overload must not use ktox helper")
+        assertFalse(lua.contains("v = v * 3"), "timesAssign overload must not emit raw multiplication")
+        assertFalse(lua.contains("v = v / 4"), "divAssign overload must not emit raw division")
+        assertFalse(lua.contains("v = v % 5"), "remAssign overload must not emit raw modulo")
+    }
+
+    @Test
+    fun `class without compound-assign overloads falls back to default transpilation`() {
+        val lua = transpileSource(
+            """
+            fun demo() {
+                var x = 10
+                x += 1
+                x -= 2
+                x *= 3
+                x /= 4
+                x %= 5
+            }
+            """.trimIndent()
+        )
+        // No operator overloads → default scalar behaviour
+        assertContains(lua, "x = ktox_plusAssign(x, 1)")
+        assertContains(lua, "x = ktox_minusAssign(x, 2)")
+        assertContains(lua, "x = x * 3")
+        assertContains(lua, "x = x / 4")
+        assertContains(lua, "x = x % 5")
+    }
+
+    // -------------------------------------------------------------------------
+    // Metamethods via BINARY_OPERATOR_METAMETHODS / UNARY_OPERATOR_METAMETHODS maps
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator times emits __mul metamethod via map`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun times(scalar: Int): Vec2 = Vec2(x * scalar, y * scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
+    }
+
+    @Test
+    fun `operator div emits __div metamethod via map`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun div(scalar: Int): Vec2 = Vec2(x / scalar, y / scalar)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__div = function(a, b) return a:div(b) end")
+    }
+
+    @Test
+    fun `operator rem emits __mod metamethod via map`() {
+        val lua = transpileSource(
+            """
+            class Vec2(val x: Int, val y: Int) {
+                operator fun rem(other: Vec2): Vec2 = Vec2(x % other.x, y % other.y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Vec2.__mod = function(a, b) return a:rem(b) end")
+    }
+
+    // -------------------------------------------------------------------------
+    // KOTLIN_TYPE_TO_LUA_TYPE map: is-checks in when expressions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `is String emits Lua type check via KOTLIN_TYPE_TO_LUA_TYPE map`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any): String = when (x) {
+                is String -> "string"
+                else -> "other"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """type(x) == "string"""")
+        assertFalse(lua.contains("is String"), "Kotlin is-check must not appear verbatim in Lua")
+    }
+
+    @Test
+    fun `is Int emits Lua number type check via KOTLIN_TYPE_TO_LUA_TYPE map`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any): String = when (x) {
+                is Int -> "int"
+                else -> "other"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """type(x) == "number"""")
+        assertFalse(lua.contains("is Int"), "Kotlin is Int must not appear verbatim in Lua")
+    }
+
+    @Test
+    fun `is Boolean emits Lua boolean type check via KOTLIN_TYPE_TO_LUA_TYPE map`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any): String = when (x) {
+                is Boolean -> "bool"
+                else -> "other"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """type(x) == "boolean"""")
+        assertFalse(lua.contains("is Boolean"), "Kotlin is Boolean must not appear verbatim in Lua")
+    }
+
+    // -------------------------------------------------------------------------
+    // LENGTH_PROPERTIES / KTOX_TABLE_PROPERTIES / PAIR_INDEX_PROPERTIES maps
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `dot size access emits Lua length operator via LENGTH_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(list: List<Int>): Int = list.size
+            """.trimIndent()
+        )
+        assertContains(lua, "#list")
+        assertFalse(lua.contains("list.size"), "size must map to # not a field access")
+    }
+
+    @Test
+    fun `dot length access emits Lua length operator via LENGTH_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String): Int = s.length
+            """.trimIndent()
+        )
+        assertContains(lua, "#s")
+        assertFalse(lua.contains("s.length"), "length must map to # not a field access")
+    }
+
+    @Test
+    fun `dot keys access emits ktox_keys call via KTOX_TABLE_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Set<String> = m.keys
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_keys(m)")
+        assertFalse(lua.contains("m.keys"), "keys must route to ktox_keys not a field access")
+    }
+
+    @Test
+    fun `dot values access emits ktox_values call via KTOX_TABLE_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Collection<Int> = m.values
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_values(m)")
+        assertFalse(lua.contains("m.values"), "values must route to ktox_values not a field access")
+    }
+
+    @Test
+    fun `Pair dot first accesses index 1 via PAIR_INDEX_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(p: Pair<Int, Int>): Int = p.first
+            """.trimIndent()
+        )
+        assertContains(lua, "p[1]")
+        assertFalse(lua.contains("p.first"), "Pair.first must map to index [1] not a field access")
+    }
+
+    @Test
+    fun `Pair dot second accesses index 2 via PAIR_INDEX_PROPERTIES`() {
+        val lua = transpileSource(
+            """
+            fun test(p: Pair<Int, Int>): Int = p.second
+            """.trimIndent()
+        )
+        assertContains(lua, "p[2]")
+        assertFalse(lua.contains("p.second"), "Pair.second must map to index [2] not a field access")
+    }
 }
