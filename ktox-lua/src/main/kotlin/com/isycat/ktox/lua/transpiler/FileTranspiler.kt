@@ -181,12 +181,13 @@ class FileTranspiler(
     private var staticReceivers: Set<String> = emptySet()
 
     /**
-     * Names of classes in this file that define `operator fun plusAssign(...)`.
-     * When `obj += arg` is encountered and `obj` can be resolved to one of these
-     * class types, the transpiler emits `obj:plusAssign(arg)` (in-place mutation)
-     * instead of the default `obj = ktox_plusAssign(obj, arg)` re-assignment.
+     * Maps class names in this file to the set of compound-assignment operator
+     * method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * When `obj OP= arg` is encountered and `obj` can be resolved to one of these
+     * class types, the transpiler emits `obj:METHOD(arg)` (in-place mutation)
+     * instead of the default re-assignment pattern.
      */
-    private var plusAssignClasses: Set<String> = emptySet()
+    private var operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
 
     /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
@@ -217,7 +218,7 @@ class FileTranspiler(
         extensionProperties = collectExtensionProperties()
         classExtensionProperties = collectClassExtensionProperties()
         staticReceivers = collectStaticReceivers()
-        plusAssignClasses = collectPlusAssignClasses()
+        operatorOverloadClasses = collectOperatorOverloadClasses()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -1104,7 +1105,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1254,20 +1255,28 @@ class FileTranspiler(
     }
 
     /**
-     * Collect the names of classes in this file that define `operator fun plusAssign(...)`.
-     * Used to detect `obj += arg` patterns where `obj` is an instance of such a class,
-     * so the transpiler can emit `obj:plusAssign(arg)` instead of re-assigning via ktox_plusAssign.
+     * Collect a map of class name → set of compound-assignment operator method names
+     * for every class in this file that defines any of the operators in
+     * [ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
+     * `timesAssign`, `divAssign`, `remAssign`).
+     *
+     * Used to detect `obj OP= arg` patterns where `obj` is an instance of such a class,
+     * so the transpiler can emit `obj:METHOD(arg)` (in-place mutation) instead of the
+     * default re-assignment pattern.
      */
-    private fun collectPlusAssignClasses(): Set<String> =
+    private fun collectOperatorOverloadClasses(): Map<String, Set<String>> =
         file.declarations
             .filterIsInstance<KtClass>()
-            .filter { cls ->
-                cls.body?.declarations
+            .mapNotNull { cls ->
+                val ops = cls.body?.declarations
                     ?.filterIsInstance<KtNamedFunction>()
-                    ?.any { func ->
-                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) && func.name == "plusAssign"
-                    } == true
+                    ?.filter { func ->
+                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                            func.name in ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
+                    }
+                    ?.mapNotNull { it.name }
+                    ?.toSet()
+                if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
             }
-            .mapNotNull { it.name }
-            .toSet()
+            .toMap()
 }

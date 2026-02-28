@@ -53,17 +53,35 @@ class ExpressionTranspiler(
      */
     private val classExtensionProperties: Set<String> = emptySet(),
     /**
-     * Names of classes in the current file that define `operator fun plusAssign(...)`.
-     * When `obj += arg` is detected and `obj` resolves to one of these class types,
-     * the transpiler emits `obj:plusAssign(arg)` (in-place mutation) instead of the
-     * default `obj = ktox_plusAssign(obj, arg)` re-assignment pattern.
+     * Maps class names in the current file to the set of compound-assignment
+     * operator method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * When `obj OP= arg` is detected and `obj` resolves to one of these class types,
+     * the transpiler emits `obj:METHOD(arg)` (in-place mutation) instead of the
+     * default re-assignment pattern.
      */
-    private val plusAssignClasses: Set<String> = emptySet(),
+    private val operatorOverloadClasses: Map<String, Set<String>> = emptyMap(),
 ) {
 
     companion object {
         /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
         val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+
+        /**
+         * The set of Kotlin compound-assignment operator method names.
+         * Used by [FileTranspiler] to collect which classes define any of these
+         * operators, and by [resolveCompoundAssignOverload] to dispatch them.
+         *
+         * | Kotlin token | method name  |
+         * |--------------|--------------|
+         * | `+=`         | plusAssign   |
+         * | `-=`         | minusAssign  |
+         * | `*=`         | timesAssign  |
+         * | `/=`         | divAssign    |
+         * | `%=`         | remAssign    |
+         */
+        val COMPOUND_ASSIGN_METHOD_NAMES: Set<String> = setOf(
+            "plusAssign", "minusAssign", "timesAssign", "divAssign", "remAssign",
+        )
 
         /**
          * Kotlin collection / iterable functions mapped to `ktox_<name>` helpers
@@ -585,7 +603,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -696,22 +714,13 @@ class ExpressionTranspiler(
                 return "$left = $right"
             }
             KtTokens.PLUSEQ -> {
+                // First: check if the LHS resolves to a class with a custom plusAssign overload.
+                resolveCompoundAssignOverload("plusAssign", left, right, e.left)
+                    ?.let { return it }
                 // Kotlin `+=` on collections / maps uses operator overloads that need
                 // ktox helpers.  Detect the operation kind at compile time when possible;
                 // fall back to a runtime-dispatching helper for ambiguous receivers.
                 val rhs = e.right
-                // Check whether the LHS variable is an instance of a class that
-                // defines `operator fun plusAssign`.  If so, emit a colon-call
-                // for in-place mutation instead of a ktox_plusAssign re-assignment.
-                if (plusAssignClasses.isNotEmpty()) {
-                    val lhsName = (e.left as? KtNameReferenceExpression)?.getReferencedName()
-                    if (lhsName != null) {
-                        val varType = resolveLocalVariableType(lhsName, e)
-                        if (varType != null && varType in plusAssignClasses) {
-                            return "$left:plusAssign($right)"
-                        }
-                    }
-                }
                 return when {
                     // map += "key" to value  (pair literal)
                     rhs is KtBinaryExpression && rhs.operationReference.text == "to" ->
@@ -724,10 +733,26 @@ class ExpressionTranspiler(
                     else -> "$left = ktox_plusAssign($left, $right)"
                 }
             }
-            KtTokens.MINUSEQ -> return "$left = ktox_minusAssign($left, $right)"
-            KtTokens.MULTEQ -> return "$left = $left * $right"
-            KtTokens.DIVEQ -> return "$left = $left / $right"
-            KtTokens.PERCEQ -> return "$left = $left % $right"
+            KtTokens.MINUSEQ -> {
+                resolveCompoundAssignOverload("minusAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = ktox_minusAssign($left, $right)"
+            }
+            KtTokens.MULTEQ -> {
+                resolveCompoundAssignOverload("timesAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left * $right"
+            }
+            KtTokens.DIVEQ -> {
+                resolveCompoundAssignOverload("divAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left / $right"
+            }
+            KtTokens.PERCEQ -> {
+                resolveCompoundAssignOverload("remAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left % $right"
+            }
             KtTokens.RANGE -> return "{$left, $right}" // simple range literal
             KtTokens.ELVIS -> return "($left ~= nil and $left or $right)"
             KtTokens.IN_KEYWORD -> return transpileInExpr(left, e.right, negated = false)
@@ -806,6 +831,27 @@ class ExpressionTranspiler(
             block = PsiTreeUtil.getParentOfType(block, KtBlockExpression::class.java)
         }
         return null
+    }
+
+    /**
+     * Checks whether [lhs] resolves to a class in [operatorOverloadClasses] that
+     * defines `operator fun [methodName]`.  If so, returns the Lua colon-call
+     * `"$left:$methodName($right)"` (in-place mutation); otherwise returns `null`.
+     *
+     * Used to route compound-assignment operators (`+=`, `-=`, `*=`, `/=`, `%=`)
+     * to the appropriate class method when a user-defined operator overload exists.
+     */
+    private fun resolveCompoundAssignOverload(
+        methodName: String,
+        left: String,
+        right: String,
+        lhs: KtExpression?,
+    ): String? {
+        if (operatorOverloadClasses.isEmpty()) return null
+        val ref = lhs as? KtNameReferenceExpression ?: return null
+        val varType = resolveLocalVariableType(ref.getReferencedName(), ref) ?: return null
+        if (methodName !in (operatorOverloadClasses[varType] ?: return null)) return null
+        return "$left:$methodName($right)"
     }
 
     /**
@@ -1037,7 +1083,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1188,7 +1234,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1272,7 +1318,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
