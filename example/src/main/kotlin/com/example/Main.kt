@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.features.demoAllCompoundAssignOverloads
+import com.example.features.demoClassExtensionProperty
 import com.example.math.Calculator
 import com.example.features.demoCollections
 import com.example.features.demoCollectionOperators
@@ -13,6 +15,8 @@ import com.example.features.demoDataClass
 import com.example.features.demoDoWhile
 import com.example.features.demoEnum
 import com.example.features.demoExtensionFunction
+import com.example.features.demoExtensionFunctionOnUserDefined
+import com.example.features.demoExtensionProperty
 import com.example.features.demoInheritance
 import com.example.features.demoInvokeOperator
 import com.example.features.demoMaps
@@ -226,6 +230,14 @@ fun main() {
 
     println("demoCoolCatPlusAssign()")
     println(demoCoolCatPlusAssign())
+    println("demoExtensionProperty()")
+    println(demoExtensionProperty())
+    println("demoExtensionFunctionOnUserDefined()")
+    println(demoExtensionFunctionOnUserDefined())
+    println("demoClassExtensionProperty()")
+    println(demoClassExtensionProperty())
+    println("demoAllCompoundAssignOverloads()")
+    println(demoAllCompoundAssignOverloads())
     println("-----------------------")
 }
 
