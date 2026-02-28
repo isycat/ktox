@@ -52,6 +52,13 @@ class ExpressionTranspiler(
      * `receiver:propName()` (colon getter call) for these.
      */
     private val classExtensionProperties: Set<String> = emptySet(),
+    /**
+     * Names of classes in the current file that define `operator fun plusAssign(...)`.
+     * When `obj += arg` is detected and `obj` resolves to one of these class types,
+     * the transpiler emits `obj:plusAssign(arg)` (in-place mutation) instead of the
+     * default `obj = ktox_plusAssign(obj, arg)` re-assignment pattern.
+     */
+    private val plusAssignClasses: Set<String> = emptySet(),
 ) {
 
     companion object {
@@ -578,7 +585,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -693,6 +700,18 @@ class ExpressionTranspiler(
                 // ktox helpers.  Detect the operation kind at compile time when possible;
                 // fall back to a runtime-dispatching helper for ambiguous receivers.
                 val rhs = e.right
+                // Check whether the LHS variable is an instance of a class that
+                // defines `operator fun plusAssign`.  If so, emit a colon-call
+                // for in-place mutation instead of a ktox_plusAssign re-assignment.
+                if (plusAssignClasses.isNotEmpty()) {
+                    val lhsName = (e.left as? KtNameReferenceExpression)?.getReferencedName()
+                    if (lhsName != null) {
+                        val varType = resolveLocalVariableType(lhsName, e)
+                        if (varType != null && varType in plusAssignClasses) {
+                            return "$left:plusAssign($right)"
+                        }
+                    }
+                }
                 return when {
                     // map += "key" to value  (pair literal)
                     rhs is KtBinaryExpression && rhs.operationReference.text == "to" ->
@@ -758,7 +777,38 @@ class ExpressionTranspiler(
     }
 
     /**
-     * Returns `true` when the first argument of [call] is a `Regex(…)` constructor,
+     * Attempt to resolve the declared type of local variable [varName] visible
+     * at [context] by scanning the statements of its enclosing block expressions.
+     *
+     * Returns the simple type name string when:
+     * - the variable has an explicit type annotation: `val cat: CoolCat = ...`
+     * - the variable's initializer is a direct constructor call: `val cat = CoolCat(...)`
+     *
+     * Returns `null` when the declaration cannot be found or the type cannot be
+     * inferred syntactically.
+     */
+    private fun resolveLocalVariableType(varName: String, context: KtExpression): String? {
+        var block = PsiTreeUtil.getParentOfType(context, KtBlockExpression::class.java)
+        while (block != null) {
+            for (stmt in block.statements) {
+                val prop = stmt as? KtProperty ?: continue
+                if (prop.name != varName) continue
+                // Explicit type annotation: val cat: CoolCat = ...
+                // Extract just the base type name, ignoring generics (<...>) and nullability (?)
+                val typeRef = prop.typeReference
+                if (typeRef != null) return typeRef.text.substringBefore("<").substringBefore("?").trim()
+                // Infer from constructor-call initializer: val cat = CoolCat(...)
+                val init = prop.initializer
+                if (init is KtCallExpression) {
+                    return (init.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                }
+            }
+            block = PsiTreeUtil.getParentOfType(block, KtBlockExpression::class.java)
+        }
+        return null
+    }
+
+    /**
      * so that `String.replace(Regex, replacement)` is routed to `ktox_replaceRegex`
      * instead of the plain-text `ktox_replace`.
      */
@@ -987,7 +1037,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1138,7 +1188,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1222,7 +1272,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
