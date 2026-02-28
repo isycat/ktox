@@ -48,7 +48,9 @@ class Multiplier(val factor: Int) {
 }
 
 class CoolCat(val name: String) {
+    var coolPoints: Int = 0
     fun sayHello() = println("Hello, I'm $name!")
+    operator fun plusAssign(amount: Int) { this.coolPoints += amount }
 }
 
 // ─── Extension function ───────────────────────────────────────────────────────
@@ -215,4 +217,15 @@ fun demoExtensionFunctionOnUserDefined() {
 fun demoClassExtensionProperty(): String {
     val cat = CoolCat("Whiskers")
     return cat.greeting
+}
+
+/**
+ * Exercises the [CoolCat.plusAssign] operator overload.
+ * Returns the coolPoints after adding 10 and then 5 (expected: 15).
+ */
+fun demoCoolCatPlusAssign(): Int {
+    val cat = CoolCat("Mittens")
+    cat += 10
+    cat += 5
+    return cat.coolPoints
 }

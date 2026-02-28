@@ -448,6 +448,24 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
+    fun `operator plusAssign on object emits colon method call`() {
+        val lua = transpileSource(
+            """
+            class CoolCat(val name: String) {
+                var coolPoints: Int = 0
+                operator fun plusAssign(amount: Int) { this.coolPoints += amount }
+            }
+            fun demo() {
+                val cat = CoolCat("Mittens")
+                cat += 10
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "cat:plusAssign(10)")
+        assertFalse(lua.contains("cat = ktox_plusAssign"), "object plusAssign must not re-assign via ktox helper")
+    }
+
+    @Test
     fun `class with multiple operators emits all corresponding metamethods`() {
         // Uses valid Kotlin syntax: equals needs 'override operator', toString needs 'override'
         // This also validates that the override path triggers __eq and __tostring.

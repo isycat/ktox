@@ -181,6 +181,14 @@ class FileTranspiler(
     private var staticReceivers: Set<String> = emptySet()
 
     /**
+     * Names of classes in this file that define `operator fun plusAssign(...)`.
+     * When `obj += arg` is encountered and `obj` can be resolved to one of these
+     * class types, the transpiler emits `obj:plusAssign(arg)` (in-place mutation)
+     * instead of the default `obj = ktox_plusAssign(obj, arg)` re-assignment.
+     */
+    private var plusAssignClasses: Set<String> = emptySet()
+
+    /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
      * After all declarations are emitted a `main()` call is appended so
      * the script executes when the file is run directly; the function
@@ -209,6 +217,7 @@ class FileTranspiler(
         extensionProperties = collectExtensionProperties()
         classExtensionProperties = collectClassExtensionProperties()
         staticReceivers = collectStaticReceivers()
+        plusAssignClasses = collectPlusAssignClasses()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -1095,7 +1104,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1243,4 +1252,22 @@ class FileTranspiler(
         }
         return result
     }
+
+    /**
+     * Collect the names of classes in this file that define `operator fun plusAssign(...)`.
+     * Used to detect `obj += arg` patterns where `obj` is an instance of such a class,
+     * so the transpiler can emit `obj:plusAssign(arg)` instead of re-assigning via ktox_plusAssign.
+     */
+    private fun collectPlusAssignClasses(): Set<String> =
+        file.declarations
+            .filterIsInstance<KtClass>()
+            .filter { cls ->
+                cls.body?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.any { func ->
+                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) && func.name == "plusAssign"
+                    } == true
+            }
+            .mapNotNull { it.name }
+            .toSet()
 }
