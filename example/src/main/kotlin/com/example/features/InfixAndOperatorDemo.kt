@@ -51,6 +51,19 @@ class CoolCat(val name: String) {
     var coolPoints: Int = 0
     fun sayHello() = println("Hello, I'm $name!")
     operator fun plusAssign(amount: Int) { this.coolPoints += amount }
+    operator fun minusAssign(amount: Int) { this.coolPoints -= amount }
+}
+
+/**
+ * A simple accumulator demonstrating all five compound-assignment operator overloads.
+ * Each overload mutates `value` in-place.
+ */
+class Accumulator(var value: Int) {
+    operator fun plusAssign(n: Int)  { this.value += n }
+    operator fun minusAssign(n: Int) { this.value -= n }
+    operator fun timesAssign(n: Int) { this.value *= n }
+    operator fun divAssign(n: Int)   { this.value /= n }
+    operator fun remAssign(n: Int)   { this.value %= n }
 }
 
 // ─── Extension function ───────────────────────────────────────────────────────
@@ -220,12 +233,27 @@ fun demoClassExtensionProperty(): String {
 }
 
 /**
- * Exercises the [CoolCat.plusAssign] operator overload.
- * Returns the coolPoints after adding 10 and then 5 (expected: 15).
+ * Exercises the [CoolCat.plusAssign] and [CoolCat.minusAssign] operator overloads.
+ * Returns the coolPoints after adding 10, 5, then subtracting 3 (expected: 12).
  */
 fun demoCoolCatPlusAssign(): Int {
     val cat = CoolCat("Mittens")
     cat += 10
     cat += 5
+    cat -= 3
     return cat.coolPoints
+}
+
+/**
+ * Exercises all five compound-assignment operator overloads on [Accumulator].
+ * Start at 10 → +5=15 → -3=12 → *2=24 → /4=6 → %5=1 (expected: 1).
+ */
+fun demoAllCompoundAssignOverloads(): Int {
+    val acc = Accumulator(10)
+    acc += 5   // 15
+    acc -= 3   // 12
+    acc *= 2   // 24
+    acc /= 4   // 6
+    acc %= 5   // 1
+    return acc.value
 }
