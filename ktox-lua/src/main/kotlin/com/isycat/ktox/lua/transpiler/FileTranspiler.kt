@@ -71,33 +71,6 @@ class FileTranspiler(
          */
         const val SOURCEMAP_PLACEHOLDER = "--[[SOURCEMAP_PLACEHOLDER]]"
 
-        /** Regex that matches any ktox-lib function call (scope, iterable, map, or string). */
-        private val SCOPE_FN_REGEX = Regex(
-            """\.(?:""" +
-                """also|let|takeIf|""" +
-                """forEach|forEachIndexed|""" +
-                """map|mapIndexed|filter|filterIndexed|flatMap|flatten|""" +
-                """fold|reduce|sum|sumOf|""" +
-                """any|all|none|count|contains|""" +
-                """find|first|firstOrNull|last|lastOrNull|""" +
-                """minOrNull|maxOrNull|minByOrNull|maxByOrNull|""" +
-                """distinct|reversed|sortedBy|sortedByDescending|""" +
-                """groupBy|associateBy|zip|toList|plus|take|drop|joinToString|""" +
-                """containsKey|containsValue|getOrDefault|getOrElse|mapValues|mapKeys|filterKeys|filterValues|toMap|""" +
-                """isEmpty|isNotEmpty|getOrPut|""" +
-                """matches|""" +
-                """uppercase|toUpperCase|lowercase|toLowerCase|""" +
-                """trim|trimStart|trimEnd|trimIndent|trimMargin|""" +
-                """substring|indexOf|lastIndexOf|startsWith|endsWith|""" +
-                """replace|replaceFirst|split|lines|repeat|padStart|padEnd|""" +
-                """removePrefix|removeSuffix|""" +
-                """toInt|toIntOrNull|toDouble|toDoubleOrNull|toFloat|toFloatOrNull|toLong|toLongOrNull|""" +
-                """isBlank|isNotBlank|isNullOrBlank|format""" +
-                """)\s*[\({]""" +
-                """|\.(?:keys|values|entries)\b""" +
-                """|\smatches\s"""    // infix matches: a matches pattern
-        )
-
         /**
          * Kotlin types that are considered "primitive-ish" in Lua (strings, numbers,
          * booleans, tables).  Extension functions/properties whose receiver is one of
@@ -116,6 +89,32 @@ class FileTranspiler(
             "List", "MutableList", "Set", "MutableSet", "Array", "ArrayList",
             "Map", "MutableMap", "HashMap", "LinkedHashMap", "HashSet", "LinkedHashSet",
             "Pair", "Triple",
+        )
+
+        /**
+         * Maps Kotlin binary operator method names to their Lua metamethod names.
+         * All of these are emitted as `function(a, b) return a:METHOD(b) end`.
+         *
+         * To add support for a new binary operator metamethod, add an entry here.
+         */
+        val BINARY_OPERATOR_METAMETHODS: Map<String, String> = mapOf(
+            "plus"   to "__add",
+            "minus"  to "__sub",
+            "times"  to "__mul",
+            "div"    to "__div",
+            "rem"    to "__mod",
+            "equals" to "__eq",
+        )
+
+        /**
+         * Maps Kotlin unary operator method names to their Lua metamethod names.
+         * All of these are emitted as `function(a) return a:METHOD() end`.
+         *
+         * To add support for a new unary operator metamethod, add an entry here.
+         */
+        val UNARY_OPERATOR_METAMETHODS: Map<String, String> = mapOf(
+            "unaryMinus" to "__unm",
+            "toString"   to "__tostring",
         )
 
         /**
@@ -181,12 +180,13 @@ class FileTranspiler(
     private var staticReceivers: Set<String> = emptySet()
 
     /**
-     * Names of classes in this file that define `operator fun plusAssign(...)`.
-     * When `obj += arg` is encountered and `obj` can be resolved to one of these
-     * class types, the transpiler emits `obj:plusAssign(arg)` (in-place mutation)
-     * instead of the default `obj = ktox_plusAssign(obj, arg)` re-assignment.
+     * Maps class names in this file to the set of compound-assignment operator
+     * method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * When `obj OP= arg` is encountered and `obj` can be resolved to one of these
+     * class types, the transpiler emits `obj:METHOD(arg)` (in-place mutation)
+     * instead of the default re-assignment pattern.
      */
-    private var plusAssignClasses: Set<String> = emptySet()
+    private var operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
 
     /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
@@ -217,7 +217,7 @@ class FileTranspiler(
         extensionProperties = collectExtensionProperties()
         classExtensionProperties = collectClassExtensionProperties()
         staticReceivers = collectStaticReceivers()
-        plusAssignClasses = collectPlusAssignClasses()
+        operatorOverloadClasses = collectOperatorOverloadClasses()
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -568,22 +568,22 @@ class FileTranspiler(
         var hasGetOperator = false
         for (func in funcs) {
             val funcName = func.nativeName() ?: func.name ?: continue
-            when (funcName) {
-                "plus"       -> writer.line("$className.__add = function(a, b) return a:$funcName(b) end")
-                "minus"      -> writer.line("$className.__sub = function(a, b) return a:$funcName(b) end")
-                "times"      -> writer.line("$className.__mul = function(a, b) return a:$funcName(b) end")
-                "div"        -> writer.line("$className.__div = function(a, b) return a:$funcName(b) end")
-                "rem"        -> writer.line("$className.__mod = function(a, b) return a:$funcName(b) end")
-                "unaryMinus" -> writer.line("$className.__unm = function(a) return a:$funcName() end")
-                "equals"     -> writer.line("$className.__eq = function(a, b) return a:$funcName(b) end")
-                "compareTo"  -> {
+            val binaryMeta = BINARY_OPERATOR_METAMETHODS[funcName]
+            val unaryMeta  = UNARY_OPERATOR_METAMETHODS[funcName]
+            when {
+                binaryMeta != null ->
+                    writer.line("$className.$binaryMeta = function(a, b) return a:$funcName(b) end")
+                unaryMeta != null ->
+                    writer.line("$className.$unaryMeta = function(a) return a:$funcName() end")
+                funcName == "compareTo" -> {
                     writer.line("$className.__lt = function(a, b) return a:$funcName(b) < 0 end")
                     writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
                 }
-                "toString"   -> writer.line("$className.__tostring = function(a) return a:$funcName() end")
-                "invoke"     -> writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
-                "get"        -> hasGetOperator = true
-                "set"        -> writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
+                funcName == "invoke" ->
+                    writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
+                funcName == "get" -> hasGetOperator = true
+                funcName == "set" ->
+                    writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
             }
         }
 
@@ -1104,7 +1104,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1254,20 +1254,28 @@ class FileTranspiler(
     }
 
     /**
-     * Collect the names of classes in this file that define `operator fun plusAssign(...)`.
-     * Used to detect `obj += arg` patterns where `obj` is an instance of such a class,
-     * so the transpiler can emit `obj:plusAssign(arg)` instead of re-assigning via ktox_plusAssign.
+     * Collect a map of class name → set of compound-assignment operator method names
+     * for every class in this file that defines any of the operators in
+     * [ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
+     * `timesAssign`, `divAssign`, `remAssign`).
+     *
+     * Used to detect `obj OP= arg` patterns where `obj` is an instance of such a class,
+     * so the transpiler can emit `obj:METHOD(arg)` (in-place mutation) instead of the
+     * default re-assignment pattern.
      */
-    private fun collectPlusAssignClasses(): Set<String> =
+    private fun collectOperatorOverloadClasses(): Map<String, Set<String>> =
         file.declarations
             .filterIsInstance<KtClass>()
-            .filter { cls ->
-                cls.body?.declarations
+            .mapNotNull { cls ->
+                val ops = cls.body?.declarations
                     ?.filterIsInstance<KtNamedFunction>()
-                    ?.any { func ->
-                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) && func.name == "plusAssign"
-                    } == true
+                    ?.filter { func ->
+                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                            func.name in ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
+                    }
+                    ?.mapNotNull { it.name }
+                    ?.toSet()
+                if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
             }
-            .mapNotNull { it.name }
-            .toSet()
+            .toMap()
 }

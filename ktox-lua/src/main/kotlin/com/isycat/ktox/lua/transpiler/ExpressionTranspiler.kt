@@ -53,17 +53,35 @@ class ExpressionTranspiler(
      */
     private val classExtensionProperties: Set<String> = emptySet(),
     /**
-     * Names of classes in the current file that define `operator fun plusAssign(...)`.
-     * When `obj += arg` is detected and `obj` resolves to one of these class types,
-     * the transpiler emits `obj:plusAssign(arg)` (in-place mutation) instead of the
-     * default `obj = ktox_plusAssign(obj, arg)` re-assignment pattern.
+     * Maps class names in the current file to the set of compound-assignment
+     * operator method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * When `obj OP= arg` is detected and `obj` resolves to one of these class types,
+     * the transpiler emits `obj:METHOD(arg)` (in-place mutation) instead of the
+     * default re-assignment pattern.
      */
-    private val plusAssignClasses: Set<String> = emptySet(),
+    private val operatorOverloadClasses: Map<String, Set<String>> = emptyMap(),
 ) {
 
     companion object {
         /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
         val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+
+        /**
+         * The set of Kotlin compound-assignment operator method names.
+         * Used by [FileTranspiler] to collect which classes define any of these
+         * operators, and by [resolveCompoundAssignOverload] to dispatch them.
+         *
+         * | Kotlin token | method name  |
+         * |--------------|--------------|
+         * | `+=`         | plusAssign   |
+         * | `-=`         | minusAssign  |
+         * | `*=`         | timesAssign  |
+         * | `/=`         | divAssign    |
+         * | `%=`         | remAssign    |
+         */
+        val COMPOUND_ASSIGN_METHOD_NAMES: Set<String> = setOf(
+            "plusAssign", "minusAssign", "timesAssign", "divAssign", "remAssign",
+        )
 
         /**
          * Kotlin collection / iterable functions mapped to `ktox_<name>` helpers
@@ -181,6 +199,44 @@ class ExpressionTranspiler(
             "all" to "mapAll",
             "none" to "mapNone",
             "count" to "mapCount",
+        )
+
+        /**
+         * Property names that map to the Lua length operator `#receiver`.
+         * Both `length` (String) and `size` (collection) lower to `#`.
+         */
+        val LENGTH_PROPERTIES: Set<String> = setOf("length", "size")
+
+        /**
+         * Property names that map to a built-in Lua table-access function
+         * `ktox_PROP(receiver)`.  The Lua function name is the property name
+         * itself, lower-cased (already lower-case for all entries here).
+         */
+        val KTOX_TABLE_PROPERTIES: Set<String> = setOf("keys", "values", "entries")
+
+        /**
+         * Maps Kotlin [Pair] property names to their zero-based Lua table index
+         * (`first` → index 1, `second` → index 2).
+         */
+        val PAIR_INDEX_PROPERTIES: Map<String, Int> = mapOf("first" to 1, "second" to 2)
+
+        /**
+         * Maps Kotlin primitive type names (as they appear in `is` / `when is` checks)
+         * to the Lua `type()` string they correspond to.
+         *
+         * Types absent from this map fall back to a `true --[[ is TYPE ]]` stub.
+         * To add support for a new type mapping, add an entry here.
+         */
+        val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> = mapOf(
+            "String"  to "string",
+            "Int"     to "number",
+            "Long"    to "number",
+            "Short"   to "number",
+            "Byte"    to "number",
+            "Float"   to "number",
+            "Double"  to "number",
+            "Number"  to "number",
+            "Boolean" to "boolean",
         )
     }
 
@@ -505,15 +561,12 @@ class ExpressionTranspiler(
                 }
             }
             is KtNameReferenceExpression -> {
-                // .length / .size → Lua length operator #
                 val propName = selector.getReferencedName()
                 when {
-                    propName == "length" || propName == "size" -> "#$receiver"
-                    propName == "keys" || propName == "values" || propName == "entries" ->
-                        "ktox_$propName($receiver)"
+                    propName in LENGTH_PROPERTIES -> "#$receiver"
+                    propName in KTOX_TABLE_PROPERTIES -> "ktox_$propName($receiver)"
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
-                    propName == "first" -> "$receiver[1]"
-                    propName == "second" -> "$receiver[2]"
+                    PAIR_INDEX_PROPERTIES[propName] != null -> "$receiver[${PAIR_INDEX_PROPERTIES[propName]}]"
                     // Primitive extension property: receiver.propName → luaName(receiver)
                     extensionProperties[propName] != null -> "${extensionProperties[propName]}($receiver)"
                     // Class extension property: receiver.propName → receiver:propName()
@@ -585,7 +638,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -696,22 +749,13 @@ class ExpressionTranspiler(
                 return "$left = $right"
             }
             KtTokens.PLUSEQ -> {
+                // Check if the LHS resolves to a class with a custom plusAssign overload.
+                resolveCompoundAssignOverload("plusAssign", left, right, e.left)
+                    ?.let { return it }
                 // Kotlin `+=` on collections / maps uses operator overloads that need
                 // ktox helpers.  Detect the operation kind at compile time when possible;
                 // fall back to a runtime-dispatching helper for ambiguous receivers.
                 val rhs = e.right
-                // Check whether the LHS variable is an instance of a class that
-                // defines `operator fun plusAssign`.  If so, emit a colon-call
-                // for in-place mutation instead of a ktox_plusAssign re-assignment.
-                if (plusAssignClasses.isNotEmpty()) {
-                    val lhsName = (e.left as? KtNameReferenceExpression)?.getReferencedName()
-                    if (lhsName != null) {
-                        val varType = resolveLocalVariableType(lhsName, e)
-                        if (varType != null && varType in plusAssignClasses) {
-                            return "$left:plusAssign($right)"
-                        }
-                    }
-                }
                 return when {
                     // map += "key" to value  (pair literal)
                     rhs is KtBinaryExpression && rhs.operationReference.text == "to" ->
@@ -724,10 +768,26 @@ class ExpressionTranspiler(
                     else -> "$left = ktox_plusAssign($left, $right)"
                 }
             }
-            KtTokens.MINUSEQ -> return "$left = ktox_minusAssign($left, $right)"
-            KtTokens.MULTEQ -> return "$left = $left * $right"
-            KtTokens.DIVEQ -> return "$left = $left / $right"
-            KtTokens.PERCEQ -> return "$left = $left % $right"
+            KtTokens.MINUSEQ -> {
+                resolveCompoundAssignOverload("minusAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = ktox_minusAssign($left, $right)"
+            }
+            KtTokens.MULTEQ -> {
+                resolveCompoundAssignOverload("timesAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left * $right"
+            }
+            KtTokens.DIVEQ -> {
+                resolveCompoundAssignOverload("divAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left / $right"
+            }
+            KtTokens.PERCEQ -> {
+                resolveCompoundAssignOverload("remAssign", left, right, e.left)
+                    ?.let { return it }
+                return "$left = $left % $right"
+            }
             KtTokens.RANGE -> return "{$left, $right}" // simple range literal
             KtTokens.ELVIS -> return "($left ~= nil and $left or $right)"
             KtTokens.IN_KEYWORD -> return transpileInExpr(left, e.right, negated = false)
@@ -809,6 +869,27 @@ class ExpressionTranspiler(
     }
 
     /**
+     * Checks whether [lhs] resolves to a class in [operatorOverloadClasses] that
+     * defines `operator fun [methodName]`.  If so, returns the Lua colon-call
+     * `"$left:$methodName($right)"` (in-place mutation); otherwise returns `null`.
+     *
+     * Used to route compound-assignment operators (`+=`, `-=`, `*=`, `/=`, `%=`)
+     * to the appropriate class method when a user-defined operator overload exists.
+     */
+    private fun resolveCompoundAssignOverload(
+        methodName: String,
+        left: String,
+        right: String,
+        lhs: KtExpression?,
+    ): String? {
+        if (operatorOverloadClasses.isEmpty()) return null
+        val ref = lhs as? KtNameReferenceExpression ?: return null
+        val varType = resolveLocalVariableType(ref.getReferencedName(), ref) ?: return null
+        if (methodName !in (operatorOverloadClasses[varType] ?: return null)) return null
+        return "$left:$methodName($right)"
+    }
+
+    /**
      * so that `String.replace(Regex, replacement)` is routed to `ktox_replaceRegex`
      * instead of the plain-text `ktox_replace`.
      */
@@ -825,33 +906,41 @@ class ExpressionTranspiler(
      * Emit a Lua range-membership check for Kotlin's `x in range` / `x !in range`.
      *
      * Supports `..` / `rangeTo`, `until`, and `downTo` range expressions.
-     * Falls back to a comment for non-range right-hand sides.
+     * Falls back to `ktox_contains` for non-range right-hand sides (lists, maps, etc.).
      */
     private fun transpileInExpr(left: String, rangeExpr: KtExpression?, negated: Boolean): String {
         if (rangeExpr == null) return "true"
-        val check = when {
-            rangeExpr is KtBinaryExpression &&
-                (rangeExpr.operationToken == KtTokens.RANGE ||
-                    rangeExpr.operationReference.text == "rangeTo") -> {
+        val check = transpileBoundedRangeCheck(left, rangeExpr)
+            ?: "ktox_contains(${expr(rangeExpr)}, $left)"
+        return if (negated) "not $check" else check
+    }
+
+    /**
+     * If [rangeExpr] is a bounded range expression (`..`/`rangeTo`, `until`, `downTo`),
+     * returns the Lua membership check string for [target] (e.g. `"(x >= 1 and x <= 5)"`).
+     * Returns `null` for any other expression (caller provides their own fallback).
+     */
+    private fun transpileBoundedRangeCheck(target: String, rangeExpr: KtExpression?): String? {
+        if (rangeExpr !is KtBinaryExpression) return null
+        val opRef = rangeExpr.operationReference.text
+        return when {
+            rangeExpr.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
                 val lo = expr(rangeExpr.left)
                 val hi = expr(rangeExpr.right)
-                "($left >= $lo and $left <= $hi)"
+                "($target >= $lo and $target <= $hi)"
             }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "until" -> {
+            opRef == "until" -> {
                 val lo = expr(rangeExpr.left)
                 val hi = expr(rangeExpr.right)
-                "($left >= $lo and $left < $hi)"
+                "($target >= $lo and $target < $hi)"
             }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "downTo" -> {
+            opRef == "downTo" -> {
                 val lo = expr(rangeExpr.right)
                 val hi = expr(rangeExpr.left)
-                "($left >= $lo and $left <= $hi)"
+                "($target >= $lo and $target <= $hi)"
             }
-            else -> "ktox_contains(${expr(rangeExpr)}, $left)"
+            else -> null
         }
-        return if (negated) "not $check" else check
     }
 
     private fun transpilePrefix(e: KtPrefixExpression): String {
@@ -978,12 +1067,11 @@ class ExpressionTranspiler(
     private fun transpileIsCondition(cond: KtWhenConditionIsPattern, subject: String?): String {
         val target = subject ?: "it"
         val typeName = cond.typeReference?.text ?: "?"
-        val check = when (typeName) {
-            "String" -> "type($target) == \"string\""
-            "Int", "Long", "Short", "Byte", "Float", "Double", "Number" ->
-                "type($target) == \"number\""
-            "Boolean" -> "type($target) == \"boolean\""
-            else -> "true --[[ is $typeName ]]"
+        val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+        val check = if (luaType != null) {
+            "type($target) == \"$luaType\""
+        } else {
+            "true --[[ is $typeName ]]"
         }
         return if (cond.isNegated) "not ($check)" else check
     }
@@ -991,28 +1079,8 @@ class ExpressionTranspiler(
     private fun transpileInRangeCondition(cond: KtWhenConditionInRange, subject: String?): String {
         val target = subject ?: "it"
         val rangeExpr = cond.rangeExpression ?: return "true"
-        val check = when {
-            rangeExpr is KtBinaryExpression &&
-                (rangeExpr.operationToken == KtTokens.RANGE ||
-                    rangeExpr.operationReference.text == "rangeTo") -> {
-                val lo = expr(rangeExpr.left)
-                val hi = expr(rangeExpr.right)
-                "($target >= $lo and $target <= $hi)"
-            }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "until" -> {
-                val lo = expr(rangeExpr.left)
-                val hi = expr(rangeExpr.right)
-                "($target >= $lo and $target < $hi)"
-            }
-            rangeExpr is KtBinaryExpression &&
-                rangeExpr.operationReference.text == "downTo" -> {
-                val lo = expr(rangeExpr.right)
-                val hi = expr(rangeExpr.left)
-                "($target >= $lo and $target <= $hi)"
-            }
-            else -> "true --[[ in ${expr(rangeExpr)} ]]"
-        }
+        val check = transpileBoundedRangeCheck(target, rangeExpr)
+            ?: "true --[[ in ${expr(rangeExpr)} ]]"
         return if (cond.isNegated) "not $check" else check
     }
 
@@ -1037,7 +1105,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1188,7 +1256,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses)
+        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1272,7 +1340,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, plusAssignClasses).transpileBlock(e)
+        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
