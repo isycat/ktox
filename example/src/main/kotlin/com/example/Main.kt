@@ -6,6 +6,7 @@ import com.example.features.demoCollectionOperators
 import com.example.features.demoCompanion
 import com.example.features.demoCompoundAssignment
 import com.example.features.demoControlFlow
+import com.example.features.demoCoolCatPlusAssign
 import com.example.features.demoCounter
 import com.example.features.demoCustomInfix
 import com.example.features.demoDataClass
@@ -221,6 +222,10 @@ fun main() {
     println(demoTryConversionError())  // -1
     println("demoNestedTryCatch()")
     println(demoNestedTryCatch())      // outer-try inner-catch after-inner
+    println("-----------------------")
+
+    println("demoCoolCatPlusAssign()")
+    println(demoCoolCatPlusAssign())
     println("-----------------------")
 }
 
