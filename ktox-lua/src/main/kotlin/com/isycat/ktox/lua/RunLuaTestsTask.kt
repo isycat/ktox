@@ -88,7 +88,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
                     .takeIf { it.exists() }
                     ?: luaDir.resolve("$moduleRelPath${File.separatorChar}init.lua")
                         .takeIf { it.exists() }
-                    ?: return LuaValue.valueOf(
+                    ?: return valueOf(
                         "\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'"
                     )
                 return globals.load(file.readText(), "@${file.name}")
