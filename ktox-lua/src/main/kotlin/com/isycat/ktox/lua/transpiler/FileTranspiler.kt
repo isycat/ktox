@@ -232,11 +232,13 @@ class FileTranspiler(
     private var extensionProperties: Map<String, String> = emptyMap()
 
     /**
-     * Names of top-level extension properties whose receiver is a user-defined
+     * Maps Kotlin extension property name → Lua getter-function name for
+     * top-level extension properties whose receiver is a user-defined
      * (non-primitive) class.  `receiver.propName` at the call site is routed to
-     * `receiver:propName()`.
+     * `receiver:luaName()`, where `luaName` is the `@NativeName` value when
+     * present, otherwise the Kotlin property name.
      */
-    private var classExtensionProperties: Set<String> = emptySet()
+    private var classExtensionProperties: Map<String, String> = emptyMap()
 
     /**
      * Names of top-level object declarations (singletons) and classes that own a
@@ -1293,8 +1295,9 @@ class FileTranspiler(
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
             val receiverText = func.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
-            val kotlinName = func.nativeName() ?: func.name ?: continue
-            result[kotlinName] = "${prefix}_$kotlinName"
+            val kotlinName = func.name ?: continue
+            val luaName = func.nativeName() ?: kotlinName
+            result[kotlinName] = "${prefix}_$luaName"
         }
         return result
     }
@@ -1312,26 +1315,33 @@ class FileTranspiler(
         for (prop in file.declarations.filterIsInstance<KtProperty>()) {
             val receiverText = prop.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
-            val kotlinName = prop.nativeName() ?: prop.name ?: continue
-            result[kotlinName] = "${prefix}_$kotlinName"
+            val kotlinName = prop.name ?: continue
+            val luaName = prop.nativeName() ?: kotlinName
+            result[kotlinName] = "${prefix}_$luaName"
         }
         return result
     }
 
     /**
-     * Collect the names of top-level extension properties whose receiver is a
-     * user-defined (non-primitive) class.  At the call site, `receiver.propName`
-     * is routed to `receiver:propName()` (colon getter call).
+     * Collect a mapping from Kotlin extension property name → Lua method name for
+     * top-level extension properties whose receiver is a user-defined (non-primitive)
+     * class.  At the call site, `receiver.kotlinName` is routed to
+     * `receiver:luaName()` (colon getter call), where `luaName` is the `@NativeName`
+     * value when present, otherwise the Kotlin property name.
      */
-    private fun collectClassExtensionProperties(): Set<String> =
+    private fun collectClassExtensionProperties(): Map<String, String> =
         file.declarations
             .filterIsInstance<KtProperty>()
             .filter { prop ->
                 val receiverText = prop.receiverTypeReference?.text ?: return@filter false
                 luaExtensionPrefix(receiverText) == null
             }
-            .mapNotNull { it.nativeName() ?: it.name }
-            .toSet()
+            .mapNotNull { prop ->
+                val kotlinName = prop.name ?: return@mapNotNull null
+                val luaName = prop.nativeName() ?: kotlinName
+                kotlinName to luaName
+            }
+            .toMap()
 
     /**
      * Collect the set of names that should use `.` (dot) call syntax rather than
