@@ -148,6 +148,18 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         transpiler.use {
             val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
 
+            // Detect which ktox stdlib libs are required by any source file and copy
+            // them into the output directory so that `require("ktox_math")` etc. works.
+            if (copyKtoxLib.get()) {
+                val neededLibs = transpiler.detectStdlibLibs(allKtFiles)
+                for (lib in neededLibs) {
+                    val stream = this::class.java.classLoader.getResourceAsStream("$lib.lua")
+                    if (stream != null) {
+                        File(outDir, "$lib.lua").outputStream().use { out -> stream.copyTo(out) }
+                    }
+                }
+            }
+
             // Build a project-wide symbol index once so that every file's
             // emitRequires() can resolve function/property imports to their
             // actual containing file and deduplicate require paths.
