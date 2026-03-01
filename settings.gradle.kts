@@ -2,6 +2,7 @@ rootProject.name = "kotlin-to-lua"
 
 include("ktox")
 include("ktox-lua")
+include("ktox-annotations")
 
 // Include the example project as a composite build so that IDEs (IntelliJ IDEA)
 // automatically discover it as a module when the root project is opened.

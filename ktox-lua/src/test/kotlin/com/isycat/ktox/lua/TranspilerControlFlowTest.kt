@@ -218,7 +218,7 @@ class TranspilerControlFlowTest {
     fun `trailing lambda with ReplaceReferencesWithLiteral inlines correctly`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             fun test() {
@@ -269,7 +269,7 @@ class TranspilerControlFlowTest {
     fun `inline function param handled and indented correctly`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("test_event")
             val TEST_EVENT: String = ""
             
@@ -471,7 +471,7 @@ class TranspilerControlFlowTest {
         assertContains(lua, "local __t0 = a")
         assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.b or nil")
         assertContains(lua, "return __t1")
-        assertFalse(lua.contains("if __t1 ~= nil"), "no elvis → no if block")
+        assertFalse(lua.contains("if __t1 ~= nil"), "no elvis -> no if block")
     }
 
     @Test

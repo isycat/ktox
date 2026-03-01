@@ -1,3 +1,6 @@
 [submodule "ktox-lua-docs"]
 	path = ktox-lua-docs
 	url = https://github.com/isycat/ktox-lua.git
+[submodule "ktox-annotations"]
+	path = ktox-annotations
+	url = https://github.com/isycat/ktox-annotations.git

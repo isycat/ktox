@@ -78,7 +78,7 @@ class TranspilerRequireTest {
     fun `ktox annotation import does not emit project require`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             fun doThing() {}
             """.trimIndent()
         )
@@ -189,7 +189,7 @@ class TranspilerRequireTest {
     }
 
     // -------------------------------------------------------------------------
-    // Symbol index — function import remapping
+    // Symbol index - function import remapping
     // -------------------------------------------------------------------------
 
     private fun transpileSourceWithIndex(source: String, symbolIndex: Map<String, String>): String {
@@ -256,7 +256,7 @@ class TranspilerRequireTest {
 
     @Test
     fun `import not in symbol index falls back to fqn path`() {
-        // Empty symbol index → falls back to FQN-based path (class name uppercase)
+        // Empty symbol index -> falls back to FQN-based path (class name uppercase)
         val lua = transpileSourceWithIndex(
             """
             import com.example.util.Utils

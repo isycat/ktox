@@ -2,9 +2,9 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.isDota2Class
 import com.isycat.ktox.kotlinLine
-import com.isycat.ktox.lua.LuaClassMode
 import com.isycat.ktox.nativeName
 import com.isycat.ktox.replaceReferencesWithLiteral
+import com.isycat.ktox.lua.LuaClassMode
 
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
 // kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.
@@ -79,11 +79,11 @@ class FileTranspiler(
          * Kotlin types that are considered "primitive-ish" in Lua (strings, numbers,
          * booleans, tables).  Extension functions/properties whose receiver is one of
          * these types are emitted as global Lua functions with a `type_` prefix
-         * (e.g. `fun String.wordCount` → `function string_wordCount(self)`).
+         * (e.g. `fun String.wordCount` -> `function string_wordCount(self)`).
          *
          * Extension functions/properties whose receiver is NOT in this set are
          * treated as user-defined class extensions and emitted as class methods
-         * using colon syntax (e.g. `fun CoolCat.printName` → `function CoolCat:printName()`).
+         * using colon syntax (e.g. `fun CoolCat.printName` -> `function CoolCat:printName()`).
          */
         val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> = setOf(
             "String",
@@ -127,7 +127,7 @@ class FileTranspiler(
          *
          * The base type name (stripping generic parameters and nullability) is
          * lower-cased to match Lua naming conventions, e.g.:
-         *   `"String"` → `"string"`,  `"List<Int>"` → `"list"`.
+         *   `"String"` -> `"string"`,  `"List<Int>"` -> `"list"`.
          */
         fun luaExtensionPrefix(receiverTypeText: String): String? {
             val base = receiverTypeText.substringBefore("<").substringBefore("?").trim()
@@ -200,7 +200,7 @@ class FileTranspiler(
     private val writer = LuaWriter()
 
     /**
-     * Map from Kotlin identifier → replacement string literal, built from
+     * Map from Kotlin identifier -> replacement string literal, built from
      * `@ReplaceReferencesWithLiteral`-annotated properties and functions in
      * this file. Populated at the start of [transpile] before any output is
      * emitted so that references earlier in the file are also replaced.
@@ -216,23 +216,23 @@ class FileTranspiler(
     private var dota2Classes: Set<String> = emptySet()
 
     /**
-     * Maps Kotlin extension function name → Lua name for **primitive-receiver**
-     * extensions only (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Maps Kotlin extension function name -> Lua name for **primitive-receiver**
+     * extensions only (e.g. `"wordCount"` -> `"string_wordCount"`).
      * Class-receiver extensions fall through to normal colon-call dispatch.
      * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
     private var extensionFunctions: Map<String, String> = emptyMap()
 
     /**
-     * Maps Kotlin extension property name → Lua getter-function name for
+     * Maps Kotlin extension property name -> Lua getter-function name for
      * **primitive-receiver** extension properties only
-     * (e.g. `"wordCount"` → `"string_wordCount"`).
+     * (e.g. `"wordCount"` -> `"string_wordCount"`).
      * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
     private var extensionProperties: Map<String, String> = emptyMap()
 
     /**
-     * Maps Kotlin extension property name → Lua getter-function name for
+     * Maps Kotlin extension property name -> Lua getter-function name for
      * top-level extension properties whose receiver is a user-defined
      * (non-primitive) class.  `receiver.propName` at the call site is routed to
      * `receiver:luaName()`, where `luaName` is the `@NativeName` value when
@@ -249,7 +249,7 @@ class FileTranspiler(
 
     /**
      * Maps class names in this file to the set of compound-assignment operator
-     * method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * method names they define (e.g. `"Counter" -> {"plusAssign", "minusAssign"}`).
      * When `obj OP= arg` is encountered and `obj` can be resolved to one of these
      * class types, the transpiler emits `obj:METHOD(arg)` (in-place mutation)
      * instead of the default re-assignment pattern.
@@ -259,14 +259,14 @@ class FileTranspiler(
     /**
      * Maps unqualified Kotlin stdlib function/constant names to their Lua equivalents.
      * Built from the file's import directives (e.g., `import kotlin.math.sqrt` adds
-     * `"sqrt"` → `"ktox_math.sqrt"`; wildcard `import kotlin.math.*` adds all known
+     * `"sqrt"` -> `"ktox_math.sqrt"`; wildcard `import kotlin.math.*` adds all known
      * kotlin.math functions).
      */
     private var stdlibCallMappings: Map<String, String> = emptyMap()
 
     /**
      * Maps Kotlin stdlib receiver names to their Lua module equivalents.
-     * E.g., `import kotlin.random.Random` adds `"Random"` → `"ktox_random"`.
+     * E.g., `import kotlin.random.Random` adds `"Random"` -> `"ktox_random"`.
      */
     private var stdlibReceiverMappings: Map<String, String> = emptyMap()
 
@@ -304,12 +304,12 @@ class FileTranspiler(
         stdlibCallMappings = callMappings
         stdlibReceiverMappings = receiverMappings
         // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
-        // extensionProperties so that receiver.propName → ktox_lib.fn(receiver).
+        // extensionProperties so that receiver.propName -> ktox_lib.fn(receiver).
         if (propertyMappings.isNotEmpty()) {
             extensionProperties = extensionProperties + propertyMappings
         }
         // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
-        // extensionFunctions so receiver.fn(args) → ktox_math.fn(receiver, args).
+        // extensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
         if (extFnMappings.isNotEmpty()) {
             extensionFunctions = extensionFunctions + extFnMappings
         }
@@ -429,7 +429,7 @@ class FileTranspiler(
             val nativeName = entry.nativeName() ?: kotlinName
 
             // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
-            // Navigate explicitly through KtInitializerList → KtSuperTypeCallEntry
+            // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
             // to avoid accidentally picking up a KtValueArgumentList belonging to
             // an annotation like @NativeName("...") on the same entry.
             val firstArgExpr = PsiTreeUtil
@@ -460,7 +460,7 @@ class FileTranspiler(
     private fun transpileObject(obj: KtObjectDeclaration, outerName: String? = null) {
         if (obj.isCompanion()) {
             // Companion object: emit members directly as static members of the outer class table.
-            // No new table is created — the class table already exists.
+            // No new table is created â€” the class table already exists.
             val name = outerName ?: return
             obj.body?.let { body ->
                 for (member in body.declarations) {
@@ -503,7 +503,7 @@ class FileTranspiler(
      * ClassName = class({})
      * function ClassName:Method(...) end
      * ```
-     * The engine creates instances — no Lua constructor is emitted.
+     * The engine creates instances â€” no Lua constructor is emitted.
      * Constructor parameters on the Kotlin class are silently ignored.
      */
     private fun transpileClassDota2(cls: KtClass) {
@@ -522,7 +522,7 @@ class FileTranspiler(
         }
         writer.line()
 
-        // Members — methods and properties only; engine handles construction.
+        // Members â€” methods and properties only; engine handles construction.
         cls.body?.let { body ->
             for (member in body.declarations) {
                 transpileClassMember(member, name, isStatic = false)
@@ -552,7 +552,7 @@ class FileTranspiler(
             ?.typeReference?.text
             ?.substringBefore("(")
 
-        // Class table setup — global (no local) so the class can be required from other files
+        // Class table setup â€” global (no local) so the class can be required from other files
         if (superClass != null) {
             writer.line("$name = setmetatable({}, {__index = $superClass})")
         } else {
@@ -563,7 +563,7 @@ class FileTranspiler(
         emitOperatorMetamethods(cls, name)
         writer.line()
 
-        // Constructor — emitted as ClassName:new(...)
+        // Constructor â€” emitted as ClassName:new(...)
         val ctor = cls.primaryConstructor
         val ctorParams = ctor?.valueParameters ?: emptyList()
         val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
@@ -635,17 +635,17 @@ class FileTranspiler(
      * functions like `toString` / `equals`) defined in [cls].
      *
      * Kotlin operator function names are mapped to standard Lua metamethods:
-     * - `plus`      → `__add`
-     * - `minus`     → `__sub`
-     * - `times`     → `__mul`
-     * - `div`       → `__div`
-     * - `rem`       → `__mod`
-     * - `unaryMinus`→ `__unm`
-     * - `equals`    → `__eq`  (also triggered by `override fun equals`)
-     * - `compareTo` → `__lt` and `__le`
-     * - `toString`  → `__tostring`  (also triggered by `override fun toString`)
-     * - `invoke`    → `__call`
-     * - `set`       → `__newindex`
+     * - `plus`      -> `__add`
+     * - `minus`     -> `__sub`
+     * - `times`     -> `__mul`
+     * - `div`       -> `__div`
+     * - `rem`       -> `__mod`
+     * - `unaryMinus`-> `__unm`
+     * - `equals`    -> `__eq`  (also triggered by `override fun equals`)
+     * - `compareTo` -> `__lt` and `__le`
+     * - `toString`  -> `__tostring`  (also triggered by `override fun toString`)
+     * - `invoke`    -> `__call`
+     * - `set`       -> `__newindex`
      *
      * For `get`, an `__index` function is emitted that first checks for methods
      * via `rawget` (preserving normal `:method()` dispatch) before delegating
@@ -705,7 +705,7 @@ class FileTranspiler(
      * - `equals(other)` compares all constructor-parameter fields; also sets `__eq`
      * - `toString()` formats the class name and field values; also sets `__tostring`
      * - `copy(...)` returns a new instance with optional field overrides (positional)
-     * - `component1()`, `component2()`, … return individual constructor-parameter fields
+     * - `component1()`, `component2()`, â€¦ return individual constructor-parameter fields
      *
      * Only methods not already explicitly defined in the class body are emitted.
      */
@@ -866,7 +866,7 @@ class FileTranspiler(
                     writer.line()
                 }
                 nativeGetName != null -> {
-                    // @get:NativeName or @NativeName without explicit getter body → default accessor
+                    // @get:NativeName or @NativeName without explicit getter body -> default accessor
                     writer.beginBlock("function $className$separator$nativeGetName()")
                     writer.line("return self.$kotlinName")
                     writer.endBlock()
@@ -904,7 +904,7 @@ class FileTranspiler(
                     writer.line()
                 }
                 nativeSetName != null -> {
-                    // @set:NativeName without explicit setter body → default accessor
+                    // @set:NativeName without explicit setter body -> default accessor
                     writer.beginBlock("function $className$separator$nativeSetName(value)")
                     writer.line("self.$kotlinName = value")
                     writer.endBlock()
@@ -930,7 +930,7 @@ class FileTranspiler(
         // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
         if (func.replaceReferencesWithLiteral() != null) return
 
-        // `fun defaultScript()` (no parameters) is the Lua script entry point —
+        // `fun defaultScript()` (no parameters) is the Lua script entry point â€”
         // emit its body as top-level Lua statements without a function wrapper.
         if (func.name == "defaultScript" && func.valueParameters.isEmpty()) {
             val body = func.bodyExpression as? KtBlockExpression ?: return
@@ -1096,11 +1096,11 @@ class FileTranspiler(
     // -------------------------------------------------------------------------
 
     /**
-     * Emit `require("…")` lines for every non-wildcard import directive that is
+     * Emit `require("â€¦")` lines for every non-wildcard import directive that is
      * not covered by [skipRequirePackages].
      *
      * Resolution order for each import FQN:
-     * 1. Look up [symbolIndex] — this maps any top-level declaration (including
+     * 1. Look up [symbolIndex] â€” this maps any top-level declaration (including
      *    functions and properties) to the require path of the file that contains
      *    it, so `import com.example.features.demoControlFlow` correctly resolves
      *    to `require("features/ControlFlowDemo")` rather than the non-existent
@@ -1162,7 +1162,7 @@ class FileTranspiler(
      * Consecutive Lua lines that map to the same Kotlin line are collapsed into
      * a single range entry, e.g. `["1-5"]=1`.  A run of exactly one line is
      * stored as `["N"]=K` (no dash).  Keys are quoted strings to match the
-     * string captures produced by `gsub("…%.lua:(%d+)")`.
+     * string captures produced by `gsub("â€¦%.lua:(%d+)")`.
      *
      * Example output: `{["1-5"]=1,["6"]=2,["7-9"]=3}`
      */
@@ -1213,7 +1213,7 @@ class FileTranspiler(
 
     /**
      * Scan [file] for every top-level property or function annotated with
-     * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name → literal
+     * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name -> literal
      * string value.  These entries will be inlined by [ExpressionTranspiler]
      * whenever their name appears as a reference.
      */
@@ -1283,7 +1283,7 @@ class FileTranspiler(
     }
 
     /**
-     * Collect the mapping of Kotlin extension function name → Lua name for all
+     * Collect the mapping of Kotlin extension function name -> Lua name for all
      * top-level extension functions declared in this file whose receiver is a
      * primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
      *
@@ -1303,7 +1303,7 @@ class FileTranspiler(
     }
 
     /**
-     * Collect the mapping of Kotlin extension property name → Lua getter-function
+     * Collect the mapping of Kotlin extension property name -> Lua getter-function
      * name for all top-level extension properties declared in this file whose
      * receiver is a primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
      *
@@ -1323,7 +1323,7 @@ class FileTranspiler(
     }
 
     /**
-     * Collect a mapping from Kotlin extension property name → Lua method name for
+     * Collect a mapping from Kotlin extension property name -> Lua method name for
      * top-level extension properties whose receiver is a user-defined (non-primitive)
      * class.  At the call site, `receiver.kotlinName` is routed to
      * `receiver:luaName()` (colon getter call), where `luaName` is the `@NativeName`
@@ -1367,7 +1367,7 @@ class FileTranspiler(
     }
 
     /**
-     * Collect a map of class name → set of compound-assignment operator method names
+     * Collect a map of class name -> set of compound-assignment operator method names
      * for every class in this file that defines any of the operators in
      * [ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
      * `timesAssign`, `divAssign`, `remAssign`).
@@ -1397,11 +1397,11 @@ class FileTranspiler(
      * (kotlin.math, kotlin.random, kotlin.uuid, kotlin.time, kotlinx.datetime).
      *
      * Returns a data object containing four maps:
-     *  - `callMappings`:     unqualified function/constant name → Lua expression
-     *  - `receiverMappings`: Kotlin receiver name → Lua module name
-     *  - `propertyMappings`: extension property name → Lua getter function name
-     *  - `extFnMappings`:    receiver extension function name → Lua function name
-     *                        (used for `receiver.fn(args)` → `luaFn(receiver, args)`)
+     *  - `callMappings`:     unqualified function/constant name -> Lua expression
+     *  - `receiverMappings`: Kotlin receiver name -> Lua module name
+     *  - `propertyMappings`: extension property name -> Lua getter function name
+     *  - `extFnMappings`:    receiver extension function name -> Lua function name
+     *                        (used for `receiver.fn(args)` -> `luaFn(receiver, args)`)
      */
     private fun collectStdlibMappings(): StdlibMappings {
         val callMappings = mutableMapOf<String, String>()
@@ -1412,7 +1412,7 @@ class FileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             when {
-                // ── kotlin.math ──────────────────────────────────────────────
+                // â”€â”€ kotlin.math â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
                     if (import.isAllUnder || fqn == "kotlin.math") {
                         // Wildcard import: map all known kotlin.math functions.
@@ -1444,17 +1444,17 @@ class FileTranspiler(
                     }
                 }
 
-                // ── kotlin.random ─────────────────────────────────────────────
+                // â”€â”€ kotlin.random â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                 fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> {
                     receiverMappings["Random"] = "ktox_random"
                 }
 
-                // ── kotlin.uuid ───────────────────────────────────────────────
+                // â”€â”€ kotlin.uuid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                 fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> {
                     receiverMappings["Uuid"] = "ktox_uuid"
                 }
 
-                // ── kotlin.time ───────────────────────────────────────────────
+                // â”€â”€ kotlin.time â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                 fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> {
                     // Map the top-level time types to ktox_time sub-tables.
                     if (import.isAllUnder || fqn == "kotlin.time") {
@@ -1467,7 +1467,7 @@ class FileTranspiler(
                             "TimeSource" -> receiverMappings["TimeSource"] = "ktox_time.TimeSource"
                         }
                     }
-                    // Duration instance properties (receiver.inWholeMs → ktox_time.Duration.inWholeMs(receiver)).
+                    // Duration instance properties (receiver.inWholeMs -> ktox_time.Duration.inWholeMs(receiver)).
                     for ((prop, luaFn) in DURATION_PROPERTY_MAPPINGS) {
                         propertyMappings[prop] = luaFn
                     }
@@ -1475,7 +1475,7 @@ class FileTranspiler(
                     propertyMappings["elapsedNow"] = "ktox_time.timeMark_elapsedNow"
                 }
 
-                // ── kotlinx.datetime ──────────────────────────────────────────
+                // â”€â”€ kotlinx.datetime â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> {
                     if (import.isAllUnder || fqn == "kotlinx.datetime") {
                         receiverMappings["Instant"]       = "ktox_datetime.Instant"
