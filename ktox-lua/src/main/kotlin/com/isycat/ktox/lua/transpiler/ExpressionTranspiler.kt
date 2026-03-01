@@ -84,20 +84,27 @@ class ExpressionTranspiler(
          * the mapped Lua name (e.g. `sqrt(x)` → `ktox_math.sqrt(x)`).
          */
         val KOTLIN_MATH_FUNCTIONS: Set<String> = setOf(
-            "abs", "ceil", "floor", "round", "roundToInt", "truncate",
+            "abs", "ceil", "floor", "round", "roundToInt", "roundToLong", "truncate",
             "sqrt", "pow", "hypot", "sign",
             "max", "min",
             "exp", "expm1", "ln", "log", "log2", "log10", "ln1p",
             "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
             "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+            "nextDown", "nextUp", "nextTowards",
+            "ulp", "withSign", "IEEErem",
+            // Integer bit-operations (extension functions on Int/Long in kotlin.math)
+            "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits",
+            "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight",
         )
 
         /**
          * Maps kotlin.math constant names to their [ktox_math] Lua equivalents.
          */
         val KOTLIN_MATH_CONSTANTS: Map<String, String> = mapOf(
-            "PI" to "ktox_math.PI",
-            "E"  to "ktox_math.E",
+            "PI"  to "ktox_math.PI",
+            "E"   to "ktox_math.E",
+            "INF" to "ktox_math.INF",
+            "NaN" to "ktox_math.NaN",
         )
 
         /**
@@ -497,7 +504,7 @@ class ExpressionTranspiler(
             is KtAnnotatedExpression -> expr(e.baseExpression)
             is KtLabeledExpression -> expr(e.baseExpression)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e)
-            else -> "-- unsupported: ${e::class.simpleName}"
+            else -> "error(\"ktox: unsupported expression type: ${e::class.simpleName}\")"
         }
     }
 
@@ -772,6 +779,23 @@ class ExpressionTranspiler(
             val b = expr(e.valueArguments[1].getArgumentExpression())
             return "{$a, $b}"
         }
+
+        // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.
+        if (callee == "Random" && stdlibReceiverMappings["Random"] == "ktox_random") {
+            return "ktox_random_new($args)"
+        }
+
+        // kotlinx.datetime constructors: LocalDate(y,m,d), LocalDateTime(y,m,d,h,mi,s,ns),
+        // LocalTime(h,mi,s,ns), DatePeriod(...), DateTimePeriod(...).
+        val datetimeLua = when {
+            stdlibReceiverMappings["LocalDate"]        == "ktox_datetime.LocalDate"        && callee == "LocalDate"        -> "ktox_datetime.LocalDate.new"
+            stdlibReceiverMappings["LocalDateTime"]    == "ktox_datetime.LocalDateTime"    && callee == "LocalDateTime"    -> "ktox_datetime.LocalDateTime.new"
+            stdlibReceiverMappings["LocalTime"]        == "ktox_datetime.LocalTime"        && callee == "LocalTime"        -> "ktox_datetime.LocalTime.new"
+            stdlibReceiverMappings["DatePeriod"]       == "ktox_datetime.DatePeriod"       && callee == "DatePeriod"       -> "ktox_datetime.DatePeriod.new"
+            stdlibReceiverMappings["DateTimePeriod"]   == "ktox_datetime.DateTimePeriod"   && callee == "DateTimePeriod"   -> "ktox_datetime.DateTimePeriod.new"
+            else -> null
+        }
+        if (datetimeLua != null) return "$datetimeLua($args)"
 
         // Detect constructor calls: an unqualified name with an upper-case first
         // letter that is NOT in the replacements map (those are string literals).

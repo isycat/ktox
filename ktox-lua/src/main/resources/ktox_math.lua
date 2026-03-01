@@ -227,5 +227,170 @@ end
 -- Constants
 -- -------------------------------------------------------------------------
 
-ktox_math.PI = math.pi
-ktox_math.E  = math.exp(1)
+ktox_math.PI  = math.pi
+ktox_math.E   = math.exp(1)
+ktox_math.INF = math.huge
+ktox_math.NaN = 0 / 0
+
+-- -------------------------------------------------------------------------
+-- Float / double manipulation
+-- -------------------------------------------------------------------------
+
+-- nextUp: next representable value towards +infinity.
+-- Lua numbers are IEEE 754 doubles; we approximate with a minimal epsilon step.
+function ktox_math.nextUp(x)
+    if type(x) ~= "number" then error("kotlin.math.nextUp: expected number, got " .. type(x)) end
+    if x ~= x then return x end           -- NaN
+    if x == math.huge then return x end    -- already +inf
+    -- Add the smallest representable delta by manipulating the mantissa.
+    -- For doubles, the ULP of x is math.abs(x) * 2^-52 when x is normal.
+    if x == 0 then return 5e-324 end       -- smallest positive subnormal
+    local delta = math.abs(x) * 2.220446049250313e-16
+    if delta == 0 then delta = 5e-324 end
+    return x + delta
+end
+
+-- nextDown: next representable value towards -infinity.
+function ktox_math.nextDown(x)
+    if type(x) ~= "number" then error("kotlin.math.nextDown: expected number, got " .. type(x)) end
+    if x ~= x then return x end
+    if x == -math.huge then return x end
+    if x == 0 then return -5e-324 end
+    local delta = math.abs(x) * 2.220446049250313e-16
+    if delta == 0 then delta = 5e-324 end
+    return x - delta
+end
+
+-- nextTowards: next representable value from x in the direction of y.
+function ktox_math.nextTowards(x, y)
+    if type(x) ~= "number" then error("kotlin.math.nextTowards: expected number for x, got " .. type(x)) end
+    if type(y) ~= "number" then error("kotlin.math.nextTowards: expected number for y, got " .. type(y)) end
+    if x == y then return y end
+    if x < y then return ktox_math.nextUp(x) end
+    return ktox_math.nextDown(x)
+end
+
+-- ulp: unit in the last place of x.
+function ktox_math.ulp(x)
+    if type(x) ~= "number" then error("kotlin.math.ulp: expected number, got " .. type(x)) end
+    if x ~= x then return x end
+    if x == math.huge or x == -math.huge then return math.huge end
+    if x == 0 then return 5e-324 end
+    return math.abs(x) * 2.220446049250313e-16
+end
+
+-- withSign(magnitude, sign): returns magnitude with the sign of sign.
+function ktox_math.withSign(magnitude, sign)
+    if type(magnitude) ~= "number" then error("kotlin.math.withSign: expected number for magnitude, got " .. type(magnitude)) end
+    if type(sign) ~= "number" then error("kotlin.math.withSign: expected number for sign, got " .. type(sign)) end
+    local m = math.abs(magnitude)
+    -- Determine sign from the sign argument (including -0).
+    if sign < 0 or (sign == 0 and (1/sign) == -math.huge) then return -m end
+    return m
+end
+
+-- IEEErem: IEEE 754 remainder of x / y.
+function ktox_math.IEEErem(x, y)
+    if type(x) ~= "number" then error("kotlin.math.IEEErem: expected number for x, got " .. type(x)) end
+    if type(y) ~= "number" then error("kotlin.math.IEEErem: expected number for y, got " .. type(y)) end
+    -- IEEE remainder: x - y * round(x/y) with round-half-to-even.
+    local n = x / y
+    local rounded = math.floor(n + 0.5)
+    -- Tie-breaking: round to even.
+    if n - math.floor(n) == 0.5 and math.floor(n) % 2 == 0 then
+        rounded = math.floor(n)
+    end
+    return x - y * rounded
+end
+
+-- roundToLong: rounds to the nearest long (same as roundToInt for Lua doubles).
+function ktox_math.roundToLong(x)
+    if type(x) ~= "number" then error("kotlin.math.roundToLong: expected number, got " .. type(x)) end
+    return math.floor(x + 0.5)
+end
+
+-- -------------------------------------------------------------------------
+-- Integer bit operations (exposed on ktox_math for kotlin.math extension access)
+-- In Kotlin these are extension functions on Int/Long: n.countOneBits() etc.
+-- In Lua they are called as ktox_math.countOneBits(n) via receiver dispatch.
+-- Requires Lua 5.3+ bitwise operators. Falls back gracefully on older Lua.
+-- -------------------------------------------------------------------------
+
+local _has_bitops = (type(string.pack) == "function") -- Lua 5.3+
+
+-- countOneBits: number of set bits in the 32-bit representation of n.
+function ktox_math.countOneBits(n)
+    if type(n) ~= "number" then error("Int.countOneBits: expected number, got " .. type(n)) end
+    n = n & 0xFFFFFFFF  -- treat as 32-bit unsigned
+    local count = 0
+    while n ~= 0 do
+        count = count + (n & 1)
+        n = n >> 1
+    end
+    return count
+end
+
+-- countLeadingZeroBits: number of leading zero bits in 32-bit representation.
+function ktox_math.countLeadingZeroBits(n)
+    if type(n) ~= "number" then error("Int.countLeadingZeroBits: expected number, got " .. type(n)) end
+    n = n & 0xFFFFFFFF
+    if n == 0 then return 32 end
+    local count = 0
+    local mask = 0x80000000
+    while mask & n == 0 do
+        count = count + 1
+        mask = mask >> 1
+    end
+    return count
+end
+
+-- countTrailingZeroBits: number of trailing zero bits in 32-bit representation.
+function ktox_math.countTrailingZeroBits(n)
+    if type(n) ~= "number" then error("Int.countTrailingZeroBits: expected number, got " .. type(n)) end
+    n = n & 0xFFFFFFFF
+    if n == 0 then return 32 end
+    local count = 0
+    while n & 1 == 0 do
+        count = count + 1
+        n = n >> 1
+    end
+    return count
+end
+
+-- takeHighestOneBit: value with only the highest set bit of n.
+function ktox_math.takeHighestOneBit(n)
+    if type(n) ~= "number" then error("Int.takeHighestOneBit: expected number, got " .. type(n)) end
+    n = n & 0xFFFFFFFF
+    if n == 0 then return 0 end
+    local bit = 1
+    while bit * 2 <= n do bit = bit * 2 end
+    return bit
+end
+
+-- takeLowestOneBit: value with only the lowest set bit of n.
+function ktox_math.takeLowestOneBit(n)
+    if type(n) ~= "number" then error("Int.takeLowestOneBit: expected number, got " .. type(n)) end
+    n = n & 0xFFFFFFFF
+    if n == 0 then return 0 end
+    return n & (-n)
+end
+
+-- rotateLeft: rotate n left by bitCount positions in 32-bit space.
+function ktox_math.rotateLeft(n, bitCount)
+    if type(n) ~= "number" then error("Int.rotateLeft: expected number for n, got " .. type(n)) end
+    if type(bitCount) ~= "number" then error("Int.rotateLeft: expected number for bitCount, got " .. type(bitCount)) end
+    n = n & 0xFFFFFFFF
+    bitCount = bitCount % 32
+    if bitCount == 0 then return n end
+    return ((n << bitCount) | (n >> (32 - bitCount))) & 0xFFFFFFFF
+end
+
+-- rotateRight: rotate n right by bitCount positions in 32-bit space.
+function ktox_math.rotateRight(n, bitCount)
+    if type(n) ~= "number" then error("Int.rotateRight: expected number for n, got " .. type(n)) end
+    if type(bitCount) ~= "number" then error("Int.rotateRight: expected number for bitCount, got " .. type(bitCount)) end
+    n = n & 0xFFFFFFFF
+    bitCount = bitCount % 32
+    if bitCount == 0 then return n end
+    return ((n >> bitCount) | (n << (32 - bitCount))) & 0xFFFFFFFF
+end

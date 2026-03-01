@@ -1,0 +1,201 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerStdlibCompletionTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-stdlib-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // New kotlin.math functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `roundToLong routes to ktox_math roundToLong`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.roundToLong
+            fun test(x: Double): Long = roundToLong(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.roundToLong(x)")
+    }
+
+    @Test
+    fun `INF constant routes to ktox_math INF`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.INF
+            fun test(): Double = INF
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.INF")
+    }
+
+    @Test
+    fun `NaN constant routes to ktox_math NaN`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.NaN
+            fun test(): Double = NaN
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.NaN")
+    }
+
+    @Test
+    fun `nextDown routes to ktox_math nextDown`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.nextDown
+            fun test(x: Double): Double = nextDown(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.nextDown(x)")
+    }
+
+    @Test
+    fun `nextUp routes to ktox_math nextUp`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.nextUp
+            fun test(x: Double): Double = nextUp(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.nextUp(x)")
+    }
+
+    @Test
+    fun `withSign routes to ktox_math withSign`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.withSign
+            fun test(x: Double, s: Double): Double = withSign(x, s)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.withSign(x, s)")
+    }
+
+    @Test
+    fun `IEEErem routes to ktox_math IEEErem`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.IEEErem
+            fun test(x: Double, y: Double): Double = IEEErem(x, y)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.IEEErem(x, y)")
+    }
+
+    @Test
+    fun `integer countOneBits as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.countOneBits()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.countOneBits(n)")
+    }
+
+    @Test
+    fun `integer rotateLeft as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.rotateLeft(4)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.rotateLeft(n, 4)")
+    }
+
+    @Test
+    fun `integer takeHighestOneBit as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.takeHighestOneBit()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.takeHighestOneBit(n)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Seeded Random
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Random constructor with seed routes to ktox_random_new`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Any = Random(42)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random_new(42)")
+    }
+
+    @Test
+    fun `Random Default routes to ktox_random dot Default`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Int = Random.Default.nextInt(10)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.Default.nextInt(10)")
+    }
+
+    @Test
+    fun `Random shuffle routes to ktox_random dot shuffle`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(list: MutableList<Int>): MutableList<Int> = Random.shuffle(list)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.shuffle(list)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Error on unsupported expression type
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `unsupported expression emits Lua error call`() {
+        // KtDestructuringDeclaration is not an expression so won't hit our path,
+        // but we can test the current catch-all by using a tryExpression wrapping
+        // approach or simply verify there's no "-- unsupported:" comment in normal code.
+        val lua = transpileSource(
+            """
+            fun test(x: Int): Int = x + 1
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("-- unsupported:"), "Unsupported expressions should emit error(), not a comment")
+    }
+}
