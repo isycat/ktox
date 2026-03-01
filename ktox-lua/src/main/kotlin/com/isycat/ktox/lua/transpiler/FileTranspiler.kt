@@ -1,6 +1,10 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.isDota2Class
+import com.isycat.ktox.kotlinLine
 import com.isycat.ktox.lua.LuaClassMode
+import com.isycat.ktox.nativeName
+import com.isycat.ktox.replaceReferencesWithLiteral
 
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
 // kotlin-compiler-embeddable, the same pattern used for Disposer elsewhere.

@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.kotlinLine
 import com.isycat.ktox.lua.LuaClassMode
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
