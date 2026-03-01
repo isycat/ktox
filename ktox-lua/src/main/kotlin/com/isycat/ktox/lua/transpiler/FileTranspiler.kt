@@ -1,9 +1,10 @@
 package com.isycat.ktox.lua.transpiler
 
-import com.isycat.ktox.isDota2Class
-import com.isycat.ktox.kotlinLine
-import com.isycat.ktox.nativeName
-import com.isycat.ktox.replaceReferencesWithLiteral
+import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.isDota2Class
+import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.LuaClassMode
 
 // PsiTreeUtil is accessed via the shaded IntelliJ path bundled inside
@@ -282,7 +283,7 @@ class FileTranspiler(
     fun transpile(): String = doTranspile().lua
 
     /**
-     * Like [transpile] but also returns a dense [TranspileResult.mapping] that
+     * Like [transpile] but also returns a dense [com.isycat.ktox.core.TranspileResult.mapping] that
      * covers every Lua line (1-based) of the generated file.
      *
      * The mapping is built by forward-filling the [LuaWriter]'s sparse mapping:

@@ -1,4 +1,4 @@
-package com.isycat.ktox
+package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry

@@ -1,6 +1,6 @@
 rootProject.name = "kotlin-to-lua"
 
-include("ktox")
+include("ktox-core")
 include("ktox-lua")
 include("ktox-annotations")
 

@@ -1,4 +1,4 @@
-package com.isycat.ktox
+package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles

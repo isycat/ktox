@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
-import com.isycat.ktox.KotlinParser
+import com.isycat.ktox.core.KotlinParser
+import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.lua.LuaClassMode
 import java.io.File
 
