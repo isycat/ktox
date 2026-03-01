@@ -1,7 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.TranspileResult
-import com.isycat.ktox.core.isDota2Class
+import com.isycat.ktox.lua.annotation.isDota2Class
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral

@@ -1,4 +1,4 @@
-package com.isycat.ktox.core
+package com.isycat.ktox.lua.annotations
 
 /**
  * Marks a Kotlin class as a Dota 2 engine-bound class, lowered to the
