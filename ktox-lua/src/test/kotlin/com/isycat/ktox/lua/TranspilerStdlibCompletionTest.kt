@@ -198,4 +198,123 @@ class TranspilerStdlibCompletionTest {
         )
         assertFalse(lua.contains("-- unsupported:"), "Unsupported expressions should emit error(), not a comment")
     }
+
+    // -------------------------------------------------------------------------
+    // Remaining integer bit-ops (receiver style)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `integer countLeadingZeroBits as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.countLeadingZeroBits()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.countLeadingZeroBits(n)")
+    }
+
+    @Test
+    fun `integer countTrailingZeroBits as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.countTrailingZeroBits()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.countTrailingZeroBits(n)")
+    }
+
+    @Test
+    fun `integer takeLowestOneBit as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.takeLowestOneBit()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.takeLowestOneBit(n)")
+    }
+
+    @Test
+    fun `integer rotateRight as receiver method routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(n: Int): Int = n.rotateRight(4)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.rotateRight(n, 4)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Remaining floating-point manipulation functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `nextTowards routes to ktox_math nextTowards`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.nextTowards
+            fun test(x: Double, to: Double): Double = nextTowards(x, to)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.nextTowards(x, to)")
+    }
+
+    @Test
+    fun `ulp routes to ktox_math ulp`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.ulp
+            fun test(x: Double): Double = ulp(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.ulp(x)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Bit-ops via specific import (not wildcard)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `countOneBits via specific import routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.countOneBits
+            fun test(n: Int): Int = n.countOneBits()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.countOneBits(n)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Multiple stdlib packages coexist
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `math and random imports both emit their respective requires`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sqrt
+            import kotlin.random.Random
+            fun test(x: Double): Double = sqrt(Random.nextDouble())
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_math")""")
+        assertContains(lua, """ktox_require("ktox_random")""")
+    }
+
+    @Test
+    fun `datetime and time imports coexist without interference`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            import kotlinx.datetime.Clock
+            fun test(): Any = Clock.System.now()
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_time")""")
+        assertContains(lua, """ktox_require("ktox_datetime")""")
+    }
 }

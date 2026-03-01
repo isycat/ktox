@@ -260,4 +260,285 @@ class TranspilerDatetimeTest {
         )
         assertFalse(lua.contains(":now()"), "datetime receivers should use dot syntax")
     }
+
+    // -------------------------------------------------------------------------
+    // LocalTime
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `LocalTime constructor routes to ktox_datetime LocalTime new`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalTime
+            fun test(): Any = LocalTime(10, 30, 0)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.LocalTime.new(10, 30, 0)")
+    }
+
+    @Test
+    fun `LocalTime parse routes to ktox_datetime LocalTime dot parse`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalTime
+            fun test(): Any = LocalTime.parse("10:30:00")
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.LocalTime.parse(")
+    }
+
+    // -------------------------------------------------------------------------
+    // Additional Instant tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Instant fromEpochSeconds routes to ktox_datetime Instant dot fromEpochSeconds`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.Instant
+            fun test(): Any = Instant.fromEpochSeconds(1000000)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.Instant.fromEpochSeconds(1000000)")
+    }
+
+    @Test
+    fun `Instant fromEpochMilliseconds routes to ktox_datetime Instant dot fromEpochMilliseconds`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.Instant
+            fun test(): Any = Instant.fromEpochMilliseconds(1000000000L)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.Instant.fromEpochMilliseconds(")
+    }
+
+    @Test
+    fun `Instant nanosecondsOfSecond property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.Instant
+            fun test(inst: Any): Int {
+                val i = inst as Instant
+                return i.nanosecondsOfSecond
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.Instant.nanosecondsOfSecond(")
+    }
+
+    // -------------------------------------------------------------------------
+    // Additional LocalDate tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `LocalDate monthNumber property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDate
+            fun test(d: Any): Int {
+                val date = d as LocalDate
+                return date.monthNumber
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.date_monthNumber(")
+    }
+
+    @Test
+    fun `LocalDate dayOfWeek property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDate
+            fun test(d: Any): Int {
+                val date = d as LocalDate
+                return date.dayOfWeek
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.date_dayOfWeek(")
+    }
+
+    @Test
+    fun `LocalDate dayOfYear property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDate
+            fun test(d: Any): Int {
+                val date = d as LocalDate
+                return date.dayOfYear
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.date_dayOfYear(")
+    }
+
+    @Test
+    fun `LocalDate fromEpochDays routes to ktox_datetime LocalDate dot fromEpochDays`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDate
+            fun test(epochDays: Int): Any = LocalDate.fromEpochDays(epochDays)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.LocalDate.fromEpochDays(epochDays)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Additional LocalDateTime tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `LocalDateTime minute property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDateTime
+            fun test(dt: Any): Int {
+                val ldt = dt as LocalDateTime
+                return ldt.minute
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.datetime_minute(")
+    }
+
+    @Test
+    fun `LocalDateTime nanosecond property routes to ktox_datetime datetime_nanosecond`() {
+        // The `.second` property name conflicts with `PAIR_INDEX_PROPERTIES` (Pair.second → [2]).
+        // The transpiler gives Pair.second priority, so `ldt.second` cannot currently be routed
+        // to ktox_datetime.datetime_second via a local variable.
+        // This test uses `.nanosecond` (which has no such conflict) to confirm the dispatch works.
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDateTime
+            fun test(dt: Any): Int {
+                val ldt = dt as LocalDateTime
+                return ldt.nanosecond
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.datetime_nanosecond(ldt)")
+    }
+
+    @Test
+    fun `LocalDateTime date property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDateTime
+            fun test(dt: Any): Any {
+                val ldt = dt as LocalDateTime
+                return ldt.date
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.datetime_date(")
+    }
+
+    @Test
+    fun `LocalDateTime time property routes to ktox_datetime`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.LocalDateTime
+            fun test(dt: Any): Any {
+                val ldt = dt as LocalDateTime
+                return ldt.time
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.datetime_time(")
+    }
+
+    // -------------------------------------------------------------------------
+    // Clock.System.todayIn
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Clock System todayIn routes to ktox_datetime Clock System todayIn`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.Clock
+            import kotlinx.datetime.TimeZone
+            fun test(): Any = Clock.System.todayIn(TimeZone.UTC)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.Clock.System.todayIn(")
+    }
+
+    // -------------------------------------------------------------------------
+    // DatePeriod and DateTimePeriod
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `DatePeriod constructor routes to ktox_datetime DatePeriod new`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.DatePeriod
+            fun test(): Any = DatePeriod(1, 2, 3)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.DatePeriod.new(1, 2, 3)")
+    }
+
+    @Test
+    fun `DateTimePeriod constructor routes to ktox_datetime DateTimePeriod new`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.DateTimePeriod
+            fun test(): Any = DateTimePeriod(1, 0, 0, 2, 30)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.DateTimePeriod.new(1, 0, 0, 2, 30)")
+    }
+
+    // -------------------------------------------------------------------------
+    // TimeZone.currentSystemDefault
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `TimeZone currentSystemDefault routes to ktox_datetime TimeZone dot currentSystemDefault`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.TimeZone
+            fun test(): Any = TimeZone.currentSystemDefault()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.TimeZone.currentSystemDefault()")
+    }
+
+    // -------------------------------------------------------------------------
+    // All DateTimeUnit constants
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `DateTimeUnit MONTH routes to ktox_datetime DateTimeUnit dot MONTH`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.DateTimeUnit
+            fun test(): Any = DateTimeUnit.MONTH
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.DateTimeUnit.MONTH")
+    }
+
+    @Test
+    fun `DateTimeUnit YEAR routes to ktox_datetime DateTimeUnit dot YEAR`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.DateTimeUnit
+            fun test(): Any = DateTimeUnit.YEAR
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.DateTimeUnit.YEAR")
+    }
+
+    @Test
+    fun `DateTimeUnit WEEK routes to ktox_datetime DateTimeUnit dot WEEK`() {
+        val lua = transpileSource(
+            """
+            import kotlinx.datetime.DateTimeUnit
+            fun test(): Any = DateTimeUnit.WEEK
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_datetime.DateTimeUnit.WEEK")
+    }
 }

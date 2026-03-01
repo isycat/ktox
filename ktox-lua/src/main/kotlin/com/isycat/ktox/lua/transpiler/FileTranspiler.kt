@@ -1420,6 +1420,10 @@ class FileTranspiler(
                             callMappings[simpleName] = luaConst
                         } else if (simpleName in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
+                            // Integer extension functions are also receiver-style; register in both maps.
+                            if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                                extFnMappings[simpleName] = "ktox_math.$simpleName"
+                            }
                         } else if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
                             extFnMappings[simpleName] = "ktox_math.$simpleName"
                         }

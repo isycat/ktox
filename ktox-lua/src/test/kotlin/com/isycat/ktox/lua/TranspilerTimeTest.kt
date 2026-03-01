@@ -142,4 +142,169 @@ class TranspilerTimeTest {
         )
         assertContains(lua, "ktox_time.Duration.inWholeSeconds(d)")
     }
+
+    // -------------------------------------------------------------------------
+    // All Duration factory functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Duration nanoseconds routes to ktox_time Duration dot nanoseconds`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long = Duration.nanoseconds(1000).inWholeNanoseconds
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.nanoseconds(1000)")
+    }
+
+    @Test
+    fun `Duration microseconds routes to ktox_time Duration dot microseconds`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long = Duration.microseconds(100).inWholeNanoseconds
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.microseconds(100)")
+    }
+
+    @Test
+    fun `Duration minutes routes to ktox_time Duration dot minutes`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long = Duration.minutes(2).inWholeSeconds
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.minutes(2)")
+    }
+
+    @Test
+    fun `Duration hours routes to ktox_time Duration dot hours`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long = Duration.hours(1).inWholeMinutes
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.hours(1)")
+    }
+
+    @Test
+    fun `Duration days routes to ktox_time Duration dot days`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long = Duration.days(7).inWholeHours
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.days(7)")
+    }
+
+    // -------------------------------------------------------------------------
+    // All Duration inWhole* properties
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Duration inWholeNanoseconds property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long {
+                val d = Duration.seconds(1)
+                return d.inWholeNanoseconds
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inWholeNanoseconds(d)")
+    }
+
+    @Test
+    fun `Duration inWholeMicroseconds property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long {
+                val d = Duration.seconds(1)
+                return d.inWholeMicroseconds
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inWholeMicroseconds(d)")
+    }
+
+    @Test
+    fun `Duration inWholeMinutes property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long {
+                val d = Duration.hours(2)
+                return d.inWholeMinutes
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inWholeMinutes(d)")
+    }
+
+    @Test
+    fun `Duration inWholeHours property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long {
+                val d = Duration.days(1)
+                return d.inWholeHours
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inWholeHours(d)")
+    }
+
+    @Test
+    fun `Duration inWholeDays property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Long {
+                val d = Duration.hours(48)
+                return d.inWholeDays
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inWholeDays(d)")
+    }
+
+    @Test
+    fun `Duration inSeconds property routes to ktox_time Duration function`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.Duration
+            fun test(): Double {
+                val d = Duration.milliseconds(1500)
+                return d.inSeconds
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.Duration.inSeconds(d)")
+    }
+
+    // -------------------------------------------------------------------------
+    // TimeMark
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `TimeMark elapsedNow property routes to ktox_time timeMark_elapsedNow`() {
+        val lua = transpileSource(
+            """
+            import kotlin.time.TimeSource
+            fun test(): Long {
+                val mark = TimeSource.Monotonic.markNow()
+                return mark.elapsedNow
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_time.timeMark_elapsedNow(mark)")
+    }
 }

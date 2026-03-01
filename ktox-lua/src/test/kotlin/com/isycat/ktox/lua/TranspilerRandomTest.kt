@@ -103,4 +103,89 @@ class TranspilerRandomTest {
         )
         assertFalse(lua.contains("Random:nextInt"), "Random should use dot syntax, not colon syntax")
     }
+
+    // -------------------------------------------------------------------------
+    // Two-argument and range overloads
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Random nextInt with from and until routes correctly`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Int = Random.nextInt(5, 10)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextInt(5, 10)")
+    }
+
+    @Test
+    fun `Random nextDouble with until routes correctly`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Double = Random.nextDouble(5.0)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextDouble(5.0)")
+    }
+
+    @Test
+    fun `Random nextDouble with from and until routes correctly`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Double = Random.nextDouble(1.0, 5.0)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextDouble(1.0, 5.0)")
+    }
+
+    // -------------------------------------------------------------------------
+    // All other Random methods
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `Random nextFloat routes to ktox_random dot nextFloat`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Float = Random.nextFloat()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextFloat()")
+    }
+
+    @Test
+    fun `Random nextLong routes to ktox_random dot nextLong`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Long = Random.nextLong()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextLong()")
+    }
+
+    @Test
+    fun `Random nextBits routes to ktox_random dot nextBits`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Int = Random.nextBits(8)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextBits(8)")
+    }
+
+    @Test
+    fun `Random nextBytes routes to ktox_random dot nextBytes`() {
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+            fun test(): Any = Random.nextBytes(16)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_random.nextBytes(16)")
+    }
 }
