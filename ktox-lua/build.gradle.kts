@@ -10,6 +10,7 @@ repositories {
 
 dependencies {
     implementation(project(":ktox"))
+    implementation(project(":ktox-annotations"))
     implementation(gradleApi())
     // NOTE: kotlin-compiler-embeddable must be `implementation` (not `compileOnly`).
     // When this plugin is consumed via a Gradle composite build (includeBuild),

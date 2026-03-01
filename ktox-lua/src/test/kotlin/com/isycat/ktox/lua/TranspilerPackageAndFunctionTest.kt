@@ -84,7 +84,7 @@ class TranspilerPackageAndFunctionTest {
     fun `NativeName on top-level function uses native name`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             @NativeName("AddNewModifier")
             fun addNewModifier() {}
             """.trimIndent()

@@ -40,7 +40,7 @@ class TranspilerAnnotationTest {
     fun `ReplaceReferencesWithLiteral property is not emitted as Lua declaration`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             """.trimIndent()
@@ -52,7 +52,7 @@ class TranspilerAnnotationTest {
     fun `ReplaceReferencesWithLiteral replaces references in function body`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             fun registerEvent() {
@@ -73,7 +73,7 @@ class TranspilerAnnotationTest {
     fun `ReplaceReferencesWithLiteral replaces references in return statement`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             fun getKey(): String = DEMO_STOP
@@ -92,7 +92,7 @@ class TranspilerAnnotationTest {
     fun `ReplaceReferencesWithLiteral replaces references in class method`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             class EventBus {
@@ -115,7 +115,7 @@ class TranspilerAnnotationTest {
     fun `multiple ReplaceReferencesWithLiteral properties all inline correctly`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.ReplaceReferencesWithLiteral
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
             @ReplaceReferencesWithLiteral("demo_stop")
             val DEMO_STOP: String = ""
             @ReplaceReferencesWithLiteral("npc_spawned")

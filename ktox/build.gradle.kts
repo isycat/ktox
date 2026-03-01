@@ -8,6 +8,7 @@ repositories {
 }
 
 dependencies {
+    implementation(project(":ktox-annotations"))
     // kotlin-compiler-embeddable provides the PSI / KtPsiFactory APIs used by
     // KotlinParser (and downstream tools such as ktox-lua).  The dependency is
     // scoped as `implementation` rather than `compileOnly` so that it is present

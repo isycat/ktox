@@ -112,7 +112,7 @@ class TranspilerClassTest {
     fun `NativeName on method uses native name`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             class Unit {
                 @NativeName("GetHealth")
                 fun getHealth(): Int = 0
@@ -151,7 +151,7 @@ class TranspilerClassTest {
     fun `NativeName on property getter`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             class Hero {
                 @get:NativeName("GetHealth")
                 var health: Int = 0
@@ -171,7 +171,7 @@ class TranspilerClassTest {
     fun `NativeName on property setter`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             class Hero {
                 @set:NativeName("SetHealth")
                 var health: Int = 0
@@ -209,7 +209,7 @@ class TranspilerClassTest {
     fun `NativeName on enum entry uses native name as value`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             enum class DamageFlag {
                 @NativeName("DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR")
                 IGNORES_MAGIC_ARMOR
@@ -229,7 +229,7 @@ class TranspilerClassTest {
     fun `enum with constructor parameter uses argument as value`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.NativeName
+            import com.isycat.ktox.annotations.NativeName
             enum class SteamUniverse(val value: Int) {
                 @NativeName("Invalid")
                 INVALID(0),
