@@ -290,6 +290,13 @@ class ExpressionTranspiler(
         name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS || name in STRING_FUNCTIONS
 
     /**
+     * Create a new [ExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
+     * that writes to [bodyWriter] but inherits all other configuration from this instance.
+     */
+    private fun makeInner(bodyWriter: LuaWriter): ExpressionTranspiler =
+        ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+
+    /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a
      * destructuring declaration – e.g. `{ (k, v) -> … }`.
      *
@@ -582,7 +589,7 @@ class ExpressionTranspiler(
                         ?: selector.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
                         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+                        val bodyTranspiler = makeInner(bodyWriter)
                         val statements = lambda.bodyExpression?.statements ?: emptyList()
                         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                         statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -661,7 +668,7 @@ class ExpressionTranspiler(
                         ?: selector.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
                         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+                        val bodyTranspiler = makeInner(bodyWriter)
                         val statements = lambda.bodyExpression?.statements ?: emptyList()
                         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                         statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -718,7 +725,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+                val bodyTranspiler = makeInner(bodyWriter)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -1191,7 +1198,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+        val inner = makeInner(tmp)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1342,7 +1349,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+        val bodyTranspiler = makeInner(bodyWriter)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1426,7 +1433,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings).transpileBlock(e)
+        makeInner(tmp).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
