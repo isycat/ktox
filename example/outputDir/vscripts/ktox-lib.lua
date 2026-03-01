@@ -98,6 +98,12 @@ function ktox_takeIf(obj, fn)
     return nil
 end
 
+-- Kotlin `apply`: calls fn(obj) with obj as the receiver (`self`), then returns obj.
+function ktox_apply(obj, fn)
+    fn(obj)
+    return obj
+end
+
 -- -------------------------------------------------------------------------
 -- Iteration / side-effects
 -- -------------------------------------------------------------------------
