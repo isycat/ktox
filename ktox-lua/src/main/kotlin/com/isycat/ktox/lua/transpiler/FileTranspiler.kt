@@ -129,6 +129,68 @@ class FileTranspiler(
             val base = receiverTypeText.substringBefore("<").substringBefore("?").trim()
             return if (base in KOTLIN_PRIMITIVE_RECEIVER_TYPES) base.lowercase() else null
         }
+
+        /**
+         * Maps Kotlin Duration instance property names to their ktox_time Lua equivalents.
+         * Used by [collectStdlibMappings] to populate [extensionProperties] when
+         * kotlin.time is imported.
+         */
+        val DURATION_PROPERTY_MAPPINGS: Map<String, String> = mapOf(
+            "inWholeNanoseconds"  to "ktox_time.Duration.inWholeNanoseconds",
+            "inWholeMicroseconds" to "ktox_time.Duration.inWholeMicroseconds",
+            "inWholeMilliseconds" to "ktox_time.Duration.inWholeMilliseconds",
+            "inWholeSeconds"      to "ktox_time.Duration.inWholeSeconds",
+            "inWholeMinutes"      to "ktox_time.Duration.inWholeMinutes",
+            "inWholeHours"        to "ktox_time.Duration.inWholeHours",
+            "inWholeDays"         to "ktox_time.Duration.inWholeDays",
+            "inSeconds"           to "ktox_time.Duration.inSeconds",
+        )
+
+        /**
+         * Integer bit-operation extension function names from kotlin.math that
+         * are called as receiver methods (`n.countOneBits()`) and must be
+         * routed through [extensionFunctions] rather than [stdlibCallMappings].
+         */
+        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> = setOf(
+            "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits",
+            "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight",
+        )
+
+        /**
+         * Maps kotlinx.datetime type names to their ktox_datetime Lua equivalents.
+         */
+        val DATETIME_RECEIVER_MAPPINGS: Map<String, String> = mapOf(
+            "Instant"          to "ktox_datetime.Instant",
+            "LocalDate"        to "ktox_datetime.LocalDate",
+            "LocalDateTime"    to "ktox_datetime.LocalDateTime",
+            "LocalTime"        to "ktox_datetime.LocalTime",
+            "Clock"            to "ktox_datetime.Clock",
+            "TimeZone"         to "ktox_datetime.TimeZone",
+            "DateTimeUnit"     to "ktox_datetime.DateTimeUnit",
+            "DatePeriod"       to "ktox_datetime.DatePeriod",
+            "DateTimePeriod"   to "ktox_datetime.DateTimePeriod",
+        )
+
+        /**
+         * Maps kotlinx.datetime instance property names to ktox_datetime Lua getters.
+         * Used by [collectStdlibMappings] when kotlinx.datetime is imported.
+         */
+        val DATETIME_PROPERTY_MAPPINGS: Map<String, String> = mapOf(
+            "epochSeconds"           to "ktox_datetime.Instant.epochSeconds",
+            "nanosecondsOfSecond"    to "ktox_datetime.Instant.nanosecondsOfSecond",
+            "year"                   to "ktox_datetime.date_year",
+            "monthNumber"            to "ktox_datetime.date_monthNumber",
+            "month"                  to "ktox_datetime.date_month",
+            "dayOfMonth"             to "ktox_datetime.date_dayOfMonth",
+            "dayOfWeek"              to "ktox_datetime.date_dayOfWeek",
+            "dayOfYear"              to "ktox_datetime.date_dayOfYear",
+            "hour"                   to "ktox_datetime.datetime_hour",
+            "minute"                 to "ktox_datetime.datetime_minute",
+            "second"                 to "ktox_datetime.datetime_second",
+            "nanosecond"             to "ktox_datetime.datetime_nanosecond",
+            "date"                   to "ktox_datetime.datetime_date",
+            "time"                   to "ktox_datetime.datetime_time",
+        )
     }
 
     private val writer = LuaWriter()
@@ -189,6 +251,20 @@ class FileTranspiler(
     private var operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
 
     /**
+     * Maps unqualified Kotlin stdlib function/constant names to their Lua equivalents.
+     * Built from the file's import directives (e.g., `import kotlin.math.sqrt` adds
+     * `"sqrt"` → `"ktox_math.sqrt"`; wildcard `import kotlin.math.*` adds all known
+     * kotlin.math functions).
+     */
+    private var stdlibCallMappings: Map<String, String> = emptyMap()
+
+    /**
+     * Maps Kotlin stdlib receiver names to their Lua module equivalents.
+     * E.g., `import kotlin.random.Random` adds `"Random"` → `"ktox_random"`.
+     */
+    private var stdlibReceiverMappings: Map<String, String> = emptyMap()
+
+    /**
      * Set when a top-level `fun main()` (no parameters) is encountered.
      * After all declarations are emitted a `main()` call is appended so
      * the script executes when the file is run directly; the function
@@ -218,6 +294,19 @@ class FileTranspiler(
         classExtensionProperties = collectClassExtensionProperties()
         staticReceivers = collectStaticReceivers()
         operatorOverloadClasses = collectOperatorOverloadClasses()
+        val (callMappings, receiverMappings, propertyMappings, extFnMappings) = collectStdlibMappings()
+        stdlibCallMappings = callMappings
+        stdlibReceiverMappings = receiverMappings
+        // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
+        // extensionProperties so that receiver.propName → ktox_lib.fn(receiver).
+        if (propertyMappings.isNotEmpty()) {
+            extensionProperties = extensionProperties + propertyMappings
+        }
+        // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
+        // extensionFunctions so receiver.fn(args) → ktox_math.fn(receiver, args).
+        if (extFnMappings.isNotEmpty()) {
+            extensionFunctions = extensionFunctions + extFnMappings
+        }
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -281,7 +370,10 @@ class FileTranspiler(
             is KtObjectDeclaration -> transpileObject(declaration)
             is KtNamedFunction -> transpileTopLevelFunction(declaration)
             is KtProperty -> transpileTopLevelProperty(declaration)
-            else -> writer.line("-- unsupported top-level: ${declaration::class.simpleName}")
+            else -> {
+                val name = (declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: "?"
+                writer.line("error(\"ktox: unsupported top-level declaration (${declaration::class.simpleName}): $name\")")
+            }
         }
     }
 
@@ -1022,6 +1114,13 @@ class FileTranspiler(
         // dense mapping is computed at the end of doTranspile().
         writer.line(SOURCEMAP_PLACEHOLDER)
 
+        // Emit require calls for ktox stdlib libraries detected from imports.
+        // These are emitted before project requires so they are available first.
+        val stdlibLibs = requiredStdlibLibs()
+        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")) {
+            if (lib in stdlibLibs) writer.line("ktox_require(\"$lib\")")
+        }
+
         val paths = linkedSetOf<String>()
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
@@ -1104,7 +1203,7 @@ class FileTranspiler(
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map and class mode. */
     private fun makeExpr(ownerClass: String?) =
-        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
+        ExpressionTranspiler(writer, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1278,4 +1377,143 @@ class FileTranspiler(
                 if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
             }
             .toMap()
+
+    /**
+     * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents
+     * (kotlin.math, kotlin.random, kotlin.uuid, kotlin.time, kotlinx.datetime).
+     *
+     * Returns a data object containing four maps:
+     *  - `callMappings`:     unqualified function/constant name → Lua expression
+     *  - `receiverMappings`: Kotlin receiver name → Lua module name
+     *  - `propertyMappings`: extension property name → Lua getter function name
+     *  - `extFnMappings`:    receiver extension function name → Lua function name
+     *                        (used for `receiver.fn(args)` → `luaFn(receiver, args)`)
+     */
+    private fun collectStdlibMappings(): StdlibMappings {
+        val callMappings = mutableMapOf<String, String>()
+        val receiverMappings = mutableMapOf<String, String>()
+        val propertyMappings = mutableMapOf<String, String>()
+        val extFnMappings = mutableMapOf<String, String>()
+
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            when {
+                // ── kotlin.math ──────────────────────────────────────────────
+                fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
+                    if (import.isAllUnder || fqn == "kotlin.math") {
+                        // Wildcard import: map all known kotlin.math functions.
+                        for (fn in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                            callMappings[fn] = "ktox_math.$fn"
+                        }
+                        for ((k, v) in ExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
+                            callMappings[k] = v
+                        }
+                        // Integer extension functions on Int/Long (receiver.fn() syntax).
+                        for (fn in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                            extFnMappings[fn] = "ktox_math.$fn"
+                        }
+                    } else {
+                        // Specific import: map only the requested name.
+                        val simpleName = fqn.substringAfterLast('.')
+                        val luaConst = ExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
+                        if (luaConst != null) {
+                            callMappings[simpleName] = luaConst
+                        } else if (simpleName in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                            callMappings[simpleName] = "ktox_math.$simpleName"
+                            // Integer extension functions are also receiver-style; register in both maps.
+                            if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                                extFnMappings[simpleName] = "ktox_math.$simpleName"
+                            }
+                        } else if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                            extFnMappings[simpleName] = "ktox_math.$simpleName"
+                        }
+                    }
+                }
+
+                // ── kotlin.random ─────────────────────────────────────────────
+                fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> {
+                    receiverMappings["Random"] = "ktox_random"
+                }
+
+                // ── kotlin.uuid ───────────────────────────────────────────────
+                fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> {
+                    receiverMappings["Uuid"] = "ktox_uuid"
+                }
+
+                // ── kotlin.time ───────────────────────────────────────────────
+                fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> {
+                    // Map the top-level time types to ktox_time sub-tables.
+                    if (import.isAllUnder || fqn == "kotlin.time") {
+                        receiverMappings["Duration"]   = "ktox_time.Duration"
+                        receiverMappings["TimeSource"] = "ktox_time.TimeSource"
+                    } else {
+                        val simpleName = fqn.substringAfterLast('.')
+                        when (simpleName) {
+                            "Duration"   -> receiverMappings["Duration"]   = "ktox_time.Duration"
+                            "TimeSource" -> receiverMappings["TimeSource"] = "ktox_time.TimeSource"
+                        }
+                    }
+                    // Duration instance properties (receiver.inWholeMs → ktox_time.Duration.inWholeMs(receiver)).
+                    for ((prop, luaFn) in DURATION_PROPERTY_MAPPINGS) {
+                        propertyMappings[prop] = luaFn
+                    }
+                    // TimeMark property.
+                    propertyMappings["elapsedNow"] = "ktox_time.timeMark_elapsedNow"
+                }
+
+                // ── kotlinx.datetime ──────────────────────────────────────────
+                fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> {
+                    if (import.isAllUnder || fqn == "kotlinx.datetime") {
+                        receiverMappings["Instant"]       = "ktox_datetime.Instant"
+                        receiverMappings["LocalDate"]     = "ktox_datetime.LocalDate"
+                        receiverMappings["LocalDateTime"] = "ktox_datetime.LocalDateTime"
+                        receiverMappings["LocalTime"]     = "ktox_datetime.LocalTime"
+                        receiverMappings["Clock"]         = "ktox_datetime.Clock"
+                        receiverMappings["TimeZone"]      = "ktox_datetime.TimeZone"
+                        receiverMappings["DateTimeUnit"]  = "ktox_datetime.DateTimeUnit"
+                        receiverMappings["DatePeriod"]    = "ktox_datetime.DatePeriod"
+                        receiverMappings["DateTimePeriod"] = "ktox_datetime.DateTimePeriod"
+                    } else {
+                        val simpleName = fqn.substringAfterLast('.')
+                        val luaName = DATETIME_RECEIVER_MAPPINGS[simpleName]
+                        if (luaName != null) receiverMappings[simpleName] = luaName
+                    }
+                    // Instant/LocalDateTime extension properties.
+                    for ((prop, luaFn) in DATETIME_PROPERTY_MAPPINGS) {
+                        propertyMappings[prop] = luaFn
+                    }
+                }
+            }
+        }
+
+        return StdlibMappings(callMappings, receiverMappings, propertyMappings, extFnMappings)
+    }
+
+    /** Holds the four mapping tables produced by [collectStdlibMappings]. */
+    private data class StdlibMappings(
+        val callMappings: Map<String, String>,
+        val receiverMappings: Map<String, String>,
+        val propertyMappings: Map<String, String>,
+        val extFnMappings: Map<String, String>,
+    )
+
+    /**
+     * Returns the set of ktox stdlib library names (e.g. `"ktox_math"`) that are
+     * needed by this file based on its import directives.  Used by
+     * [TranspileKotlinToLuaTask] to decide which companion Lua files to copy.
+     */
+    internal fun requiredStdlibLibs(): Set<String> {
+        val libs = mutableSetOf<String>()
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            when {
+                fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> libs.add("ktox_math")
+                fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> libs.add("ktox_random")
+                fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> libs.add("ktox_uuid")
+                fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> libs.add("ktox_time")
+                fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
+            }
+        }
+        return libs
+    }
 }

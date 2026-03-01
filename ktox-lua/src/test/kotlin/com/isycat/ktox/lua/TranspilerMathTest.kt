@@ -1,0 +1,470 @@
+package com.isycat.ktox.lua
+
+import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerMathTest {
+
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-math-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // Require emission
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `wildcard kotlin math import emits ktox_math require`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(x: Double) = sqrt(x)
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_math")""")
+    }
+
+    @Test
+    fun `specific kotlin math import emits ktox_math require`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sqrt
+            fun test(x: Double) = sqrt(x)
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_math")""")
+    }
+
+    @Test
+    fun `file without kotlin math import does not emit ktox_math require`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Double) = x + 1
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("ktox_math"), "ktox_math should not appear without kotlin.math import")
+    }
+
+    // -------------------------------------------------------------------------
+    // Function routing
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sqrt call routes to ktox_math dot sqrt`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sqrt
+            fun test(x: Double): Double = sqrt(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.sqrt(x)")
+    }
+
+    @Test
+    fun `abs call routes to ktox_math dot abs`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.abs
+            fun test(x: Double): Double = abs(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.abs(x)")
+    }
+
+    @Test
+    fun `wildcard import routes all math functions`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.*
+            fun test(x: Double): Double = sin(cos(x))
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.sin(")
+        assertContains(lua, "ktox_math.cos(")
+    }
+
+    @Test
+    fun `max and min route to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.max
+            import kotlin.math.min
+            fun test(a: Int, b: Int): Int = max(a, min(a, b))
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.max(")
+        assertContains(lua, "ktox_math.min(")
+    }
+
+    // -------------------------------------------------------------------------
+    // Constants
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `PI constant routes to ktox_math dot PI`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.PI
+            fun test(): Double = PI
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.PI")
+    }
+
+    @Test
+    fun `E constant routes to ktox_math dot E`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.E
+            fun test(): Double = E
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.E")
+    }
+
+    // -------------------------------------------------------------------------
+    // Trigonometric functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sin call routes to ktox_math dot sin`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sin
+            fun test(x: Double): Double = sin(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.sin(x)")
+    }
+
+    @Test
+    fun `cos call routes to ktox_math dot cos`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.cos
+            fun test(x: Double): Double = cos(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.cos(x)")
+    }
+
+    @Test
+    fun `tan call routes to ktox_math dot tan`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.tan
+            fun test(x: Double): Double = tan(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.tan(x)")
+    }
+
+    @Test
+    fun `asin call routes to ktox_math dot asin`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.asin
+            fun test(x: Double): Double = asin(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.asin(x)")
+    }
+
+    @Test
+    fun `acos call routes to ktox_math dot acos`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.acos
+            fun test(x: Double): Double = acos(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.acos(x)")
+    }
+
+    @Test
+    fun `atan call routes to ktox_math dot atan`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.atan
+            fun test(x: Double): Double = atan(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.atan(x)")
+    }
+
+    @Test
+    fun `atan2 call routes to ktox_math dot atan2`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.atan2
+            fun test(y: Double, x: Double): Double = atan2(y, x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.atan2(y, x)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Hyperbolic functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sinh routes to ktox_math dot sinh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sinh
+            fun test(x: Double): Double = sinh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.sinh(x)")
+    }
+
+    @Test
+    fun `cosh routes to ktox_math dot cosh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.cosh
+            fun test(x: Double): Double = cosh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.cosh(x)")
+    }
+
+    @Test
+    fun `tanh routes to ktox_math dot tanh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.tanh
+            fun test(x: Double): Double = tanh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.tanh(x)")
+    }
+
+    @Test
+    fun `asinh routes to ktox_math dot asinh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.asinh
+            fun test(x: Double): Double = asinh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.asinh(x)")
+    }
+
+    @Test
+    fun `acosh routes to ktox_math dot acosh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.acosh
+            fun test(x: Double): Double = acosh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.acosh(x)")
+    }
+
+    @Test
+    fun `atanh routes to ktox_math dot atanh`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.atanh
+            fun test(x: Double): Double = atanh(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.atanh(x)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Exponential / logarithm functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `exp routes to ktox_math dot exp`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.exp
+            fun test(x: Double): Double = exp(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.exp(x)")
+    }
+
+    @Test
+    fun `expm1 routes to ktox_math dot expm1`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.expm1
+            fun test(x: Double): Double = expm1(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.expm1(x)")
+    }
+
+    @Test
+    fun `ln routes to ktox_math dot ln`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.ln
+            fun test(x: Double): Double = ln(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.ln(x)")
+    }
+
+    @Test
+    fun `ln1p routes to ktox_math dot ln1p`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.ln1p
+            fun test(x: Double): Double = ln1p(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.ln1p(x)")
+    }
+
+    @Test
+    fun `log2 routes to ktox_math dot log2`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.log2
+            fun test(x: Double): Double = log2(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.log2(x)")
+    }
+
+    @Test
+    fun `log10 routes to ktox_math dot log10`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.log10
+            fun test(x: Double): Double = log10(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.log10(x)")
+    }
+
+    @Test
+    fun `log routes to ktox_math dot log`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.log
+            fun test(x: Double, b: Double): Double = log(x, b)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.log(x, b)")
+    }
+
+    // -------------------------------------------------------------------------
+    // Other arithmetic / floating-point functions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `pow routes to ktox_math dot pow`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.pow
+            fun test(x: Double, n: Double): Double = pow(x, n)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.pow(x, n)")
+    }
+
+    @Test
+    fun `hypot routes to ktox_math dot hypot`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.hypot
+            fun test(a: Double, b: Double): Double = hypot(a, b)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.hypot(a, b)")
+    }
+
+    @Test
+    fun `sign routes to ktox_math dot sign`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.sign
+            fun test(x: Double): Double = sign(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.sign(x)")
+    }
+
+    @Test
+    fun `truncate routes to ktox_math dot truncate`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.truncate
+            fun test(x: Double): Double = truncate(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.truncate(x)")
+    }
+
+    @Test
+    fun `round routes to ktox_math dot round`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.round
+            fun test(x: Double): Double = round(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.round(x)")
+    }
+
+    @Test
+    fun `roundToInt routes to ktox_math dot roundToInt`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.roundToInt
+            fun test(x: Double): Int = roundToInt(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.roundToInt(x)")
+    }
+
+    @Test
+    fun `ceil routes to ktox_math dot ceil`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.ceil
+            fun test(x: Double): Double = ceil(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.ceil(x)")
+    }
+
+    @Test
+    fun `floor routes to ktox_math dot floor`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.floor
+            fun test(x: Double): Double = floor(x)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.floor(x)")
+    }
+}

@@ -60,11 +60,52 @@ class ExpressionTranspiler(
      * default re-assignment pattern.
      */
     private val operatorOverloadClasses: Map<String, Set<String>> = emptyMap(),
+    /**
+     * Maps unqualified Kotlin stdlib function names (imported from kotlin.math, etc.)
+     * to their Lua equivalents (e.g. `"sqrt"` → `"ktox_math.sqrt"`).
+     * Populated by [FileTranspiler] from the file's import directives.
+     */
+    private val stdlibCallMappings: Map<String, String> = emptyMap(),
+    /**
+     * Maps Kotlin stdlib receiver names to their Lua module equivalents
+     * (e.g. `"Random"` → `"ktox_random"`, `"Uuid"` → `"ktox_uuid"`).
+     * Populated by [FileTranspiler] from the file's import directives.
+     */
+    private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
 ) {
 
     companion object {
         /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
         val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+
+        /**
+         * All function names exported by [kotlin.math].
+         * When any of these appear in [stdlibCallMappings], the call is routed to
+         * the mapped Lua name (e.g. `sqrt(x)` → `ktox_math.sqrt(x)`).
+         */
+        val KOTLIN_MATH_FUNCTIONS: Set<String> = setOf(
+            "abs", "ceil", "floor", "round", "roundToInt", "roundToLong", "truncate",
+            "sqrt", "pow", "hypot", "sign",
+            "max", "min",
+            "exp", "expm1", "ln", "log", "log2", "log10", "ln1p",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
+            "nextDown", "nextUp", "nextTowards",
+            "ulp", "withSign", "IEEErem",
+            // Integer bit-operations (extension functions on Int/Long in kotlin.math)
+            "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits",
+            "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight",
+        )
+
+        /**
+         * Maps kotlin.math constant names to their [ktox_math] Lua equivalents.
+         */
+        val KOTLIN_MATH_CONSTANTS: Map<String, String> = mapOf(
+            "PI"  to "ktox_math.PI",
+            "E"   to "ktox_math.E",
+            "INF" to "ktox_math.INF",
+            "NaN" to "ktox_math.NaN",
+        )
 
         /**
          * The set of Kotlin compound-assignment operator method names.
@@ -254,6 +295,13 @@ class ExpressionTranspiler(
     /** True when [name] should be routed through a `ktox_<name>` helper. */
     private fun isKtoxLibFunction(name: String): Boolean =
         name in SCOPE_FUNCTIONS || name in ITERABLE_FUNCTIONS || name in MAP_FUNCTIONS || name in STRING_FUNCTIONS
+
+    /**
+     * Create a new [ExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
+     * that writes to [bodyWriter] but inherits all other configuration from this instance.
+     */
+    private fun makeInner(bodyWriter: LuaWriter): ExpressionTranspiler =
+        ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
 
     /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a
@@ -456,7 +504,10 @@ class ExpressionTranspiler(
             is KtAnnotatedExpression -> expr(e.baseExpression)
             is KtLabeledExpression -> expr(e.baseExpression)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e)
-            else -> "-- unsupported: ${e::class.simpleName}"
+            else -> {
+                val snippet = e.text.take(80).replace("\"", "\\\"").replace("\n", "\\n")
+                "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
+            }
         }
     }
 
@@ -517,7 +568,11 @@ class ExpressionTranspiler(
     private fun transpileName(e: KtNameReferenceExpression): String {
         val name = e.getReferencedName()
         val literal = replacements[name]
-        return if (literal != null) "\"$literal\"" else name
+        if (literal != null) return "\"$literal\""
+        // Route stdlib constants (e.g. PI → ktox_math.PI, E → ktox_math.E).
+        val stdlibConst = stdlibCallMappings[name]
+        if (stdlibConst != null) return stdlibConst
+        return name
     }
 
     // -------------------------------------------------------------------------
@@ -525,7 +580,9 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileDot(e: KtDotQualifiedExpression): String {
-        val receiver = expr(e.receiverExpression)
+        // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
+        val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver = if (rawReceiver != null) stdlibReceiverMappings[rawReceiver] ?: expr(e.receiverExpression) else expr(e.receiverExpression)
         val selector = e.selectorExpression ?: return receiver
         return when (selector) {
             is KtCallExpression -> {
@@ -535,6 +592,21 @@ class ExpressionTranspiler(
                 if (funcName == "to") {
                     val args = transpileArgs(selector)
                     return "{$receiver, $args}"
+                }
+                // obj.apply { ... } → ktox_apply(obj, function(self) body end)
+                if (funcName == "apply") {
+                    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                        ?: selector.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val bodyWriter = LuaWriter(writer.currentIndent + 1)
+                        val bodyTranspiler = makeInner(bodyWriter)
+                        val statements = lambda.bodyExpression?.statements ?: emptyList()
+                        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
+                        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
+                        val body = bodyWriter.toString().trimEnd()
+                        val indent = writer.indentOf(writer.currentIndent)
+                        return "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                    }
                 }
                 // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
                 if ((funcName == "replace" || funcName == "replaceFirst") && isFirstArgRegex(selector)) {
@@ -553,8 +625,13 @@ class ExpressionTranspiler(
                     return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                 }
                 val args = transpileArgs(selector)
-                // Static receivers (singletons / companion objects) use dot syntax
-                if (receiver in staticReceivers) {
+                // Static receivers (singletons / companion objects) use dot syntax.
+                // Also use dot syntax when the receiver is a stdlib module (e.g.
+                // ktox_random, ktox_time.Duration) — detected by a ktox_ prefix
+                // or by the raw receiver name being in stdlibReceiverMappings.
+                val isStdlibReceiver = (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver))
+                    || receiver.startsWith("ktox_")
+                if (receiver in staticReceivers || isStdlibReceiver) {
                     "$receiver.$funcName($args)"
                 } else {
                     "$receiver:$funcName($args)"
@@ -583,7 +660,8 @@ class ExpressionTranspiler(
         // an already-emitted do-block or as a return value). The full desugaring
         // only triggers at statement level via transpileLocalProperty /
         // transpileStatement.
-        val receiver = expr(e.receiverExpression)
+        val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver = if (rawReceiver != null) stdlibReceiverMappings[rawReceiver] ?: expr(e.receiverExpression) else expr(e.receiverExpression)
         val selector = e.selectorExpression ?: return receiver
         return when (selector) {
             is KtCallExpression -> {
@@ -593,6 +671,22 @@ class ExpressionTranspiler(
                 if (funcName == "to") {
                     val args = transpileArgs(selector)
                     return "$receiver ~= nil and {$receiver, $args} or nil"
+                }
+                // obj?.apply { ... } → obj ~= nil and ktox_apply(obj, function(self) body end) or nil
+                if (funcName == "apply") {
+                    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                        ?: selector.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val bodyWriter = LuaWriter(writer.currentIndent + 1)
+                        val bodyTranspiler = makeInner(bodyWriter)
+                        val statements = lambda.bodyExpression?.statements ?: emptyList()
+                        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
+                        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
+                        val body = bodyWriter.toString().trimEnd()
+                        val indent = writer.indentOf(writer.currentIndent)
+                        val call = "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        return "$receiver ~= nil and $call or nil"
+                    }
                 }
                 if (isKtoxLibFunction(funcName)) {
                     val effectiveName = MAP_ENTRY_ROUTING[funcName]
@@ -609,8 +703,11 @@ class ExpressionTranspiler(
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector)
-                // Static receivers (singletons / companion objects) use dot syntax
-                if (receiver in staticReceivers) {
+                // Static receivers (singletons / companion objects) use dot syntax.
+                // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
+                val isStdlibReceiver = (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver))
+                    || receiver.startsWith("ktox_")
+                if (receiver in staticReceivers || isStdlibReceiver) {
                     "$receiver ~= nil and $receiver.$funcName($args) or nil"
                 } else {
                     "$receiver and $receiver:$funcName($args)"
@@ -638,7 +735,7 @@ class ExpressionTranspiler(
                 ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
+                val bodyTranspiler = makeInner(bodyWriter)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
                 statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
                 statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it) }
@@ -646,6 +743,12 @@ class ExpressionTranspiler(
                 val indent = writer.indentOf(writer.currentIndent)
                 return "(function(self)\n$body\n${indent}end)($receiverExpr)"
             }
+        }
+
+        // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
+        val stdlibLua = stdlibCallMappings[callee]
+        if (calleeRef != null && stdlibLua != null) {
+            return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
@@ -679,6 +782,23 @@ class ExpressionTranspiler(
             val b = expr(e.valueArguments[1].getArgumentExpression())
             return "{$a, $b}"
         }
+
+        // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.
+        if (callee == "Random" && stdlibReceiverMappings["Random"] == "ktox_random") {
+            return "ktox_random_new($args)"
+        }
+
+        // kotlinx.datetime constructors: LocalDate(y,m,d), LocalDateTime(y,m,d,h,mi,s,ns),
+        // LocalTime(h,mi,s,ns), DatePeriod(...), DateTimePeriod(...).
+        val datetimeLua = when {
+            stdlibReceiverMappings["LocalDate"]        == "ktox_datetime.LocalDate"        && callee == "LocalDate"        -> "ktox_datetime.LocalDate.new"
+            stdlibReceiverMappings["LocalDateTime"]    == "ktox_datetime.LocalDateTime"    && callee == "LocalDateTime"    -> "ktox_datetime.LocalDateTime.new"
+            stdlibReceiverMappings["LocalTime"]        == "ktox_datetime.LocalTime"        && callee == "LocalTime"        -> "ktox_datetime.LocalTime.new"
+            stdlibReceiverMappings["DatePeriod"]       == "ktox_datetime.DatePeriod"       && callee == "DatePeriod"       -> "ktox_datetime.DatePeriod.new"
+            stdlibReceiverMappings["DateTimePeriod"]   == "ktox_datetime.DateTimePeriod"   && callee == "DateTimePeriod"   -> "ktox_datetime.DateTimePeriod.new"
+            else -> null
+        }
+        if (datetimeLua != null) return "$datetimeLua($args)"
 
         // Detect constructor calls: an unqualified name with an upper-case first
         // letter that is NOT in the replacements map (those are string literals).
@@ -1105,7 +1225,7 @@ class ExpressionTranspiler(
 
     private fun buildWhenBlock(e: KtWhenExpression): String {
         val tmp = LuaWriter()
-        val inner = ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
+        val inner = makeInner(tmp)
         inner.transpileWhen(e, asStatement = false)
         return tmp.toString().trimEnd()
     }
@@ -1256,7 +1376,7 @@ class ExpressionTranspiler(
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
         val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses)
+        val bodyTranspiler = makeInner(bodyWriter)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
         statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it) }
@@ -1340,7 +1460,7 @@ class ExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
-        ExpressionTranspiler(tmp, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses).transpileBlock(e)
+        makeInner(tmp).transpileBlock(e)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

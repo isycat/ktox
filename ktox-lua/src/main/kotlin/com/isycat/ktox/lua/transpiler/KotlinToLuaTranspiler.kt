@@ -131,6 +131,27 @@ class KotlinToLuaTranspiler : AutoCloseable {
     }
 
     /**
+     * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random, kotlin.uuid,
+     * or kotlin.time and return the set of ktox_ Lua library names that are needed
+     * (e.g. `"ktox_math"`, `"ktox_random"`).
+     *
+     * Used by [TranspileKotlinToLuaTask] to decide which companion Lua files to copy
+     * into the output directory.
+     */
+    fun detectStdlibLibs(sourceFiles: Iterable<File>): Set<String> {
+        val libs = mutableSetOf<String>()
+        for (file in sourceFiles) {
+            try {
+                val ktFile = parseFile(file)
+                libs.addAll(FileTranspiler(ktFile).requiredStdlibLibs())
+            } catch (_: Exception) {
+                // Ignore parse failures; they'll be reported during transpilation.
+            }
+        }
+        return libs
+    }
+
+    /**
      * Return the Kotlin package name declared at the top of [sourceFile],
      * or an empty string if there is none.
      */
