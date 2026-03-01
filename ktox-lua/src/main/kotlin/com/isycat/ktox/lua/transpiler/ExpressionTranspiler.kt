@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.kotlinLine
 import com.isycat.ktox.lua.LuaClassMode
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -47,11 +48,12 @@ class ExpressionTranspiler(
      */
     private val extensionProperties: Map<String, String> = emptyMap(),
     /**
-     * Names of top-level extension properties whose receiver is a user-defined
-     * (non-primitive) class.  Access `receiver.propName` is routed to
-     * `receiver:propName()` (colon getter call) for these.
+     * Maps Kotlin extension property name → Lua method name for top-level extension
+     * properties whose receiver is a user-defined (non-primitive) class.
+     * Access `receiver.kotlinName` is routed to `receiver:luaName()` (colon getter
+     * call), where `luaName` honours `@NativeName` when present.
      */
-    private val classExtensionProperties: Set<String> = emptySet(),
+    private val classExtensionProperties: Map<String, String> = emptyMap(),
     /**
      * Maps class names in the current file to the set of compound-assignment
      * operator method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
@@ -646,8 +648,8 @@ class ExpressionTranspiler(
                     PAIR_INDEX_PROPERTIES[propName] != null -> "$receiver[${PAIR_INDEX_PROPERTIES[propName]}]"
                     // Primitive extension property: receiver.propName → luaName(receiver)
                     extensionProperties[propName] != null -> "${extensionProperties[propName]}($receiver)"
-                    // Class extension property: receiver.propName → receiver:propName()
-                    propName in classExtensionProperties -> "$receiver:$propName()"
+                    // Class extension property: receiver.kotlinName → receiver:luaName()
+                    classExtensionProperties[propName] != null -> "$receiver:${classExtensionProperties[propName]}()"
                     else -> "$receiver.$propName"
                 }
             }

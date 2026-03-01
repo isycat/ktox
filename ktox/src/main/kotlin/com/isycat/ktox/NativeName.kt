@@ -13,6 +13,7 @@ package com.isycat.ktox
  * - For functions: `@NativeName("AddNewModifier")`
  */
 @Target(
+    AnnotationTarget.PROPERTY,
     AnnotationTarget.PROPERTY_GETTER,
     AnnotationTarget.PROPERTY_SETTER,
     AnnotationTarget.FUNCTION,
