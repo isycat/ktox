@@ -7,6 +7,7 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
+import org.luaj.vm2.lib.DebugLib
 import org.luaj.vm2.lib.OneArgFunction
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
@@ -99,6 +100,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
 
         // Alias println → print so transpiled Kotlin code works out of the box.
         globals["println"] = globals["print"]
+        globals.load(DebugLib())
 
         // Load the ktox-test-lib.lua runtime helpers globally before running any test file.
         val testLibStream = this::class.java.classLoader.getResourceAsStream("ktox-test-lib.lua")
@@ -114,6 +116,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
         var fileErrors = 0
         for (testFile in testFiles) {
             logger.lifecycle("  Running ${testFile.name}")
+            globals.load(DebugLib())
             try {
                 val source = testFile.readText()
                 globals.load(source, "@${testFile.name}").call()
