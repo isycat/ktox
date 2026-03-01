@@ -9,7 +9,7 @@ repositories {
 }
 
 dependencies {
-    implementation(project(":ktox"))
+    implementation(project(":ktox-core"))
     implementation(project(":ktox-annotations"))
     implementation(gradleApi())
     // NOTE: kotlin-compiler-embeddable must be `implementation` (not `compileOnly`).
