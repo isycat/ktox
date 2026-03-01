@@ -151,7 +151,7 @@ class FileTranspiler(
          * are called as receiver methods (`n.countOneBits()`) and must be
          * routed through [extensionFunctions] rather than [stdlibCallMappings].
          */
-        val KOTLIN_MATH_INT_EXT_FUNCTIONS: Set<String> = setOf(
+        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> = setOf(
             "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits",
             "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight",
         )
@@ -370,7 +370,10 @@ class FileTranspiler(
             is KtObjectDeclaration -> transpileObject(declaration)
             is KtNamedFunction -> transpileTopLevelFunction(declaration)
             is KtProperty -> transpileTopLevelProperty(declaration)
-            else -> writer.line("error(\"ktox: unsupported top-level declaration: ${declaration::class.simpleName}\")")
+            else -> {
+                val name = (declaration as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: "?"
+                writer.line("error(\"ktox: unsupported top-level declaration (${declaration::class.simpleName}): $name\")")
+            }
         }
     }
 
@@ -1406,7 +1409,7 @@ class FileTranspiler(
                             callMappings[k] = v
                         }
                         // Integer extension functions on Int/Long (receiver.fn() syntax).
-                        for (fn in KOTLIN_MATH_INT_EXT_FUNCTIONS) {
+                        for (fn in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
                             extFnMappings[fn] = "ktox_math.$fn"
                         }
                     } else {
@@ -1417,7 +1420,7 @@ class FileTranspiler(
                             callMappings[simpleName] = luaConst
                         } else if (simpleName in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
-                        } else if (simpleName in KOTLIN_MATH_INT_EXT_FUNCTIONS) {
+                        } else if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
                             extFnMappings[simpleName] = "ktox_math.$simpleName"
                         }
                     }

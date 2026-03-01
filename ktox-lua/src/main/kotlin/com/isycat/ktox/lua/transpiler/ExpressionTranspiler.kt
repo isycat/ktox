@@ -504,7 +504,10 @@ class ExpressionTranspiler(
             is KtAnnotatedExpression -> expr(e.baseExpression)
             is KtLabeledExpression -> expr(e.baseExpression)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e)
-            else -> "error(\"ktox: unsupported expression type: ${e::class.simpleName}\")"
+            else -> {
+                val snippet = e.text.take(80).replace("\"", "\\\"").replace("\n", "\\n")
+                "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
+            }
         }
     }
 

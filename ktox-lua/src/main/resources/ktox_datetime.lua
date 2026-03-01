@@ -240,11 +240,13 @@ function ktox_datetime.LocalDate.parse(s)
 end
 
 --- LocalDate.fromEpochDays(epochDays)
+-- Note: relies on os.time/os.date accepting {year=1970,...} which is standard
+-- POSIX behaviour. On platforms where os.time epoch differs, results may vary.
 function ktox_datetime.LocalDate.fromEpochDays(epochDays)
     _check(epochDays, "number", "LocalDate.fromEpochDays", "epochDays")
-    -- Convert Unix epoch days to a date using os.time.
-    local t = os.time({ year=1970, month=1, day=1, hour=0, min=0, sec=0 }) + epochDays * 86400
-    local d = os.date("*t", t)
+    local t = os.time({ year=1970, month=1, day=1, hour=0, min=0, sec=0 })
+    if not t then error("LocalDate.fromEpochDays: os.time unavailable on this platform") end
+    local d = os.date("*t", t + epochDays * 86400)
     if not d then error("LocalDate.fromEpochDays: conversion failed") end
     return { _type="LocalDate", year=d.year, month=d.month, day=d.day }
 end
@@ -254,8 +256,8 @@ function ktox_datetime.LocalDate.toEpochDays(date)
     _check_struct(date, "LocalDate", "LocalDate.toEpochDays", "date")
     local epoch0 = os.time({ year=1970, month=1, day=1, hour=0, min=0, sec=0 })
     local t = os.time({ year=date.year, month=date.month, day=date.day, hour=0, min=0, sec=0 })
-    if not t then error("LocalDate.toEpochDays: os.time failed") end
-    return math.floor((t - epoch0) / 86400)
+    if not epoch0 or not t then error("LocalDate.toEpochDays: os.time unavailable on this platform") end
+    return math.floor(os.difftime(t, epoch0) / 86400)
 end
 
 --- LocalDate.toString()
@@ -283,8 +285,9 @@ function ktox_datetime.LocalDate.plus(date, value, unit)
     local y, m, d = date.year, date.month, date.day
     local utype = unit._unit or ""
     if utype == "DAY" then
-        local t = os.time({ year=y, month=m, day=d, hour=0, min=0, sec=0 }) + value * 86400
-        local nd = os.date("*t", t)
+        local t0 = os.time({ year=y, month=m, day=d, hour=0, min=0, sec=0 })
+        if not t0 then error("LocalDate.plus: os.time unavailable on this platform") end
+        local nd = os.date("*t", t0 + value * 86400)
         return { _type="LocalDate", year=nd.year, month=nd.month, day=nd.day }
     elseif utype == "WEEK" then
         return ktox_datetime.LocalDate.plus(date, value * 7, { _unit="DAY" })
