@@ -13,12 +13,9 @@ import java.io.File
  * adds Lua-specific transpilation on top.
  */
 class KotlinToLuaTranspiler : KotlinParser() {
-
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
      *
-     * @param classMode controls how Kotlin classes are lowered to Lua.
-     *   Defaults to [LuaClassMode.LUA_METATABLE].
      * @param skipRequirePackages import FQN prefixes that should not generate
      *   a `require()` call.  Defaults to
      *   [com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
@@ -34,7 +31,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
-        allSourceFiles: Iterable<File> = listOf(sourceFile)
+        allSourceFiles: Iterable<File> = listOf(sourceFile),
     ): String {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
@@ -44,7 +41,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
             rootNamespace,
             symbolIndex,
             kotlinRelativePath,
-            allFiles
+            allFiles,
         ).transpile()
     }
 
@@ -59,7 +56,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
-        allSourceFiles: Iterable<File> = listOf(sourceFile)
+        allSourceFiles: Iterable<File> = listOf(sourceFile),
     ): TranspileResult {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
@@ -69,9 +66,8 @@ class KotlinToLuaTranspiler : KotlinParser() {
             rootNamespace,
             symbolIndex,
             kotlinRelativePath,
-            allFiles
-        )
-            .transpileWithMapping()
+            allFiles,
+        ).transpileWithMapping()
     }
 
     /**
@@ -79,7 +75,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
      * or kotlin.time and return the set of ktox_ Lua library names that are needed
      * (e.g. `"ktox_math"`, `"ktox_random"`).
      *
-     * Used by [TranspileKotlinToLuaTask] to decide which companion Lua files to copy
+     * Used by [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] to decide which companion Lua files to copy
      * into the output directory.
      */
     fun detectStdlibLibs(sourceFiles: Iterable<File>): Set<String> {
