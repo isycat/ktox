@@ -1285,6 +1285,11 @@ class KtToLuaFileTranspiler(
                     val cls = Class.forName(fqn)
                     findTranspilerOverrideReflection(cls)?.let { return it }
                 } catch (e: Exception) {
+                    throw IllegalStateException(
+                        "Could not find annotation $fqn." +
+                                "Investigate: This used to be skipped.",
+                        e,
+                    )
                 }
             }
         }
