@@ -1391,9 +1391,9 @@ class LuaFileTranspiler(
                     } ?: continue
 
                 val transpilerClass: KClass<out KtElementTranspiler<*>> =
-                    classArgument(overrideEntry, 0)
+                    classArgument(overrideEntry)
                         ?: continue
-                val target = enumArgument(overrideEntry, 1) ?: continue
+                val target = enumArgument(overrideEntry) ?: continue
                 return transpilerClass to target
             }
 
@@ -1517,7 +1517,7 @@ class LuaFileTranspiler(
     fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? =
         try {
             transpilerClass.java.getDeclaredConstructor().newInstance()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
 
@@ -1549,7 +1549,7 @@ class LuaFileTranspiler(
 
     private fun classArgument(
         entry: KtAnnotationEntry,
-        index: Int,
+        index: Int = 0,
     ): KClass<out KtElementTranspiler<*>>? {
         val arg = entry.valueArguments.getOrNull(index) ?: return null
         val expr = arg.getArgumentExpression() ?: return null
@@ -1561,14 +1561,14 @@ class LuaFileTranspiler(
         return try {
             @Suppress("UNCHECKED_CAST")
             Class.forName(fqn).kotlin as KClass<out KtElementTranspiler<*>>
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             null
         }
     }
 
     private fun enumArgument(
         entry: KtAnnotationEntry,
-        index: Int,
+        index: Int = 1,
     ): String? {
         val arg = entry.valueArguments.getOrNull(index) ?: return null
         val expr = arg.getArgumentExpression() ?: return null
@@ -1683,7 +1683,7 @@ class LuaFileTranspiler(
                         ?.filterIsInstance<KtNamedFunction>()
                         ?.filter { func ->
                             func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in ExpressionTranspiler.Companion.COMPOUND_ASSIGN_METHOD_NAMES
+                                func.name in ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
                         }?.mapNotNull { it.name }
                         ?.toSet()
                 if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
@@ -1713,10 +1713,10 @@ class LuaFileTranspiler(
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
                     if (import.isAllUnder || fqn == "kotlin.math") {
                         // Wildcard import: map all known kotlin.math functions.
-                        for (fn in ExpressionTranspiler.Companion.KOTLIN_MATH_FUNCTIONS) {
+                        for (fn in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[fn] = "ktox_math.$fn"
                         }
-                        for ((k, v) in ExpressionTranspiler.Companion.KOTLIN_MATH_CONSTANTS) {
+                        for ((k, v) in ExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
                             callMappings[k] = v
                         }
                         // Integer extension functions on Int/Long (receiver.fn() syntax).
@@ -1726,10 +1726,10 @@ class LuaFileTranspiler(
                     } else {
                         // Specific import: map only the requested name.
                         val simpleName = fqn.substringAfterLast('.')
-                        val luaConst = ExpressionTranspiler.Companion.KOTLIN_MATH_CONSTANTS[simpleName]
+                        val luaConst = ExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
                         if (luaConst != null) {
                             callMappings[simpleName] = luaConst
-                        } else if (simpleName in ExpressionTranspiler.Companion.KOTLIN_MATH_FUNCTIONS) {
+                        } else if (simpleName in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
                             // Integer extension functions are also receiver-style; register in both maps.
                             if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
