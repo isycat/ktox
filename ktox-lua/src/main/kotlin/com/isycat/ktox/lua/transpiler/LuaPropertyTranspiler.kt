@@ -107,7 +107,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         owner: org.jetbrains.kotlin.psi.KtClassOrObject?,
         isStatic: Boolean,
         ctx: TranspilerContext,
-        exprTranspiler: ExpressionTranspiler,
+        exprTranspiler: LuaExpressionTranspiler,
     ) {
         val writer = ctx.writer
         val className = owner?.name ?: "Unknown"

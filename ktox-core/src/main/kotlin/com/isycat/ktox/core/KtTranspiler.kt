@@ -173,4 +173,29 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Transpiles a block of code (multiple statements).
      */
     fun transpileBlock(block: KtBlockExpression)
+
+    fun transpileConstant(e: org.jetbrains.kotlin.psi.KtConstantExpression): String
+    fun transpileStringTemplate(e: org.jetbrains.kotlin.psi.KtStringTemplateExpression): String
+    fun transpileName(e: org.jetbrains.kotlin.psi.KtNameReferenceExpression): String
+    fun transpileThis(e: org.jetbrains.kotlin.psi.KtThisExpression): String
+    fun transpileDot(e: org.jetbrains.kotlin.psi.KtDotQualifiedExpression): String
+    fun transpileSafeDot(e: org.jetbrains.kotlin.psi.KtSafeQualifiedExpression): String
+    fun transpileCall(e: org.jetbrains.kotlin.psi.KtCallExpression): String
+    fun transpileBinary(e: org.jetbrains.kotlin.psi.KtBinaryExpression): String
+    fun transpilePrefix(e: org.jetbrains.kotlin.psi.KtPrefixExpression): String
+    fun transpilePostfix(e: org.jetbrains.kotlin.psi.KtPostfixExpression): String
+    fun transpileParenthesized(e: org.jetbrains.kotlin.psi.KtParenthesizedExpression): String
+    fun transpileIf(e: org.jetbrains.kotlin.psi.KtIfExpression): String
+    fun transpileWhen(e: org.jetbrains.kotlin.psi.KtWhenExpression): String
+    fun transpileLambda(e: org.jetbrains.kotlin.psi.KtLambdaExpression): String
+    fun transpileObjectLiteral(e: org.jetbrains.kotlin.psi.KtObjectLiteralExpression): String
+    fun transpileArrayAccess(e: org.jetbrains.kotlin.psi.KtArrayAccessExpression): String
+    fun transpileBlockExpr(e: org.jetbrains.kotlin.psi.KtBlockExpression): String
+    fun transpileReturn(e: org.jetbrains.kotlin.psi.KtReturnExpression): String
+    fun transpileThrow(e: org.jetbrains.kotlin.psi.KtThrowExpression): String
+    fun transpileIs(e: org.jetbrains.kotlin.psi.KtIsExpression): String
+    fun transpileBinaryWithTypeRHS(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS): String
+    fun transpileAnnotated(e: org.jetbrains.kotlin.psi.KtAnnotatedExpression): String
+    fun transpileLabeled(e: org.jetbrains.kotlin.psi.KtLabeledExpression): String
+    fun transpileCollectionLiteral(e: org.jetbrains.kotlin.psi.KtCollectionLiteralExpression): String
 }

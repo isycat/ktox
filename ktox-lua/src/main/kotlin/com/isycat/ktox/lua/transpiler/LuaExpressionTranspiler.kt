@@ -3,9 +3,9 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.lua.transpiler.ExpressionTranspiler.Companion.ITERABLE_FUNCTIONS
-import com.isycat.ktox.lua.transpiler.ExpressionTranspiler.Companion.MAP_FUNCTIONS
-import com.isycat.ktox.lua.transpiler.ExpressionTranspiler.Companion.SCOPE_FUNCTIONS
+import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.ITERABLE_FUNCTIONS
+import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.MAP_FUNCTIONS
+import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.SCOPE_FUNCTIONS
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -64,7 +64,7 @@ import org.jetbrains.kotlin.psi.KtWhileExpression
  * Any [KtNameReferenceExpression] whose name appears in this map is emitted
  * as a quoted Lua string literal instead of the bare identifier.
  */
-class ExpressionTranspiler(
+class LuaExpressionTranspiler(
     private val writer: LuaWriter,
     private val ownerClass: KtClassOrObject?,
     private val replacements: Map<String, String> = emptyMap(),
@@ -455,11 +455,11 @@ class ExpressionTranspiler(
             name in STRING_FUNCTIONS
 
     /**
-     * Create a new [ExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
+     * Create a new [LuaExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
      * that writes to [bodyWriter] but inherits all other configuration from this instance.
      */
-    private fun makeInner(bodyWriter: LuaWriter): ExpressionTranspiler =
-        ExpressionTranspiler(
+    private fun makeInner(bodyWriter: LuaWriter): LuaExpressionTranspiler =
+        LuaExpressionTranspiler(
             bodyWriter,
             ownerClass,
             replacements,
@@ -475,8 +475,6 @@ class ExpressionTranspiler(
         )
 
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
-
-    fun getOwnerClassName(): String? = ownerClass?.name
 
     /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a
@@ -723,7 +721,7 @@ class ExpressionTranspiler(
             }
 
             is KtThisExpression -> {
-                "self"
+                transpileThis(e)
             }
 
             is KtDotQualifiedExpression -> {
@@ -751,15 +749,15 @@ class ExpressionTranspiler(
             }
 
             is KtParenthesizedExpression -> {
-                "(${expr(e.expression)})"
+                transpileParenthesized(e)
             }
 
             is KtIfExpression -> {
-                transpileIfExpr(e)
+                transpileIf(e)
             }
 
             is KtWhenExpression -> {
-                transpileWhenExpr(e)
+                transpileWhen(e)
             }
 
             is KtLambdaExpression -> {
@@ -767,7 +765,7 @@ class ExpressionTranspiler(
             }
 
             is KtObjectLiteralExpression -> {
-                "{}"
+                transpileObjectLiteral(e)
             }
 
             is KtArrayAccessExpression -> {
@@ -779,11 +777,11 @@ class ExpressionTranspiler(
             }
 
             is KtReturnExpression -> {
-                "return ${expr(e.returnedExpression)}"
+                transpileReturn(e)
             }
 
             is KtThrowExpression -> {
-                "error(${expr(e.thrownExpression)})"
+                transpileThrow(e)
             }
 
             is KtIsExpression -> {
@@ -791,16 +789,16 @@ class ExpressionTranspiler(
             }
 
             is KtBinaryExpressionWithTypeRHS -> {
-                expr(e.left)
+                transpileBinaryWithTypeRHS(e)
             }
 
             // type cast – just emit value
             is KtAnnotatedExpression -> {
-                expr(e.baseExpression)
+                transpileAnnotated(e)
             }
 
             is KtLabeledExpression -> {
-                expr(e.baseExpression)
+                transpileLabeled(e)
             }
 
             is KtCollectionLiteralExpression -> {
@@ -818,6 +816,46 @@ class ExpressionTranspiler(
         }
     }
 
+    override fun transpileThis(e: KtThisExpression): String {
+        return "self"
+    }
+
+    override fun transpileParenthesized(e: KtParenthesizedExpression): String {
+        return "(${expr(e.expression)})"
+    }
+
+    override fun transpileIf(e: KtIfExpression): String {
+        return transpileIfExpr(e)
+    }
+
+    override fun transpileWhen(e: KtWhenExpression): String {
+        return transpileWhenExpr(e)
+    }
+
+    override fun transpileObjectLiteral(e: KtObjectLiteralExpression): String {
+        return "{}"
+    }
+
+    override fun transpileReturn(e: KtReturnExpression): String {
+        return "return ${expr(e.returnedExpression)}"
+    }
+
+    override fun transpileThrow(e: KtThrowExpression): String {
+        return "error(${expr(e.thrownExpression)})"
+    }
+
+    override fun transpileBinaryWithTypeRHS(e: KtBinaryExpressionWithTypeRHS): String {
+        return expr(e.left)
+    }
+
+    override fun transpileAnnotated(e: KtAnnotatedExpression): String {
+        return expr(e.baseExpression)
+    }
+
+    override fun transpileLabeled(e: KtLabeledExpression): String {
+        return expr(e.baseExpression)
+    }
+
     // -------------------------------------------------------------------------
     // Constant / literal
     // -------------------------------------------------------------------------
@@ -826,7 +864,7 @@ class ExpressionTranspiler(
     // the actual PSI node elementType (which is NULL / BOOLEAN_CONSTANT), so we
     // use text comparison instead. true/false happen to work via the else branch
     // (e.text), but null must be mapped explicitly to Lua's `nil`.
-    private fun transpileConstant(e: KtConstantExpression): String = if (e.text == "null") "nil" else e.text
+    override fun transpileConstant(e: KtConstantExpression): String = if (e.text == "null") "nil" else e.text
 
     // -------------------------------------------------------------------------
     // String template
@@ -842,7 +880,7 @@ class ExpressionTranspiler(
             .replace("\t", "\\t")
             .replace("\u0000", "\\0")
 
-    private fun transpileStringTemplate(e: KtStringTemplateExpression): String {
+    override fun transpileStringTemplate(e: KtStringTemplateExpression): String {
         if (e.entries.isEmpty()) return "\"\""
         // If there are only literal entries, emit a quoted string directly.
         if (e.entries.all { it is KtLiteralStringTemplateEntry }) {
@@ -882,7 +920,7 @@ class ExpressionTranspiler(
     // Names / identifiers
     // -------------------------------------------------------------------------
 
-    private fun transpileName(e: KtNameReferenceExpression): String {
+    override fun transpileName(e: KtNameReferenceExpression): String {
         val name = e.getReferencedName()
         val literal = replacements[name]
         if (literal != null) return "\"$literal\""
@@ -896,7 +934,7 @@ class ExpressionTranspiler(
     // Qualified access  (a.b  or  a?.b)
     // -------------------------------------------------------------------------
 
-    private fun transpileDot(e: KtDotQualifiedExpression): String {
+    override fun transpileDot(e: KtDotQualifiedExpression): String {
         // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
         val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
         val receiver =
@@ -993,7 +1031,7 @@ class ExpressionTranspiler(
         }
     }
 
-    private fun transpileSafeDot(e: KtSafeQualifiedExpression): String {
+    override fun transpileSafeDot(e: KtSafeQualifiedExpression): String {
         // Flat fallback for safe access used in an expression context (e.g. inside
         // an already-emitted do-block or as a return value). The full desugaring
         // only triggers at statement level via transpileLocalProperty /
@@ -1079,7 +1117,7 @@ class ExpressionTranspiler(
     // Function calls
     // -------------------------------------------------------------------------
 
-    private fun transpileCall(e: KtCallExpression): String {
+    override fun transpileCall(e: KtCallExpression): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: expr(e.calleeExpression)
         val args = transpileArgs(e)
@@ -1212,7 +1250,7 @@ class ExpressionTranspiler(
     // Binary / unary operators
     // -------------------------------------------------------------------------
 
-    private fun transpileBinary(e: KtBinaryExpression): String {
+    override fun transpileBinary(e: KtBinaryExpression): String {
         val left = expr(e.left)
         val right = expr(e.right)
         val op =
@@ -1572,7 +1610,7 @@ class ExpressionTranspiler(
         }
     }
 
-    private fun transpilePrefix(e: KtPrefixExpression): String {
+    override fun transpilePrefix(e: KtPrefixExpression): String {
         val operand = expr(e.baseExpression)
         return when (e.operationToken) {
             KtTokens.MINUS -> {
@@ -1598,7 +1636,7 @@ class ExpressionTranspiler(
         }
     }
 
-    private fun transpilePostfix(e: KtPostfixExpression): String {
+    override fun transpilePostfix(e: KtPostfixExpression): String {
         val operand = expr(e.baseExpression)
         return when (e.operationToken) {
             KtTokens.PLUSPLUS -> "$operand = $operand + 1"
@@ -1920,7 +1958,7 @@ class ExpressionTranspiler(
     // Lambda
     // -------------------------------------------------------------------------
 
-    private fun transpileLambda(e: KtLambdaExpression): String {
+    override fun transpileLambda(e: KtLambdaExpression): String {
         val params =
             if (e.valueParameters.isEmpty()) {
                 // Kotlin implicit lambda parameter: 'it'. Detect whether the body
@@ -2023,7 +2061,7 @@ class ExpressionTranspiler(
     // Array access
     // -------------------------------------------------------------------------
 
-    private fun transpileArrayAccess(e: KtArrayAccessExpression): String {
+    override fun transpileArrayAccess(e: KtArrayAccessExpression): String {
         val arr = expr(e.arrayExpression)
         val indices = e.indexExpressions.joinToString("][") { expr(it) }
         return "$arr[$indices]"
@@ -2033,7 +2071,7 @@ class ExpressionTranspiler(
     // Block as expression
     // -------------------------------------------------------------------------
 
-    private fun transpileBlockExpr(e: KtBlockExpression): String {
+    override fun transpileBlockExpr(e: KtBlockExpression): String {
         val statements = e.statements
         if (statements.size == 1) return expr(statements[0])
         val tmp = LuaWriter()
@@ -2045,7 +2083,7 @@ class ExpressionTranspiler(
     // `is` check
     // -------------------------------------------------------------------------
 
-    private fun transpileIs(e: KtIsExpression): String {
+    override fun transpileIs(e: KtIsExpression): String {
         val operand = expr(e.leftHandSide)
         val type = e.typeReference?.text ?: "?"
         val check = "-- is $type check on $operand"
@@ -2056,7 +2094,7 @@ class ExpressionTranspiler(
     // Collection literal  [a, b, c]
     // -------------------------------------------------------------------------
 
-    private fun transpileCollectionLiteral(e: KtCollectionLiteralExpression): String {
+    override fun transpileCollectionLiteral(e: KtCollectionLiteralExpression): String {
         val items = e.getInnerExpressions().joinToString(", ") { expr(it) }
         return "{$items}"
     }

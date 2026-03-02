@@ -242,7 +242,7 @@ class LuaFileTranspiler(
      * Maps Kotlin extension function name -> Lua name for **primitive-receiver**
      * extensions only (e.g. `"wordCount"` -> `"string_wordCount"`).
      * Class-receiver extensions fall through to normal colon-call dispatch.
-     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
+     * Populated at the start of [transpile] and passed to [LuaExpressionTranspiler].
      */
     private var extensionFunctions: Map<String, String> = emptyMap()
 
@@ -250,7 +250,7 @@ class LuaFileTranspiler(
      * Maps Kotlin extension property name -> Lua getter-function name for
      * **primitive-receiver** extension properties only
      * (e.g. `"wordCount"` -> `"string_wordCount"`).
-     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
+     * Populated at the start of [transpile] and passed to [LuaExpressionTranspiler].
      */
     private var extensionProperties: Map<String, String> = emptyMap()
 
@@ -265,7 +265,7 @@ class LuaFileTranspiler(
 
     /**
      * Names of top-level object declarations (singletons) and classes that own a
-     * companion object in this file.  Passed to [ExpressionTranspiler] so that
+     * companion object in this file.  Passed to [LuaExpressionTranspiler] so that
      * method calls on these names use `.` (dot) rather than `:` (colon) syntax.
      */
     private var staticReceivers: Set<String> = emptySet()
@@ -495,9 +495,9 @@ class LuaFileTranspiler(
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
     }
 
-    /** Create an [ExpressionTranspiler] wired with the current replacements map. */
+    /** Create an [LuaExpressionTranspiler] wired with the current replacements map. */
     internal fun makeExpr(ownerClass: KtClassOrObject?) =
-        ExpressionTranspiler(
+        LuaExpressionTranspiler(
             writer,
             ownerClass,
             replacements,
@@ -517,7 +517,7 @@ class LuaFileTranspiler(
      */
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
-        override val expressionTranspiler: ExpressionTranspiler,
+        override val expressionTranspiler: LuaExpressionTranspiler,
         internal val fileTranspiler: LuaFileTranspiler,
     ) : TranspilerContext {
         override val hasMain: Boolean
@@ -537,7 +537,7 @@ class LuaFileTranspiler(
     /**
      * Scan [file] for every top-level property or function annotated with
      * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name -> literal
-     * string value.  These entries will be inlined by [ExpressionTranspiler]
+     * string value.  These entries will be inlined by [LuaExpressionTranspiler]
      * whenever their name appears as a reference.
      */
     private fun collectReplacements(): Map<String, String> {
@@ -651,7 +651,7 @@ class LuaFileTranspiler(
     /**
      * Collect a map of class name -> set of compound-assignment operator method names
      * for every class in this file that defines any of the operators in
-     * [ExpressionTranspiler.Companion.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
+     * [LuaExpressionTranspiler.Companion.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
      * `timesAssign`, `divAssign`, `remAssign`).
      *
      * Used to detect `obj OP= arg` patterns where `obj` is an instance of such a class,
@@ -668,7 +668,7 @@ class LuaFileTranspiler(
                         ?.filterIsInstance<KtNamedFunction>()
                         ?.filter { func ->
                             func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in ExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
+                                func.name in LuaExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
                         }?.mapNotNull { it.name }
                         ?.toSet()
                 if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
@@ -698,10 +698,10 @@ class LuaFileTranspiler(
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
                     if (import.isAllUnder || fqn == "kotlin.math") {
                         // Wildcard import: map all known kotlin.math functions.
-                        for (fn in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                        for (fn in LuaExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[fn] = "ktox_math.$fn"
                         }
-                        for ((k, v) in ExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
+                        for ((k, v) in LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
                             callMappings[k] = v
                         }
                         // Integer extension functions on Int/Long (receiver.fn() syntax).
@@ -711,10 +711,10 @@ class LuaFileTranspiler(
                     } else {
                         // Specific import: map only the requested name.
                         val simpleName = fqn.substringAfterLast('.')
-                        val luaConst = ExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
+                        val luaConst = LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
                         if (luaConst != null) {
                             callMappings[simpleName] = luaConst
-                        } else if (simpleName in ExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                        } else if (simpleName in LuaExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
                             // Integer extension functions are also receiver-style; register in both maps.
                             if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
