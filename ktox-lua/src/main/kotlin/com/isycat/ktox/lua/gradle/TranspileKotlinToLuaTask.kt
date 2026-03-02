@@ -72,7 +72,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
     /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
-     * transpiled output.  Defaults to [com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * transpiled output.  Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>

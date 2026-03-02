@@ -9,8 +9,8 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
-import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
-import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
+import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
+import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotated
@@ -44,7 +44,7 @@ import kotlin.reflect.KClass
  *   E.g., with `"com.isycat.pocket"`, the import `com.isycat.pocket.utils.Foo`
  *   becomes `require("utils/Foo")` instead of `require("com/isycat/pocket/utils/Foo")`.
  */
-class KtToLuaFileTranspiler(
+class LuaFileTranspiler(
     private val file: KtFile,
     private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
     private val rootNamespace: String = "",
@@ -1475,7 +1475,7 @@ class KtToLuaFileTranspiler(
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
         private val exprTranspiler: ExpressionTranspiler,
-        private val fileTranspiler: KtToLuaFileTranspiler,
+        private val fileTranspiler: LuaFileTranspiler,
     ) : TranspilerContext {
         override fun expr(element: KtElement?): String =
             if (element is KtExpression) exprTranspiler.expr(element) else ""
