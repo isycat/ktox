@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.lua.LuaClassMode
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
@@ -17,16 +16,11 @@ import org.jetbrains.kotlin.psi.*
  * `@ReplaceReferencesWithLiteral` to their replacement string values.
  * Any [KtNameReferenceExpression] whose name appears in this map is emitted
  * as a quoted Lua string literal instead of the bare identifier.
- *
- * [classMode] controls how constructor call expressions are emitted:
- * - [LuaClassMode.LUA_METATABLE]: `ClassName(args)` → `ClassName:new(args)`
- * - [LuaClassMode.DOTA2_CLASS]: constructor calls are emitted as an error comment
  */
 class ExpressionTranspiler(
     private val writer: LuaWriter,
     private val ownerClass: String?,
     private val replacements: Map<String, String> = emptyMap(),
-    private val classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
     /**
      * Maps Kotlin extension function name → Lua name for **primitive-receiver**
      * extensions only (e.g. `"wordCount"` → `"string_wordCount"`).
@@ -74,6 +68,8 @@ class ExpressionTranspiler(
      * Populated by [FileTranspiler] from the file's import directives.
      */
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
+    private val allFiles: List<org.jetbrains.kotlin.psi.KtFile> = emptyList(),
+    private val fileTranspiler: FileTranspiler? = null
 ) {
 
     companion object {
@@ -303,7 +299,9 @@ class ExpressionTranspiler(
      * that writes to [bodyWriter] but inherits all other configuration from this instance.
      */
     private fun makeInner(bodyWriter: LuaWriter): ExpressionTranspiler =
-        ExpressionTranspiler(bodyWriter, ownerClass, replacements, classMode, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings)
+        ExpressionTranspiler(bodyWriter, ownerClass, replacements, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings, allFiles, fileTranspiler)
+
+    fun getOwnerClass(): String? = ownerClass
 
     /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a
@@ -726,9 +724,30 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     private fun transpileCall(e: KtCallExpression): String {
-        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val calleeRef = e.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: expr(e.calleeExpression)
         val args = transpileArgs(e)
+
+        // 1. Check for annotation-driven constructor call overrides
+        // A constructor call can be overridden if the class it's calling has an override.
+        // Since we don't have a full TypeContext, we check if the callee name matches
+        // an annotated class in the current file set.
+        if (calleeRef != null && callee.firstOrNull()?.isUpperCase() == true) {
+            val targetClass = allFiles.flatMap { it.declarations }
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                .firstOrNull { it.name == callee }
+            
+            if (targetClass != null) {
+                val override = fileTranspiler?.findTranspilerOverride(targetClass)
+                if (override != null) {
+                    val context = FileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
+                    val transpiler = context.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
+                    if (transpiler != null) {
+                        return transpiler.transpileConstructorCall(e, context)
+                    }
+                }
+            }
+        }
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
         if (callee == "with" && e.valueArguments.isNotEmpty()) {
@@ -811,11 +830,7 @@ class ExpressionTranspiler(
             && replacements[callee] == null
             && e.typeArguments.isEmpty()
 
-        return when {
-            isConstructorCall && classMode == LuaClassMode.LUA_METATABLE ->
-                "$callee:new($args)"
-            else -> "$callee($args)"
-        }
+        return if (isConstructorCall) "$callee:new($args)" else "$callee($args)"
     }
 
     private fun transpileArgs(e: KtCallExpression): String =

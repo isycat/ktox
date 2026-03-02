@@ -1,4 +1,6 @@
-package com.isycat.ktox.lua.annotations
+package com.isycat.ktox.lua.dota
+
+import com.isycat.ktox.core.KtTranspilerOverride
 
 /**
  * Marks a Kotlin class as a Dota 2 engine-bound class, lowered to the
@@ -13,9 +15,6 @@ package com.isycat.ktox.lua.annotations
  * The engine creates instances; no Lua constructor is generated.
  * Methods are emitted with `:` style as normal.
  *
- * Without this annotation the project-level `defaultClassMode` applies
- * (default: `LuaClassMode.LUA_METATABLE`).
- *
  * Usage:
  * ```kotlin
  * @Dota2Class
@@ -26,4 +25,8 @@ package com.isycat.ktox.lua.annotations
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
+@KtTranspilerOverride(
+    transpilerClass = Dota2ClassTranspiler::class,
+    target = AnnotationTarget.CLASS
+)
 annotation class Dota2Class

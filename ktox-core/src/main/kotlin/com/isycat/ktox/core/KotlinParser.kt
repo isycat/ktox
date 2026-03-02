@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
@@ -114,6 +115,37 @@ open class KotlinParser : AutoCloseable {
             }
         }
         return index
+    }
+
+    /**
+     * Finds any annotation on [annotated] that carries the `@TranspilerOverride`
+     * annotation.
+     *
+     * To support this without a full TypeContext, we check if the annotation's
+     * declaration is among the [sourceFiles] and if it is annotated with
+     * `@TranspilerOverride`.
+     */
+    fun findTranspilerOverride(
+        annotated: KtAnnotated,
+        sourceFiles: Iterable<KtFile>,
+    ): Pair<String, String>? {
+        for (entry in annotated.annotationEntries) {
+            val shortName = entry.shortName?.asString() ?: continue
+            // Search for the declaration of this annotation
+            for (file in sourceFiles) {
+                val decl = file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                    .firstOrNull { it.isAnnotation() && it.name == shortName } ?: continue
+
+                val overrideEntry = decl.annotationEntries.firstOrNull {
+                    it.shortName?.asString() == KtTranspilerOverride::class.simpleName
+                } ?: continue
+
+                val transpilerClass = stringArgument(overrideEntry, 0) ?: continue
+                val target = enumArgument(overrideEntry, 1) ?: continue
+                return transpilerClass to target
+            }
+        }
+        return null
     }
 
     override fun close() {

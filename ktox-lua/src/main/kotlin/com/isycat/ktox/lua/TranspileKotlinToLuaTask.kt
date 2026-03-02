@@ -72,13 +72,6 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     abstract val includePackages: ListProperty<String>
 
     /**
-     * Class lowering strategy — see [LuaClassMode] for available options.
-     * Defaults to [LuaClassMode.LUA_METATABLE].
-     */
-    @get:Input
-    abstract val classMode: Property<LuaClassMode>
-
-    /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
      * transpiled output.  Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
@@ -138,7 +131,6 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
         val transpiler = KotlinToLuaTranspiler()
         val packageFilter = includePackages.get()
-        val mode = classMode.get()
         val skipPackages = skipRequirePackages.get()
         val rootPkg = rootNamespace.get()
 
@@ -172,7 +164,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         return@forEach
                     }
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
-                    val result = transpiler.transpileWithMapping(ktFile, mode, skipPackages, rootPkg, symbolIndex, relativePath)
+                    val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, relativePath)
                     if (result.lua.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)

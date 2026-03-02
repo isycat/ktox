@@ -18,7 +18,7 @@ package com.isycat.ktox.lua.transpiler
  *   non-zero value when building a fragment that will be embedded inside
  *   an already-indented context (e.g. a lambda body).
  */
-class LuaWriter(initialIndent: Int = 0) {
+class LuaWriter(initialIndent: Int = 0) : com.isycat.ktox.core.TranspilerWriter {
     private val sb = StringBuilder()
     private var indent = initialIndent
     private val indentUnit = "    "
@@ -33,7 +33,7 @@ class LuaWriter(initialIndent: Int = 0) {
      * call to [line] / [beginBlock] / [endBlock].  Retains its value between
      * calls; setting it to `null` disables recording until the next assignment.
      */
-    var sourceLineHint: Int? = null
+    override var sourceLineHint: Int? = null
 
     /** Running count of Lua output lines emitted so far (1-based). */
     private var luaLineCount = 0
@@ -60,15 +60,15 @@ class LuaWriter(initialIndent: Int = 0) {
     /** Return the whitespace prefix for [level] indentation steps. */
     fun indentOf(level: Int): String = indentUnit.repeat(level)
 
-    fun indent() { indent++ }
-    fun dedent() { if (indent > 0) indent-- }
+    override fun indent() { indent++ }
+    override fun dedent() { if (indent > 0) indent-- }
 
     // -------------------------------------------------------------------------
     // Output methods
     // -------------------------------------------------------------------------
 
     /** Append a complete line (with current indentation + newline). */
-    fun line(text: String = "") {
+    override fun line(text: String) {
         val hint = sourceLineHint
         // text may contain embedded newlines (e.g. inlined lambda bodies).
         // Count ALL Lua lines that will be added and record each one.
@@ -87,6 +87,9 @@ class LuaWriter(initialIndent: Int = 0) {
         }
     }
 
+    /** Append an empty line. */
+    fun line() = line("")
+
     /** Append raw text without indentation or newline. */
     fun raw(text: String) {
         luaLineCount += text.count { it == '\n' }
@@ -94,16 +97,19 @@ class LuaWriter(initialIndent: Int = 0) {
     }
 
     /** Open a block with [header], increase indent. */
-    fun beginBlock(header: String) {
+    override fun beginBlock(header: String) {
         line(header)
         indent()
     }
 
     /** Decrease indent and write [footer]. */
-    fun endBlock(footer: String = "end") {
+    override fun endBlock(footer: String) {
         dedent()
         line(footer)
     }
+
+    /** Decrease indent and write default Lua "end" footer. */
+    fun endBlock() = endBlock("end")
 
     override fun toString(): String = sb.toString()
 }

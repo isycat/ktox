@@ -43,7 +43,6 @@ class KotlinToLuaPlugin : Plugin<Project> {
             }
             task.outputDirectory.convention(extension.outputDirectory)
             task.includePackages.convention(extension.includePackages)
-            task.classMode.convention(extension.defaultClassMode)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
@@ -99,12 +98,6 @@ class KotlinToLuaPlugin : Plugin<Project> {
 abstract class KotlinToLuaExtension {
     /** Optional list of package prefixes to include; empty means include all. */
     abstract val includePackages: ListProperty<String>
-
-    /**
-     * Class lowering strategy used when transpiling Kotlin classes to Lua.
-     * Defaults to [LuaClassMode.LUA_METATABLE].
-     */
-    abstract val defaultClassMode: Property<LuaClassMode>
 
     /**
      * Import FQN prefixes that should NOT generate a `require()` call.
@@ -193,8 +186,6 @@ abstract class KotlinToLuaExtension {
 
     init {
         includePackages.convention(emptyList())
-        @Suppress("UNCHECKED_CAST")
-        (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
         skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
         rootNamespace.convention("")
         luaEntryPoint.convention("")

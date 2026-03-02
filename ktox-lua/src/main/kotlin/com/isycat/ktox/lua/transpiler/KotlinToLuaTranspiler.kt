@@ -2,7 +2,6 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.TranspileResult
-import com.isycat.ktox.lua.LuaClassMode
 import java.io.File
 
 /**
@@ -30,14 +29,15 @@ class KotlinToLuaTranspiler : KotlinParser() {
      */
     fun transpile(
         sourceFile: File,
-        classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
         skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
+        allSourceFiles: Iterable<File> = listOf(sourceFile)
     ): String {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath).transpile()
+        val allFiles = allSourceFiles.map { parseFile(it) }
+        return FileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles).transpile()
     }
 
     /**
@@ -47,14 +47,15 @@ class KotlinToLuaTranspiler : KotlinParser() {
      */
     fun transpileWithMapping(
         sourceFile: File,
-        classMode: LuaClassMode = LuaClassMode.LUA_METATABLE,
         skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
+        allSourceFiles: Iterable<File> = listOf(sourceFile)
     ): TranspileResult {
         val ktFile = parseFile(sourceFile)
-        return FileTranspiler(ktFile, classMode, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath)
+        val allFiles = allSourceFiles.map { parseFile(it) }
+        return FileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles)
             .transpileWithMapping()
     }
 
