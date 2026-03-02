@@ -1,6 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler
 import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
@@ -13,7 +13,7 @@ import kotlin.test.assertTrue
 
 /**
  * Tests for the sourcemap registration call (`ktox_sourcemap_traceback(...)`)
- * emitted by [FileTranspiler] in every generated Lua module.
+ * emitted by [KtToLuaFileTranspiler] in every generated Lua module.
  */
 class TranspilerSourcemapTest {
 
@@ -248,7 +248,7 @@ class TranspilerSourcemapTest {
             """.trimIndent()
         )
         assertFalse(
-            lua.contains(FileTranspiler.SOURCEMAP_PLACEHOLDER),
+            lua.contains(KtToLuaFileTranspiler.SOURCEMAP_PLACEHOLDER),
             "SOURCEMAP_PLACEHOLDER must be replaced in final output",
         )
     }

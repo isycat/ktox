@@ -1,6 +1,5 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
 import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
@@ -73,7 +72,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
     /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
-     * transpiled output.  Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * transpiled output.  Defaults to [KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>

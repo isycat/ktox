@@ -20,7 +20,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
      *   Defaults to [LuaClassMode.LUA_METATABLE].
      * @param skipRequirePackages import FQN prefixes that should not generate
      *   a `require()` call.  Defaults to
-     *   [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     *   [KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      * @param rootNamespace package prefix stripped from `require()` paths.
      *   Empty string (default) means no stripping.
      * @param symbolIndex project-wide map from declaration FQN to require path,
@@ -29,7 +29,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
      */
     fun transpile(
         sourceFile: File,
-        skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        skipRequirePackages: Set<String> = KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
@@ -37,17 +37,17 @@ class KotlinToLuaTranspiler : KotlinParser() {
     ): String {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
-        return FileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles).transpile()
+        return KtToLuaFileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles).transpile()
     }
 
     /**
      * Like [transpile] but also returns the source mapping.
      *
-     * @see FileTranspiler.transpileWithMapping
+     * @see KtToLuaFileTranspiler.transpileWithMapping
      */
     fun transpileWithMapping(
         sourceFile: File,
-        skipRequirePackages: Set<String> = FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        skipRequirePackages: Set<String> = KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
@@ -55,7 +55,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
     ): TranspileResult {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
-        return FileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles)
+        return KtToLuaFileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles)
             .transpileWithMapping()
     }
 
@@ -72,7 +72,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
-                libs.addAll(FileTranspiler(ktFile).requiredStdlibLibs())
+                libs.addAll(KtToLuaFileTranspiler(ktFile).requiredStdlibLibs())
             } catch (_: Exception) {
                 // Ignore parse failures; they'll be reported during transpilation.
             }

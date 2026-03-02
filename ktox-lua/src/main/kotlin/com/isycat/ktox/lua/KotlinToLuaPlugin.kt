@@ -1,6 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -101,7 +101,7 @@ abstract class KotlinToLuaExtension {
 
     /**
      * Import FQN prefixes that should NOT generate a `require()` call.
-     * Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * Defaults to [KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     abstract val skipRequirePackages: SetProperty<String>
 
@@ -186,7 +186,7 @@ abstract class KotlinToLuaExtension {
 
     init {
         includePackages.convention(emptyList())
-        skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
+        skipRequirePackages.convention(KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
         rootNamespace.convention("")
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")

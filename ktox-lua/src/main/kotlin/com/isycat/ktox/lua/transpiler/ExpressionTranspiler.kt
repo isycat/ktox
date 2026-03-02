@@ -59,17 +59,17 @@ class ExpressionTranspiler(
     /**
      * Maps unqualified Kotlin stdlib function names (imported from kotlin.math, etc.)
      * to their Lua equivalents (e.g. `"sqrt"` → `"ktox_math.sqrt"`).
-     * Populated by [FileTranspiler] from the file's import directives.
+     * Populated by [KtToLuaFileTranspiler] from the file's import directives.
      */
     private val stdlibCallMappings: Map<String, String> = emptyMap(),
     /**
      * Maps Kotlin stdlib receiver names to their Lua module equivalents
      * (e.g. `"Random"` → `"ktox_random"`, `"Uuid"` → `"ktox_uuid"`).
-     * Populated by [FileTranspiler] from the file's import directives.
+     * Populated by [KtToLuaFileTranspiler] from the file's import directives.
      */
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<org.jetbrains.kotlin.psi.KtFile> = emptyList(),
-    private val fileTranspiler: FileTranspiler? = null
+    private val fileTranspiler: KtToLuaFileTranspiler? = null
 ) {
 
     companion object {
@@ -107,7 +107,7 @@ class ExpressionTranspiler(
 
         /**
          * The set of Kotlin compound-assignment operator method names.
-         * Used by [FileTranspiler] to collect which classes define any of these
+         * Used by [KtToLuaFileTranspiler] to collect which classes define any of these
          * operators, and by [resolveCompoundAssignOverload] to dispatch them.
          *
          * | Kotlin token | method name  |
@@ -740,7 +740,7 @@ class ExpressionTranspiler(
             if (targetClass != null) {
                 val override = fileTranspiler?.findTranspilerOverride(targetClass)
                 if (override != null) {
-                    val context = FileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
+                    val context = KtToLuaFileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
                     val transpiler = context.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
                     if (transpiler != null) {
                         return transpiler.transpileConstructorCall(e, context)

@@ -9,8 +9,8 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
-import com.isycat.ktox.lua.transpiler.FileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
-import com.isycat.ktox.lua.transpiler.FileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotated
@@ -42,7 +42,7 @@ import kotlin.reflect.KClass
  *   E.g., with `"com.isycat.pocket"`, the import `com.isycat.pocket.utils.Foo`
  *   becomes `require("utils/Foo")` instead of `require("com/isycat/pocket/utils/Foo")`.
  */
-class FileTranspiler(
+class KtToLuaFileTranspiler(
     private val file: KtFile,
     private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
     private val rootNamespace: String = "",
@@ -1177,7 +1177,7 @@ class FileTranspiler(
     }
 
     /**
-     * Resolve the Lua function name for [func], preferring a [NativeName]
+     * Resolve the Lua function name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
      * annotation if present.
      */
     private fun resolveMethodName(func: KtNamedFunction): String =
@@ -1242,6 +1242,8 @@ class FileTranspiler(
                                 val cls = Class.forName(fqn)
                                 findTranspilerOverrideReflection(cls)?.let { return it }
                             } catch (e: Exception) {
+                                throw IllegalStateException("Could not find class $typeName. " +
+                                        "Investigate: This used to be skipped.", e)
                             }
                         }
                     }
@@ -1338,7 +1340,7 @@ class FileTranspiler(
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
         private val exprTranspiler: ExpressionTranspiler,
-        private val fileTranspiler: FileTranspiler
+        private val fileTranspiler: KtToLuaFileTranspiler
     ) : TranspilerContext {
         override fun expr(element: org.jetbrains.kotlin.psi.KtElement?): String =
             if (element is org.jetbrains.kotlin.psi.KtExpression) exprTranspiler.expr(element) else ""
