@@ -10,7 +10,7 @@ import com.isycat.ktox.core.TranspilerWriter
  * `(luaLine, kotlinLine)` pair is appended to [sparseMapping].  The mapping is
  * intentionally sparse — lines produced without a hint (blank separator lines,
  * structural `end` keywords, etc.) are omitted and are filled in later by
- * [TranspileKotlinToLuaTask] using a forward-fill pass.
+ * [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] using a forward-fill pass.
  *
  * Multi-line text passed to [line] (e.g. an inlined lambda body with embedded
  * `\n`) is handled correctly: every Lua line in the block is attributed to the
@@ -45,7 +45,7 @@ class LuaWriter(
     /**
      * Sparse list of `(luaLine, kotlinLine)` pairs recorded during output.
      * Only lines emitted while [sourceLineHint] is non-null appear here.
-     * Use [TranspileKotlinToLuaTask] (or a caller) to forward-fill gaps and
+     * Use [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] (or a caller) to forward-fill gaps and
      * obtain a dense mapping.
      */
     val sparseMapping: List<Pair<Int, Int>> get() = _sparseMapping
