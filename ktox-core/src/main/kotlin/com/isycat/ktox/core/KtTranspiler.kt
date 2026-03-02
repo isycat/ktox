@@ -40,12 +40,12 @@ interface TranspilerContext {
     /**
      * Lower an arbitrary Kotlin element into its target language representation.
      */
-    fun expr(element: org.jetbrains.kotlin.psi.KtElement?): String
+    fun expr(element: KtElement?): String
 
     /**
      * Transpiles an arbitrary [KtElement] using default logic.
      */
-    fun transpileDefault(element: org.jetbrains.kotlin.psi.KtElement)
+    fun transpileDefault(element: KtElement)
 
     /**
      * Returns a transpiler instance for the given transpiler class.
