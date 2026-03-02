@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 
@@ -259,6 +260,81 @@ object LuaClassTranspiler : KtClassTranspiler {
                 writer.endBlock("end")
             }
         }
+    }
+
+    override fun transpileInterfaceDeclaration(
+        iface: KtClass,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val name = iface.name ?: return
+        writer.line("-- Interface: $name")
+        writer.line("local $name = {}")
+        writer.line("$name.__index = $name")
+        writer.line()
+
+        iface.body?.let { body ->
+            for (member in body.declarations) {
+                when (member) {
+                    is KtNamedFunction -> {
+                        val funcName = member.name ?: continue
+                        val params = member.valueParameters.joinToString(", ") { it.name ?: "_" }
+                        writer.line("function $name:$funcName($params) end")
+                    }
+
+                    is KtProperty -> {
+                        // Default stub getter/setter
+                        val getterName =
+                            member.nativeName("get") ?: member.nativeName()
+                                ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
+                        writer.line("function $name:$getterName() end")
+                    }
+
+                    else -> {}
+                }
+            }
+        }
+        writer.line()
+    }
+
+    override fun transpileEnumClassDeclaration(
+        enum: KtClass,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val name = enum.name ?: return
+        writer.line("local $name = {}")
+        writer.line()
+
+        enum.body?.enumEntries?.forEach { entry ->
+            val kotlinName = entry.name ?: return@forEach
+            val nativeName = entry.nativeName() ?: kotlinName
+
+            // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
+            // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
+            // to avoid accidentally picking up a KtValueArgumentList belonging to
+            // an annotation like @NativeName("...") on the same entry.
+            val firstArgExpr =
+                PsiTreeUtil
+                    .getChildOfType(entry, KtInitializerList::class.java)
+                    ?.children
+                    ?.filterIsInstance<KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.valueArgumentList
+                    ?.arguments
+                    ?.firstOrNull()
+                    ?.getArgumentExpression()
+
+            val value =
+                if (firstArgExpr is KtExpression) {
+                    context.expr(firstArgExpr)
+                } else {
+                    "\"$nativeName\""
+                }
+
+            writer.line("$name.$kotlinName = $value")
+        }
+        writer.line()
     }
 
     override fun transpileConstructorCall(

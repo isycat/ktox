@@ -67,7 +67,8 @@ fun <T : Any> classArgument(entry: KtAnnotationEntry, index: Int): KClass<out T>
     
     return try {
         @Suppress("UNCHECKED_CAST")
-        Class.forName(fqn).kotlin as KClass<out T>
+        val cls = Class.forName(fqn)
+        cls.kotlin as KClass<out T>
     } catch (e: Exception) {
         null
     }

@@ -81,13 +81,27 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
      * Delegates to [transpileClassDeclaration].
      */
     override fun transpile(element: KtClass, context: TranspilerContext) {
-        transpileClassDeclaration(element, context)
+        when {
+            element.isInterface() -> transpileInterfaceDeclaration(element, context)
+            element.isEnum() -> transpileEnumClassDeclaration(element, context)
+            else -> transpileClassDeclaration(element, context)
+        }
     }
 
     /**
-     * Transpile a class declaration.
+     * Transpile a standard class declaration.
      */
     fun transpileClassDeclaration(cls: KtClass, context: TranspilerContext)
+
+    /**
+     * Transpile an interface declaration.
+     */
+    fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext)
+
+    /**
+     * Transpile an enum class declaration.
+     */
+    fun transpileEnumClassDeclaration(enum: KtClass, context: TranspilerContext)
 
     /**
      * Transpile a constructor call for a class that uses this transpiler.

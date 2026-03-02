@@ -1,34 +1,11 @@
 package com.isycat.ktox.lua.transpiler
 
-import com.isycat.ktox.core.KtClassTranspiler
-import com.isycat.ktox.core.KtElementTranspiler
-import com.isycat.ktox.core.KtTranspilerOverride
-import com.isycat.ktox.core.TranspileResult
-import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.TranspilerWriter
-import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.replaceReferencesWithLiteral
+import com.isycat.ktox.core.*
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.KtAnnotated
-import org.jetbrains.kotlin.psi.KtAnnotationEntry
-import org.jetbrains.kotlin.psi.KtAnonymousInitializer
-import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtDeclaration
-import org.jetbrains.kotlin.psi.KtElement
-import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtInitializerList
-import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
-import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
-import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.*
 import kotlin.reflect.KClass
 
 /**
@@ -44,14 +21,16 @@ import kotlin.reflect.KClass
  *   becomes `require("utils/Foo")` instead of `require("com/isycat/pocket/utils/Foo")`.
  */
 class LuaFileTranspiler(
-    private val file: KtFile,
+    file: KtFile,
     private val skipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES,
     private val rootNamespace: String = "",
     private val symbolIndex: Map<String, String> = emptyMap(),
     private val kotlinRelativePath: String = file.name,
-    private val allFiles: List<KtFile> = listOf(file),
-) {
-    private val transpilerCache = mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>()
+    allFiles: List<KtFile> = listOf(file),
+) : KtFileTranspiler(file, allFiles) {
+    override fun createContext(cls: KtClass): TranspilerContext =
+        LuaTranspilerContext(writer, makeExpr(cls.name), this)
+
     private val transpilerDefaults =
         mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
             KtClassTranspiler::class to LuaClassTranspiler,
@@ -367,15 +346,7 @@ class LuaFileTranspiler(
         writer.sourceLineHint = declaration.kotlinLine()
         when (declaration) {
             is KtClass -> {
-                if (declaration.isInterface()) {
-                    transpileInterface(declaration)
-                } else if (declaration.isEnum()) {
-                    transpileEnum(declaration)
-                } else {
-                    declaration.transpilerContext { context, transpiler ->
-                        transpiler.transpileClassDeclaration(declaration, context)
-                    }
-                }
+                transpileClass(declaration)
             }
 
             is KtObjectDeclaration -> {
@@ -405,81 +376,6 @@ class LuaFileTranspiler(
         isStatic: Boolean,
     ) {
         transpileClassMember(member, className, isStatic)
-    }
-
-    // -------------------------------------------------------------------------
-    // Interface
-    // -------------------------------------------------------------------------
-
-    private fun transpileInterface(iface: KtClass) {
-        val name = iface.name ?: return
-        writer.line("-- Interface: $name")
-        writer.line("local $name = {}")
-        writer.line("$name.__index = $name")
-        writer.line()
-
-        iface.body?.let { body ->
-            for (member in body.declarations) {
-                when (member) {
-                    is KtNamedFunction -> {
-                        val funcName = resolveMethodName(member)
-                        val params = buildParamList(member)
-                        writer.line("function $name:$funcName($params) end")
-                    }
-
-                    is KtProperty -> {
-                        // Default stub getter/setter
-                        val getterName =
-                            member.nativeName("get") ?: member.nativeName()
-                                ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
-                        writer.line("function $name:$getterName() end")
-                    }
-
-                    else -> {}
-                }
-            }
-        }
-        writer.line()
-    }
-
-    // -------------------------------------------------------------------------
-    // Enum class
-    // -------------------------------------------------------------------------
-
-    private fun transpileEnum(enum: KtClass) {
-        val name = enum.name ?: return
-        writer.line("local $name = {}")
-        writer.line()
-
-        enum.body?.enumEntries?.forEach { entry ->
-            val kotlinName = entry.name ?: return@forEach
-            val nativeName = entry.nativeName() ?: kotlinName
-
-            // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
-            // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
-            // to avoid accidentally picking up a KtValueArgumentList belonging to
-            // an annotation like @NativeName("...") on the same entry.
-            val firstArgExpr =
-                PsiTreeUtil
-                    .getChildOfType(entry, KtInitializerList::class.java)
-                    ?.children
-                    ?.filterIsInstance<KtSuperTypeCallEntry>()
-                    ?.firstOrNull()
-                    ?.valueArgumentList
-                    ?.arguments
-                    ?.firstOrNull()
-                    ?.getArgumentExpression()
-
-            val value =
-                if (firstArgExpr is KtExpression) {
-                    makeExpr(null).expr(firstArgExpr)
-                } else {
-                    "\"$nativeName\""
-                }
-
-            writer.line("$name.$kotlinName = $value")
-        }
-        writer.line()
     }
 
     // -------------------------------------------------------------------------
@@ -516,35 +412,7 @@ class LuaFileTranspiler(
     }
 
     // -------------------------------------------------------------------------
-    // Class
-    // -------------------------------------------------------------------------
-
-    @Suppress("UNCHECKED_CAST")
-    private fun KtClass.getTranspilerClass(): KClass<out KtClassTranspiler> =
-        (findTranspilerOverride(this)?.first as? KClass<KtClassTranspiler>)
-            ?: KtClassTranspiler::class
-
-    private fun KtClass.transpilerContext(
-        fn: (context: TranspilerContext, transpiler: KtClassTranspiler) -> Unit,
-    ) = LuaTranspilerContext(writer, makeExpr(this.name), this@LuaFileTranspiler)
-        .let { ctx ->
-            fn(
-                ctx,
-                this.getTranspilerClass().let {
-                    ctx.getTranspiler(it)
-                        ?: throw IllegalStateException("No transpiler found for $it")
-                },
-            )
-        }
-
-    private fun transpileClass(cls: KtClass) {
-        cls.transpilerContext { context, transpiler ->
-            transpiler.transpileClassDeclaration(cls, context)
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Data class auto-generated methods
+    // Class Member
     // -------------------------------------------------------------------------
 
     private fun transpileClassMember(
@@ -567,7 +435,7 @@ class LuaFileTranspiler(
             }
 
             is KtClass -> {
-                if (member.isEnum()) transpileEnum(member) else transpileClass(member)
+                transpileClass(member)
             }
 
             is KtAnonymousInitializer -> { // handled in constructor above
@@ -1040,147 +908,6 @@ class LuaFileTranspiler(
             this,
         )
 
-    internal fun findTranspilerOverride(
-        annotated: KtAnnotated,
-    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
-        // 1. Direct check
-        findTranspilerOverrideDirect(annotated)?.let { return it }
-
-        // 2. Transitive check (for classes/interfaces)
-        if (annotated is KtClass) {
-            val superTypes = annotated.superTypeListEntries
-            for (entry in superTypes) {
-                val typeName =
-                    (entry.typeReference?.typeElement as? KtUserType)?.referencedName
-                        ?: entry.typeReference
-                            ?.text
-                            ?.substringBefore("<")
-                            ?.substringBefore("(")
-                            ?.trim()
-
-                if (typeName != null) {
-                    // Try to find the superclass in all files to recurse
-                    val superCls =
-                        allFiles
-                            .flatMap { it.declarations }
-                            .filterIsInstance<KtClass>()
-                            .firstOrNull { it.name == typeName }
-
-                    if (superCls != null) {
-                        findTranspilerOverride(superCls)?.let { return it }
-                    } else {
-                        // If not in source, it might be a library class.
-                        // We can't easily check library class annotations via PSI,
-                        // but we can try to resolve the FQN and use reflection.
-                        val fqn = resolveFqn(typeName, annotated.containingKtFile)
-                        if (fqn != null) {
-                            try {
-                                val cls = Class.forName(fqn)
-                                findTranspilerOverrideReflection(cls)?.let { return it }
-                            } catch (e: Exception) {
-                                throw IllegalStateException(
-                                    "Could not find class $typeName. " +
-                                        "Investigate: This used to be skipped.",
-                                    e,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        return null
-    }
-
-    private fun findTranspilerOverrideDirect(
-        annotated: KtAnnotated,
-    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
-        for (entry in annotated.annotationEntries) {
-            val shortName = entry.shortName?.asString() ?: continue
-
-            // a. Check PSI declarations in allFiles
-            for (f in allFiles) {
-                val decl =
-                    f.declarations
-                        .filterIsInstance<KtClass>()
-                        .firstOrNull { it.isAnnotation() && it.name == shortName } ?: continue
-
-                val overrideEntry =
-                    decl.annotationEntries.firstOrNull {
-                        it.shortName?.asString() == KtTranspilerOverride::class.simpleName
-                    } ?: continue
-
-                val transpilerClass: KClass<out KtElementTranspiler<*>> =
-                    classArgument(overrideEntry)
-                        ?: continue
-                val target = enumArgument(overrideEntry) ?: continue
-                return transpilerClass to target
-            }
-
-            // b. Check Reflection (for library annotations)
-            val fqn = resolveFqn(shortName, annotated.containingKtFile)
-            if (fqn != null) {
-                try {
-                    val cls = Class.forName(fqn)
-                    findTranspilerOverrideReflection(cls)?.let { return it }
-                } catch (e: Exception) {
-                    throw IllegalStateException(
-                        "Could not find annotation $fqn." +
-                            "Investigate: This used to be skipped.",
-                        e,
-                    )
-                }
-            }
-        }
-        return null
-    }
-
-    private fun findTranspilerOverrideReflection(
-        cls: Class<*>,
-    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
-        val override = cls.getAnnotation(KtTranspilerOverride::class.java)
-        if (override != null) {
-            return override.transpilerClass to override.target.name
-        }
-        // Also check if any of its annotations have it (recursive meta-annotation)
-        for (ann in cls.annotations) {
-            val meta = ann.annotationClass.java.getAnnotation(KtTranspilerOverride::class.java)
-            if (meta != null) {
-                return meta.transpilerClass to meta.target.name
-            }
-        }
-
-        // Check superclasses/interfaces for transitive inheritance of the override logic
-        for (iface in cls.interfaces) {
-            findTranspilerOverrideReflection(iface)?.let { return it }
-        }
-        if (cls.superclass != null && cls.superclass != Any::class.java) {
-            findTranspilerOverrideReflection(cls.superclass)?.let { return it }
-        }
-
-        return null
-    }
-
-    private fun resolveFqn(
-        shortName: String,
-        file: KtFile,
-    ): String? {
-        // 1. Check explicit imports
-        for (import in file.importDirectives) {
-            val fqn = import.importedFqName?.asString() ?: continue
-            if (fqn.endsWith(".$shortName") || fqn == shortName) {
-                return fqn
-            }
-        }
-        // 2. Check current package
-        val pkg = file.packageFqName.asString()
-        if (pkg.isNotEmpty()) {
-            return "$pkg.$shortName"
-        }
-        // 3. Fallback to common packages
-        return shortName
-    }
-
     /**
      * Internal implementation of the transpiler context for Lua.
      */
@@ -1216,28 +943,14 @@ class LuaFileTranspiler(
             }
         }
 
-        override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? {
-            @Suppress("UNCHECKED_CAST")
-            fileTranspiler.transpilerCache[transpilerClass]?.let { return it as T }
-            val transpiler = fileTranspiler.instantiateTranspiler(transpilerClass)
-            if (transpiler != null) {
-                fileTranspiler.transpilerCache[transpilerClass] = transpiler
-            }
-
-            @Suppress("UNCHECKED_CAST")
-            return (transpiler ?: fileTranspiler.transpilerDefaults[transpilerClass]) as T?
-        }
+        override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
+            fileTranspiler.getTranspiler(transpilerClass)
     }
 
-    /**
-     * Instantiates a transpiler class.
-     */
-    fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? =
-        try {
-            transpilerClass.java.getDeclaredConstructor().newInstance()
-        } catch (_: Exception) {
-            null
-        }
+    override fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? =
+        @Suppress("UNCHECKED_CAST")
+        (transpilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T)
+            ?: super.instantiateTranspiler(transpilerClass)
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1268,12 +981,16 @@ class LuaFileTranspiler(
     private fun classArgument(
         entry: KtAnnotationEntry,
         index: Int = 0,
-    ): KClass<out KtElementTranspiler<*>>? = classArgument(entry, index)
+    ): KClass<out KtElementTranspiler<*>>? =
+        com.isycat.ktox.core
+            .classArgument(entry, index)
 
     private fun enumArgument(
         entry: KtAnnotationEntry,
         index: Int = 1,
-    ): String? = enumArgument(entry, index)
+    ): String? =
+        com.isycat.ktox.core
+            .enumArgument(entry, index)
 
     /**
      * Collect the mapping of Kotlin extension function name -> Lua name for all

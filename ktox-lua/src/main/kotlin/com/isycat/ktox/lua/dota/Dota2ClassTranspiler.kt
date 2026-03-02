@@ -40,6 +40,16 @@ class Dota2ClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
+    override fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext) {
+        // Fall back to default Lua interface lowering
+        com.isycat.ktox.lua.transpiler.LuaClassTranspiler.transpileInterfaceDeclaration(iface, context)
+    }
+
+    override fun transpileEnumClassDeclaration(enum: KtClass, context: TranspilerContext) {
+        // Fall back to default Lua enum lowering
+        com.isycat.ktox.lua.transpiler.LuaClassTranspiler.transpileEnumClassDeclaration(enum, context)
+    }
+
     override fun transpileConstructorCall(call: KtCallExpression, context: TranspilerContext): String {
         // Dota 2 classes emit a plain ClassName(args) call for construction,
         // because the class({}) idiom installs a __call metamethod.
