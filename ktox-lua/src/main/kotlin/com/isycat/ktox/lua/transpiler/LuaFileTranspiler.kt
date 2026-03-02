@@ -293,14 +293,6 @@ class LuaFileTranspiler(
      */
     private var stdlibReceiverMappings: Map<String, String> = emptyMap()
 
-    /**
-     * Set when a top-level `fun main()` (no parameters) is encountered.
-     * After all declarations are emitted a `main()` call is appended so
-     * the script executes when the file is run directly; the function
-     * itself is emitted as `local function main()` so requiring the file
-     * from another Lua module does not pollute the global namespace.
-     */
-    internal var hasMain = false
 
     fun transpile(): String = doTranspile().content
 
@@ -351,6 +343,8 @@ class LuaFileTranspiler(
         }
 
         if (hasMain) {
+            writer.line()
+            writer.line("-- Auto-generated call to main function")
             writer.line("main()")
         }
 
@@ -526,6 +520,9 @@ class LuaFileTranspiler(
         override val expressionTranspiler: ExpressionTranspiler,
         internal val fileTranspiler: LuaFileTranspiler,
     ) : TranspilerContext {
+        override val hasMain: Boolean
+            get() = fileTranspiler.hasMain
+
         override fun expr(element: KtElement?): String =
             if (element is KtExpression) expressionTranspiler.expr(element) else ""
 

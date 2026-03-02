@@ -15,10 +15,8 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         element: KtNamedFunction,
         context: TranspilerContext,
     ) {
-        val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
-        val writer = ctx.writer
-        val fileTranspiler = ctx.fileTranspiler
-        val exprTranspiler = ctx.expressionTranspiler
+        val writer = context.writer
+        val exprTranspiler = context.expressionTranspiler
         val owner = exprTranspiler.getOwnerClass()
         val ownerName = owner?.name
 
@@ -45,10 +43,12 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 exprTranspiler.transpileBlock(body)
                 writer.endBlock()
                 writer.line()
-                fileTranspiler.hasMain = true
                 return
             }
         }
+
+        val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
+        val fileTranspiler = ctx.fileTranspiler
 
         // 3. Resolve the function/method name and parameters
         val kotlinName = fileTranspiler.resolveMethodName(element)

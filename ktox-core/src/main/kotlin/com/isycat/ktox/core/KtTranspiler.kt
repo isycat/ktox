@@ -1,7 +1,9 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -43,6 +45,11 @@ interface TranspilerWriter {
 interface TranspilerContext {
     val writer: TranspilerWriter
     val expressionTranspiler: KtExpressionTranspiler
+
+    /**
+     * Whether a `fun main()` was encountered during transpilation.
+     */
+    val hasMain: Boolean
 
     /**
      * Lower an arbitrary Kotlin element into its target language representation.
@@ -151,4 +158,19 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty>
 /**
  * Specialized interface for Kotlin-to-X expression transpilers.
  */
-interface KtExpressionTranspiler : KtElementTranspiler<KtExpression>
+interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
+    /**
+     * Returns the class or object that owns the current expression being transpiled.
+     */
+    fun getOwnerClass(): KtClassOrObject?
+
+    /**
+     * Lowers an arbitrary Kotlin expression into its target language representation.
+     */
+    fun expr(e: KtExpression?): String
+
+    /**
+     * Transpiles a block of code (multiple statements).
+     */
+    fun transpileBlock(block: KtBlockExpression)
+}

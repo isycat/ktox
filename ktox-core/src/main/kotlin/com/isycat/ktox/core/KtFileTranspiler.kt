@@ -28,6 +28,14 @@ abstract class KtFileTranspiler(
     protected val allFiles: List<KtFile> = listOf(file),
 ) {
     /**
+     * Whether a `fun main()` was encountered during transpilation.
+     */
+    val hasMain: Boolean =
+        file.declarations
+            .filterIsInstance<KtNamedFunction>()
+            .any { it.name == "main" && it.valueParameters.isEmpty() }
+
+    /**
      * Create a language-specific [TranspilerContext] for any [element].
      * Resolves the [ownerClass] for the element and calls [createTargetContext].
      */

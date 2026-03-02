@@ -474,7 +474,7 @@ class ExpressionTranspiler(
             fileTranspiler,
         )
 
-    fun getOwnerClass(): KtClassOrObject? = ownerClass
+    override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
     fun getOwnerClassName(): String? = ownerClass?.name
 
@@ -597,7 +597,7 @@ class ExpressionTranspiler(
     // -------------------------------------------------------------------------
 
     /** Transpile a block body, writing each statement on its own line(s). */
-    fun transpileBlock(block: KtBlockExpression) {
+    override fun transpileBlock(block: KtBlockExpression) {
         for (statement in block.statements) {
             transpileStatement(statement)
         }
@@ -707,7 +707,7 @@ class ExpressionTranspiler(
     // Expressions → String
     // -------------------------------------------------------------------------
 
-    fun expr(e: KtExpression?): String {
+    override fun expr(e: KtExpression?): String {
         if (e == null) return "nil"
         return when (e) {
             is KtConstantExpression -> {

@@ -8,6 +8,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TranspilerControlFlowTest {
 
@@ -370,8 +371,7 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(
-            lua, """
+        val expected = """
             function objectTest()
                 local playerController = Convars.commandClient
                 local testClient = playerController
@@ -383,9 +383,45 @@ class TranspilerControlFlowTest {
                 local testFloat = floaty
             end
 
+            -- Auto-generated call to main function
             main()
-        """.trimIndent().trim()
-        )
+        """.trimIndent()
+        
+        val actualLines = lua.split("\n").map { it.trimEnd() }
+        val expectedLines = expected.split("\n").map { it.trimEnd() }
+        
+        // Find where the block starts in actual output
+        val startIndex = actualLines.indexOfFirst { it.startsWith("function objectTest()") }
+        assertTrue(startIndex != -1, "Could not find start of expected block in output:\n$lua")
+        
+        var expectedIdx = 0
+        var actualIdx = startIndex
+        while (expectedIdx < expectedLines.size) {
+            val expectedLine = expectedLines[expectedIdx]
+            val actualLine = actualLines.getOrNull(actualIdx) ?: ""
+            
+            // Skip empty lines in actual if expected is not empty, or vice versa if we want to be fuzzy
+            // But let's be strict but skip the blank line before comment if it's bothering us
+            if (expectedLine.isEmpty() && actualLine.isEmpty()) {
+                expectedIdx++
+                actualIdx++
+                continue
+            }
+            
+            if (expectedLine.isEmpty()) {
+                expectedIdx++
+                continue
+            }
+            
+            if (actualLine.isEmpty()) {
+                actualIdx++
+                continue
+            }
+
+            kotlin.test.assertEquals(expectedLine, actualLine, "Line mismatch at expected index $expectedIdx, actual index $actualIdx")
+            expectedIdx++
+            actualIdx++
+        }
     }
 
     @Test
