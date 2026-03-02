@@ -9,6 +9,8 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
+import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotated
@@ -28,7 +30,6 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtUserType
-import kotlin.collections.iterator
 import kotlin.reflect.KClass
 
 /**
@@ -49,7 +50,7 @@ class KtToLuaFileTranspiler(
     private val rootNamespace: String = "",
     private val symbolIndex: Map<String, String> = emptyMap(),
     private val kotlinRelativePath: String = file.name,
-    private val allFiles: List<KtFile> = listOf(file)
+    private val allFiles: List<KtFile> = listOf(file),
 ) {
     private val transpilerCache = mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>()
 
@@ -59,13 +60,14 @@ class KtToLuaFileTranspiler(
          * `require()` calls. Covers the Kotlin / Java standard libraries and
          * the ktox annotation library.
          */
-        val DEFAULT_SKIP_REQUIRE_PACKAGES: Set<String> = setOf(
-            "kotlin.",
-            "java.",
-            "javax.",
-            "kotlinx.",
-            "com.isycat.ktox.",
-        )
+        val DEFAULT_SKIP_REQUIRE_PACKAGES: Set<String> =
+            setOf(
+                "kotlin.",
+                "java.",
+                "javax.",
+                "kotlinx.",
+                "com.isycat.ktox.",
+            )
 
         /**
          * Placeholder emitted by [emitRequires] immediately after `require("ktox-lib")`.
@@ -85,15 +87,35 @@ class KtToLuaFileTranspiler(
          * treated as user-defined class extensions and emitted as class methods
          * using colon syntax (e.g. `fun CoolCat.printName` -> `function CoolCat:printName()`).
          */
-        val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> = setOf(
-            "String",
-            "Int", "Long", "Short", "Byte", "Float", "Double", "Number", "Char",
-            "Boolean",
-            "Any", "Unit",
-            "List", "MutableList", "Set", "MutableSet", "Array", "ArrayList",
-            "Map", "MutableMap", "HashMap", "LinkedHashMap", "HashSet", "LinkedHashSet",
-            "Pair", "Triple",
-        )
+        val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> =
+            setOf(
+                "String",
+                "Int",
+                "Long",
+                "Short",
+                "Byte",
+                "Float",
+                "Double",
+                "Number",
+                "Char",
+                "Boolean",
+                "Any",
+                "Unit",
+                "List",
+                "MutableList",
+                "Set",
+                "MutableSet",
+                "Array",
+                "ArrayList",
+                "Map",
+                "MutableMap",
+                "HashMap",
+                "LinkedHashMap",
+                "HashSet",
+                "LinkedHashSet",
+                "Pair",
+                "Triple",
+            )
 
         /**
          * Maps Kotlin binary operator method names to their Lua metamethod names.
@@ -101,14 +123,15 @@ class KtToLuaFileTranspiler(
          *
          * To add support for a new binary operator metamethod, add an entry here.
          */
-        val BINARY_OPERATOR_METAMETHODS: Map<String, String> = mapOf(
-            "plus" to "__add",
-            "minus" to "__sub",
-            "times" to "__mul",
-            "div" to "__div",
-            "rem" to "__mod",
-            "equals" to "__eq",
-        )
+        val BINARY_OPERATOR_METAMETHODS: Map<String, String> =
+            mapOf(
+                "plus" to "__add",
+                "minus" to "__sub",
+                "times" to "__mul",
+                "div" to "__div",
+                "rem" to "__mod",
+                "equals" to "__eq",
+            )
 
         /**
          * Maps Kotlin unary operator method names to their Lua metamethod names.
@@ -116,10 +139,11 @@ class KtToLuaFileTranspiler(
          *
          * To add support for a new unary operator metamethod, add an entry here.
          */
-        val UNARY_OPERATOR_METAMETHODS: Map<String, String> = mapOf(
-            "unaryMinus" to "__unm",
-            "toString" to "__tostring",
-        )
+        val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
+            mapOf(
+                "unaryMinus" to "__unm",
+                "toString" to "__tostring",
+            )
 
         /**
          * Returns the Lua function-name prefix for an extension on [receiverTypeText],
@@ -139,62 +163,71 @@ class KtToLuaFileTranspiler(
          * Used by [collectStdlibMappings] to populate [extensionProperties] when
          * kotlin.time is imported.
          */
-        val DURATION_PROPERTY_MAPPINGS: Map<String, String> = mapOf(
-            "inWholeNanoseconds" to "ktox_time.Duration.inWholeNanoseconds",
-            "inWholeMicroseconds" to "ktox_time.Duration.inWholeMicroseconds",
-            "inWholeMilliseconds" to "ktox_time.Duration.inWholeMilliseconds",
-            "inWholeSeconds" to "ktox_time.Duration.inWholeSeconds",
-            "inWholeMinutes" to "ktox_time.Duration.inWholeMinutes",
-            "inWholeHours" to "ktox_time.Duration.inWholeHours",
-            "inWholeDays" to "ktox_time.Duration.inWholeDays",
-            "inSeconds" to "ktox_time.Duration.inSeconds",
-        )
+        val DURATION_PROPERTY_MAPPINGS: Map<String, String> =
+            mapOf(
+                "inWholeNanoseconds" to "ktox_time.Duration.inWholeNanoseconds",
+                "inWholeMicroseconds" to "ktox_time.Duration.inWholeMicroseconds",
+                "inWholeMilliseconds" to "ktox_time.Duration.inWholeMilliseconds",
+                "inWholeSeconds" to "ktox_time.Duration.inWholeSeconds",
+                "inWholeMinutes" to "ktox_time.Duration.inWholeMinutes",
+                "inWholeHours" to "ktox_time.Duration.inWholeHours",
+                "inWholeDays" to "ktox_time.Duration.inWholeDays",
+                "inSeconds" to "ktox_time.Duration.inSeconds",
+            )
 
         /**
          * Integer bit-operation extension function names from kotlin.math that
          * are called as receiver methods (`n.countOneBits()`) and must be
          * routed through [extensionFunctions] rather than [stdlibCallMappings].
          */
-        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> = setOf(
-            "countOneBits", "countLeadingZeroBits", "countTrailingZeroBits",
-            "takeHighestOneBit", "takeLowestOneBit", "rotateLeft", "rotateRight",
-        )
+        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> =
+            setOf(
+                "countOneBits",
+                "countLeadingZeroBits",
+                "countTrailingZeroBits",
+                "takeHighestOneBit",
+                "takeLowestOneBit",
+                "rotateLeft",
+                "rotateRight",
+            )
 
         /**
          * Maps kotlinx.datetime type names to their ktox_datetime Lua equivalents.
          */
-        val DATETIME_RECEIVER_MAPPINGS: Map<String, String> = mapOf(
-            "Instant" to "ktox_datetime.Instant",
-            "LocalDate" to "ktox_datetime.LocalDate",
-            "LocalDateTime" to "ktox_datetime.LocalDateTime",
-            "LocalTime" to "ktox_datetime.LocalTime",
-            "Clock" to "ktox_datetime.Clock",
-            "TimeZone" to "ktox_datetime.TimeZone",
-            "DateTimeUnit" to "ktox_datetime.DateTimeUnit",
-            "DatePeriod" to "ktox_datetime.DatePeriod",
-            "DateTimePeriod" to "ktox_datetime.DateTimePeriod",
-        )
+        val DATETIME_RECEIVER_MAPPINGS: Map<String, String> =
+            mapOf(
+                "Instant" to "ktox_datetime.Instant",
+                "LocalDate" to "ktox_datetime.LocalDate",
+                "LocalDateTime" to "ktox_datetime.LocalDateTime",
+                "LocalTime" to "ktox_datetime.LocalTime",
+                "Clock" to "ktox_datetime.Clock",
+                "TimeZone" to "ktox_datetime.TimeZone",
+                "DateTimeUnit" to "ktox_datetime.DateTimeUnit",
+                "DatePeriod" to "ktox_datetime.DatePeriod",
+                "DateTimePeriod" to "ktox_datetime.DateTimePeriod",
+            )
 
         /**
          * Maps kotlinx.datetime instance property names to ktox_datetime Lua getters.
          * Used by [collectStdlibMappings] when kotlinx.datetime is imported.
          */
-        val DATETIME_PROPERTY_MAPPINGS: Map<String, String> = mapOf(
-            "epochSeconds" to "ktox_datetime.Instant.epochSeconds",
-            "nanosecondsOfSecond" to "ktox_datetime.Instant.nanosecondsOfSecond",
-            "year" to "ktox_datetime.date_year",
-            "monthNumber" to "ktox_datetime.date_monthNumber",
-            "month" to "ktox_datetime.date_month",
-            "dayOfMonth" to "ktox_datetime.date_dayOfMonth",
-            "dayOfWeek" to "ktox_datetime.date_dayOfWeek",
-            "dayOfYear" to "ktox_datetime.date_dayOfYear",
-            "hour" to "ktox_datetime.datetime_hour",
-            "minute" to "ktox_datetime.datetime_minute",
-            "second" to "ktox_datetime.datetime_second",
-            "nanosecond" to "ktox_datetime.datetime_nanosecond",
-            "date" to "ktox_datetime.datetime_date",
-            "time" to "ktox_datetime.datetime_time",
-        )
+        val DATETIME_PROPERTY_MAPPINGS: Map<String, String> =
+            mapOf(
+                "epochSeconds" to "ktox_datetime.Instant.epochSeconds",
+                "nanosecondsOfSecond" to "ktox_datetime.Instant.nanosecondsOfSecond",
+                "year" to "ktox_datetime.date_year",
+                "monthNumber" to "ktox_datetime.date_monthNumber",
+                "month" to "ktox_datetime.date_month",
+                "dayOfMonth" to "ktox_datetime.date_dayOfMonth",
+                "dayOfWeek" to "ktox_datetime.date_dayOfWeek",
+                "dayOfYear" to "ktox_datetime.date_dayOfYear",
+                "hour" to "ktox_datetime.datetime_hour",
+                "minute" to "ktox_datetime.datetime_minute",
+                "second" to "ktox_datetime.datetime_second",
+                "nanosecond" to "ktox_datetime.datetime_nanosecond",
+                "date" to "ktox_datetime.datetime_date",
+                "time" to "ktox_datetime.datetime_time",
+            )
     }
 
     private val writer = LuaWriter()
@@ -206,7 +239,6 @@ class KtToLuaFileTranspiler(
      * emitted so that references earlier in the file are also replaced.
      */
     private var replacements: Map<String, String> = emptyMap()
-
 
     /**
      * Maps Kotlin extension function name -> Lua name for **primitive-receiver**
@@ -342,7 +374,8 @@ class KtToLuaFileTranspiler(
         // The filename expression is written defensively so it degrades gracefully
         // in environments (e.g. LuaJ) where debug.getinfo may return nil.
         val escapedKtPath = kotlinRelativePath.replace("\\", "\\\\").replace("\"", "\\\"")
-        val sourcemapCall = "ktox_sourcemap_traceback(" +
+        val sourcemapCall =
+            "ktox_sourcemap_traceback(" +
                 "debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or \"\", " +
                 "\"$escapedKtPath\", " +
                 "${buildSourcemapTable(dense)})"
@@ -358,25 +391,42 @@ class KtToLuaFileTranspiler(
     private fun transpileTopLevel(declaration: KtDeclaration) {
         writer.sourceLineHint = declaration.kotlinLine()
         when (declaration) {
-            is KtClass -> if (declaration.isInterface()) {
-                transpileInterface(declaration)
-            } else if (declaration.isEnum()) {
-                transpileEnum(declaration)
-            } else {
-                transpileClass(declaration)
+            is KtClass -> {
+                if (declaration.isInterface()) {
+                    transpileInterface(declaration)
+                } else if (declaration.isEnum()) {
+                    transpileEnum(declaration)
+                } else {
+                    transpileClass(declaration)
+                }
             }
 
-            is KtObjectDeclaration -> transpileObject(declaration)
-            is KtNamedFunction -> transpileTopLevelFunction(declaration)
-            is KtProperty -> transpileTopLevelProperty(declaration)
+            is KtObjectDeclaration -> {
+                transpileObject(declaration)
+            }
+
+            is KtNamedFunction -> {
+                transpileTopLevelFunction(declaration)
+            }
+
+            is KtProperty -> {
+                transpileTopLevelProperty(declaration)
+            }
+
             else -> {
                 val name = (declaration as? KtNamedDeclaration)?.name ?: "?"
-                writer.line("error(\"ktox: unsupported top-level declaration (${declaration::class.simpleName}): $name\")")
+                writer.line(
+                    "error(\"ktox: unsupported top-level declaration (${declaration::class.simpleName}): $name\")",
+                )
             }
         }
     }
 
-    internal fun transpileMember(member: KtDeclaration, className: String, isStatic: Boolean) {
+    internal fun transpileMember(
+        member: KtDeclaration,
+        className: String,
+        isStatic: Boolean,
+    ) {
         transpileClassMember(member, className, isStatic)
     }
 
@@ -402,8 +452,9 @@ class KtToLuaFileTranspiler(
 
                     is KtProperty -> {
                         // Default stub getter/setter
-                        val getterName = member.nativeName("get") ?: member.nativeName()
-                        ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
+                        val getterName =
+                            member.nativeName("get") ?: member.nativeName()
+                                ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
                         writer.line("function $name:$getterName() end")
                     }
 
@@ -431,21 +482,23 @@ class KtToLuaFileTranspiler(
             // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
             // to avoid accidentally picking up a KtValueArgumentList belonging to
             // an annotation like @NativeName("...") on the same entry.
-            val firstArgExpr = PsiTreeUtil
-                .getChildOfType(entry, KtInitializerList::class.java)
-                ?.children
-                ?.filterIsInstance<KtSuperTypeCallEntry>()
-                ?.firstOrNull()
-                ?.valueArgumentList
-                ?.arguments
-                ?.firstOrNull()
-                ?.getArgumentExpression()
+            val firstArgExpr =
+                PsiTreeUtil
+                    .getChildOfType(entry, KtInitializerList::class.java)
+                    ?.children
+                    ?.filterIsInstance<KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.valueArgumentList
+                    ?.arguments
+                    ?.firstOrNull()
+                    ?.getArgumentExpression()
 
-            val value = if (firstArgExpr is KtExpression) {
-                makeExpr(null).expr(firstArgExpr)
-            } else {
-                "\"$nativeName\""
-            }
+            val value =
+                if (firstArgExpr is KtExpression) {
+                    makeExpr(null).expr(firstArgExpr)
+                } else {
+                    "\"$nativeName\""
+                }
 
             writer.line("$name.$kotlinName = $value")
         }
@@ -456,7 +509,10 @@ class KtToLuaFileTranspiler(
     // Object declaration  (singleton / companion)
     // -------------------------------------------------------------------------
 
-    private fun transpileObject(obj: KtObjectDeclaration, outerName: String? = null) {
+    private fun transpileObject(
+        obj: KtObjectDeclaration,
+        outerName: String? = null,
+    ) {
         if (obj.isCompanion()) {
             // Companion object: emit members directly as static members of the outer class table.
             // No new table is created â€” the class table already exists.
@@ -502,7 +558,6 @@ class KtToLuaFileTranspiler(
         transpileClassMetatable(cls)
     }
 
-
     /**
      * Lua metatable lowering (default):
      * ```lua
@@ -517,11 +572,13 @@ class KtToLuaFileTranspiler(
     private fun transpileClassMetatable(cls: KtClass) {
         val name = cls.name ?: return
         val superTypes = cls.superTypeListEntries
-        val superClass = superTypes
-            .filterIsInstance<KtSuperTypeCallEntry>()
-            .firstOrNull()
-            ?.typeReference?.text
-            ?.substringBefore("(")
+        val superClass =
+            superTypes
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore("(")
 
         // Class table setup â€” global (no local) so the class can be required from other files
         if (superClass != null) {
@@ -541,13 +598,14 @@ class KtToLuaFileTranspiler(
 
         writer.beginBlock("function $name:new($paramNames)")
         if (superClass != null) {
-            val superArgs = superTypes
-                .filterIsInstance<KtSuperTypeCallEntry>()
-                .firstOrNull()
-                ?.valueArgumentList
-                ?.arguments
-                ?.joinToString(", ") { makeExpr(null).expr(it.getArgumentExpression()) }
-                ?: ""
+            val superArgs =
+                superTypes
+                    .filterIsInstance<KtSuperTypeCallEntry>()
+                    .firstOrNull()
+                    ?.valueArgumentList
+                    ?.arguments
+                    ?.joinToString(", ") { makeExpr(null).expr(it.getArgumentExpression()) }
+                    ?: ""
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
         } else {
@@ -562,7 +620,8 @@ class KtToLuaFileTranspiler(
         }
 
         // Primary constructor body (init block)
-        cls.body?.declarations
+        cls.body
+            ?.declarations
             ?.filterIsInstance<KtAnonymousInitializer>()
             ?.forEach { init ->
                 val body = init.body as? KtBlockExpression ?: return@forEach
@@ -570,7 +629,8 @@ class KtToLuaFileTranspiler(
             }
 
         // Non-constructor, non-function member properties (backing fields)
-        cls.body?.declarations
+        cls.body
+            ?.declarations
             ?.filterIsInstance<KtProperty>()
             ?.filter { !it.isLocal }
             ?.forEach { prop ->
@@ -622,17 +682,24 @@ class KtToLuaFileTranspiler(
      * via `rawget` (preserving normal `:method()` dispatch) before delegating
      * to `obj:get(key)`.
      */
-    private fun emitOperatorMetamethods(cls: KtClass, className: String) {
+    private fun emitOperatorMetamethods(
+        cls: KtClass,
+        className: String,
+    ) {
         // Collect operator functions AND override toString/equals (which have
         // Lua metamethod equivalents even though they're not `operator` in Kotlin).
-        val funcs = cls.body?.declarations
-            ?.filterIsInstance<KtNamedFunction>()
-            ?.filter { func ->
-                func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
-                        (func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
-                                (func.name == "toString" || func.name == "equals" || func.name == "hashCode"))
-            }
-            ?: return
+        val funcs =
+            cls.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.filter { func ->
+                    func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
+                        (
+                            func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
+                                (func.name == "toString" || func.name == "equals" || func.name == "hashCode")
+                        )
+                }
+                ?: return
 
         var hasGetOperator = false
         for (func in funcs) {
@@ -640,23 +707,30 @@ class KtToLuaFileTranspiler(
             val binaryMeta = BINARY_OPERATOR_METAMETHODS[funcName]
             val unaryMeta = UNARY_OPERATOR_METAMETHODS[funcName]
             when {
-                binaryMeta != null ->
+                binaryMeta != null -> {
                     writer.line("$className.$binaryMeta = function(a, b) return a:$funcName(b) end")
+                }
 
-                unaryMeta != null ->
+                unaryMeta != null -> {
                     writer.line("$className.$unaryMeta = function(a) return a:$funcName() end")
+                }
 
                 funcName == "compareTo" -> {
                     writer.line("$className.__lt = function(a, b) return a:$funcName(b) < 0 end")
                     writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
                 }
 
-                funcName == "invoke" ->
+                funcName == "invoke" -> {
                     writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
+                }
 
-                funcName == "get" -> hasGetOperator = true
-                funcName == "set" ->
+                funcName == "get" -> {
+                    hasGetOperator = true
+                }
+
+                funcName == "set" -> {
                     writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
+                }
             }
         }
 
@@ -689,10 +763,12 @@ class KtToLuaFileTranspiler(
         name: String,
         ctorParams: List<KtParameter>,
     ) {
-        val definedMethods = cls.body?.declarations
-            ?.filterIsInstance<KtNamedFunction>()
-            ?.mapNotNull { it.name }
-            ?.toSet() ?: emptySet()
+        val definedMethods =
+            cls.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.mapNotNull { it.name }
+                ?.toSet() ?: emptySet()
 
         val fields = ctorParams.mapNotNull { it.name }
 
@@ -716,9 +792,10 @@ class KtToLuaFileTranspiler(
             if (fields.isEmpty()) {
                 writer.line("return \"$name()\"")
             } else {
-                val parts = fields.joinToString(""" .. ", " .. """) {
-                    "\"$it=\" .. tostring(self.$it)"
-                }
+                val parts =
+                    fields.joinToString(""" .. ", " .. """) {
+                        "\"$it=\" .. tostring(self.$it)"
+                    }
                 writer.line("return \"$name(\" .. $parts .. \")\"")
             }
             writer.endBlock()
@@ -750,7 +827,6 @@ class KtToLuaFileTranspiler(
         }
     }
 
-
     private fun transpileClassMember(
         member: KtDeclaration,
         className: String,
@@ -758,11 +834,23 @@ class KtToLuaFileTranspiler(
     ) {
         writer.sourceLineHint = member.kotlinLine()
         when (member) {
-            is KtNamedFunction -> transpileMethod(member, className, isStatic)
-            is KtProperty -> transpilePropertyAccessors(member, className, isStatic)
-            is KtObjectDeclaration -> if (member.isCompanion()) transpileObject(member, className)
-            is KtClass -> if (member.isEnum()) transpileEnum(member) else transpileClass(member)
-            is KtAnonymousInitializer -> { /* handled in constructor above */
+            is KtNamedFunction -> {
+                transpileMethod(member, className, isStatic)
+            }
+
+            is KtProperty -> {
+                transpilePropertyAccessors(member, className, isStatic)
+            }
+
+            is KtObjectDeclaration -> {
+                if (member.isCompanion()) transpileObject(member, className)
+            }
+
+            is KtClass -> {
+                if (member.isEnum()) transpileEnum(member) else transpileClass(member)
+            }
+
+            is KtAnonymousInitializer -> { // handled in constructor above
             }
 
             else -> {}
@@ -830,8 +918,9 @@ class KtToLuaFileTranspiler(
             when {
                 getter != null && getter.bodyExpression != null -> {
                     // Explicit getter body
-                    val getterName = nativeGetName
-                        ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    val getterName =
+                        nativeGetName
+                            ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
                     val body = getter.bodyExpression!!
                     if (body is KtBlockExpression) {
                         writer.beginBlock("function $className$separator$getterName()")
@@ -869,8 +958,9 @@ class KtToLuaFileTranspiler(
 
             when {
                 setter != null && setter.bodyExpression != null -> {
-                    val setterName = nativeSetName
-                        ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    val setterName =
+                        nativeSetName
+                            ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
                     val paramName = setter.parameter?.name ?: "value"
                     val body = setter.bodyExpression!!
                     if (body is KtBlockExpression) {
@@ -953,7 +1043,10 @@ class KtToLuaFileTranspiler(
                         writer.endBlock()
                     }
 
-                    null -> writer.line("function $luaName($params) end")
+                    null -> {
+                        writer.line("function $luaName($params) end")
+                    }
+
                     else -> {
                         writer.beginBlock("function $luaName($params)")
                         writer.line("return ${makeExpr(null).expr(body)}")
@@ -963,7 +1056,7 @@ class KtToLuaFileTranspiler(
             } else {
                 // Class receiver: emit as `function ClassName:name(...)` (colon style)
                 val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
-                val params = buildParamList(func)  // self is implicit via colon syntax
+                val params = buildParamList(func) // self is implicit via colon syntax
                 when (val body = func.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
@@ -971,7 +1064,10 @@ class KtToLuaFileTranspiler(
                         writer.endBlock()
                     }
 
-                    null -> writer.line("function $baseType:$kotlinName($params) end")
+                    null -> {
+                        writer.line("function $baseType:$kotlinName($params) end")
+                    }
+
                     else -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
                         writer.line("return ${makeExpr(null).expr(body)}")
@@ -993,7 +1089,10 @@ class KtToLuaFileTranspiler(
                 writer.endBlock()
             }
 
-            null -> writer.line("function $name($params) end")
+            null -> {
+                writer.line("function $name($params) end")
+            }
+
             else -> {
                 writer.beginBlock("function $name($params)")
                 writer.line("return ${makeExpr(null).expr(body)}")
@@ -1042,7 +1141,9 @@ class KtToLuaFileTranspiler(
                         writer.endBlock()
                     }
 
-                    else -> writer.line("function $luaName(self) end")
+                    else -> {
+                        writer.line("function $luaName(self) end")
+                    }
                 }
             } else {
                 // Class receiver: emit as `function ClassName:name()` (colon style)
@@ -1067,7 +1168,9 @@ class KtToLuaFileTranspiler(
                         writer.endBlock()
                     }
 
-                    else -> writer.line("function $baseType:$kotlinName() end")
+                    else -> {
+                        writer.line("function $baseType:$kotlinName() end")
+                    }
                 }
             }
             writer.line()
@@ -1186,7 +1289,10 @@ class KtToLuaFileTranspiler(
 
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     private fun buildParamList(func: KtNamedFunction): String =
-        func.valueParameters.joinToString(", ") { it.name ?: "_" }
+        func.valueParameters.joinToString(", ") {
+            it.name
+                ?: "_"
+        }
 
     /**
      * Build a comma-separated parameter list for an extension function,
@@ -1211,10 +1317,12 @@ class KtToLuaFileTranspiler(
             stdlibCallMappings,
             stdlibReceiverMappings,
             allFiles,
-            this
+            this,
         )
 
-    internal fun findTranspilerOverride(annotated: KtAnnotated): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+    internal fun findTranspilerOverride(
+        annotated: KtAnnotated,
+    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
         // 1. Direct check
         findTranspilerOverrideDirect(annotated)?.let { return it }
 
@@ -1222,14 +1330,21 @@ class KtToLuaFileTranspiler(
         if (annotated is KtClass) {
             val superTypes = annotated.superTypeListEntries
             for (entry in superTypes) {
-                val typeName = (entry.typeReference?.typeElement as? KtUserType)?.referencedName
-                    ?: entry.typeReference?.text?.substringBefore("<")?.substringBefore("(")?.trim()
+                val typeName =
+                    (entry.typeReference?.typeElement as? KtUserType)?.referencedName
+                        ?: entry.typeReference
+                            ?.text
+                            ?.substringBefore("<")
+                            ?.substringBefore("(")
+                            ?.trim()
 
                 if (typeName != null) {
                     // Try to find the superclass in all files to recurse
-                    val superCls = allFiles.flatMap { it.declarations }
-                        .filterIsInstance<KtClass>()
-                        .firstOrNull { it.name == typeName }
+                    val superCls =
+                        allFiles
+                            .flatMap { it.declarations }
+                            .filterIsInstance<KtClass>()
+                            .firstOrNull { it.name == typeName }
 
                     if (superCls != null) {
                         findTranspilerOverride(superCls)?.let { return it }
@@ -1245,7 +1360,8 @@ class KtToLuaFileTranspiler(
                             } catch (e: Exception) {
                                 throw IllegalStateException(
                                     "Could not find class $typeName. " +
-                                            "Investigate: This used to be skipped.", e
+                                        "Investigate: This used to be skipped.",
+                                    e,
                                 )
                             }
                         }
@@ -1256,21 +1372,27 @@ class KtToLuaFileTranspiler(
         return null
     }
 
-    private fun findTranspilerOverrideDirect(annotated: KtAnnotated): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+    private fun findTranspilerOverrideDirect(
+        annotated: KtAnnotated,
+    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
         for (entry in annotated.annotationEntries) {
             val shortName = entry.shortName?.asString() ?: continue
 
             // a. Check PSI declarations in allFiles
             for (f in allFiles) {
-                val decl = f.declarations.filterIsInstance<KtClass>()
-                    .firstOrNull { it.isAnnotation() && it.name == shortName } ?: continue
+                val decl =
+                    f.declarations
+                        .filterIsInstance<KtClass>()
+                        .firstOrNull { it.isAnnotation() && it.name == shortName } ?: continue
 
-                val overrideEntry = decl.annotationEntries.firstOrNull {
-                    it.shortName?.asString() == KtTranspilerOverride::class.simpleName
-                } ?: continue
+                val overrideEntry =
+                    decl.annotationEntries.firstOrNull {
+                        it.shortName?.asString() == KtTranspilerOverride::class.simpleName
+                    } ?: continue
 
-                val transpilerClass: KClass<out KtElementTranspiler<*>> = classArgument(overrideEntry, 0)
-                    ?: continue
+                val transpilerClass: KClass<out KtElementTranspiler<*>> =
+                    classArgument(overrideEntry, 0)
+                        ?: continue
                 val target = enumArgument(overrideEntry, 1) ?: continue
                 return transpilerClass to target
             }
@@ -1284,7 +1406,7 @@ class KtToLuaFileTranspiler(
                 } catch (e: Exception) {
                     throw IllegalStateException(
                         "Could not find annotation $fqn." +
-                                "Investigate: This used to be skipped.",
+                            "Investigate: This used to be skipped.",
                         e,
                     )
                 }
@@ -1293,7 +1415,9 @@ class KtToLuaFileTranspiler(
         return null
     }
 
-    private fun findTranspilerOverrideReflection(cls: Class<*>): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+    private fun findTranspilerOverrideReflection(
+        cls: Class<*>,
+    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
         val override = cls.getAnnotation(KtTranspilerOverride::class.java)
         if (override != null) {
             return override.transpilerClass to override.target.name
@@ -1317,7 +1441,10 @@ class KtToLuaFileTranspiler(
         return null
     }
 
-    private fun resolveFqn(shortName: String, file: KtFile): String? {
+    private fun resolveFqn(
+        shortName: String,
+        file: KtFile,
+    ): String? {
         // 1. Check explicit imports
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
@@ -1348,7 +1475,7 @@ class KtToLuaFileTranspiler(
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
         private val exprTranspiler: ExpressionTranspiler,
-        private val fileTranspiler: KtToLuaFileTranspiler
+        private val fileTranspiler: KtToLuaFileTranspiler,
     ) : TranspilerContext {
         override fun expr(element: KtElement?): String =
             if (element is KtExpression) exprTranspiler.expr(element) else ""
@@ -1387,13 +1514,12 @@ class KtToLuaFileTranspiler(
     /**
      * Instantiates a transpiler class.
      */
-    fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? {
-        return try {
+    fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? =
+        try {
             transpilerClass.java.getDeclaredConstructor().newInstance()
         } catch (e: Exception) {
             null
         }
-    }
 
     /**
      * Scan [file] for every top-level property or function annotated with
@@ -1404,22 +1530,27 @@ class KtToLuaFileTranspiler(
     private fun collectReplacements(): Map<String, String> {
         val map = mutableMapOf<String, String>()
         for (decl in file.declarations) {
-            val literal = when (decl) {
-                is KtProperty -> decl.replaceReferencesWithLiteral()
-                is KtNamedFunction -> decl.replaceReferencesWithLiteral()
-                else -> null
-            } ?: continue
-            val name = when (decl) {
-                is KtProperty -> decl.name
-                is KtNamedFunction -> decl.name
-                else -> null
-            } ?: continue
+            val literal =
+                when (decl) {
+                    is KtProperty -> decl.replaceReferencesWithLiteral()
+                    is KtNamedFunction -> decl.replaceReferencesWithLiteral()
+                    else -> null
+                } ?: continue
+            val name =
+                when (decl) {
+                    is KtProperty -> decl.name
+                    is KtNamedFunction -> decl.name
+                    else -> null
+                } ?: continue
             map[name] = literal
         }
         return map
     }
 
-    private fun classArgument(entry: KtAnnotationEntry, index: Int): KClass<out KtElementTranspiler<*>>? {
+    private fun classArgument(
+        entry: KtAnnotationEntry,
+        index: Int,
+    ): KClass<out KtElementTranspiler<*>>? {
         val arg = entry.valueArguments.getOrNull(index) ?: return null
         val expr = arg.getArgumentExpression() ?: return null
         val shortName = expr.text.removeSuffix("::class")
@@ -1435,12 +1566,14 @@ class KtToLuaFileTranspiler(
         }
     }
 
-    private fun enumArgument(entry: KtAnnotationEntry, index: Int): String? {
+    private fun enumArgument(
+        entry: KtAnnotationEntry,
+        index: Int,
+    ): String? {
         val arg = entry.valueArguments.getOrNull(index) ?: return null
         val expr = arg.getArgumentExpression() ?: return null
         return expr.text.substringAfterLast('.')
     }
-
 
     /**
      * Collect the mapping of Kotlin extension function name -> Lua name for all
@@ -1495,13 +1628,11 @@ class KtToLuaFileTranspiler(
             .filter { prop ->
                 val receiverText = prop.receiverTypeReference?.text ?: return@filter false
                 luaExtensionPrefix(receiverText) == null
-            }
-            .mapNotNull { prop ->
+            }.mapNotNull { prop ->
                 val kotlinName = prop.name ?: return@mapNotNull null
                 val luaName = prop.nativeName() ?: kotlinName
                 kotlinName to luaName
-            }
-            .toMap()
+            }.toMap()
 
     /**
      * Collect the set of names that should use `.` (dot) call syntax rather than
@@ -1513,11 +1644,16 @@ class KtToLuaFileTranspiler(
         val result = mutableSetOf<String>()
         for (decl in file.declarations) {
             when (decl) {
-                is KtObjectDeclaration -> decl.name?.let { result.add(it) }
+                is KtObjectDeclaration -> {
+                    decl.name?.let { result.add(it) }
+                }
+
                 is KtClass -> {
-                    val hasCompanion = decl.body?.declarations
-                        ?.filterIsInstance<KtObjectDeclaration>()
-                        ?.any { it.isCompanion() } == true
+                    val hasCompanion =
+                        decl.body
+                            ?.declarations
+                            ?.filterIsInstance<KtObjectDeclaration>()
+                            ?.any { it.isCompanion() } == true
                     if (hasCompanion) decl.name?.let { result.add(it) }
                 }
 
@@ -1541,17 +1677,17 @@ class KtToLuaFileTranspiler(
         file.declarations
             .filterIsInstance<KtClass>()
             .mapNotNull { cls ->
-                val ops = cls.body?.declarations
-                    ?.filterIsInstance<KtNamedFunction>()
-                    ?.filter { func ->
-                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                val ops =
+                    cls.body
+                        ?.declarations
+                        ?.filterIsInstance<KtNamedFunction>()
+                        ?.filter { func ->
+                            func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
                                 func.name in ExpressionTranspiler.Companion.COMPOUND_ASSIGN_METHOD_NAMES
-                    }
-                    ?.mapNotNull { it.name }
-                    ?.toSet()
+                        }?.mapNotNull { it.name }
+                        ?.toSet()
                 if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
-            }
-            .toMap()
+            }.toMap()
 
     /**
      * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents
