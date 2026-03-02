@@ -9,6 +9,8 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
+import com.isycat.ktox.lua.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
+import com.isycat.ktox.lua.KtToLuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import com.isycat.ktox.lua.transpiler.ExpressionTranspiler
 import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -30,7 +32,6 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtUserType
-import kotlin.collections.iterator
 import kotlin.reflect.KClass
 
 /**
@@ -1245,8 +1246,10 @@ class KtToLuaFileTranspiler(
                                 val cls = Class.forName(fqn)
                                 findTranspilerOverrideReflection(cls)?.let { return it }
                             } catch (e: Exception) {
-                                throw IllegalStateException("Could not find class $typeName. " +
-                                        "Investigate: This used to be skipped.", e)
+                                throw IllegalStateException(
+                                    "Could not find class $typeName. " +
+                                            "Investigate: This used to be skipped.", e
+                                )
                             }
                         }
                     }
