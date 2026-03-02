@@ -31,9 +31,34 @@ class LuaFileTranspiler(
     override fun createContext(cls: KtClass): TranspilerContext =
         LuaTranspilerContext(writer, makeExpr(cls.name), this)
 
+    override fun createContextForElement(element: KtElement): TranspilerContext {
+        val ownerClass = when (val parent = element.parent) {
+            is KtClassBody -> {
+                val owner = parent.parent as? KtClassOrObject
+                if (owner is KtObjectDeclaration && owner.isCompanion()) {
+                    (owner.parent?.parent as? KtClassOrObject)?.name
+                } else {
+                    owner?.name
+                }
+            }
+            is KtObjectDeclaration -> {
+                if (parent.isCompanion()) {
+                    (parent.parent?.parent as? KtClassOrObject)?.name
+                } else {
+                    parent.name
+                }
+            }
+            else -> null
+        }
+        return LuaTranspilerContext(writer, makeExpr(ownerClass), this)
+    }
+
     private val transpilerDefaults =
         mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
             KtClassTranspiler::class to LuaClassTranspiler,
+            KtObjectTranspiler::class to LuaObjectTranspiler,
+            KtFunctionTranspiler::class to LuaFunctionTranspiler,
+            KtPropertyTranspiler::class to LuaPropertyTranspiler,
         )
 
     companion object {
@@ -345,21 +370,10 @@ class LuaFileTranspiler(
     private fun transpileTopLevel(declaration: KtDeclaration) {
         writer.sourceLineHint = declaration.kotlinLine()
         when (declaration) {
-            is KtClass -> {
-                transpileClass(declaration)
-            }
-
-            is KtObjectDeclaration -> {
-                transpileObject(declaration)
-            }
-
-            is KtNamedFunction -> {
-                transpileTopLevelFunction(declaration)
-            }
-
-            is KtProperty -> {
-                transpileTopLevelProperty(declaration)
-            }
+            is KtClass -> transpileClass(declaration)
+            is KtObjectDeclaration -> transpileObject(declaration)
+            is KtNamedFunction -> transpileFunction(declaration)
+            is KtProperty -> transpileProperty(declaration)
 
             else -> {
                 val name = (declaration as? KtNamedDeclaration)?.name ?: "?"
@@ -370,75 +384,18 @@ class LuaFileTranspiler(
         }
     }
 
-    internal fun transpileMember(
-        member: KtDeclaration,
-        className: String,
-        isStatic: Boolean,
-    ) {
-        transpileClassMember(member, className, isStatic)
-    }
-
-    // -------------------------------------------------------------------------
-    // Object declaration  (singleton / companion)
-    // -------------------------------------------------------------------------
-
-    private fun transpileObject(
-        obj: KtObjectDeclaration,
-        outerName: String? = null,
-    ) {
-        if (obj.isCompanion()) {
-            // Companion object: emit members directly as static members of the outer class table.
-            // No new table is created â€” the class table already exists.
-            val name = outerName ?: return
-            obj.body?.let { body ->
-                for (member in body.declarations) {
-                    transpileClassMember(member, name, isStatic = true)
-                }
-            }
-            return
-        }
-
-        val name = obj.name ?: return
-        // Object declarations are global singletons so they can be accessed from other files.
-        writer.line("$name = {}")
-        writer.line()
-
-        obj.body?.let { body ->
-            for (member in body.declarations) {
-                transpileClassMember(member, name, isStatic = true)
-            }
-        }
-        writer.line()
-    }
-
-    // -------------------------------------------------------------------------
-    // Class Member
-    // -------------------------------------------------------------------------
-
-    private fun transpileClassMember(
+    internal fun transpileClassMember(
         member: KtDeclaration,
         className: String,
         isStatic: Boolean,
     ) {
         writer.sourceLineHint = member.kotlinLine()
         when (member) {
-            is KtNamedFunction -> {
-                transpileMethod(member, className, isStatic)
-            }
-
-            is KtProperty -> {
-                transpilePropertyAccessors(member, className, isStatic)
-            }
-
-            is KtObjectDeclaration -> {
-                if (member.isCompanion()) transpileObject(member, className)
-            }
-
-            is KtClass -> {
-                transpileClass(member)
-            }
-
-            is KtAnonymousInitializer -> { // handled in constructor above
+            is KtNamedFunction -> transpileFunction(member)
+            is KtProperty -> transpileProperty(member)
+            is KtObjectDeclaration -> transpileObject(member)
+            is KtClass -> transpileClass(member)
+            is KtAnonymousInitializer -> { // handled in constructor
             }
 
             else -> {}
@@ -446,45 +403,10 @@ class LuaFileTranspiler(
     }
 
     // -------------------------------------------------------------------------
-    // Method
-    // -------------------------------------------------------------------------
-
-    private fun transpileMethod(
-        func: KtNamedFunction,
-        className: String,
-        isStatic: Boolean,
-    ) {
-        val funcName = resolveMethodName(func)
-        val params = buildParamList(func)
-        val separator = if (isStatic) "." else ":"
-
-        when (val body = func.bodyExpression) {
-            is KtBlockExpression -> {
-                writer.beginBlock("function $className$separator$funcName($params)")
-                makeExpr(className).transpileBlock(body)
-                writer.endBlock()
-            }
-
-            null -> {
-                // abstract / interface stub
-                writer.line("function $className$separator$funcName($params) end")
-            }
-
-            else -> {
-                // Expression body  fun foo() = expr
-                writer.beginBlock("function $className$separator$funcName($params)")
-                writer.line("return ${makeExpr(className).expr(body)}")
-                writer.endBlock()
-            }
-        }
-        writer.line()
-    }
-
-    // -------------------------------------------------------------------------
     // Property accessors
     // -------------------------------------------------------------------------
 
-    private fun transpilePropertyAccessors(
+    internal fun transpilePropertyAccessors(
         prop: KtProperty,
         className: String,
         isStatic: Boolean,
@@ -587,7 +509,7 @@ class LuaFileTranspiler(
     // Top-level function
     // -------------------------------------------------------------------------
 
-    private fun transpileTopLevelFunction(func: KtNamedFunction) {
+    internal fun transpileTopLevelFunction(func: KtNamedFunction) {
         // @ReplaceReferencesWithLiteral functions are inlined at call sites; skip.
         if (func.replaceReferencesWithLiteral() != null) return
 
@@ -694,7 +616,7 @@ class LuaFileTranspiler(
     // Top-level property
     // -------------------------------------------------------------------------
 
-    private fun transpileTopLevelProperty(prop: KtProperty) {
+    internal fun transpileTopLevelProperty(prop: KtProperty) {
         // @ReplaceReferencesWithLiteral properties are inlined at reference sites; skip.
         if (prop.replaceReferencesWithLiteral() != null) return
 
@@ -872,11 +794,11 @@ class LuaFileTranspiler(
      * Resolve the Lua function name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
      * annotation if present.
      */
-    private fun resolveMethodName(func: KtNamedFunction): String =
+    internal fun resolveMethodName(func: KtNamedFunction): String =
         func.nativeName() ?: func.name ?: "_anonymous"
 
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
-    private fun buildParamList(func: KtNamedFunction): String =
+    internal fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") {
             it.name
                 ?: "_"
@@ -892,7 +814,7 @@ class LuaFileTranspiler(
     }
 
     /** Create an [ExpressionTranspiler] wired with the current replacements map. */
-    private fun makeExpr(ownerClass: String?) =
+    internal fun makeExpr(ownerClass: String?) =
         ExpressionTranspiler(
             writer,
             ownerClass,
@@ -913,29 +835,23 @@ class LuaFileTranspiler(
      */
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
-        private val exprTranspiler: ExpressionTranspiler,
-        private val fileTranspiler: LuaFileTranspiler,
+        internal val exprTranspiler: ExpressionTranspiler,
+        internal val fileTranspiler: LuaFileTranspiler,
     ) : TranspilerContext {
         override fun expr(element: KtElement?): String =
             if (element is KtExpression) exprTranspiler.expr(element) else ""
 
         override fun transpileDefault(element: KtElement) {
             when (element) {
-                is KtClass -> {
-                    // This used to call transpileClassMetatable.
-                    // Now, if it's called, it's either from a file-level loop
-                    // or something that wants default behavior.
-                    // But transpileClass already delegates to LuaClassTranspiler.
-                    // If we reach here with a KtClass, it's likely a nested class or similar.
-                    fileTranspiler.transpileClass(element)
-                }
-
+                is KtClass -> fileTranspiler.transpileClass(element)
+                is KtObjectDeclaration -> fileTranspiler.transpileObject(element)
+                is KtNamedFunction -> fileTranspiler.transpileFunction(element)
+                is KtProperty -> fileTranspiler.transpileProperty(element)
                 is KtDeclaration -> {
-                    // This handles both top-level and class members.
-                    // For members, we need to know the class name.
+                    // This handles any other declarations.
                     val className = exprTranspiler.getOwnerClass()
                     if (className != null) {
-                        fileTranspiler.transpileMember(element, className, false)
+                        fileTranspiler.transpileClassMember(element, className, false)
                     } else {
                         fileTranspiler.transpileTopLevel(element)
                     }
@@ -977,20 +893,6 @@ class LuaFileTranspiler(
         }
         return map
     }
-
-    private fun classArgument(
-        entry: KtAnnotationEntry,
-        index: Int = 0,
-    ): KClass<out KtElementTranspiler<*>>? =
-        com.isycat.ktox.core
-            .classArgument(entry, index)
-
-    private fun enumArgument(
-        entry: KtAnnotationEntry,
-        index: Int = 1,
-    ): String? =
-        com.isycat.ktox.core
-            .enumArgument(entry, index)
 
     /**
      * Collect the mapping of Kotlin extension function name -> Lua name for all

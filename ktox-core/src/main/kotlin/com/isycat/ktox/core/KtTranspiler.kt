@@ -3,6 +3,10 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
+import kotlin.reflect.KClass
 
 /**
  * A target-agnostic interface for emitting code from a transpiler.
@@ -28,6 +32,7 @@ interface TranspilerWriter {
 
     /** Manual indentation control. */
     fun indent()
+
     fun dedent()
 }
 
@@ -51,7 +56,7 @@ interface TranspilerContext {
      * Returns a transpiler instance for the given transpiler class.
      * Implementations should cache instances for efficiency.
      */
-    fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: kotlin.reflect.KClass<T>): T?
+    fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T?
 }
 
 /**
@@ -60,12 +65,14 @@ interface TranspilerContext {
  * @param T The specific type of [KtElement] this transpiler handles.
  */
 interface KtElementTranspiler<T : KtElement> {
-
     /**
      * Transpile the given [element].
      * Emits code directly to the [context]'s writer.
      */
-    fun transpile(element: T, context: TranspilerContext)
+    fun transpile(
+        element: T,
+        context: TranspilerContext,
+    )
 }
 
 /**
@@ -75,12 +82,14 @@ interface KtElementTranspiler<T : KtElement> {
  * for overriding constructor call sites for the class.
  */
 interface KtClassTranspiler : KtElementTranspiler<KtClass> {
-
     /**
      * Transpile a class declaration.
      * Delegates to [transpileClassDeclaration].
      */
-    override fun transpile(element: KtClass, context: TranspilerContext) {
+    override fun transpile(
+        element: KtClass,
+        context: TranspilerContext,
+    ) {
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, context)
             element.isEnum() -> transpileEnumClassDeclaration(element, context)
@@ -91,21 +100,48 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
     /**
      * Transpile a standard class declaration.
      */
-    fun transpileClassDeclaration(cls: KtClass, context: TranspilerContext)
+    fun transpileClassDeclaration(
+        cls: KtClass,
+        context: TranspilerContext,
+    )
 
     /**
      * Transpile an interface declaration.
      */
-    fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext)
+    fun transpileInterfaceDeclaration(
+        iface: KtClass,
+        context: TranspilerContext,
+    )
 
     /**
      * Transpile an enum class declaration.
      */
-    fun transpileEnumClassDeclaration(enum: KtClass, context: TranspilerContext)
+    fun transpileEnumClassDeclaration(
+        enum: KtClass,
+        context: TranspilerContext,
+    )
 
     /**
      * Transpile a constructor call for a class that uses this transpiler.
      * Returns the target code for the call as an expression string.
      */
-    fun transpileConstructorCall(call: KtCallExpression, context: TranspilerContext): String
+    fun transpileConstructorCall(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String
 }
+
+/**
+ * Specialized interface for Kotlin-to-X object transpilers.
+ */
+interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration>
+
+/**
+ * Specialized interface for Kotlin-to-X function transpilers.
+ */
+interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction>
+
+/**
+ * Specialized interface for Kotlin-to-X property transpilers.
+ */
+interface KtPropertyTranspiler : KtElementTranspiler<KtProperty>

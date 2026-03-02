@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Animal.kt", {["1-5"]=1,["6-14"]=11,["15-19"]=12,["20-28"]=15,["29-33"]=16,["34-42"]=19,["43"]=21,["44"]=22,["45"]=23,["46"]=24,["47-49"]=25})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Animal.kt", {["1-5"]=1,["6-19"]=11,["20-33"]=15,["34-42"]=19,["43"]=21,["44"]=22,["45"]=23,["46"]=24,["47-50"]=25})
 
 Animal = {}
 Animal.__index = Animal
@@ -46,4 +46,5 @@ function demoInheritance()
     local sound = dog:bark()
     return tostring(desc) .. ", " .. tostring(sound)
 end
+
 

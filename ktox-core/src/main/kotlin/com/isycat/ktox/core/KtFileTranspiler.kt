@@ -190,9 +190,83 @@ abstract class KtFileTranspiler(
         },
     )
 
+    protected fun org.jetbrains.kotlin.psi.KtObjectDeclaration.transpilerContext(
+        fn: (context: TranspilerContext, transpiler: KtObjectTranspiler) -> Unit,
+    ) = fn(
+        createContextForElement(this),
+        this.getTranspilerClassForObject().let {
+            this@KtFileTranspiler.getTranspiler(it)
+                ?: throw IllegalStateException("No transpiler found for $it")
+        },
+    )
+
+    protected fun org.jetbrains.kotlin.psi.KtNamedFunction.transpilerContext(
+        fn: (context: TranspilerContext, transpiler: KtFunctionTranspiler) -> Unit,
+    ) = fn(
+        createContextForElement(this),
+        this.getTranspilerClassForFunction().let {
+            this@KtFileTranspiler.getTranspiler(it)
+                ?: throw IllegalStateException("No transpiler found for $it")
+        },
+    )
+
+    protected fun org.jetbrains.kotlin.psi.KtProperty.transpilerContext(
+        fn: (context: TranspilerContext, transpiler: KtPropertyTranspiler) -> Unit,
+    ) = fn(
+        createContextForElement(this),
+        this.getTranspilerClassForProperty().let {
+            this@KtFileTranspiler.getTranspiler(it)
+                ?: throw IllegalStateException("No transpiler found for $it")
+        },
+    )
+
+    /**
+     * Create a language-specific [TranspilerContext] for any [element].
+     * Default implementation delegates to [createContext] if it's a [KtClass].
+     */
+    protected open fun createContextForElement(element: org.jetbrains.kotlin.psi.KtElement): TranspilerContext {
+        if (element is KtClass) return createContext(element)
+        // For other elements, we might need a context that doesn't have a specific "class" context.
+        // Implementations can override this to provide a generic context.
+        throw UnsupportedOperationException("createContextForElement not implemented for ${element::class}")
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    protected fun org.jetbrains.kotlin.psi.KtObjectDeclaration.getTranspilerClassForObject(): KClass<out KtObjectTranspiler> =
+        (findTranspilerOverride(this)?.first as? KClass<KtObjectTranspiler>)
+            ?: KtObjectTranspiler::class
+
+    @Suppress("UNCHECKED_CAST")
+    protected fun org.jetbrains.kotlin.psi.KtNamedFunction.getTranspilerClassForFunction(): KClass<out KtFunctionTranspiler> =
+        (findTranspilerOverride(this)?.first as? KClass<KtFunctionTranspiler>)
+            ?: KtFunctionTranspiler::class
+
+    @Suppress("UNCHECKED_CAST")
+    protected fun org.jetbrains.kotlin.psi.KtProperty.getTranspilerClassForProperty(): KClass<out KtPropertyTranspiler> =
+        (findTranspilerOverride(this)?.first as? KClass<KtPropertyTranspiler>)
+            ?: KtPropertyTranspiler::class
+
     protected open fun transpileClass(cls: KtClass) {
         cls.transpilerContext { context, transpiler ->
             transpiler.transpile(cls, context)
+        }
+    }
+
+    protected open fun transpileObject(obj: org.jetbrains.kotlin.psi.KtObjectDeclaration) {
+        obj.transpilerContext { context, transpiler ->
+            transpiler.transpile(obj, context)
+        }
+    }
+
+    protected open fun transpileFunction(func: org.jetbrains.kotlin.psi.KtNamedFunction) {
+        func.transpilerContext { context, transpiler ->
+            transpiler.transpile(func, context)
+        }
+    }
+
+    protected open fun transpileProperty(prop: org.jetbrains.kotlin.psi.KtProperty) {
+        prop.transpilerContext { context, transpiler ->
+            transpiler.transpile(prop, context)
         }
     }
 }

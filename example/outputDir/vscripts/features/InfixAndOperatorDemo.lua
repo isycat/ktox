@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-23"]=13,["24-27"]=15,["28-31"]=18,["32-35"]=21,["36-39"]=24,["40-43"]=27,["44-47"]=30,["48-51"]=33,["52-55"]=36,["56-60"]=39,["61-70"]=46,["71-75"]=47,["76-85"]=50,["86-89"]=52,["90-93"]=53,["94-98"]=54,["99-107"]=61,["108-111"]=62,["112-115"]=63,["116-119"]=64,["120-123"]=65,["124-128"]=66,["129-132"]=71,["133-136"]=74,["137-140"]=78,["141-144"]=87,["145-148"]=94,["149-152"]=100,["153"]=109,["154"]=110,["155"]=111,["156"]=112,["157"]=113,["158"]=114,["159"]=115,["160"]=118,["161"]=119,["162-164"]=121,["165"]=129,["166"]=130,["167-169"]=131,["170"]=137,["171"]=138,["172-174"]=139,["175"]=145,["176"]=146,["177"]=147,["178"]=148,["179-181"]=149,["182"]=156,["183"]=157,["184-188"]=158,["189"]=166,["190"]=167,["191-193"]=168,["194"]=176,["195"]=178,["196"]=180,["197"]=182,["198"]=184,["199-201"]=185,["202"]=193,["203"]=194,["204"]=195,["205"]=196,["206"]=197,["207"]=198,["208-210"]=199,["211"]=208,["212"]=209,["213"]=210,["214"]=211,["215"]=213,["216"]=214,["217"]=215,["218-220"]=217,["221"]=221,["222"]=222,["223-225"]=223,["226"]=230,["227"]=231,["228-230"]=232,["231"]=239,["232"]=240,["233"]=241,["234"]=242,["235"]=243,["236-238"]=244,["239"]=251,["240"]=252,["241"]=253,["242"]=254,["243"]=255,["244"]=256,["245"]=257,["246-248"]=258})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-5"]=1,["6-60"]=13,["61-75"]=46,["76-90"]=50,["91-94"]=53,["95-98"]=54,["99-108"]=61,["109-112"]=62,["113-116"]=63,["117-120"]=64,["121-124"]=65,["125-128"]=66,["129-133"]=71,["134-137"]=74,["138-142"]=78,["143-146"]=87,["147-150"]=94,["151-155"]=100,["156"]=109,["157"]=110,["158"]=111,["159"]=112,["160"]=113,["161"]=114,["162"]=115,["163"]=118,["164"]=119,["165-168"]=121,["169"]=129,["170"]=130,["171-174"]=131,["175"]=137,["176"]=138,["177-180"]=139,["181"]=145,["182"]=146,["183"]=147,["184"]=148,["185-188"]=149,["189"]=156,["190"]=157,["191-196"]=158,["197"]=166,["198"]=167,["199-202"]=168,["203"]=176,["204"]=178,["205"]=180,["206"]=182,["207"]=184,["208-211"]=185,["212"]=193,["213"]=194,["214"]=195,["215"]=196,["216"]=197,["217"]=198,["218-221"]=199,["222"]=208,["223"]=209,["224"]=210,["225"]=211,["226"]=213,["227"]=214,["228"]=215,["229-232"]=217,["233"]=221,["234"]=222,["235-238"]=223,["239"]=230,["240"]=231,["241-244"]=232,["245"]=239,["246"]=240,["247"]=241,["248"]=242,["249"]=243,["250-253"]=244,["254"]=251,["255"]=252,["256"]=253,["257"]=254,["258"]=255,["259"]=256,["260"]=257,["261-264"]=258})
 
 Vec2 = {}
 Vec2.__index = Vec2
@@ -130,6 +130,7 @@ function CoolCat:printName()
     return println(self.name)
 end
 
+
 function CoolCat:greeting()
     return "Hello, I'm " .. tostring(self.name) .. "!"
 end
@@ -137,6 +138,7 @@ end
 function string_shout(self)
     return self .. " !"
 end
+
 
 function string_wordCount(self)
     return #ktox_split(self, " ")
@@ -150,6 +152,7 @@ function int_isBetween(self, range)
     return self > range[1] and self < range[2]
 end
 
+
 function demoVec2Operators()
     local a = Vec2:new(3, 4)
     local b = Vec2:new(1, 2)
@@ -162,15 +165,18 @@ function demoVec2Operators()
     return c.x + d.x + e.x + neg.x + ((aGreater and 1 or 0)) + ((bSmaller and 1 or 0))
 end
 
+
 function demoInvokeOperator()
     local triple = Multiplier:new(3)
     return triple:invoke(7)
 end
 
+
 function demoExtensionFunction()
     local word = "hello"
     return string_shout(word)
 end
+
 
 function demoCustomInfix()
     local x = 5
@@ -179,6 +185,7 @@ function demoCustomInfix()
     return ((inRange and 1 or 0)) + ((notIn and 1 or 0))
 end
 
+
 function demoWith()
     local v = Vec2:new(10, 20)
     return (function(self)
@@ -186,10 +193,12 @@ function demoWith()
     end)(v)
 end
 
+
 function demoToMethod()
     local pair = {"key", 42}
     return {pair}
 end
+
 
 function demoCollectionOperators()
     local combined = ktox_plus({1, 2, 3}, {4, 5})
@@ -199,6 +208,7 @@ function demoCollectionOperators()
     return #combined + #removed + ((hasBoth and 1 or 0))
 end
 
+
 function demoMatches()
     local s = "hello123"
     local pattern = "[a-z]+[0-9]+"
@@ -207,6 +217,7 @@ function demoMatches()
     local noMatch = ktox_matches(s, "[0-9]+")
     return ((dotForm and 1 or 0)) + ((infixForm and 1 or 0)) + ((noMatch and 0 or 1))
 end
+
 
 function demoExtensionProperty()
     local phrase = "hello world foo"
@@ -218,15 +229,18 @@ function demoExtensionProperty()
     return wc + ((lc == "o" and 1 or 0)) + wc2 + ((lc2 == "e" and 1 or 0))
 end
 
+
 function demoExtensionFunctionOnUserDefined()
     local awesomeCat = CoolCat:new("teacup")
     awesomeCat:printName()
 end
 
+
 function demoClassExtensionProperty()
     local cat = CoolCat:new("Whiskers")
     return cat:greeting()
 end
+
 
 function demoCoolCatPlusAssign()
     local cat = CoolCat:new("Mittens")
@@ -235,6 +249,7 @@ function demoCoolCatPlusAssign()
     cat:minusAssign(3)
     return cat.coolPoints
 end
+
 
 function demoAllCompoundAssignOverloads()
     local acc = Accumulator:new(10)
@@ -245,4 +260,5 @@ function demoAllCompoundAssignOverloads()
     acc:remAssign(5)
     return acc.value
 end
+
 
