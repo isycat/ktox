@@ -26,9 +26,7 @@ abstract class KtFileTranspiler(
      * Create a language-specific [TranspilerContext] for any [element].
      * Resolves the [ownerClass] for the element and calls [createTargetContext].
      */
-    protected open fun createContextForElement(
-        element: org.jetbrains.kotlin.psi.KtElement,
-    ): TranspilerContext {
+    protected open fun createContextForElement(element: KtElement): TranspilerContext {
         val ownerClass =
             when (element) {
                 is KtClassOrObject -> {
@@ -36,8 +34,7 @@ abstract class KtFileTranspiler(
                 }
 
                 else -> {
-                    val parent = element.parent
-                    when (parent) {
+                    when (val parent = element.parent) {
                         is org.jetbrains.kotlin.psi.KtClassBody -> {
                             val owner = parent.parent as? KtClassOrObject
                             if (owner is org.jetbrains.kotlin.psi.KtObjectDeclaration &&
@@ -259,7 +256,7 @@ abstract class KtFileTranspiler(
     /**
      * Transpiles an arbitrary [org.jetbrains.kotlin.psi.KtElement] using the registry to find the appropriate transpiler.
      */
-    open fun transpileElement(element: org.jetbrains.kotlin.psi.KtElement) {
+    open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
             if (elementClass.isInstance(element)) {
                 @Suppress("UNCHECKED_CAST")
