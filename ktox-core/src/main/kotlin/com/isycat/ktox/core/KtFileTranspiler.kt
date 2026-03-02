@@ -2,10 +2,14 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 import kotlin.reflect.KClass
 
 /**
@@ -35,9 +39,9 @@ abstract class KtFileTranspiler(
 
                 else -> {
                     when (val parent = element.parent) {
-                        is org.jetbrains.kotlin.psi.KtClassBody -> {
+                        is KtClassBody -> {
                             val owner = parent.parent as? KtClassOrObject
-                            if (owner is org.jetbrains.kotlin.psi.KtObjectDeclaration &&
+                            if (owner is KtObjectDeclaration &&
                                 owner.isCompanion()
                             ) {
                                 owner.parent?.parent as? KtClassOrObject
@@ -46,7 +50,7 @@ abstract class KtFileTranspiler(
                             }
                         }
 
-                        is org.jetbrains.kotlin.psi.KtObjectDeclaration -> {
+                        is KtObjectDeclaration -> {
                             if (parent.isCompanion()) {
                                 parent.parent?.parent as? KtClassOrObject
                             } else {
@@ -83,9 +87,9 @@ abstract class KtFileTranspiler(
         Map<KClass<out KtElement>, KClass<out KtElementTranspiler<*>>> =
         mapOf(
             KtClass::class to KtClassTranspiler::class,
-            org.jetbrains.kotlin.psi.KtObjectDeclaration::class to KtObjectTranspiler::class,
-            org.jetbrains.kotlin.psi.KtNamedFunction::class to KtFunctionTranspiler::class,
-            org.jetbrains.kotlin.psi.KtProperty::class to KtPropertyTranspiler::class,
+            KtObjectDeclaration::class to KtObjectTranspiler::class,
+            KtNamedFunction::class to KtFunctionTranspiler::class,
+            KtProperty::class to KtPropertyTranspiler::class,
         )
 
     /**
@@ -254,7 +258,7 @@ abstract class KtFileTranspiler(
     }
 
     /**
-     * Transpiles an arbitrary [org.jetbrains.kotlin.psi.KtElement] using the registry to find the appropriate transpiler.
+     * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
      */
     open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
