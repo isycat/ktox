@@ -17,7 +17,6 @@ import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_R
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
-import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -381,110 +380,6 @@ class LuaFileTranspiler(
         val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
 
         return TranspileResult(finalContent, dense)
-    }
-
-    // -------------------------------------------------------------------------
-    // Property accessors
-    // -------------------------------------------------------------------------
-
-    internal fun transpilePropertyAccessors(
-        prop: KtProperty,
-        owner: KtClassOrObject?,
-        isStatic: Boolean,
-    ) {
-        val className = owner?.name ?: "Unknown"
-        val separator = if (isStatic) "." else ":"
-        val kotlinName = prop.name ?: return
-
-        // ---- Getter ----
-        val nativeGetName = prop.nativeName("get") ?: prop.nativeName()
-        val getter = prop.getter
-
-        // Static (companion/object) property with initializer and no explicit getter:
-        // emit as a plain table field `ClassName.prop = value`.
-        if (isStatic && getter == null && nativeGetName == null && prop.initializer != null) {
-            writer.line("$className.$kotlinName = ${makeExpr(owner).expr(prop.initializer!!)}")
-            writer.line()
-            // Fall through to check for an explicit var setter below.
-        } else {
-            when {
-                getter != null && getter.bodyExpression != null -> {
-                    // Explicit getter body
-                    val getterName =
-                        nativeGetName
-                            ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                    val body = getter.bodyExpression!!
-                    if (body is KtBlockExpression) {
-                        writer.beginBlock("function $className$separator$getterName()")
-                        makeExpr(owner).transpileBlock(body)
-                        writer.endBlock()
-                    } else {
-                        writer.beginBlock("function $className$separator$getterName()")
-                        writer.line("return ${makeExpr(owner).expr(body)}")
-                        writer.endBlock()
-                    }
-                    writer.line()
-                }
-
-                nativeGetName != null -> {
-                    // @get:NativeName or @NativeName without explicit getter body -> default accessor
-                    writer.beginBlock("function $className$separator$nativeGetName()")
-                    writer.line("return self.$kotlinName")
-                    writer.endBlock()
-                    writer.line()
-                }
-
-                getter == null && prop.initializer == null -> {
-                    // Abstract / interface property stub
-                    val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                    writer.line("function $className$separator$getterName() end")
-                    writer.line()
-                }
-            }
-        }
-
-        // ---- Setter (only for `var`) ----
-        if (prop.isVar) {
-            val nativeSetName = prop.nativeName("set")
-            val setter = prop.setter
-
-            when {
-                setter != null && setter.bodyExpression != null -> {
-                    val setterName =
-                        nativeSetName
-                            ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                    val paramName = setter.parameter?.name ?: "value"
-                    val body = setter.bodyExpression!!
-                    if (body is KtBlockExpression) {
-                        writer.beginBlock("function $className$separator$setterName($paramName)")
-                        makeExpr(owner).transpileBlock(body)
-                        writer.endBlock()
-                    } else {
-                        writer.beginBlock("function $className$separator$setterName($paramName)")
-                        writer.line(makeExpr(owner).expr(body))
-                        writer.endBlock()
-                    }
-                    writer.line()
-                }
-
-                nativeSetName != null -> {
-                    // @set:NativeName without explicit setter body -> default accessor
-                    writer.beginBlock("function $className$separator$nativeSetName(value)")
-                    writer.line("self.$kotlinName = value")
-                    writer.endBlock()
-                    writer.line()
-                }
-
-                setter == null && !isStatic && prop.initializer == null -> {
-                    // Abstract / interface var property stub
-                    val setterName = "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                    writer.beginBlock("function $className$separator$setterName(value)")
-                    writer.line("self.$kotlinName = value")
-                    writer.endBlock()
-                    writer.line()
-                }
-            }
-        }
     }
 
     // -------------------------------------------------------------------------
