@@ -1,14 +1,42 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.psi.KtAnnotatedExpression
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
+import org.jetbrains.kotlin.psi.KtConstantExpression
+import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDoWhileExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.KtIsExpression
+import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPostfixExpression
+import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtReturnExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
+import org.jetbrains.kotlin.psi.KtWhenExpression
+import org.jetbrains.kotlin.psi.KtWhileExpression
 import kotlin.reflect.KClass
 
 /**
@@ -167,35 +195,134 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Lowers an arbitrary Kotlin expression into its target language representation.
      */
-    fun expr(e: KtExpression?): String
+    fun transpileExpression(e: KtExpression?): String {
+        if (e == null) return transpileNull()
+        return when (e) {
+            is KtConstantExpression -> transpileConstant(e)
+            is KtStringTemplateExpression -> transpileStringTemplate(e)
+            is KtNameReferenceExpression -> transpileName(e)
+            is KtThisExpression -> transpileThis(e)
+            is KtDotQualifiedExpression -> transpileDot(e)
+            is KtSafeQualifiedExpression -> transpileSafeDot(e)
+            is KtCallExpression -> transpileCall(e)
+            is KtBinaryExpression -> transpileBinary(e)
+            is KtPrefixExpression -> transpilePrefix(e)
+            is KtPostfixExpression -> transpilePostfix(e)
+            is KtParenthesizedExpression -> transpileParenthesized(e)
+            is KtIfExpression -> transpileIf(e, asStatement = false)
+            is KtWhenExpression -> transpileWhen(e, asStatement = false)
+            is KtLambdaExpression -> transpileLambda(e)
+            is KtObjectLiteralExpression -> transpileObjectLiteral(e)
+            is KtArrayAccessExpression -> transpileArrayAccess(e)
+            is KtBlockExpression -> transpileBlockExpr(e)
+            is KtReturnExpression -> transpileReturn(e)
+            is KtThrowExpression -> transpileThrow(e)
+            is KtIsExpression -> transpileIs(e)
+            is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e)
+            is KtAnnotatedExpression -> transpileAnnotated(e)
+            is KtLabeledExpression -> transpileLabeled(e)
+            is KtCollectionLiteralExpression -> transpileCollectionLiteral(e)
+            else -> transpileOther(e)
+        }
+    }
 
     /**
-     * Transpiles a block of code (multiple statements).
+     * Transpile a block body, writing each statement on its own line(s).
      */
-    fun transpileBlock(block: KtBlockExpression)
+    fun transpileBlock(block: KtBlockExpression) {
+        for (statement in block.statements) {
+            transpileStatement(statement)
+        }
+    }
 
-    fun transpileConstant(e: org.jetbrains.kotlin.psi.KtConstantExpression): String
-    fun transpileStringTemplate(e: org.jetbrains.kotlin.psi.KtStringTemplateExpression): String
-    fun transpileName(e: org.jetbrains.kotlin.psi.KtNameReferenceExpression): String
-    fun transpileThis(e: org.jetbrains.kotlin.psi.KtThisExpression): String
-    fun transpileDot(e: org.jetbrains.kotlin.psi.KtDotQualifiedExpression): String
-    fun transpileSafeDot(e: org.jetbrains.kotlin.psi.KtSafeQualifiedExpression): String
-    fun transpileCall(e: org.jetbrains.kotlin.psi.KtCallExpression): String
-    fun transpileBinary(e: org.jetbrains.kotlin.psi.KtBinaryExpression): String
-    fun transpilePrefix(e: org.jetbrains.kotlin.psi.KtPrefixExpression): String
-    fun transpilePostfix(e: org.jetbrains.kotlin.psi.KtPostfixExpression): String
-    fun transpileParenthesized(e: org.jetbrains.kotlin.psi.KtParenthesizedExpression): String
-    fun transpileIf(e: org.jetbrains.kotlin.psi.KtIfExpression): String
-    fun transpileWhen(e: org.jetbrains.kotlin.psi.KtWhenExpression): String
-    fun transpileLambda(e: org.jetbrains.kotlin.psi.KtLambdaExpression): String
-    fun transpileObjectLiteral(e: org.jetbrains.kotlin.psi.KtObjectLiteralExpression): String
-    fun transpileArrayAccess(e: org.jetbrains.kotlin.psi.KtArrayAccessExpression): String
-    fun transpileBlockExpr(e: org.jetbrains.kotlin.psi.KtBlockExpression): String
-    fun transpileReturn(e: org.jetbrains.kotlin.psi.KtReturnExpression): String
-    fun transpileThrow(e: org.jetbrains.kotlin.psi.KtThrowExpression): String
-    fun transpileIs(e: org.jetbrains.kotlin.psi.KtIsExpression): String
-    fun transpileBinaryWithTypeRHS(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS): String
-    fun transpileAnnotated(e: org.jetbrains.kotlin.psi.KtAnnotatedExpression): String
-    fun transpileLabeled(e: org.jetbrains.kotlin.psi.KtLabeledExpression): String
-    fun transpileCollectionLiteral(e: org.jetbrains.kotlin.psi.KtCollectionLiteralExpression): String
+    /**
+     * Transpile a single statement, ensuring source line hints are set.
+     */
+    fun transpileStatement(statement: KtExpression) {
+        // Tag the writer with the Kotlin source line so the mapping is populated.
+        getTranspilerWriter().sourceLineHint = statement.kotlinLine()
+        
+        // Handle block expressions specially when they appear as statements: 
+        // we want to transpile their contents, not wrap them in (function() end)()
+        if (statement is KtBlockExpression) {
+            transpileBlock(statement)
+        } else {
+            doTranspileStatement(statement)
+        }
+    }
+
+    /**
+     * Returns the writer for the transpiler.
+     */
+    fun getTranspilerWriter(): BaseTranspilerWriter
+
+    /**
+     * Target-specific statement transpilation logic.
+     */
+    fun doTranspileStatement(stmt: KtExpression) {
+        when (stmt) {
+            is KtReturnExpression -> {
+                val text = transpileReturn(stmt)
+                if (text.isNotEmpty()) getTranspilerWriter().line(text)
+            }
+            is KtProperty -> transpileLocalProperty(stmt)
+            is KtIfExpression -> transpileIf(stmt, asStatement = true)
+            is KtWhenExpression -> transpileWhen(stmt, asStatement = true)
+            is KtWhileExpression -> transpileWhile(stmt)
+            is KtDoWhileExpression -> transpileDoWhile(stmt)
+            is KtForExpression -> transpileFor(stmt)
+            is KtBreakExpression -> transpileBreak(stmt)
+            is KtContinueExpression -> transpileContinue(stmt)
+            is KtThrowExpression -> {
+                val text = transpileThrow(stmt)
+                if (text.isNotEmpty()) getTranspilerWriter().line(text)
+            }
+            is KtTryExpression -> transpileTry(stmt)
+            is KtBlockExpression -> transpileBlock(stmt)
+            is KtCallExpression -> {
+                val text = transpileCall(stmt)
+                if (text.isNotEmpty()) getTranspilerWriter().line(text)
+            }
+            else -> transpileGenericStatement(stmt)
+        }
+    }
+
+    fun transpileLocalProperty(stmt: KtProperty)
+    fun transpileWhile(stmt: KtWhileExpression)
+    fun transpileDoWhile(stmt: KtDoWhileExpression)
+    fun transpileFor(stmt: KtForExpression)
+    fun transpileBreak(stmt: KtBreakExpression)
+    fun transpileContinue(stmt: KtContinueExpression)
+    fun transpileTry(stmt: KtTryExpression)
+    fun transpileGenericStatement(stmt: KtExpression)
+
+    fun transpileConstant(e: KtConstantExpression): String
+    fun transpileStringTemplate(e: KtStringTemplateExpression): String
+    fun transpileName(e: KtNameReferenceExpression): String
+    fun transpileThis(e: KtThisExpression): String
+    fun transpileDot(e: KtDotQualifiedExpression): String
+    fun transpileSafeDot(e: KtSafeQualifiedExpression): String
+    fun transpileCall(e: KtCallExpression): String {
+        return ""
+    }
+
+    fun transpileBinary(e: KtBinaryExpression): String
+    fun transpilePrefix(e: KtPrefixExpression): String
+    fun transpilePostfix(e: KtPostfixExpression): String
+    fun transpileParenthesized(e: KtParenthesizedExpression): String
+    fun transpileIf(e: KtIfExpression, asStatement: Boolean): String
+    fun transpileWhen(e: KtWhenExpression, asStatement: Boolean): String
+    fun transpileLambda(e: KtLambdaExpression): String
+    fun transpileObjectLiteral(e: KtObjectLiteralExpression): String
+    fun transpileArrayAccess(e: KtArrayAccessExpression): String
+    fun transpileBlockExpr(e: KtBlockExpression): String
+    fun transpileReturn(e: KtReturnExpression): String
+    fun transpileThrow(e: KtThrowExpression): String
+    fun transpileIs(e: KtIsExpression): String
+    fun transpileBinaryWithTypeRHS(e: KtBinaryExpressionWithTypeRHS): String
+    fun transpileAnnotated(e: KtAnnotatedExpression): String
+    fun transpileLabeled(e: KtLabeledExpression): String
+    fun transpileCollectionLiteral(e: KtCollectionLiteralExpression): String
+    fun transpileNull(): String
+    fun transpileOther(e: KtExpression?): String
 }

@@ -48,14 +48,14 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $luaName(self)")
-                                writer.line("return ${exprTranspiler.expr(body)}")
+                                writer.line("return ${exprTranspiler.transpileExpression(body)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $luaName(self)")
-                            writer.line("return ${exprTranspiler.expr(element.initializer!!)}")
+                            writer.line("return ${exprTranspiler.transpileExpression(element.initializer!!)}")
                             writer.endBlock()
                         }
 
@@ -75,14 +75,14 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $baseType:$kotlinName()")
-                                writer.line("return ${exprTranspiler.expr(body)}")
+                                writer.line("return ${exprTranspiler.transpileExpression(body)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $baseType:$kotlinName()")
-                            writer.line("return ${exprTranspiler.expr(element.initializer!!)}")
+                            writer.line("return ${exprTranspiler.transpileExpression(element.initializer!!)}")
                             writer.endBlock()
                         }
 
@@ -96,7 +96,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             }
 
             val init = element.initializer
-            val value = if (init != null) exprTranspiler.expr(init) else "nil"
+            val value = if (init != null) exprTranspiler.transpileExpression(init) else "nil"
             writer.line("$kotlinName = $value")
             writer.line()
         }
@@ -121,7 +121,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // Static (companion/object) property with initializer and no explicit getter:
         // emit as a plain table field `ClassName.prop = value`.
         if (isStatic && getter == null && nativeGetName == null && prop.initializer != null) {
-            writer.line("$className.$kotlinName = ${exprTranspiler.expr(prop.initializer!!)}")
+            writer.line("$className.$kotlinName = ${exprTranspiler.transpileExpression(prop.initializer!!)}")
             writer.line()
             // Fall through to check for an explicit var setter below.
         } else {
@@ -138,7 +138,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$getterName()")
-                        writer.line("return ${exprTranspiler.expr(body)}")
+                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
                         writer.endBlock()
                     }
                     writer.line()
@@ -179,7 +179,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$setterName($paramName)")
-                        writer.line(exprTranspiler.expr(body))
+                        writer.line(exprTranspiler.transpileExpression(body))
                         writer.endBlock()
                     }
                     writer.line()

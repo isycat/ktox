@@ -74,7 +74,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                 else -> {
                     writer.beginBlock("function $ownerName$separator$kotlinName($params)")
-                    writer.line("return ${exprTranspiler.expr(body)}")
+                    writer.line("return ${exprTranspiler.transpileExpression(body)}")
                     writer.endBlock()
                 }
             }
@@ -99,7 +99,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                     else -> {
                         writer.beginBlock("function $luaName($extParams)")
-                        writer.line("return ${exprTranspiler.expr(body)}")
+                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
                         writer.endBlock()
                     }
                 }
@@ -119,7 +119,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                     else -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
-                        writer.line("return ${exprTranspiler.expr(body)}")
+                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
                         writer.endBlock()
                     }
                 }
@@ -139,7 +139,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                 else -> {
                     writer.beginBlock("function $kotlinName($params)")
-                    writer.line("return ${exprTranspiler.expr(body)}")
+                    writer.line("return ${exprTranspiler.transpileExpression(body)}")
                     writer.endBlock()
                 }
             }

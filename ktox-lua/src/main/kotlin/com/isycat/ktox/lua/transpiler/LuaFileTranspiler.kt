@@ -524,7 +524,7 @@ class LuaFileTranspiler(
             get() = fileTranspiler.hasMain
 
         override fun expr(element: KtElement?): String =
-            if (element is KtExpression) expressionTranspiler.expr(element) else ""
+            if (element is KtExpression) expressionTranspiler.transpileExpression(element) else ""
 
         override fun transpileDefault(element: KtElement) {
             fileTranspiler.transpileElement(element)
