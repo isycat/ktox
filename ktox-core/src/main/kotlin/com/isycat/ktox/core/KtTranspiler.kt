@@ -20,15 +20,15 @@ interface TranspilerWriter {
 
     /**
      * Start a code block with the given header.
-     * The writer should handle indentation increase.
+     * The writer should handle indentation increase and block delimiters (e.g. braces).
      */
     fun beginBlock(header: String)
 
     /**
      * End a code block with the given footer.
-     * The writer should handle indentation decrease.
+     * The writer should handle indentation decrease and block delimiters (e.g. braces).
      */
-    fun endBlock(footer: String)
+    fun endBlock(footer: String = "")
 
     /** Manual indentation control. */
     fun indent()

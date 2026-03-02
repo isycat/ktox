@@ -42,18 +42,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $luaName(self)")
                                 fileTranspiler.makeExpr(null).transpileBlock(body)
-                                writer.endBlock("end")
+                                writer.endBlock()
                             } else {
                                 writer.beginBlock("function $luaName(self)")
                                 writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
-                                writer.endBlock("end")
+                                writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $luaName(self)")
                             writer.line("return ${fileTranspiler.makeExpr(null).expr(element.initializer!!)}")
-                            writer.endBlock("end")
+                            writer.endBlock()
                         }
 
                         else -> {
@@ -69,18 +69,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $baseType:$kotlinName()")
                                 fileTranspiler.makeExpr(null).transpileBlock(body)
-                                writer.endBlock("end")
+                                writer.endBlock()
                             } else {
                                 writer.beginBlock("function $baseType:$kotlinName()")
                                 writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
-                                writer.endBlock("end")
+                                writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $baseType:$kotlinName()")
                             writer.line("return ${fileTranspiler.makeExpr(null).expr(element.initializer!!)}")
-                            writer.endBlock("end")
+                            writer.endBlock()
                         }
 
                         else -> {

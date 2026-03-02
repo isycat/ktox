@@ -1,9 +1,8 @@
 package com.isycat.ktox.lua.transpiler
 
-import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -12,7 +11,10 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * Handles Lua function (top-level and method) transpilation.
  */
 object LuaFunctionTranspiler : KtFunctionTranspiler {
-    override fun transpile(element: KtNamedFunction, context: TranspilerContext) {
+    override fun transpile(
+        element: KtNamedFunction,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer
         val fileTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler ?: return
         val owner = (context as? LuaFileTranspiler.LuaTranspilerContext)?.exprTranspiler?.getOwnerClass()
@@ -26,7 +28,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // `fun defaultScript()` (no parameters) is the Lua script entry point â€”
             // emit its body as top-level Lua statements without a function wrapper.
             if (element.name == "defaultScript" && element.valueParameters.isEmpty()) {
-                val body = element.bodyExpression as? org.jetbrains.kotlin.psi.KtBlockExpression ?: return
+                val body = element.bodyExpression as? KtBlockExpression ?: return
                 fileTranspiler.makeExpr(null).transpileBlock(body)
                 writer.line()
                 return
@@ -39,7 +41,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 val body = element.bodyExpression as? KtBlockExpression ?: return
                 writer.beginBlock("local function main()")
                 fileTranspiler.makeExpr(null).transpileBlock(body)
-                writer.endBlock("end")
+                writer.endBlock()
                 writer.line()
                 fileTranspiler.hasMain = true
                 return
@@ -61,7 +63,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 is KtBlockExpression -> {
                     writer.beginBlock("function $ownerName$separator$kotlinName($params)")
                     fileTranspiler.makeExpr(owner).transpileBlock(body)
-                    writer.endBlock("end")
+                    writer.endBlock()
                 }
 
                 null -> {
@@ -71,7 +73,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 else -> {
                     writer.beginBlock("function $ownerName$separator$kotlinName($params)")
                     writer.line("return ${fileTranspiler.makeExpr(owner).expr(body)}")
-                    writer.endBlock("end")
+                    writer.endBlock()
                 }
             }
         } else if (receiverTypeRef != null) {
@@ -86,7 +88,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $luaName($extParams)")
                         fileTranspiler.makeExpr(null).transpileBlock(body)
-                        writer.endBlock("end")
+                        writer.endBlock()
                     }
 
                     null -> {
@@ -96,7 +98,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     else -> {
                         writer.beginBlock("function $luaName($extParams)")
                         writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
-                        writer.endBlock("end")
+                        writer.endBlock()
                     }
                 }
             } else {
@@ -106,7 +108,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
                         fileTranspiler.makeExpr(null).transpileBlock(body)
-                        writer.endBlock("end")
+                        writer.endBlock()
                     }
 
                     null -> {
@@ -116,7 +118,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     else -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
                         writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
-                        writer.endBlock("end")
+                        writer.endBlock()
                     }
                 }
             }
@@ -126,7 +128,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 is KtBlockExpression -> {
                     writer.beginBlock("function $kotlinName($params)")
                     fileTranspiler.makeExpr(null).transpileBlock(body)
-                    writer.endBlock("end")
+                    writer.endBlock()
                 }
 
                 null -> {
@@ -136,7 +138,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 else -> {
                     writer.beginBlock("function $kotlinName($params)")
                     writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
-                    writer.endBlock("end")
+                    writer.endBlock()
                 }
             }
         }

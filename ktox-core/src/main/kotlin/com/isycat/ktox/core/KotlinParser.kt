@@ -18,7 +18,7 @@ import java.io.File
  *
  * A single [KotlinCoreEnvironment] is created per instance and reused across
  * multiple calls to amortise the JVM warm-up cost.  Subclasses (e.g.
- * `KotlinToLuaTranspiler`) extend this class to add language-specific
+ * `KotlinToXTranspiler`) extend this class to add language-specific
  * transpilation or analysis logic on top of the shared parsing infrastructure.
  *
  * Instances must be [close]d when no longer needed to release the underlying

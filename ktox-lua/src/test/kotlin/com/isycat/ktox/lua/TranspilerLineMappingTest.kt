@@ -120,12 +120,12 @@ class TranspilerLineMappingTest {
             }
             """.trimIndent()
         )
-        val luaLines = result.lua.lines().size - 1  // trailing newline makes an extra empty entry
+        val outputLines = result.content.lines().size - 1  // trailing newline makes an extra empty entry
         val mappedLines = result.mapping.map { it.first }
 
-        // Every Lua line from 1 to luaLines must be present
+        // Every output line from 1 to result.mapping.last().first must be present
         for (l in 1..result.mapping.last().first) {
-            assertTrue(mappedLines.contains(l), "Lua line $l is missing from mapping")
+            assertTrue(mappedLines.contains(l), "Output line $l is missing from mapping")
         }
     }
 

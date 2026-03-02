@@ -279,14 +279,14 @@ class LuaFileTranspiler(
      */
     internal var hasMain = false
 
-    fun transpile(): String = doTranspile().lua
+    fun transpile(): String = doTranspile().content
 
     /**
      * Like [transpile] but also returns a dense [com.isycat.ktox.core.TranspileResult.mapping] that
-     * covers every Lua line (1-based) of the generated file.
+     * covers every output line (1-based) of the generated file.
      *
      * The mapping is built by forward-filling the [LuaWriter]'s sparse mapping:
-     * any Lua line that was produced without a hint (blank lines, structural
+     * any output line that was produced without a hint (blank lines, structural
      * `end` keywords, etc.) inherits the most recent Kotlin line seen.  The
      * initial fallback is Kotlin line 1, so the file header is always covered.
      */
@@ -333,7 +333,7 @@ class LuaFileTranspiler(
 
         val lua = writer.toString()
 
-        // Forward-fill the sparse mapping to achieve full Lua-line coverage.
+        // Forward-fill the sparse mapping to achieve full output-line coverage.
         val sparseMap = writer.sparseMapping.toMap()
         val totalLines = writer.lineCount.coerceAtLeast(1)
         val dense = ArrayList<Pair<Int, Int>>(totalLines)
@@ -354,9 +354,9 @@ class LuaFileTranspiler(
                 "debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or \"\", " +
                 "\"$escapedKtPath\", " +
                 "${buildSourcemapTable(dense)})"
-        val finalLua = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
+        val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
 
-        return TranspileResult(finalLua, dense)
+        return TranspileResult(finalContent, dense)
     }
 
     // -------------------------------------------------------------------------

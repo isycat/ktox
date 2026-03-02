@@ -164,11 +164,11 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     }
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                     val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, relativePath)
-                    if (result.lua.isNotBlank()) {
+                    if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
-                        outFile.writeText(result.lua)
+                        outFile.writeText(result.content)
                         allMappings[luaRelative] = relativePath to result.mapping
                         logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
                     }

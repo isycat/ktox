@@ -114,7 +114,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         writer.line("return self")
-        writer.endBlock("end")
+        writer.endBlock()
         writer.line()
 
         // Members (methods, properties, companion objects, etc.)
@@ -221,7 +221,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                 val checks = fields.joinToString(" and ") { "self.$it == other.$it" }
                 writer.line("return $checks")
             }
-            writer.endBlock("end")
+            writer.endBlock()
             writer.line("$name.__eq = function(a, b) return a:equals(b) end")
         }
 
@@ -234,7 +234,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                 val parts = fields.joinToString(" .. \", \" .. ") { "\"$it=\" .. tostring(self.$it)" }
                 writer.line("return \"$name(\" .. $parts .. \")\"")
             }
-            writer.endBlock("end")
+            writer.endBlock()
             writer.line("$name.__tostring = function(a) return a:toString() end")
         }
 
@@ -248,7 +248,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             }
             val args = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.line("return $name:new($args)")
-            writer.endBlock("end")
+            writer.endBlock()
         }
 
         // componentN()
@@ -257,7 +257,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             if (compName !in definedMethods) {
                 writer.beginBlock("function $name:$compName()")
                 writer.line("return self.${param.name}")
-                writer.endBlock("end")
+                writer.endBlock()
             }
         }
     }
