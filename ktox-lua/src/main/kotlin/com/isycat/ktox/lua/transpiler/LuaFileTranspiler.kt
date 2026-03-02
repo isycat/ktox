@@ -26,7 +26,6 @@ import org.jetbrains.kotlin.psi.KtInitializerList
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
-import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtUserType
@@ -53,6 +52,10 @@ class LuaFileTranspiler(
     private val allFiles: List<KtFile> = listOf(file),
 ) {
     private val transpilerCache = mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>()
+    private val transpilerDefaults =
+        mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
+            KtClassTranspiler::class to LuaClassTranspiler,
+        )
 
     companion object {
         /**
@@ -115,34 +118,6 @@ class LuaFileTranspiler(
                 "LinkedHashSet",
                 "Pair",
                 "Triple",
-            )
-
-        /**
-         * Maps Kotlin binary operator method names to their Lua metamethod names.
-         * All of these are emitted as `function(a, b) return a:METHOD(b) end`.
-         *
-         * To add support for a new binary operator metamethod, add an entry here.
-         */
-        val BINARY_OPERATOR_METAMETHODS: Map<String, String> =
-            mapOf(
-                "plus" to "__add",
-                "minus" to "__sub",
-                "times" to "__mul",
-                "div" to "__div",
-                "rem" to "__mod",
-                "equals" to "__eq",
-            )
-
-        /**
-         * Maps Kotlin unary operator method names to their Lua metamethod names.
-         * All of these are emitted as `function(a) return a:METHOD() end`.
-         *
-         * To add support for a new unary operator metamethod, add an entry here.
-         */
-        val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
-            mapOf(
-                "unaryMinus" to "__unm",
-                "toString" to "__tostring",
             )
 
         /**
@@ -397,7 +372,9 @@ class LuaFileTranspiler(
                 } else if (declaration.isEnum()) {
                     transpileEnum(declaration)
                 } else {
-                    transpileClass(declaration)
+                    declaration.transpilerContext { context, transpiler ->
+                        transpiler.transpileClassDeclaration(declaration, context)
+                    }
                 }
             }
 
@@ -542,290 +519,33 @@ class LuaFileTranspiler(
     // Class
     // -------------------------------------------------------------------------
 
+    @Suppress("UNCHECKED_CAST")
+    private fun KtClass.getTranspilerClass(): KClass<out KtClassTranspiler> =
+        (findTranspilerOverride(this)?.first as? KClass<KtClassTranspiler>)
+            ?: KtClassTranspiler::class
+
+    private fun KtClass.transpilerContext(
+        fn: (context: TranspilerContext, transpiler: KtClassTranspiler) -> Unit,
+    ) = LuaTranspilerContext(writer, makeExpr(this.name), this@LuaFileTranspiler)
+        .let { ctx ->
+            fn(
+                ctx,
+                this.getTranspilerClass().let {
+                    ctx.getTranspiler(it)
+                        ?: throw IllegalStateException("No transpiler found for $it")
+                },
+            )
+        }
+
     private fun transpileClass(cls: KtClass) {
-        // 1. Check for annotation-driven transpiler overrides
-        val override = findTranspilerOverride(cls)
-        if (override != null) {
-            val context = LuaTranspilerContext(writer, makeExpr(cls.name), this)
-            val transpiler = context.getTranspiler(override.first) as? KtClassTranspiler
-            if (transpiler != null) {
-                transpiler.transpileClassDeclaration(cls, context)
-                return
-            }
-        }
-
-        // 2. Fall back to default lowering
-        transpileClassMetatable(cls)
-    }
-
-    /**
-     * Lua metatable lowering (default):
-     * ```lua
-     * local ClassName = {}
-     * ClassName.__index = ClassName
-     * function ClassName:new(...)
-     *     local self = setmetatable({}, ClassName)
-     *     return self
-     * end
-     * ```
-     */
-    private fun transpileClassMetatable(cls: KtClass) {
-        val name = cls.name ?: return
-        val superTypes = cls.superTypeListEntries
-        val superClass =
-            superTypes
-                .filterIsInstance<KtSuperTypeCallEntry>()
-                .firstOrNull()
-                ?.typeReference
-                ?.text
-                ?.substringBefore("(")
-
-        // Class table setup â€” global (no local) so the class can be required from other files
-        if (superClass != null) {
-            writer.line("$name = setmetatable({}, {__index = $superClass})")
-        } else {
-            writer.line("$name = {}")
-        }
-        writer.line("$name.__index = $name")
-        // Operator metamethods (e.g. __add, __sub) for any `operator fun` in the class.
-        emitOperatorMetamethods(cls, name)
-        writer.line()
-
-        // Constructor â€” emitted as ClassName:new(...)
-        val ctor = cls.primaryConstructor
-        val ctorParams = ctor?.valueParameters ?: emptyList()
-        val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
-
-        writer.beginBlock("function $name:new($paramNames)")
-        if (superClass != null) {
-            val superArgs =
-                superTypes
-                    .filterIsInstance<KtSuperTypeCallEntry>()
-                    .firstOrNull()
-                    ?.valueArgumentList
-                    ?.arguments
-                    ?.joinToString(", ") { makeExpr(null).expr(it.getArgumentExpression()) }
-                    ?: ""
-            writer.line("local self = $superClass:new($superArgs)")
-            writer.line("setmetatable(self, $name)")
-        } else {
-            writer.line("local self = setmetatable({}, $name)")
-        }
-
-        // Property backing fields from constructor parameters
-        for (param in ctorParams) {
-            if (param.hasValOrVar()) {
-                writer.line("self.${param.name} = ${param.name}")
-            }
-        }
-
-        // Primary constructor body (init block)
-        cls.body
-            ?.declarations
-            ?.filterIsInstance<KtAnonymousInitializer>()
-            ?.forEach { init ->
-                val body = init.body as? KtBlockExpression ?: return@forEach
-                makeExpr(name).transpileBlock(body)
-            }
-
-        // Non-constructor, non-function member properties (backing fields)
-        cls.body
-            ?.declarations
-            ?.filterIsInstance<KtProperty>()
-            ?.filter { !it.isLocal }
-            ?.forEach { prop ->
-                val init = prop.initializer
-                if (init != null) {
-                    writer.line("self.${prop.name} = ${makeExpr(name).expr(init)}")
-                } else {
-                    writer.line("self.${prop.name} = nil")
-                }
-            }
-
-        writer.line("return self")
-        writer.endBlock()
-        writer.line()
-
-        // Members
-        cls.body?.let { body ->
-            for (member in body.declarations) {
-                transpileClassMember(member, name, isStatic = false)
-            }
-        }
-
-        // Data class: auto-generate equals(), toString(), copy(), componentN()
-        if (cls.isData()) {
-            emitDataClassMethods(cls, name, ctorParams)
-        }
-
-        writer.line()
-    }
-
-    /**
-     * Emit Lua metamethods for every `operator fun` (or override of special
-     * functions like `toString` / `equals`) defined in [cls].
-     *
-     * Kotlin operator function names are mapped to standard Lua metamethods:
-     * - `plus`      -> `__add`
-     * - `minus`     -> `__sub`
-     * - `times`     -> `__mul`
-     * - `div`       -> `__div`
-     * - `rem`       -> `__mod`
-     * - `unaryMinus`-> `__unm`
-     * - `equals`    -> `__eq`  (also triggered by `override fun equals`)
-     * - `compareTo` -> `__lt` and `__le`
-     * - `toString`  -> `__tostring`  (also triggered by `override fun toString`)
-     * - `invoke`    -> `__call`
-     * - `set`       -> `__newindex`
-     *
-     * For `get`, an `__index` function is emitted that first checks for methods
-     * via `rawget` (preserving normal `:method()` dispatch) before delegating
-     * to `obj:get(key)`.
-     */
-    private fun emitOperatorMetamethods(
-        cls: KtClass,
-        className: String,
-    ) {
-        // Collect operator functions AND override toString/equals (which have
-        // Lua metamethod equivalents even though they're not `operator` in Kotlin).
-        val funcs =
-            cls.body
-                ?.declarations
-                ?.filterIsInstance<KtNamedFunction>()
-                ?.filter { func ->
-                    func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
-                        (
-                            func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
-                                (func.name == "toString" || func.name == "equals" || func.name == "hashCode")
-                        )
-                }
-                ?: return
-
-        var hasGetOperator = false
-        for (func in funcs) {
-            val funcName = func.nativeName() ?: func.name ?: continue
-            val binaryMeta = BINARY_OPERATOR_METAMETHODS[funcName]
-            val unaryMeta = UNARY_OPERATOR_METAMETHODS[funcName]
-            when {
-                binaryMeta != null -> {
-                    writer.line("$className.$binaryMeta = function(a, b) return a:$funcName(b) end")
-                }
-
-                unaryMeta != null -> {
-                    writer.line("$className.$unaryMeta = function(a) return a:$funcName() end")
-                }
-
-                funcName == "compareTo" -> {
-                    writer.line("$className.__lt = function(a, b) return a:$funcName(b) < 0 end")
-                    writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
-                }
-
-                funcName == "invoke" -> {
-                    writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
-                }
-
-                funcName == "get" -> {
-                    hasGetOperator = true
-                }
-
-                funcName == "set" -> {
-                    writer.line("$className.__newindex = function(obj, k, v) obj:$funcName(k, v) end")
-                }
-            }
-        }
-
-        // `get` operator: override __index with a function that preserves method
-        // dispatch while delegating unknown keys to obj:get(key).
-        if (hasGetOperator) {
-            writer.line("$className.__index = function(obj, key)")
-            writer.line("    local v = rawget($className, key)")
-            writer.line("    if v ~= nil then return v end")
-            writer.line("    return obj:get(key)")
-            writer.line("end")
+        cls.transpilerContext { context, transpiler ->
+            transpiler.transpileClassDeclaration(cls, context)
         }
     }
 
     // -------------------------------------------------------------------------
     // Data class auto-generated methods
     // -------------------------------------------------------------------------
-
-    /**
-     * Emit Lua equivalents of the methods auto-generated by Kotlin for a `data class`:
-     * - `equals(other)` compares all constructor-parameter fields; also sets `__eq`
-     * - `toString()` formats the class name and field values; also sets `__tostring`
-     * - `copy(...)` returns a new instance with optional field overrides (positional)
-     * - `component1()`, `component2()`, â€¦ return individual constructor-parameter fields
-     *
-     * Only methods not already explicitly defined in the class body are emitted.
-     */
-    private fun emitDataClassMethods(
-        cls: KtClass,
-        name: String,
-        ctorParams: List<KtParameter>,
-    ) {
-        val definedMethods =
-            cls.body
-                ?.declarations
-                ?.filterIsInstance<KtNamedFunction>()
-                ?.mapNotNull { it.name }
-                ?.toSet() ?: emptySet()
-
-        val fields = ctorParams.mapNotNull { it.name }
-
-        // equals()
-        if ("equals" !in definedMethods) {
-            writer.beginBlock("function $name:equals(other)")
-            if (fields.isEmpty()) {
-                writer.line("return true")
-            } else {
-                val checks = fields.joinToString(" and ") { "self.$it == other.$it" }
-                writer.line("return $checks")
-            }
-            writer.endBlock()
-            writer.line("$name.__eq = function(a, b) return a:equals(b) end")
-            writer.line()
-        }
-
-        // toString()
-        if ("toString" !in definedMethods) {
-            writer.beginBlock("function $name:toString()")
-            if (fields.isEmpty()) {
-                writer.line("return \"$name()\"")
-            } else {
-                val parts =
-                    fields.joinToString(""" .. ", " .. """) {
-                        "\"$it=\" .. tostring(self.$it)"
-                    }
-                writer.line("return \"$name(\" .. $parts .. \")\"")
-            }
-            writer.endBlock()
-            writer.line("$name.__tostring = function(a) return a:toString() end")
-            writer.line()
-        }
-
-        // copy()
-        if ("copy" !in definedMethods) {
-            val params = fields.joinToString(", ")
-            writer.beginBlock("function $name:copy($params)")
-            for (f in fields) {
-                writer.line("if $f == nil then $f = self.$f end")
-            }
-            writer.line("return $name:new($params)")
-            writer.endBlock()
-            writer.line()
-        }
-
-        // componentN()
-        for ((i, field) in fields.withIndex()) {
-            val compName = "component${i + 1}"
-            if (compName !in definedMethods) {
-                writer.beginBlock("function $name:$compName()")
-                writer.line("return self.$field")
-                writer.endBlock()
-                writer.line()
-            }
-        }
-    }
 
     private fun transpileClassMember(
         member: KtDeclaration,
@@ -1451,18 +1171,10 @@ class LuaFileTranspiler(
             if (fqn.endsWith(".$shortName") || fqn == shortName) {
                 return fqn
             }
-            if (import.isAllUnder) {
-                // We can't be 100% sure, but we can try to guess or just return null
-                // For Dota2Class, we know it's in com.isycat.ktox.lua.dota
-                if (fqn == "com.isycat.ktox.lua.dota") {
-                    return "com.isycat.ktox.lua.dota.$shortName"
-                }
-            }
         }
         // 2. Check current package
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
-            // Check if it exists in the same package (PSI check already covers this mostly)
             return "$pkg.$shortName"
         }
         // 3. Fallback to common packages
@@ -1483,8 +1195,12 @@ class LuaFileTranspiler(
         override fun transpileDefault(element: KtElement) {
             when (element) {
                 is KtClass -> {
-                    // Default fallback is METATABLE lowering.
-                    fileTranspiler.transpileClassMetatable(element)
+                    // This used to call transpileClassMetatable.
+                    // Now, if it's called, it's either from a file-level loop
+                    // or something that wants default behavior.
+                    // But transpileClass already delegates to LuaClassTranspiler.
+                    // If we reach here with a KtClass, it's likely a nested class or similar.
+                    fileTranspiler.transpileClass(element)
                 }
 
                 is KtDeclaration -> {
@@ -1507,7 +1223,9 @@ class LuaFileTranspiler(
             if (transpiler != null) {
                 fileTranspiler.transpilerCache[transpilerClass] = transpiler
             }
-            return transpiler
+
+            @Suppress("UNCHECKED_CAST")
+            return (transpiler ?: fileTranspiler.transpilerDefaults[transpilerClass]) as T?
         }
     }
 
@@ -1550,30 +1268,12 @@ class LuaFileTranspiler(
     private fun classArgument(
         entry: KtAnnotationEntry,
         index: Int = 0,
-    ): KClass<out KtElementTranspiler<*>>? {
-        val arg = entry.valueArguments.getOrNull(index) ?: return null
-        val expr = arg.getArgumentExpression() ?: return null
-        val shortName = expr.text.removeSuffix("::class")
-
-        // We try to resolve the FQN of the class using the imports in the file.
-        val fqn = resolveFqn(shortName, entry.containingKtFile) ?: shortName
-
-        return try {
-            @Suppress("UNCHECKED_CAST")
-            Class.forName(fqn).kotlin as KClass<out KtElementTranspiler<*>>
-        } catch (_: Exception) {
-            null
-        }
-    }
+    ): KClass<out KtElementTranspiler<*>>? = classArgument(entry, index)
 
     private fun enumArgument(
         entry: KtAnnotationEntry,
         index: Int = 1,
-    ): String? {
-        val arg = entry.valueArguments.getOrNull(index) ?: return null
-        val expr = arg.getArgumentExpression() ?: return null
-        return expr.text.substringAfterLast('.')
-    }
+    ): String? = enumArgument(entry, index)
 
     /**
      * Collect the mapping of Kotlin extension function name -> Lua name for all
@@ -1709,7 +1409,7 @@ class LuaFileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             when {
-                // â”€â”€ kotlin.math â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                // kotlin.math
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
                     if (import.isAllUnder || fqn == "kotlin.math") {
                         // Wildcard import: map all known kotlin.math functions.
@@ -1741,17 +1441,17 @@ class LuaFileTranspiler(
                     }
                 }
 
-                // â”€â”€ kotlin.random â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                // kotlin.random
                 fqn == "kotlin.random.Random" || fqn.startsWith("kotlin.random.") -> {
                     receiverMappings["Random"] = "ktox_random"
                 }
 
-                // â”€â”€ kotlin.uuid â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                // kotlin.uuid
                 fqn == "kotlin.uuid.Uuid" || fqn.startsWith("kotlin.uuid.") -> {
                     receiverMappings["Uuid"] = "ktox_uuid"
                 }
 
-                // â”€â”€ kotlin.time â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                // kotlin.time
                 fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> {
                     // Map the top-level time types to ktox_time sub-tables.
                     if (import.isAllUnder || fqn == "kotlin.time") {
@@ -1772,7 +1472,7 @@ class LuaFileTranspiler(
                     propertyMappings["elapsedNow"] = "ktox_time.timeMark_elapsedNow"
                 }
 
-                // â”€â”€ kotlinx.datetime â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+                //  kotlinx.datetime
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> {
                     if (import.isAllUnder || fqn == "kotlinx.datetime") {
                         receiverMappings["Instant"] = "ktox_datetime.Instant"
