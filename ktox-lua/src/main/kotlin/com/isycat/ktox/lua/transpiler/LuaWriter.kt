@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.TranspilerWriter
+
 /**
  * Indentation-aware string builder for Lua source output.
  *
@@ -18,7 +20,9 @@ package com.isycat.ktox.lua.transpiler
  *   non-zero value when building a fragment that will be embedded inside
  *   an already-indented context (e.g. a lambda body).
  */
-class LuaWriter(initialIndent: Int = 0) : com.isycat.ktox.core.TranspilerWriter {
+class LuaWriter(
+    initialIndent: Int = 0,
+) : TranspilerWriter {
     private val sb = StringBuilder()
     private var indent = initialIndent
     private val indentUnit = "    "
@@ -60,8 +64,13 @@ class LuaWriter(initialIndent: Int = 0) : com.isycat.ktox.core.TranspilerWriter 
     /** Return the whitespace prefix for [level] indentation steps. */
     fun indentOf(level: Int): String = indentUnit.repeat(level)
 
-    override fun indent() { indent++ }
-    override fun dedent() { if (indent > 0) indent-- }
+    override fun indent() {
+        indent++
+    }
+
+    override fun dedent() {
+        if (indent > 0) indent--
+    }
 
     // -------------------------------------------------------------------------
     // Output methods
@@ -72,7 +81,7 @@ class LuaWriter(initialIndent: Int = 0) : com.isycat.ktox.core.TranspilerWriter 
         val hint = sourceLineHint
         // text may contain embedded newlines (e.g. inlined lambda bodies).
         // Count ALL Lua lines that will be added and record each one.
-        val lineCount = text.count { it == '\n' } + 1  // +1 for the appendLine '\n'
+        val lineCount = text.count { it == '\n' } + 1 // +1 for the appendLine '\n'
         if (hint != null) {
             val start = luaLineCount + 1
             repeat(lineCount) { i -> _sparseMapping.add((start + i) to hint) }
