@@ -523,11 +523,11 @@ class LuaFileTranspiler(
      */
     internal class LuaTranspilerContext(
         override val writer: TranspilerWriter,
-        internal val exprTranspiler: ExpressionTranspiler,
+        override val expressionTranspiler: ExpressionTranspiler,
         internal val fileTranspiler: LuaFileTranspiler,
     ) : TranspilerContext {
         override fun expr(element: KtElement?): String =
-            if (element is KtExpression) exprTranspiler.expr(element) else ""
+            if (element is KtExpression) expressionTranspiler.expr(element) else ""
 
         override fun transpileDefault(element: KtElement) {
             fileTranspiler.transpileElement(element)

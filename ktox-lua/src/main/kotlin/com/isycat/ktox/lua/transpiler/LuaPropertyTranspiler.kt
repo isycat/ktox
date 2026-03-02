@@ -16,7 +16,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val exprTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.exprTranspiler ?: return
+        val exprTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = exprTranspiler.getOwnerClass()
 
         // 1. Check for overrides or special annotations

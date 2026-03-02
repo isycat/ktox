@@ -42,6 +42,7 @@ interface TranspilerWriter {
  */
 interface TranspilerContext {
     val writer: TranspilerWriter
+    val expressionTranspiler: KtExpressionTranspiler
 
     /**
      * Lower an arbitrary Kotlin element into its target language representation.

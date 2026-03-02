@@ -18,7 +18,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
         val writer = ctx.writer
         val fileTranspiler = ctx.fileTranspiler
-        val exprTranspiler = ctx.exprTranspiler
+        val exprTranspiler = ctx.expressionTranspiler
         val owner = exprTranspiler.getOwnerClass()
         val ownerName = owner?.name
 
