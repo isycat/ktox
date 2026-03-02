@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-5"]=1,["6-15"]=13,["16"]=17,["17-20"]=18,["21-28"]=22,["29-49"]=29,["50-59"]=38,["60-67"]=40,["68-74"]=49,["75-93"]=59,["94-102"]=64,["103-117"]=67,["118"]=75,["119"]=76,["120"]=77,["121"]=78,["122"]=79,["123-126"]=80})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-59"]=22,["60-117"]=40,["118"]=76,["119"]=77,["120"]=78,["121"]=79,["122-124"]=80})
 
 Counter = {}
 Counter.__index = Counter
@@ -114,7 +114,6 @@ end
 end)()
 end
 
-
 function demoCounter()
     local c = Counter:new()
     c:increment()
@@ -122,5 +121,4 @@ function demoCounter()
     c:increment()
     return c:readCount()
 end
-
 

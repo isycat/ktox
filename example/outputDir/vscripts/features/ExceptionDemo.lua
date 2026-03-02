@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ExceptionDemo.kt", {["1-5"]=1,["6-30"]=12,["31"]=14,["32"]=15,["33-36"]=16,["37-38"]=18,["39-42"]=20,["43"]=23,["44"]=24,["45"]=25,["46"]=26,["47-50"]=27,["51-52"]=29,["53"]=31,["54-57"]=33,["58"]=36,["59"]=37,["60"]=38,["61"]=39,["62-65"]=40,["66-67"]=42,["68-71"]=44,["72"]=47,["73"]=48,["74"]=49,["75"]=50,["76-79"]=51,["80-81"]=53,["82-85"]=55,["86"]=58,["87"]=59,["88"]=60,["89"]=61,["90-93"]=62,["94-95"]=64,["96-99"]=66,["100"]=69,["101"]=70,["102"]=71,["103"]=72,["104"]=73,["105-108"]=74,["109-110"]=76,["111-114"]=78,["115-116"]=80,["117-120"]=82})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ExceptionDemo.kt", {["1-31"]=1,["32"]=15,["33-36"]=16,["37-38"]=18,["39-42"]=20,["43"]=24,["44"]=25,["45"]=26,["46-49"]=27,["50-51"]=29,["52"]=31,["53-56"]=33,["57"]=37,["58"]=38,["59"]=39,["60-63"]=40,["64-65"]=42,["66-69"]=44,["70"]=48,["71"]=49,["72"]=50,["73-76"]=51,["77-78"]=53,["79-82"]=55,["83"]=59,["84"]=60,["85"]=61,["86-89"]=62,["90-91"]=64,["92-95"]=66,["96"]=70,["97"]=71,["98"]=72,["99"]=73,["100-103"]=74,["104-105"]=76,["106-109"]=78,["110-111"]=80,["112-114"]=82})
 
 AppException = {}
 AppException.__index = AppException
@@ -39,7 +39,6 @@ function demoThrowAndCatch()
     return "no error"
 end
 
-
 function demoTryCatchFinally()
     local result = ""
     local __ok, __err = pcall(function()
@@ -54,7 +53,6 @@ function demoTryCatchFinally()
     return result
 end
 
-
 function demoTrySuccess()
     local result = "error"
     local __ok, __err = pcall(function()
@@ -67,7 +65,6 @@ function demoTrySuccess()
     end
     return result
 end
-
 
 function demoTryWithNumericOp()
     local result = 0
@@ -82,7 +79,6 @@ function demoTryWithNumericOp()
     return result
 end
 
-
 function demoTryConversionError()
     local result = -1
     local __ok, __err = pcall(function()
@@ -95,7 +91,6 @@ function demoTryConversionError()
     end
     return result
 end
-
 
 function demoNestedTryCatch()
     local log = ""
@@ -116,5 +111,4 @@ function demoNestedTryCatch()
     end
     return ktox_trim(log)
 end
-
 

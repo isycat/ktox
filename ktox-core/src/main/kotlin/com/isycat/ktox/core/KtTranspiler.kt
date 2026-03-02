@@ -48,7 +48,7 @@ interface TranspilerContext {
     fun expr(element: KtElement?): String
 
     /**
-     * Transpiles an arbitrary [KtElement] using default logic.
+     * Transpiles an arbitrary [KtElement] using the file transpiler's registry.
      */
     fun transpileDefault(element: KtElement)
 

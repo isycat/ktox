@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-5"]=1,["6-26"]=13,["27-33"]=24,["34"]=29,["35-38"]=30,["39-42"]=34,["43-72"]=41,["73-81"]=43,["82"]=47,["83"]=48,["84"]=49,["85-88"]=50,["89"]=53,["90"]=54,["91"]=55,["92"]=56,["93-96"]=57,["97"]=60,["98"]=61,["99"]=62,["100"]=63,["101"]=64,["102-105"]=65})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-33"]=1,["34"]=29,["35-38"]=30,["39-82"]=34,["83"]=48,["84"]=49,["85-88"]=50,["89"]=54,["90"]=55,["91"]=56,["92-95"]=57,["96"]=61,["97"]=62,["98"]=63,["99"]=64,["100-102"]=65})
 
 Config = {}
 Config.__index = Config
@@ -85,14 +85,12 @@ function demoCompanion()
     return tostring(cfg.host) .. ":" .. tostring(cfg.port) .. " / " .. tostring(custom.host) .. ":" .. tostring(custom.port)
 end
 
-
 function demoSingleton()
     EventLog.reset()
     local a = EventLog.record("start")
     local b = EventLog.record("end")
     return tostring(a) .. " | " .. tostring(b)
 end
-
 
 function demoDataClass()
     local v1 = Vector2:new(1, 2)
@@ -101,5 +99,4 @@ function demoDataClass()
     local y = v2:component2()
     return tostring(v1) .. " / " .. tostring(v2) .. " / " .. tostring(x) .. ":" .. tostring(y)
 end
-
 

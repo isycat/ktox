@@ -19,7 +19,7 @@ import org.jetbrains.kotlin.psi.*
  */
 class ExpressionTranspiler(
     private val writer: LuaWriter,
-    private val ownerClass: String?,
+    private val ownerClass: KtClassOrObject?,
     private val replacements: Map<String, String> = emptyMap(),
     /**
      * Maps Kotlin extension function name → Lua name for **primitive-receiver**
@@ -301,7 +301,8 @@ class ExpressionTranspiler(
     private fun makeInner(bodyWriter: LuaWriter): ExpressionTranspiler =
         ExpressionTranspiler(bodyWriter, ownerClass, replacements, extensionFunctions, staticReceivers, extensionProperties, classExtensionProperties, operatorOverloadClasses, stdlibCallMappings, stdlibReceiverMappings, allFiles, fileTranspiler)
 
-    fun getOwnerClass(): String? = ownerClass
+    fun getOwnerClass(): KtClassOrObject? = ownerClass
+    fun getOwnerClassName(): String? = ownerClass?.name
 
     /**
      * Returns `true` when [call] has a lambda argument whose first parameter is a

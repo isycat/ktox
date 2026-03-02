@@ -377,13 +377,11 @@ class TranspilerControlFlowTest {
                 local testClient = playerController
             end
 
-
             local function main()
                 objectTest()
                 local floaty = Convars:getFloat("blaa")
                 local testFloat = floaty
             end
-
 
             main()
         """.trimIndent().trim()
@@ -405,7 +403,6 @@ class TranspilerControlFlowTest {
             lua, """
             function helper()
             end
-
 
             helper()
             local x = 42

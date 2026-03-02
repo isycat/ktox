@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-5"]=1,["6-11"]=14,["12-18"]=16,["19-27"]=20,["28-32"]=22,["33-37"]=24,["38"]=27,["39"]=28,["40"]=29,["41-42"]=30,["43-44"]=31,["45-46"]=32,["47-48"]=33,["49-52"]=35,["53-69"]=39,["70-82"]=48,["83"]=56,["84"]=57,["85"]=58,["86-87"]=59,["88-89"]=60,["90-91"]=61,["92-93"]=62,["94-97"]=64,["98"]=68,["99"]=69,["100"]=70,["101-102"]=71,["103-104"]=72,["105-106"]=73,["107-108"]=74,["109-112"]=76})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-36"]=1,["37"]=28,["38"]=29,["39-40"]=30,["41-42"]=31,["43-44"]=32,["45-46"]=33,["47-78"]=35,["79"]=57,["80"]=58,["81-82"]=59,["83-84"]=60,["85-86"]=61,["87-88"]=62,["89-92"]=64,["93"]=69,["94"]=70,["95-96"]=71,["97-98"]=72,["99-100"]=73,["101-102"]=74,["103-105"]=76})
 
 local Color = {}
 
@@ -29,11 +29,9 @@ function demoEnum()
     return Color.RED
 end
 
-
 function demoObject()
     return ShapeRegistry.getDefaultColor()
 end
-
 
 function demoWhen(n)
     local result = "other"
@@ -48,7 +46,6 @@ function demoWhen(n)
     end
     return result
 end
-
 
 function demoWhenV2(n)
     return (function()
@@ -66,7 +63,6 @@ end
 end)()
 end
 
-
 function demoWhenExpression(n)
     return (function()
 if n == 1 then
@@ -78,7 +74,6 @@ else
 end
 end)()
 end
-
 
 function demoWhenNoSubject(x)
     local label = ""
@@ -94,7 +89,6 @@ function demoWhenNoSubject(x)
     return label
 end
 
-
 function demoWhenRange(n)
     local result = "unknown"
     if (n >= 1 and n <= 3) then
@@ -108,5 +102,4 @@ function demoWhenRange(n)
     end
     return result
 end
-
 

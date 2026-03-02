@@ -3,7 +3,9 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import kotlin.reflect.KClass
 
 /**
@@ -21,14 +23,65 @@ abstract class KtFileTranspiler(
     protected val allFiles: List<KtFile> = listOf(file),
 ) {
     /**
-     * Create a language-specific [TranspilerContext] for the given [cls].
+     * Create a language-specific [TranspilerContext] for any [element].
+     * Resolves the [ownerClass] for the element and calls [createTargetContext].
      */
-    protected abstract fun createContext(cls: KtClass): TranspilerContext
+    protected open fun createContextForElement(element: org.jetbrains.kotlin.psi.KtElement): TranspilerContext {
+        val ownerClass = when (element) {
+            is KtClassOrObject -> element
+            else -> {
+                val parent = element.parent
+                when (parent) {
+                    is org.jetbrains.kotlin.psi.KtClassBody -> {
+                        val owner = parent.parent as? KtClassOrObject
+                        if (owner is org.jetbrains.kotlin.psi.KtObjectDeclaration && owner.isCompanion()) {
+                            owner.parent?.parent as? KtClassOrObject
+                        } else {
+                            owner
+                        }
+                    }
+                    is org.jetbrains.kotlin.psi.KtObjectDeclaration -> {
+                        if (parent.isCompanion()) {
+                            parent.parent?.parent as? KtClassOrObject
+                        } else {
+                            parent
+                        }
+                    }
+                    else -> null
+                }
+            }
+        }
+        return createTargetContext(ownerClass)
+    }
+
+    /**
+     * Create a language-specific [TranspilerContext] with the given [ownerClass].
+     */
+    protected abstract fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext
 
     /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
-    protected val transpilerCache = mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>()
+    private val transpilerCache =
+        mutableMapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>()
+
+    /**
+     * Default mapping from a Kotlin element subtype to its target-agnostic
+     * base transpiler interface. Used by [transpileElement] to find the
+     * correct transpiler if no explicit override is found.
+     */
+    protected open val elementToTranspilerInterface: Map<KClass<out KtElement>, KClass<out KtElementTranspiler<*>>> =
+        mapOf(
+            KtClass::class to KtClassTranspiler::class,
+            org.jetbrains.kotlin.psi.KtObjectDeclaration::class to KtObjectTranspiler::class,
+            org.jetbrains.kotlin.psi.KtNamedFunction::class to KtFunctionTranspiler::class,
+            org.jetbrains.kotlin.psi.KtProperty::class to KtPropertyTranspiler::class,
+        )
+
+    /**
+     * Default transpiler implementations for core element types.
+     */
+    protected abstract val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>
 
     /**
      * Resolve and return a transpiler instance of the given class.
@@ -47,14 +100,19 @@ abstract class KtFileTranspiler(
 
     /**
      * Instantiate a transpiler of the given class.
-     * Default implementation uses reflection to find an `object` instance or call a no-arg constructor.
+     * Default implementation checks [transpilerDefaults], then uses reflection to find an `object` instance or call a no-arg constructor.
      */
-    protected open fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? =
-        try {
+    protected open fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? {
+        @Suppress("UNCHECKED_CAST")
+        val default = transpilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T
+        if (default != null) return default
+
+        return try {
             transpilerClass.objectInstance ?: transpilerClass.java.getDeclaredConstructor().newInstance()
         } catch (e: Exception) {
             null
         }
+    }
 
     /**
      * Find a transpiler override for the given annotated element.
@@ -171,102 +229,38 @@ abstract class KtFileTranspiler(
     }
 
     @Suppress("UNCHECKED_CAST")
-    protected fun KtClass.getTranspilerClass(): KClass<out KtClassTranspiler> {
-        if (isAnnotation() || isSealed()) {
-            // These could be handled later if we want custom transpilers for them.
-            // For now, let's at least not crash.
-        }
-        return (findTranspilerOverride(this)?.first as? KClass<KtClassTranspiler>)
-            ?: KtClassTranspiler::class
+    protected fun <T : KtElement, TR : KtElementTranspiler<T>> transpile(
+        element: T,
+        defaultTranspilerInterface: KClass<TR>,
+    ) {
+        val transpilerClass =
+            (findTranspilerOverride(element as KtAnnotated)?.first as? KClass<TR>)
+                ?: defaultTranspilerInterface
+        val context = createContextForElement(element)
+        val transpiler =
+            getTranspiler(transpilerClass)
+                ?: throw IllegalStateException("No transpiler found for $transpilerClass")
+        transpiler.transpile(element, context)
     }
-
-    protected fun KtClass.transpilerContext(
-        fn: (context: TranspilerContext, transpiler: KtClassTranspiler) -> Unit,
-    ) = fn(
-        createContext(this),
-        this.getTranspilerClass().let {
-            this@KtFileTranspiler.getTranspiler(it)
-                ?: throw IllegalStateException("No transpiler found for $it")
-        },
-    )
-
-    protected fun org.jetbrains.kotlin.psi.KtObjectDeclaration.transpilerContext(
-        fn: (context: TranspilerContext, transpiler: KtObjectTranspiler) -> Unit,
-    ) = fn(
-        createContextForElement(this),
-        this.getTranspilerClassForObject().let {
-            this@KtFileTranspiler.getTranspiler(it)
-                ?: throw IllegalStateException("No transpiler found for $it")
-        },
-    )
-
-    protected fun org.jetbrains.kotlin.psi.KtNamedFunction.transpilerContext(
-        fn: (context: TranspilerContext, transpiler: KtFunctionTranspiler) -> Unit,
-    ) = fn(
-        createContextForElement(this),
-        this.getTranspilerClassForFunction().let {
-            this@KtFileTranspiler.getTranspiler(it)
-                ?: throw IllegalStateException("No transpiler found for $it")
-        },
-    )
-
-    protected fun org.jetbrains.kotlin.psi.KtProperty.transpilerContext(
-        fn: (context: TranspilerContext, transpiler: KtPropertyTranspiler) -> Unit,
-    ) = fn(
-        createContextForElement(this),
-        this.getTranspilerClassForProperty().let {
-            this@KtFileTranspiler.getTranspiler(it)
-                ?: throw IllegalStateException("No transpiler found for $it")
-        },
-    )
 
     /**
-     * Create a language-specific [TranspilerContext] for any [element].
-     * Default implementation delegates to [createContext] if it's a [KtClass].
+     * Transpiles an arbitrary [org.jetbrains.kotlin.psi.KtElement] using the registry to find the appropriate transpiler.
      */
-    protected open fun createContextForElement(element: org.jetbrains.kotlin.psi.KtElement): TranspilerContext {
-        if (element is KtClass) return createContext(element)
-        // For other elements, we might need a context that doesn't have a specific "class" context.
-        // Implementations can override this to provide a generic context.
-        throw UnsupportedOperationException("createContextForElement not implemented for ${element::class}")
-    }
-
-    @Suppress("UNCHECKED_CAST")
-    protected fun org.jetbrains.kotlin.psi.KtObjectDeclaration.getTranspilerClassForObject(): KClass<out KtObjectTranspiler> =
-        (findTranspilerOverride(this)?.first as? KClass<KtObjectTranspiler>)
-            ?: KtObjectTranspiler::class
-
-    @Suppress("UNCHECKED_CAST")
-    protected fun org.jetbrains.kotlin.psi.KtNamedFunction.getTranspilerClassForFunction(): KClass<out KtFunctionTranspiler> =
-        (findTranspilerOverride(this)?.first as? KClass<KtFunctionTranspiler>)
-            ?: KtFunctionTranspiler::class
-
-    @Suppress("UNCHECKED_CAST")
-    protected fun org.jetbrains.kotlin.psi.KtProperty.getTranspilerClassForProperty(): KClass<out KtPropertyTranspiler> =
-        (findTranspilerOverride(this)?.first as? KClass<KtPropertyTranspiler>)
-            ?: KtPropertyTranspiler::class
-
-    protected open fun transpileClass(cls: KtClass) {
-        cls.transpilerContext { context, transpiler ->
-            transpiler.transpile(cls, context)
+    open fun transpileElement(element: org.jetbrains.kotlin.psi.KtElement) {
+        for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
+            if (elementClass.isInstance(element)) {
+                @Suppress("UNCHECKED_CAST")
+                transpile(
+                    element as KtElement,
+                    interfaceClass as KClass<out KtElementTranspiler<KtElement>>,
+                )
+                return
+            }
         }
-    }
 
-    protected open fun transpileObject(obj: org.jetbrains.kotlin.psi.KtObjectDeclaration) {
-        obj.transpilerContext { context, transpiler ->
-            transpiler.transpile(obj, context)
-        }
-    }
-
-    protected open fun transpileFunction(func: org.jetbrains.kotlin.psi.KtNamedFunction) {
-        func.transpilerContext { context, transpiler ->
-            transpiler.transpile(func, context)
-        }
-    }
-
-    protected open fun transpileProperty(prop: org.jetbrains.kotlin.psi.KtProperty) {
-        prop.transpilerContext { context, transpiler ->
-            transpiler.transpile(prop, context)
+        if (element is KtNamedDeclaration) {
+            val name = element.name ?: "?"
+            System.err.println("Warning: unsupported declaration (${element::class.simpleName}): $name")
         }
     }
 }
