@@ -1,7 +1,7 @@
 package com.isycat.ktox.lua
 
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.junit.After
 import org.junit.Before

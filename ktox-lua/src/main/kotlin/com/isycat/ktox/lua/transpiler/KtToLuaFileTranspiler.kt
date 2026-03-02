@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
@@ -9,10 +9,6 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
-import com.isycat.ktox.lua.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
-import com.isycat.ktox.lua.KtToLuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
-import com.isycat.ktox.lua.transpiler.ExpressionTranspiler
-import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotated
@@ -32,11 +28,12 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtUserType
+import kotlin.collections.iterator
 import kotlin.reflect.KClass
 
 /**
  * Transpiles all top-level declarations in a [org.jetbrains.kotlin.psi.KtFile] to Lua, writing output
- * to an internal [com.isycat.ktox.lua.transpiler.LuaWriter] and returning the result via [transpile].
+ * to an internal [LuaWriter] and returning the result via [transpile].
  *
  * @param skipRequirePackages import FQN prefixes that should NOT generate a
  *   `require()` call (e.g. stdlib, annotation-only libraries).
@@ -215,7 +212,7 @@ class KtToLuaFileTranspiler(
      * Maps Kotlin extension function name -> Lua name for **primitive-receiver**
      * extensions only (e.g. `"wordCount"` -> `"string_wordCount"`).
      * Class-receiver extensions fall through to normal colon-call dispatch.
-     * Populated at the start of [transpile] and passed to [com.isycat.ktox.lua.transpiler.ExpressionTranspiler].
+     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
     private var extensionFunctions: Map<String, String> = emptyMap()
 
@@ -223,7 +220,7 @@ class KtToLuaFileTranspiler(
      * Maps Kotlin extension property name -> Lua getter-function name for
      * **primitive-receiver** extension properties only
      * (e.g. `"wordCount"` -> `"string_wordCount"`).
-     * Populated at the start of [transpile] and passed to [com.isycat.ktox.lua.transpiler.ExpressionTranspiler].
+     * Populated at the start of [transpile] and passed to [ExpressionTranspiler].
      */
     private var extensionProperties: Map<String, String> = emptyMap()
 
@@ -238,7 +235,7 @@ class KtToLuaFileTranspiler(
 
     /**
      * Names of top-level object declarations (singletons) and classes that own a
-     * companion object in this file.  Passed to [com.isycat.ktox.lua.transpiler.ExpressionTranspiler] so that
+     * companion object in this file.  Passed to [ExpressionTranspiler] so that
      * method calls on these names use `.` (dot) rather than `:` (colon) syntax.
      */
     private var staticReceivers: Set<String> = emptySet()
@@ -1200,7 +1197,7 @@ class KtToLuaFileTranspiler(
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
     }
 
-    /** Create an [com.isycat.ktox.lua.transpiler.ExpressionTranspiler] wired with the current replacements map. */
+    /** Create an [ExpressionTranspiler] wired with the current replacements map. */
     private fun makeExpr(ownerClass: String?) =
         ExpressionTranspiler(
             writer,

@@ -29,7 +29,7 @@ class LuaWriter(initialIndent: Int = 0) : com.isycat.ktox.core.TranspilerWriter 
 
     /**
      * The Kotlin source line number to associate with the next emitted Lua
-     * line(s).  Set by [ExpressionTranspiler] and [com.isycat.ktox.lua.KtToLuaFileTranspiler] before each
+     * line(s).  Set by [ExpressionTranspiler] and [KtToLuaFileTranspiler] before each
      * call to [line] / [beginBlock] / [endBlock].  Retains its value between
      * calls; setting it to `null` disables recording until the next assignment.
      */
