@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.lua.KtToLuaFileTranspiler
 import java.io.File
 
 /**
@@ -20,7 +21,7 @@ class KotlinToLuaTranspiler : KotlinParser() {
      *   Defaults to [LuaClassMode.LUA_METATABLE].
      * @param skipRequirePackages import FQN prefixes that should not generate
      *   a `require()` call.  Defaults to
-     *   [KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     *   [com.isycat.ktox.lua.KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      * @param rootNamespace package prefix stripped from `require()` paths.
      *   Empty string (default) means no stripping.
      * @param symbolIndex project-wide map from declaration FQN to require path,
@@ -37,7 +38,14 @@ class KotlinToLuaTranspiler : KotlinParser() {
     ): String {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
-        return KtToLuaFileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles).transpile()
+        return KtToLuaFileTranspiler(
+            ktFile,
+            skipRequirePackages,
+            rootNamespace,
+            symbolIndex,
+            kotlinRelativePath,
+            allFiles
+        ).transpile()
     }
 
     /**
@@ -55,7 +63,14 @@ class KotlinToLuaTranspiler : KotlinParser() {
     ): TranspileResult {
         val ktFile = parseFile(sourceFile)
         val allFiles = allSourceFiles.map { parseFile(it) }
-        return KtToLuaFileTranspiler(ktFile, skipRequirePackages, rootNamespace, symbolIndex, kotlinRelativePath, allFiles)
+        return KtToLuaFileTranspiler(
+            ktFile,
+            skipRequirePackages,
+            rootNamespace,
+            symbolIndex,
+            kotlinRelativePath,
+            allFiles
+        )
             .transpileWithMapping()
     }
 

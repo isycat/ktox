@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
 import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.junit.After
@@ -9,14 +10,13 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
  * Tests for:
  *  1. [LuaWriter] line-tracking and sparse mapping
  *  2. The full mapping pipeline through [KotlinToLuaTranspiler.transpileWithMapping]
- *  3. [TranspileKotlinToLuaTask.writeMappingsYaml] output format
+ *  3. [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask.writeMappingsYaml] output format
  */
 class TranspilerLineMappingTest {
 

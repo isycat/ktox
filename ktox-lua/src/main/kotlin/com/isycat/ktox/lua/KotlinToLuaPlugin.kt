@@ -1,6 +1,8 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.KtToLuaFileTranspiler
+import com.isycat.ktox.lua.gradle.RunLuaTask
+import com.isycat.ktox.lua.gradle.RunLuaTestsTask
+import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -13,7 +15,7 @@ import org.gradle.api.tasks.SourceSetContainer
  * Gradle plugin that adds Kotlin-to-Lua transpilation support.
  *
  * Apply this plugin to a Kotlin project to automatically generate Lua output
- * from Kotlin source files. The [TranspileKotlinToLuaTask] is registered and
+ * from Kotlin source files. The [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] is registered and
  * wired to run as part of the `assemble` lifecycle task.
  *
  * When [KotlinToLuaExtension.failOnKotlinErrors] is `true` (the default),

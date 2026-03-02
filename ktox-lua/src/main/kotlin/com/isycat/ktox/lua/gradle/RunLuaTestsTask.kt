@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException

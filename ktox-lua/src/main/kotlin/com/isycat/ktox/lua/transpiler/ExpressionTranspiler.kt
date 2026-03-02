@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.lua.KtToLuaFileTranspiler
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
@@ -59,13 +60,13 @@ class ExpressionTranspiler(
     /**
      * Maps unqualified Kotlin stdlib function names (imported from kotlin.math, etc.)
      * to their Lua equivalents (e.g. `"sqrt"` → `"ktox_math.sqrt"`).
-     * Populated by [KtToLuaFileTranspiler] from the file's import directives.
+     * Populated by [com.isycat.ktox.lua.KtToLuaFileTranspiler] from the file's import directives.
      */
     private val stdlibCallMappings: Map<String, String> = emptyMap(),
     /**
      * Maps Kotlin stdlib receiver names to their Lua module equivalents
      * (e.g. `"Random"` → `"ktox_random"`, `"Uuid"` → `"ktox_uuid"`).
-     * Populated by [KtToLuaFileTranspiler] from the file's import directives.
+     * Populated by [com.isycat.ktox.lua.KtToLuaFileTranspiler] from the file's import directives.
      */
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<org.jetbrains.kotlin.psi.KtFile> = emptyList(),

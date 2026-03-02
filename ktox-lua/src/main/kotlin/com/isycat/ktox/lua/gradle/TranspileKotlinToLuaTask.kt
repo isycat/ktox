@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
 import org.gradle.api.DefaultTask
@@ -49,7 +49,7 @@ internal fun resolveRelativePath(
  * Gradle task that transpiles Kotlin `.kt` source files to Lua `.lua` files.
  *
  * Input source directories are discovered from the `main` source set by
- * [KotlinToLuaPlugin].  Output files are written under [outputDirectory],
+ * [com.isycat.ktox.lua.KotlinToLuaPlugin].  Output files are written under [outputDirectory],
  * mirroring the original package structure so that `foo/Bar.kt` becomes
  * `foo/Bar.lua`.
  */
@@ -72,7 +72,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
     /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
-     * transpiled output.  Defaults to [KtToLuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * transpiled output.  Defaults to [com.isycat.ktox.lua.KtToLuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>

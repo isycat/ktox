@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -88,7 +88,7 @@ abstract class RunLuaTask : DefaultTask() {
                     .takeIf { it.exists() }
                     ?: luaDir.resolve("$moduleRelPath${File.separatorChar}init.lua")
                         .takeIf { it.exists() }
-                    ?: return LuaValue.valueOf("\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'")
+                    ?: return valueOf("\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'")
                 val source = file.readText()
                 return globals.load(source, "@${file.name}")
             }
