@@ -1,11 +1,32 @@
 package com.isycat.ktox.lua.transpiler
 
-import com.isycat.ktox.core.*
+import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.KtElementTranspiler
+import com.isycat.ktox.core.KtFileTranspiler
+import com.isycat.ktox.core.KtFunctionTranspiler
+import com.isycat.ktox.core.KtObjectTranspiler
+import com.isycat.ktox.core.KtPropertyTranspiler
+import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.TranspilerWriter
+import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
-import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 import kotlin.reflect.KClass
 
 /**
