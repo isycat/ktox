@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -90,6 +91,7 @@ abstract class KtFileTranspiler(
             KtObjectDeclaration::class to KtObjectTranspiler::class,
             KtNamedFunction::class to KtFunctionTranspiler::class,
             KtProperty::class to KtPropertyTranspiler::class,
+            KtExpression::class to KtExpressionTranspiler::class,
         )
 
     /**

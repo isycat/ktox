@@ -3,6 +3,7 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
@@ -145,3 +146,8 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction>
  * Specialized interface for Kotlin-to-X property transpilers.
  */
 interface KtPropertyTranspiler : KtElementTranspiler<KtProperty>
+
+/**
+ * Specialized interface for Kotlin-to-X expression transpilers.
+ */
+interface KtExpressionTranspiler : KtElementTranspiler<KtExpression>

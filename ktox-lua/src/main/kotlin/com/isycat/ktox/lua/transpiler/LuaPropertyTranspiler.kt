@@ -12,9 +12,11 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  */
 object LuaPropertyTranspiler : KtPropertyTranspiler {
     override fun transpile(element: KtProperty, context: TranspilerContext) {
-        val writer = context.writer
-        val fileTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler ?: return
-        val owner = (context as? LuaFileTranspiler.LuaTranspilerContext)?.exprTranspiler?.getOwnerClass()
+        val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
+        val writer = ctx.writer
+        val fileTranspiler = ctx.fileTranspiler
+        val exprTranspiler = ctx.exprTranspiler
+        val owner = exprTranspiler.getOwnerClass()
 
         // 1. Check for overrides or special annotations
         if (element.replaceReferencesWithLiteral() != null) return
@@ -41,18 +43,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $luaName(self)")
-                                fileTranspiler.makeExpr(null).transpileBlock(body)
+                                exprTranspiler.transpileBlock(body)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $luaName(self)")
-                                writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
+                                writer.line("return ${exprTranspiler.expr(body)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $luaName(self)")
-                            writer.line("return ${fileTranspiler.makeExpr(null).expr(element.initializer!!)}")
+                            writer.line("return ${exprTranspiler.expr(element.initializer!!)}")
                             writer.endBlock()
                         }
 
@@ -68,18 +70,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $baseType:$kotlinName()")
-                                fileTranspiler.makeExpr(null).transpileBlock(body)
+                                exprTranspiler.transpileBlock(body)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $baseType:$kotlinName()")
-                                writer.line("return ${fileTranspiler.makeExpr(null).expr(body)}")
+                                writer.line("return ${exprTranspiler.expr(body)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $baseType:$kotlinName()")
-                            writer.line("return ${fileTranspiler.makeExpr(null).expr(element.initializer!!)}")
+                            writer.line("return ${exprTranspiler.expr(element.initializer!!)}")
                             writer.endBlock()
                         }
 
@@ -93,7 +95,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             }
 
             val init = element.initializer
-            val value = if (init != null) fileTranspiler.makeExpr(null).expr(init) else "nil"
+            val value = if (init != null) exprTranspiler.expr(init) else "nil"
             writer.line("$kotlinName = $value")
             writer.line()
         }

@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.lua.transpiler.ExpressionTranspiler.Companion.ITERABLE_FUNCTIONS
 import com.isycat.ktox.lua.transpiler.ExpressionTranspiler.Companion.MAP_FUNCTIONS
@@ -115,7 +117,13 @@ class ExpressionTranspiler(
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<KtFile> = emptyList(),
     private val fileTranspiler: LuaFileTranspiler? = null,
-) {
+) : KtExpressionTranspiler {
+    override fun transpile(
+        element: KtExpression,
+        context: TranspilerContext,
+    ) {
+        transpileStatement(element)
+    }
     companion object {
         /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
         val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")

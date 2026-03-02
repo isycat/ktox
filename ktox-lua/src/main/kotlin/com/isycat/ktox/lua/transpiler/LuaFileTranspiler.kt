@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
+import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtFileTranspiler
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtObjectTranspiler
@@ -52,13 +53,15 @@ class LuaFileTranspiler(
     override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
         LuaTranspilerContext(writer, makeExpr(ownerClass), this)
 
-    override val transpilerDefaults =
-        mapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
-            KtClassTranspiler::class to LuaClassTranspiler,
-            KtObjectTranspiler::class to LuaObjectTranspiler,
-            KtFunctionTranspiler::class to LuaFunctionTranspiler,
-            KtPropertyTranspiler::class to LuaPropertyTranspiler,
-        )
+    override val transpilerDefaults
+        get() =
+            mapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
+                KtClassTranspiler::class to LuaClassTranspiler,
+                KtObjectTranspiler::class to LuaObjectTranspiler,
+                KtFunctionTranspiler::class to LuaFunctionTranspiler,
+                KtPropertyTranspiler::class to LuaPropertyTranspiler,
+                KtExpressionTranspiler::class to makeExpr(null),
+            )
 
     override fun transpileElement(element: KtElement) {
         if (element is KtAnonymousInitializer) {
