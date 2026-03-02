@@ -25,7 +25,6 @@ import org.gradle.api.tasks.SourceSetContainer
  * Plugin id: `com.isycat.ktox.lua`
  */
 class KotlinToLuaPlugin : Plugin<Project> {
-
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
 
@@ -192,10 +191,10 @@ abstract class KotlinToLuaExtension {
         rootNamespace.convention("")
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")
-        (copyKtoxLib as Property<Boolean>).convention(true)
+        copyKtoxLib.convention(true)
         @Suppress("UNCHECKED_CAST")
-        (failOnKotlinErrors as Property<Boolean>).convention(true)
+        failOnKotlinErrors.convention(true)
         @Suppress("UNCHECKED_CAST")
-        (writeMappingsYaml as Property<Boolean>).convention(false)
+        writeMappingsYaml.convention(false)
     }
 }
