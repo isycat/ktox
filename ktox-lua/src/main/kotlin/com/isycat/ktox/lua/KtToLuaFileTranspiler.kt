@@ -1272,8 +1272,8 @@ class KtToLuaFileTranspiler(
                     it.shortName?.asString() == KtTranspilerOverride::class.simpleName
                 } ?: continue
 
-                val transpilerClass: KClass<out KtElementTranspiler<*>>? = classArgument(overrideEntry, 0)
-                if (transpilerClass == null) continue
+                val transpilerClass: KClass<out KtElementTranspiler<*>> = classArgument(overrideEntry, 0)
+                    ?: continue
                 val target = enumArgument(overrideEntry, 1) ?: continue
                 return transpilerClass to target
             }
