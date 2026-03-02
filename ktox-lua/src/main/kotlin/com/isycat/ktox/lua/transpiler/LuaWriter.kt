@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
-import com.isycat.ktox.core.TranspilerWriter
 
 /**
  * Indentation-aware string builder for Lua source output.
@@ -24,7 +23,6 @@ import com.isycat.ktox.core.TranspilerWriter
 class LuaWriter(
     initialIndent: Int = 0,
 ) : BaseTranspilerWriter(initialIndent = initialIndent) {
-
     /** Append an empty line. */
     fun line() = line("")
 
