@@ -434,34 +434,6 @@ class LuaExpressionTranspiler(
             )
     }
 
-    /**
-     * Entry point for transpiling an expression or statement.
-     *
-     * Kotlin: `doSomething()`
-     * Lua: `doSomething()`
-     */
-    override fun transpile(
-        element: KtExpression,
-        context: TranspilerContext,
-    ) {
-        transpileStatement(element, context)
-    }
-
-    /**
-     * Transpiles a block of code.
-     *
-     * Kotlin: `{ a(); b() }`
-     * Lua: `a(); b()`
-     */
-    override fun transpileBlock(
-        block: KtBlockExpression,
-        context: TranspilerContext,
-    ) {
-        for (statement in block.statements) {
-            transpileStatement(statement, context)
-        }
-    }
-
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
@@ -498,25 +470,25 @@ class LuaExpressionTranspiler(
 
         val cond = transpileExpression(e.condition, context)
         writer.beginBlock("if $cond then")
-        e.then?.let { transpileStatement(it, context) }
+        e.then?.let { transpile(it, context) }
         val els = e.`else`
         if (els != null) {
             writer.dedent()
             if (els is KtIfExpression) {
                 writer.line("elseif ${transpileExpression(els.condition, context)} then")
                 writer.indent()
-                els.then?.let { transpileStatement(it, context) }
+                els.then?.let { transpile(it, context) }
                 val nested = els.`else`
                 if (nested != null) {
                     writer.dedent()
                     writer.line("else")
                     writer.indent()
-                    transpileStatement(nested, context)
+                    transpile(nested, context)
                 }
             } else {
                 writer.line("else")
                 writer.indent()
-                transpileStatement(els, context)
+                transpile(els, context)
             }
         }
         writer.endBlock()
@@ -569,7 +541,7 @@ class LuaExpressionTranspiler(
                 if (asImplicitReturn) {
                     transpileStatementAsImplicitReturn(it, context)
                 } else {
-                    transpileStatement(it, context)
+                    transpile(it, context)
                 }
             }
         }
@@ -582,7 +554,7 @@ class LuaExpressionTranspiler(
     ) {
         val cond = transpileExpression(expression.condition, context)
         writer.beginBlock("while $cond do")
-        expression.body?.let { transpileStatement(it, context) }
+        expression.body?.let { transpile(it, context) }
         writer.endBlock()
     }
 
@@ -591,7 +563,7 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ) {
         writer.beginBlock("repeat")
-        expression.body?.let { transpileStatement(it, context) }
+        expression.body?.let { transpile(it, context) }
         writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
     }
 
@@ -608,7 +580,7 @@ class LuaExpressionTranspiler(
             writer.beginBlock(
                 "for $params in pairs(${transpileExpression(expression.loopRange, context)}) do",
             )
-            expression.body?.let { transpileStatement(it, context) }
+            expression.body?.let { transpile(it, context) }
             writer.endBlock()
             return
         }
@@ -663,7 +635,7 @@ class LuaExpressionTranspiler(
         } else {
             writer.beginBlock("for _, $param in ipairs(${transpileExpression(range, context)}) do")
         }
-        expression.body?.let { transpileStatement(it, context) }
+        expression.body?.let { transpile(it, context) }
         writer.endBlock()
     }
 
@@ -690,7 +662,7 @@ class LuaExpressionTranspiler(
 
         // Wrap the try-body in pcall so that Lua errors are catchable.
         writer.beginBlock("local __ok, __err = pcall(function()")
-        transpileStatement(expression.tryBlock, context)
+        transpile(expression.tryBlock, context)
         writer.endBlock("end)")
 
         if (hasCatch) {
@@ -699,7 +671,7 @@ class LuaExpressionTranspiler(
                 val catch = expression.catchClauses[0]
                 val param = catch.catchParameter?.name ?: "_"
                 writer.line("local $param = __err")
-                catch.catchBody?.let { transpileStatement(it, context) }
+                catch.catchBody?.let { transpile(it, context) }
             } else {
                 // Multiple catch clauses – emit each with a comment; Lua has no typed
                 // exceptions so all branches see the same __err value.
@@ -708,7 +680,7 @@ class LuaExpressionTranspiler(
                     val typeName = catch.catchParameter?.typeReference?.text ?: "Exception"
                     writer.line("-- catch ($typeName)")
                     writer.line("local $param = __err")
-                    catch.catchBody?.let { transpileStatement(it, context) }
+                    catch.catchBody?.let { transpile(it, context) }
                 }
             }
             writer.endBlock()
@@ -716,7 +688,7 @@ class LuaExpressionTranspiler(
 
         // finally block always runs.
         expression.finallyBlock?.let {
-            transpileStatement(it.finalExpression, context)
+            transpile(it.finalExpression, context)
         }
 
         // If there is a finally but no catch, re-throw the original error after cleanup.
@@ -881,7 +853,7 @@ class LuaExpressionTranspiler(
                         val bodyWriter = LuaWriter(writer.currentIndent + 1)
                         val bodyTranspiler = makeInner(bodyWriter)
                         val statements = lambda.bodyExpression?.statements ?: emptyList()
-                        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it, context) }
+                        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
                         statements.lastOrNull()?.let {
                             bodyTranspiler.transpileStatementAsImplicitReturn(
                                 it,
@@ -1002,7 +974,7 @@ class LuaExpressionTranspiler(
                         val bodyWriter = LuaWriter(writer.currentIndent + 1)
                         val bodyTranspiler = makeInner(bodyWriter)
                         val statements = lambda.bodyExpression?.statements ?: emptyList()
-                        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it, context) }
+                        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
                         statements.lastOrNull()?.let {
                             bodyTranspiler.transpileStatementAsImplicitReturn(
                                 it,
@@ -1112,7 +1084,7 @@ class LuaExpressionTranspiler(
                 val bodyWriter = LuaWriter(writer.currentIndent + 1)
                 val bodyTranspiler = makeInner(bodyWriter)
                 val statements = lambda.bodyExpression?.statements ?: emptyList()
-                statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it, context) }
+                statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
                 statements.lastOrNull()?.let {
                     bodyTranspiler.transpileStatementAsImplicitReturn(
                         it,
@@ -1291,7 +1263,7 @@ class LuaExpressionTranspiler(
         val bodyTranspiler = makeInner(bodyWriter)
         val statements = e.bodyExpression?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
-        statements.dropLast(1).forEach { bodyTranspiler.transpileStatement(it, context) }
+        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
         // The last statement is the implicit return value in Kotlin lambdas.
         statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
         val body = bodyWriter.toString().trimEnd()
@@ -1316,7 +1288,7 @@ class LuaExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return transpileExpression(statements[0], context)
         val tmp = LuaWriter()
-        makeInner(tmp).transpileBlock(e, context)
+        makeInner(tmp).transpile(e, context)
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
@@ -1555,7 +1527,7 @@ class LuaExpressionTranspiler(
             // A bare block — delegate to normal statement handling.
             is KtBlockExpression,
             -> {
-                transpileStatement(expression, context)
+                transpile(expression, context)
                 return
             }
 

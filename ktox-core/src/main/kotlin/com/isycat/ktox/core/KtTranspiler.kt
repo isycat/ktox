@@ -213,7 +213,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         element: KtExpression,
         context: TranspilerContext,
     ) {
-        transpileStatement(element, context)
+        // Tag the writer with the Kotlin source line so the mapping is populated.
+        getTranspilerWriter().sourceLineHint = element.kotlinLine()
+
+        // Handle block expressions specially when they appear as statements:
+        // we want to transpile their contents, not wrap them in (function() end)()
+        if (element is KtBlockExpression) {
+            transpileBlock(element, context)
+        } else {
+            val result = dispatch(element, context, asStatement = true)
+            if (result != null && result.isNotEmpty()) {
+                getTranspilerWriter().line(result)
+            }
+        }
+    }
+
+    /**
+     * Transpile a block body, writing each statement on its own line(s).
+     */
+    fun transpileBlock(
+        block: KtBlockExpression,
+        context: TranspilerContext,
+    ) {
+        for (statement in block.statements) {
+            transpile(statement, context)
+        }
     }
 
     /**
@@ -226,40 +250,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         if (e == null) return transpileNull()
         return dispatch(e, context, asStatement = false) ?: ""
-    }
-
-    /**
-     * Transpile a block body, writing each statement on its own line(s).
-     */
-    fun transpileBlock(
-        block: KtBlockExpression,
-        context: TranspilerContext,
-    ) {
-        for (statement in block.statements) {
-            transpileStatement(statement, context)
-        }
-    }
-
-    /**
-     * Transpile a single statement, ensuring source line hints are set.
-     */
-    fun transpileStatement(
-        statement: KtExpression,
-        context: TranspilerContext,
-    ) {
-        // Tag the writer with the Kotlin source line so the mapping is populated.
-        getTranspilerWriter().sourceLineHint = statement.kotlinLine()
-
-        // Handle block expressions specially when they appear as statements:
-        // we want to transpile their contents, not wrap them in (function() end)()
-        if (statement is KtBlockExpression) {
-            transpileBlock(statement, context)
-        } else {
-            val result = dispatch(statement, context, asStatement = true)
-            if (result != null && result.isNotEmpty()) {
-                getTranspilerWriter().line(result)
-            }
-        }
     }
 
     /**
