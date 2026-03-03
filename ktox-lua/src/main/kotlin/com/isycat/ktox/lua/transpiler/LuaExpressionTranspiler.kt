@@ -54,7 +54,6 @@ import org.jetbrains.kotlin.psi.KtWhenCondition
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
-import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
@@ -526,54 +525,38 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
         inline: Boolean,
     ): String {
-        val targetWriter = if (inline) writer else LuaWriter()
-        val bodyTranspiler = if (inline) this else makeInner(targetWriter)
+        val writer = if (inline) this@LuaExpressionTranspiler.writer else LuaWriter()
+
+        val bodyTranspiler = if (inline) this else makeInner(writer)
         val subject = e.subjectExpression?.let { bodyTranspiler.transpileExpression(it, context) }
 
-        var first = true
-
-        fun handleFirstEntry(entry: KtWhenEntry) =
-            if (entry.isElse || entry.conditions.isEmpty()) {
-                targetWriter.beginBlock("do")
-                first = false
-            } else {
-                val conditions = entry.conditions.join(context, bodyTranspiler, subject)
-                targetWriter.beginBlock("if $conditions then")
-                first = false
-            }
-
-        fun handleEntry(entry: KtWhenEntry) =
-            if (entry.isElse || entry.conditions.isEmpty()) {
-                targetWriter.dedent()
-                targetWriter.line("else")
-                targetWriter.indent()
-            } else {
-                targetWriter.dedent()
-                val conditions = entry.conditions.join(context, bodyTranspiler, subject)
-                targetWriter.line("elseif $conditions then")
-                targetWriter.indent()
-            }
-
         e.entries
-            .onEach { if (first) handleFirstEntry(it) else handleEntry(it) }
-            .mapNotNull { it.expression }
-            .forEach {
-                if (inline) {
-                    bodyTranspiler.transpile(it, context)
+            .onEachIndexed { index, entry ->
+                val hasConditions = !entry.isElse && !entry.conditions.isEmpty()
+                val header =
+                    "do".takeIf { !hasConditions }
+                        ?: "if ${entry.conditions.join(context, bodyTranspiler, subject)} then"
+                if (index == 0) {
+                    writer.beginBlock(header)
                 } else {
-                    bodyTranspiler.transpileStatementAsImplicitReturn(it, context)
+                    writer.dedent()
+                    writer.line(if (hasConditions) "else$header" else "else")
+                    writer.indent()
+                }
+                when (inline) {
+                    true -> bodyTranspiler::transpile
+                    false -> bodyTranspiler::transpileStatementAsImplicitReturn
+                }.let { transpile ->
+                    transpile(entry.expression ?: return@onEachIndexed, context)
                 }
             }
-        targetWriter.endBlock()
+        writer.endBlock()
 
-        return if (inline) {
-            ""
-        } else {
-            targetWriter
+        return "".takeIf { inline }
+            ?: writer
                 .toString()
                 .trimEnd()
                 .let { "(function()\n$it\nend)()" }
-        }
     }
 
     /**
@@ -1237,16 +1220,16 @@ class LuaExpressionTranspiler(
         val datetimeLua =
             when {
                 stdlibReceiverMappings["LocalDate"] == "ktox_datetime.LocalDate" && callee == "LocalDate"
-                    -> "ktox_datetime.LocalDate.new"
+                -> "ktox_datetime.LocalDate.new"
 
                 stdlibReceiverMappings["LocalDateTime"] == "ktox_datetime.LocalDateTime" &&
                     callee == "LocalDateTime" -> "ktox_datetime.LocalDateTime.new"
 
                 stdlibReceiverMappings["LocalTime"] == "ktox_datetime.LocalTime" && callee == "LocalTime"
-                    -> "ktox_datetime.LocalTime.new"
+                -> "ktox_datetime.LocalTime.new"
 
                 stdlibReceiverMappings["DatePeriod"] == "ktox_datetime.DatePeriod" && callee == "DatePeriod"
-                    -> "ktox_datetime.DatePeriod.new"
+                -> "ktox_datetime.DatePeriod.new"
 
                 stdlibReceiverMappings["DateTimePeriod"] == "ktox_datetime.DateTimePeriod" &&
                     callee == "DateTimePeriod" -> "ktox_datetime.DateTimePeriod.new"
@@ -1592,16 +1575,16 @@ class LuaExpressionTranspiler(
         when (expression) {
             // Already a return — delegate unchanged.
             is KtReturnExpression,
-                // Declarations don't produce a value.
+            // Declarations don't produce a value.
             is KtProperty,
-                // Pure control-flow: no value to return.
+            // Pure control-flow: no value to return.
             is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
             is KtBreakExpression, is KtContinueExpression,
-                // These terminate, don't return a value.
+            // These terminate, don't return a value.
             is KtThrowExpression, is KtTryExpression,
-                // A bare block — delegate to normal statement handling.
+            // A bare block — delegate to normal statement handling.
             is KtBlockExpression,
-                -> {
+            -> {
                 transpile(expression, context)
                 return
             }
