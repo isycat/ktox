@@ -324,7 +324,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `operator div emits __div metamethod`() {
+    fun `operator div emits __div metamethod via map`() {
         val lua = transpileSource(
             """
             class Vec2(val x: Int, val y: Int) {
@@ -1012,18 +1012,6 @@ class TranspilerInfixAndExtensionTest {
             """.trimIndent()
         )
         assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
-    }
-
-    @Test
-    fun `operator div emits __div metamethod via map`() {
-        val lua = transpileSource(
-            """
-            class Vec2(val x: Int, val y: Int) {
-                operator fun div(scalar: Int): Vec2 = Vec2(x / scalar, y / scalar)
-            }
-            """.trimIndent()
-        )
-        assertContains(lua, "Vec2.__div = function(a, b) return a:div(b) end")
     }
 
     @Test
