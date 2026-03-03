@@ -1258,20 +1258,6 @@ class LuaExpressionTranspiler(
         }
     }
 
-    /**
-     * Transpiles a binary expression by delegating to the registered binary transpiler.
-     *
-     * Kotlin: `a + b`
-     * Lua: `a + b`
-     */
-    override fun transpileBinary(
-        e: KtBinaryExpression,
-        context: TranspilerContext,
-    ): String {
-        val binaryTranspiler = context.getTranspiler(com.isycat.ktox.core.KtBinaryExpressionTranspiler::class)
-        return binaryTranspiler?.asExpression(e, context) ?: "error(\"No binary transpiler\")"
-    }
-
     override fun transpileLambda(
         e: KtLambdaExpression,
         context: TranspilerContext,

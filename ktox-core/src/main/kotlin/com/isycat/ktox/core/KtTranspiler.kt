@@ -37,6 +37,7 @@ import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.utils.addToStdlib.applyIf
 import kotlin.reflect.KClass
 
 /**
@@ -270,172 +271,48 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtExpression,
         context: TranspilerContext,
         asStatement: Boolean,
-    ): String? =
-        when (e) {
-            is KtConstantExpression -> {
-                transpileConstant(e, context)
-            }
-
-            is KtStringTemplateExpression -> {
-                transpileStringTemplate(e, context)
-            }
-
-            is KtNameReferenceExpression -> {
-                transpileName(e, context)
-            }
-
-            is KtThisExpression -> {
-                transpileThis(e, context)
-            }
-
-            is KtDotQualifiedExpression -> {
-                transpileDot(e, context)
-            }
-
-            is KtSafeQualifiedExpression -> {
-                transpileSafeDot(e, context)
-            }
-
-            is KtCallExpression -> {
-                transpileCall(e, context)
-            }
-
-            is KtBinaryExpression -> {
-                val binaryTranspiler = context.getTranspiler(KtBinaryExpressionTranspiler::class)
-                binaryTranspiler?.asExpression(e, context) ?: transpileBinary(e, context)
-            }
-
-            is KtPrefixExpression -> {
-                transpilePrefix(e, context)
-            }
-
-            is KtPostfixExpression -> {
-                transpilePostfix(e, context)
-            }
-
-            is KtParenthesizedExpression -> {
-                transpileParenthesized(e, context)
-            }
-
-            is KtIfExpression -> {
-                transpileIf(e, context, asStatement = asStatement)
-            }
-
-            is KtWhenExpression -> {
-                transpileWhen(e, context, asStatement = asStatement)
-            }
-
-            is KtLambdaExpression -> {
-                transpileLambda(e, context)
-            }
-
-            is KtObjectLiteralExpression -> {
-                transpileObjectLiteral(e, context)
-            }
-
-            is KtArrayAccessExpression -> {
-                transpileArrayAccess(e, context)
-            }
-
-            is KtBlockExpression -> {
-                transpileBlockExpression(e, context)
-            }
-
-            is KtReturnExpression -> {
-                transpileReturn(e, context)
-            }
-
-            is KtThrowExpression -> {
-                transpileThrow(e, context)
-            }
-
-            is KtIsExpression -> {
-                transpileIs(e, context)
-            }
-
-            is KtBinaryExpressionWithTypeRHS -> {
-                transpileBinaryWithTypeRHS(e, context)
-            }
-
-            is KtAnnotatedExpression -> {
-                transpileAnnotated(e, context)
-            }
-
-            is KtLabeledExpression -> {
-                transpileLabeled(e, context)
-            }
-
-            is KtCollectionLiteralExpression -> {
-                transpileCollectionLiteral(e, context)
-            }
-
-            is KtProperty -> {
-                if (asStatement) {
-                    transpileLocalProperty(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtWhileExpression -> {
-                if (asStatement) {
-                    transpileWhile(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtDoWhileExpression -> {
-                if (asStatement) {
-                    transpileDoWhile(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtForExpression -> {
-                if (asStatement) {
-                    transpileFor(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtBreakExpression -> {
-                if (asStatement) {
-                    transpileBreak(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtContinueExpression -> {
-                if (asStatement) {
-                    transpileContinue(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            is KtTryExpression -> {
-                if (asStatement) {
-                    transpileTry(e, context)
-                    null
-                } else {
-                    transpileOther(e, context)
-                }
-            }
-
-            else -> {
+    ): String? {
+        fun asStatementOrOther(ifAsStatement: () -> Any?): String? =
+            if (asStatement) {
+                ifAsStatement()?.let { it as? String }
+            } else {
                 transpileOther(e, context)
             }
+        return when (e) {
+            is KtConstantExpression -> transpileConstant(e, context)
+            is KtStringTemplateExpression -> transpileStringTemplate(e, context)
+            is KtNameReferenceExpression -> transpileName(e, context)
+            is KtThisExpression -> transpileThis(e, context)
+            is KtDotQualifiedExpression -> transpileDot(e, context)
+            is KtSafeQualifiedExpression -> transpileSafeDot(e, context)
+            is KtCallExpression -> transpileCall(e, context)
+            is KtBinaryExpression -> transpileBinary(e, context)
+            is KtPrefixExpression -> transpilePrefix(e, context)
+            is KtPostfixExpression -> transpilePostfix(e, context)
+            is KtParenthesizedExpression -> transpileParenthesized(e, context)
+            is KtIfExpression -> transpileIf(e, context, asStatement = asStatement)
+            is KtWhenExpression -> transpileWhen(e, context, asStatement = asStatement)
+            is KtLambdaExpression -> transpileLambda(e, context)
+            is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
+            is KtArrayAccessExpression -> transpileArrayAccess(e, context)
+            is KtBlockExpression -> transpileBlockExpression(e, context)
+            is KtReturnExpression -> transpileReturn(e, context)
+            is KtThrowExpression -> transpileThrow(e, context)
+            is KtIsExpression -> transpileIs(e, context)
+            is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
+            is KtAnnotatedExpression -> transpileAnnotated(e, context)
+            is KtLabeledExpression -> transpileLabeled(e, context)
+            is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
+            is KtProperty -> asStatementOrOther { transpileLocalProperty(e, context) }
+            is KtWhileExpression -> asStatementOrOther { transpileWhile(e, context) }
+            is KtDoWhileExpression -> asStatementOrOther { transpileDoWhile(e, context) }
+            is KtForExpression -> asStatementOrOther { transpileFor(e, context) }
+            is KtBreakExpression -> asStatementOrOther { transpileBreak(e, context) }
+            is KtContinueExpression -> asStatementOrOther { transpileContinue(e, context) }
+            is KtTryExpression -> asStatementOrOther { transpileTry(e, context) }
+            else -> transpileOther(e, context)
         }
+    }
 
     /**
      * Returns the writer for the transpiler.
@@ -584,7 +461,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileBinary(
         e: KtBinaryExpression,
         context: TranspilerContext,
-    ): String
+    ): String =
+        context
+            .getTranspiler(KtBinaryExpressionTranspiler::class)
+            ?.asExpression(e, context)
+            ?: throw IllegalStateException("No transpiler found for ${e::class.simpleName}")
 
     /**
      * Transpiles a prefix expression.

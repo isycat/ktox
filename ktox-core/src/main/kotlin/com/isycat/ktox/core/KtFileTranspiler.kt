@@ -142,7 +142,9 @@ abstract class KtFileTranspiler(
      * Find a transpiler override for the given annotated element.
      * Checks for [KtTranspilerOverride] meta-annotations on the element's annotations.
      */
-    fun findTranspilerOverride(annotated: KtAnnotated): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+    fun <T : KtAnnotated> findTranspilerOverride(
+        annotated: T,
+    ): Pair<KClass<out KtElementTranspiler<out T>>, String>? {
         // 1. Check annotations directly on the element (PSI)
         findTranspilerOverrideDirect(annotated)?.let { return it }
 
@@ -160,16 +162,22 @@ abstract class KtFileTranspiler(
                         .firstOrNull { it.name == shortName }
 
                 if (superClass != null) {
-                    findTranspilerOverrideDirect(superClass)?.let { return it }
+                    @Suppress("UNCHECKED_CAST")
+                    findTranspilerOverrideDirect(superClass)
+                        ?.let { return it as Pair<KClass<out KtElementTranspiler<out T>>, String> }
                     // Recurse for deep inheritance
-                    findTranspilerOverride(superClass)?.let { return it }
+                    @Suppress("UNCHECKED_CAST")
+                    findTranspilerOverride(superClass)
+                        ?.let { return it as Pair<KClass<out KtElementTranspiler<out T>>, String> }
                 } else {
                     // Try reflection for library classes
                     val fqn = resolveFqn(shortName, annotated.containingKtFile) ?: shortName
                     try {
                         val cls = Class.forName(fqn)
-                        findTranspilerOverrideReflection(cls)?.let { return it }
-                    } catch (e: Exception) {
+                        @Suppress("UNCHECKED_CAST")
+                        findTranspilerOverrideReflection(cls)
+                            ?.let { return it as Pair<KClass<out KtElementTranspiler<out T>>, String> }
+                    } catch (_: Exception) {
                         // ignore
                     }
                 }
@@ -178,9 +186,9 @@ abstract class KtFileTranspiler(
         return null
     }
 
-    private fun findTranspilerOverrideDirect(
-        annotated: KtAnnotated,
-    ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+    private fun <T : KtAnnotated> findTranspilerOverrideDirect(
+        annotated: T,
+    ): Pair<KClass<out KtElementTranspiler<out T>>, String>? {
         for (entry in annotated.annotationEntries) {
             val shortName = entry.shortName?.asString() ?: continue
 
@@ -192,9 +200,11 @@ abstract class KtFileTranspiler(
                 if (meta != null) {
                     val transpilerClass = meta.transpilerClass
                     val target = meta.target.name
+                    @Suppress("UNCHECKED_CAST")
                     return Pair(transpilerClass, target)
+                        as Pair<KClass<out KtElementTranspiler<out T>>, String>
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 // Not a class, or not on classpath. Fall back to PSI check for current project.
                 val ktAnno =
                     allFiles
@@ -211,7 +221,9 @@ abstract class KtFileTranspiler(
                         val transpilerClass = classArgument<KtElementTranspiler<*>>(metaEntry, 0)
                         val target = enumArgument(metaEntry, 1) ?: "CLASS"
                         if (transpilerClass != null) {
+                            @Suppress("UNCHECKED_CAST")
                             return Pair(transpilerClass, target)
+                                as Pair<KClass<out KtElementTranspiler<out T>>, String>
                         }
                     }
                 }
@@ -256,16 +268,14 @@ abstract class KtFileTranspiler(
     protected fun <T : KtElement, TR : KtElementTranspiler<T>> transpile(
         element: T,
         defaultTranspilerInterface: KClass<TR>,
-    ) {
-        val transpilerClass =
-            (findTranspilerOverride(element as KtAnnotated)?.first as? KClass<TR>)
-                ?: defaultTranspilerInterface
-        val context = createContextForElement(element)
-        val transpiler =
-            getTranspiler(transpilerClass)
-                ?: throw IllegalStateException("No transpiler found for $transpilerClass")
-        transpiler.transpile(element, context)
-    }
+    ) = (
+        (element as? KtAnnotated)
+            ?.let { findTranspilerOverride(it) }
+            ?.let { it.first as KClass<TR> }
+            ?: defaultTranspilerInterface
+    ).let {
+        getTranspiler(it) ?: throw IllegalStateException("No transpiler found for $it")
+    }.transpile(element, createContextForElement(element))
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.

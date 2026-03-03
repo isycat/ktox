@@ -57,7 +57,7 @@ end
 
 function demoStringReplaceRegex()
     local s = "foo123bar456"
-    return ktox_replaceRegex(s, "[0-9]+", "#")
+    return ktox_replaceRegex(s, "\[0-9\]+", "#")
 end
 
 function demoStringRepeat()

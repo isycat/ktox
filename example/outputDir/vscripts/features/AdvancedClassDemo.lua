@@ -32,7 +32,7 @@ EventLog.prefix = "LOG"
 
 function EventLog.record(msg)
     EventLog.count = EventLog.count + 1
-    return tostring(EventLog.prefix) .. "[" .. tostring(EventLog.count) .. "]: " .. tostring(msg)
+    return tostring(EventLog.prefix) .. "\[" .. tostring(EventLog.count) .. "\]: " .. tostring(msg)
 end
 
 function EventLog.reset()

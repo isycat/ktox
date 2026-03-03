@@ -84,7 +84,7 @@ function CoolCat:new(name)
 end
 
 function CoolCat:sayHello()
-    return println("Hello, I'm " .. tostring(name) .. "!")
+    return println("Hello, I\'m " .. tostring(name) .. "!")
 end
 
 function CoolCat:plusAssign(amount)
@@ -131,7 +131,7 @@ function CoolCat:printName()
 end
 
 function CoolCat:greeting()
-    return "Hello, I'm " .. tostring(self.name) .. "!"
+    return "Hello, I\'m " .. tostring(self.name) .. "!"
 end
 
 function string_shout(self)
@@ -201,10 +201,10 @@ end
 
 function demoMatches()
     local s = "hello123"
-    local pattern = "[a-z]+[0-9]+"
+    local pattern = "\[a-z\]+\[0-9\]+"
     local dotForm = ktox_matches(s, pattern)
-    local infixForm = ktox_matches(s, "[a-z]+[0-9]+")
-    local noMatch = ktox_matches(s, "[0-9]+")
+    local infixForm = ktox_matches(s, "\[a-z\]+\[0-9\]+")
+    local noMatch = ktox_matches(s, "\[0-9\]+")
     return ((dotForm and 1 or 0)) + ((infixForm and 1 or 0)) + ((noMatch and 0 or 1))
 end
 
