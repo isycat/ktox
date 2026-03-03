@@ -434,12 +434,25 @@ class LuaExpressionTranspiler(
             )
     }
 
+    /**
+     * Returns the Kotlin class or object that owns this transpiler.
+     */
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
+    /**
+     * Returns the writer for the transpiler.
+     */
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
 
+    /**
+     * Transpiles a `null` literal.
+     * Example: `null` -> `nil`
+     */
     override fun transpileNull(): String = "nil"
 
+    /**
+     * Transpiles any other expression that doesn't have a specialized method.
+     */
     override fun transpileOther(
         e: KtExpression?,
         context: TranspilerContext,
@@ -453,6 +466,10 @@ class LuaExpressionTranspiler(
         return "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
     }
 
+    /**
+     * Transpiles a local property declaration statement.
+     * Example: `val x = 1` -> `local x = 1`
+     */
     override fun transpileLocalProperty(
         property: KtProperty,
         context: TranspilerContext,
@@ -461,6 +478,10 @@ class LuaExpressionTranspiler(
         doTranspileLocalProperty(property, context)
     }
 
+    /**
+     * Transpiles an `if` expression.
+     * Example: `if (a) b else c` -> `a and b or c` (as expression) or `if a then b else c end` (as statement)
+     */
     override fun transpileIf(
         e: KtIfExpression,
         context: TranspilerContext,
@@ -495,6 +516,10 @@ class LuaExpressionTranspiler(
         return ""
     }
 
+    /**
+     * Transpiles a `when` expression.
+     * Example: `when(x) { 1 -> "one" }` -> `if x == 1 then "one" end`
+     */
     override fun transpileWhen(
         e: KtWhenExpression,
         context: TranspilerContext,
@@ -548,6 +573,10 @@ class LuaExpressionTranspiler(
         writer.endBlock()
     }
 
+    /**
+     * Transpiles a `while` loop statement.
+     * Example: `while (x > 0) { ... }` -> `while x > 0 do ... end`
+     */
     override fun transpileWhile(
         expression: KtWhileExpression,
         context: TranspilerContext,
@@ -558,6 +587,10 @@ class LuaExpressionTranspiler(
         writer.endBlock()
     }
 
+    /**
+     * Transpiles a `do-while` loop statement.
+     * Example: `do { ... } while (x > 0)` -> `repeat ... until not (x > 0)`
+     */
     override fun transpileDoWhile(
         expression: KtDoWhileExpression,
         context: TranspilerContext,
@@ -567,6 +600,10 @@ class LuaExpressionTranspiler(
         writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
     }
 
+    /**
+     * Transpiles a `for` loop statement.
+     * Example: `for (i in 1..10) { ... }` -> `for i = 1, 10 do ... end`
+     */
     override fun transpileFor(
         expression: KtForExpression,
         context: TranspilerContext,
@@ -639,6 +676,10 @@ class LuaExpressionTranspiler(
         writer.endBlock()
     }
 
+    /**
+     * Transpiles a `break` statement.
+     * Example: `break` -> `break`
+     */
     override fun transpileBreak(
         expression: KtBreakExpression,
         context: TranspilerContext,
@@ -646,6 +687,10 @@ class LuaExpressionTranspiler(
         writer.line("break")
     }
 
+    /**
+     * Transpiles a `continue` statement.
+     * Example: `continue` -> `-- continue (Lua uses goto continue)`
+     */
     override fun transpileContinue(
         expression: KtContinueExpression,
         context: TranspilerContext,
@@ -653,6 +698,10 @@ class LuaExpressionTranspiler(
         writer.line("-- continue (Lua uses goto continue)")
     }
 
+    /**
+     * Transpiles a `try` statement.
+     * Example: `try { ... } catch (e: Exception) { ... }` -> `local __ok, __err = pcall(function() ... end)`
+     */
     override fun transpileTry(
         expression: KtTryExpression,
         context: TranspilerContext,
@@ -699,6 +748,10 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a generic expression as a statement.
+     * Example: `foo()` -> `foo()`
+     */
     override fun transpileGenericStatement(
         expression: KtExpression,
         context: TranspilerContext,
@@ -707,21 +760,37 @@ class LuaExpressionTranspiler(
         if (text.isNotEmpty()) writer.line(text)
     }
 
+    /**
+     * Transpiles a `this` expression.
+     * Example: `this` -> `self`
+     */
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
     ): String = "self"
 
+    /**
+     * Transpiles a parenthesized expression.
+     * Example: `(a + b)` -> `(a + b)`
+     */
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,
         context: TranspilerContext,
     ): String = "(${transpileExpression(e.expression, context)})"
 
+    /**
+     * Transpiles an object literal expression.
+     * Example: `object : MyInterface { ... }` -> `{}`
+     */
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
     ): String = "{}"
 
+    /**
+     * Transpiles a return expression.
+     * Example: `return x` -> `return x`
+     */
     override fun transpileReturn(
         e: KtReturnExpression,
         context: TranspilerContext,
@@ -734,26 +803,46 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a throw expression.
+     * Example: `throw Error()` -> `error(Error())`
+     */
     override fun transpileThrow(
         e: KtThrowExpression,
         context: TranspilerContext,
     ): String = "error(${transpileExpression(e.thrownExpression!!, context)})"
 
+    /**
+     * Transpiles a binary expression with type RHS (e.g., `as`, `as?`).
+     * Example: `x as String` -> `x` (no-op cast)
+     */
     override fun transpileBinaryWithTypeRHS(
         e: KtBinaryExpressionWithTypeRHS,
         context: TranspilerContext,
     ): String = transpileExpression(e.left, context)
 
+    /**
+     * Transpiles an annotated expression.
+     * Example: `@Suppress("UNCHECKED_CAST") x` -> `x`
+     */
     override fun transpileAnnotated(
         e: KtAnnotatedExpression,
         context: TranspilerContext,
     ): String = transpileExpression(e.baseExpression, context)
 
+    /**
+     * Transpiles a labeled expression.
+     * Example: `loop@ for (i in 1..10)` -> `for i = 1, 10 do ... end`
+     */
     override fun transpileLabeled(
         e: KtLabeledExpression,
         context: TranspilerContext,
     ): String = transpileExpression(e.baseExpression, context)
 
+    /**
+     * Transpiles a literal constant expression.
+     * Example: `42` -> `42`, `"hello"` -> `"hello"`, `null` -> `nil`
+     */
     override fun transpileConstant(
         constantExpression: KtConstantExpression,
         context: TranspilerContext,
@@ -766,6 +855,10 @@ class LuaExpressionTranspiler(
             constantExpression.text
         }
 
+    /**
+     * Transpiles a string template expression.
+     * Example: `"Hello, $name!"` -> `"Hello, " .. tostring(name) .. "!"`
+     */
     override fun transpileStringTemplate(
         stringTemplate: KtStringTemplateExpression,
         context: TranspilerContext,
@@ -805,6 +898,10 @@ class LuaExpressionTranspiler(
         return if (parts.isEmpty()) "\"\"" else parts.joinToString(" .. ")
     }
 
+    /**
+     * Transpiles a name reference expression.
+     * Example: `myVariable` -> `myVariable`
+     */
     override fun transpileName(
         expression: KtNameReferenceExpression,
         context: TranspilerContext,
@@ -818,6 +915,10 @@ class LuaExpressionTranspiler(
         return name
     }
 
+    /**
+     * Transpiles a dot-qualified expression.
+     * Example: `obj.method()` -> `obj:method()`
+     */
     override fun transpileDot(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
@@ -935,6 +1036,10 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a safe dot-qualified expression.
+     * Example: `obj?.method()` -> `obj and obj:method()`
+     */
     override fun transpileSafeDot(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
@@ -1026,6 +1131,12 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a function call expression.
+     * Example: `PlotPoint(x, y)` -> `PlotPoint:new(x, y)`
+     * Example: `add(a, b)` -> `add(a, b)`
+     * Example: `min(a, b) -> ktox_math.min(a, b)`
+     */
     override fun transpileCall(
         e: KtCallExpression,
         context: TranspilerContext,
@@ -1184,6 +1295,10 @@ class LuaExpressionTranspiler(
         return if (isConstructorCall) "$callee:new($args)" else "$callee($args)"
     }
 
+    /**
+     * Transpiles a prefix expression.
+     * Example: `!flag` -> `not flag`
+     */
     override fun transpilePrefix(
         e: KtPrefixExpression,
         context: TranspilerContext,
@@ -1213,6 +1328,10 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a postfix expression.
+     * Example: `i++` -> `i = i + 1`
+     */
     override fun transpilePostfix(
         e: KtPostfixExpression,
         context: TranspilerContext,
@@ -1230,6 +1349,10 @@ class LuaExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a lambda expression.
+     * Example: `{ x -> x * 2 }` -> `function(x) return x * 2 end`
+     */
     override fun transpileLambda(
         e: KtLambdaExpression,
         context: TranspilerContext,
@@ -1272,6 +1395,10 @@ class LuaExpressionTranspiler(
         return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
     }
 
+    /**
+     * Transpiles an array access expression.
+     * Example: ```arr[i]``` -> `arr[i]`
+     */
     override fun transpileArrayAccess(
         e: KtArrayAccessExpression,
         context: TranspilerContext,
@@ -1281,6 +1408,10 @@ class LuaExpressionTranspiler(
         return "$arr[$indices]"
     }
 
+    /**
+     * Transpiles a block expression as an expression (e.g., inside another expression).
+     * Example: `run { foo(); 42 }` -> `(function() foo(); return 42 end)()`
+     */
     override fun transpileBlockExpression(
         e: KtBlockExpression,
         context: TranspilerContext,
@@ -1292,6 +1423,10 @@ class LuaExpressionTranspiler(
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 
+    /**
+     * Transpiles an `is` check expression.
+     * Example: `x is String` -> `type(x) == "string"`
+     */
     override fun transpileIs(
         e: KtIsExpression,
         context: TranspilerContext,
@@ -1308,6 +1443,10 @@ class LuaExpressionTranspiler(
         return if (e.isNegated) "not ($check)" else check
     }
 
+    /**
+     * Transpiles a collection literal expression.
+     * Example: `[...]` (used in annotations) -> `{...}`
+     */
     override fun transpileCollectionLiteral(
         e: KtCollectionLiteralExpression,
         context: TranspilerContext,

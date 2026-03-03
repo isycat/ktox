@@ -22,7 +22,7 @@ class LuaBinaryExpressionTranspiler(
 ) : KtBinaryExpressionTranspiler {
     /**
      * Entry point for transpiling a binary expression as a statement.
-     * Emits the result of [asExpression] to the writer.
+     * Example: `a = b` -> `a = b`
      */
     override fun transpile(
         element: KtBinaryExpression,
@@ -33,10 +33,7 @@ class LuaBinaryExpressionTranspiler(
 
     /**
      * Transpiles a binary expression and returns its Lua representation.
-     * Handles string concatenation, collection operators, and compound assignments.
-     *
-     * Kotlin: `a + b`
-     * Lua: `a + b` (numeric) or `a .. b` (string)
+     * Example: `a + b` -> `a + b`
      */
     override fun asExpression(
         e: KtBinaryExpression,

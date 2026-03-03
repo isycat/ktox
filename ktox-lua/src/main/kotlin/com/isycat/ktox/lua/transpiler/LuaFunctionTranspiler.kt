@@ -11,6 +11,10 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * Handles Lua function (top-level and method) transpilation.
  */
 object LuaFunctionTranspiler : KtFunctionTranspiler {
+    /**
+     * Transpiles a named function.
+     * Example: `fun foo() { ... }` -> `function foo() ... end`
+     */
     override fun transpile(
         element: KtNamedFunction,
         context: TranspilerContext,
