@@ -286,7 +286,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtPostfixExpression -> transpilePostfix(e, context)
             is KtParenthesizedExpression -> transpileParenthesized(e, context)
             is KtIfExpression -> transpileIf(e, context, asStatement = asStatement)
-            is KtWhenExpression -> transpileWhen(e, context, asStatement = asStatement)
+            is KtWhenExpression -> transpileWhen(e, context, inline = asStatement)
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
@@ -506,7 +506,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileWhen(
         e: KtWhenExpression,
         context: TranspilerContext,
-        asStatement: Boolean,
+        inline: Boolean,
     ): String
 
     /**

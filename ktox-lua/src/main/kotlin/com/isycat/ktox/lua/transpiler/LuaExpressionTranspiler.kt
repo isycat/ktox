@@ -523,11 +523,21 @@ class LuaExpressionTranspiler(
     override fun transpileWhen(
         e: KtWhenExpression,
         context: TranspilerContext,
-        asStatement: Boolean,
+        inline: Boolean,
     ): String {
-        if (!asStatement) return transpileWhenExpression(e, context)
-        transpileWhenInternal(e, context)
-        return ""
+        if (!inline) {
+            // A `when` expression used as a value is complex to inline; emit a
+            // function-call block as best effort.
+            return LuaWriter()
+                .also {
+                    makeInner(it).transpileWhenInternal(e, context, asImplicitReturn = true)
+                }.toString()
+                .trimEnd()
+                .let { "(function()\n$it\nend)()" }
+        } else {
+            transpileWhenInternal(e, context)
+            return ""
+        }
     }
 
     private fun transpileWhenInternal(
@@ -1541,24 +1551,6 @@ class LuaExpressionTranspiler(
 
         return if (cond.isNegated) "not $check" else check
     }
-
-    private fun transpileWhenExpression(
-        e: KtWhenExpression,
-        context: TranspilerContext,
-    ): String {
-        // A `when` expression used as a value is complex to inline; emit a
-        // function-call block as best effort.
-        return "(function()\n${buildWhenBlock(e, context)}\nend)()"
-    }
-
-    private fun buildWhenBlock(
-        e: KtWhenExpression,
-        context: TranspilerContext,
-    ): String =
-        LuaWriter()
-            .also { makeInner(it).transpileWhenInternal(e, context, asImplicitReturn = true) }
-            .toString()
-            .trimEnd()
 
     private fun doTranspileLocalProperty(
         prop: KtProperty,
