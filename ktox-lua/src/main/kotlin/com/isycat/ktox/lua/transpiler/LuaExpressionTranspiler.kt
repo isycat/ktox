@@ -54,6 +54,7 @@ import org.jetbrains.kotlin.psi.KtWhenCondition
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
+import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
@@ -525,62 +526,54 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
         inline: Boolean,
     ): String {
-        if (!inline) {
-            // A `when` expression used as a value is complex to inline; emit a
-            // function-call block as best effort.
-            return LuaWriter()
-                .also {
-                    makeInner(it).transpileWhenInternal(e, context, asImplicitReturn = true)
-                }.toString()
+        val targetWriter = if (inline) writer else LuaWriter()
+        val bodyTranspiler = if (inline) this else makeInner(targetWriter)
+        val subject = e.subjectExpression?.let { bodyTranspiler.transpileExpression(it, context) }
+
+        var first = true
+
+        fun handleFirstEntry(entry: KtWhenEntry) =
+            if (entry.isElse || entry.conditions.isEmpty()) {
+                targetWriter.beginBlock("do")
+                first = false
+            } else {
+                val conditions = entry.conditions.join(context, bodyTranspiler, subject)
+                targetWriter.beginBlock("if $conditions then")
+                first = false
+            }
+
+        fun handleEntry(entry: KtWhenEntry) =
+            if (entry.isElse || entry.conditions.isEmpty()) {
+                targetWriter.dedent()
+                targetWriter.line("else")
+                targetWriter.indent()
+            } else {
+                targetWriter.dedent()
+                val conditions = entry.conditions.join(context, bodyTranspiler, subject)
+                targetWriter.line("elseif $conditions then")
+                targetWriter.indent()
+            }
+
+        e.entries
+            .onEach { if (first) handleFirstEntry(it) else handleEntry(it) }
+            .mapNotNull { it.expression }
+            .forEach {
+                if (inline) {
+                    bodyTranspiler.transpile(it, context)
+                } else {
+                    bodyTranspiler.transpileStatementAsImplicitReturn(it, context)
+                }
+            }
+        targetWriter.endBlock()
+
+        return if (inline) {
+            ""
+        } else {
+            targetWriter
+                .toString()
                 .trimEnd()
                 .let { "(function()\n$it\nend)()" }
-        } else {
-            transpileWhenInternal(e, context)
-            return ""
         }
-    }
-
-    private fun transpileWhenInternal(
-        e: KtWhenExpression,
-        context: TranspilerContext,
-        asImplicitReturn: Boolean = false,
-    ) {
-        val subject = e.subjectExpression?.let { transpileExpression(it, context) }
-        var first = true
-        for (entry in e.entries) {
-            val conditions = entry.conditions
-            if (entry.isElse || conditions.isEmpty()) {
-                if (first) {
-                    writer.beginBlock("do")
-                    first = false
-                } else {
-                    writer.dedent()
-                    writer.line("else")
-                    writer.indent()
-                }
-            } else {
-                val condStr =
-                    conditions.joinToString(" or ") { cond ->
-                        transpileWhenCondition(cond, context, subject)
-                    }
-                if (first) {
-                    writer.beginBlock("if $condStr then")
-                    first = false
-                } else {
-                    writer.dedent()
-                    writer.line("elseif $condStr then")
-                    writer.indent()
-                }
-            }
-            entry.expression?.let {
-                if (asImplicitReturn) {
-                    transpileStatementAsImplicitReturn(it, context)
-                } else {
-                    transpile(it, context)
-                }
-            }
-        }
-        writer.endBlock()
     }
 
     /**
@@ -1244,16 +1237,16 @@ class LuaExpressionTranspiler(
         val datetimeLua =
             when {
                 stdlibReceiverMappings["LocalDate"] == "ktox_datetime.LocalDate" && callee == "LocalDate"
-                -> "ktox_datetime.LocalDate.new"
+                    -> "ktox_datetime.LocalDate.new"
 
                 stdlibReceiverMappings["LocalDateTime"] == "ktox_datetime.LocalDateTime" &&
                     callee == "LocalDateTime" -> "ktox_datetime.LocalDateTime.new"
 
                 stdlibReceiverMappings["LocalTime"] == "ktox_datetime.LocalTime" && callee == "LocalTime"
-                -> "ktox_datetime.LocalTime.new"
+                    -> "ktox_datetime.LocalTime.new"
 
                 stdlibReceiverMappings["DatePeriod"] == "ktox_datetime.DatePeriod" && callee == "DatePeriod"
-                -> "ktox_datetime.DatePeriod.new"
+                    -> "ktox_datetime.DatePeriod.new"
 
                 stdlibReceiverMappings["DateTimePeriod"] == "ktox_datetime.DateTimePeriod" &&
                     callee == "DateTimePeriod" -> "ktox_datetime.DateTimePeriod.new"
@@ -1599,16 +1592,16 @@ class LuaExpressionTranspiler(
         when (expression) {
             // Already a return — delegate unchanged.
             is KtReturnExpression,
-            // Declarations don't produce a value.
+                // Declarations don't produce a value.
             is KtProperty,
-            // Pure control-flow: no value to return.
+                // Pure control-flow: no value to return.
             is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
             is KtBreakExpression, is KtContinueExpression,
-            // These terminate, don't return a value.
+                // These terminate, don't return a value.
             is KtThrowExpression, is KtTryExpression,
-            // A bare block — delegate to normal statement handling.
+                // A bare block — delegate to normal statement handling.
             is KtBlockExpression,
-            -> {
+                -> {
                 transpile(expression, context)
                 return
             }
@@ -1735,5 +1728,14 @@ class LuaExpressionTranspiler(
         val finalVar = "__t${chain.steps.size}"
         onFinalVar(finalVar)
         writer.endBlock()
+    }
+
+    fun Array<KtWhenCondition>.join(
+        context: TranspilerContext,
+        transpiler: LuaExpressionTranspiler,
+        subject: String?,
+        separator: CharSequence = " or ",
+    ) = this.joinToString(separator) {
+        transpiler.transpileWhenCondition(it, context, subject)
     }
 }
