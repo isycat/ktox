@@ -57,6 +57,11 @@ interface TranspilerWriter {
     fun beginBlock(header: String)
 
     /**
+     * Create a new writer for a nested block with an increased indentation level.
+     */
+    fun createInnerWriter(): BaseTranspilerWriter
+
+    /**
      * End a code block with the given footer.
      * The writer should handle indentation decrease and block delimiters (e.g. braces).
      */
@@ -602,6 +607,43 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtCollectionLiteralExpression,
         context: TranspilerContext,
     ): String
+
+    /**
+     * Transpiles the body of a lambda, `apply`, or `with` block into a string,
+     * treating the last statement as an implicit return when it produces a value.
+     *
+     * @param body The block of statements to transpile.
+     * @param context The transpilation context.
+     * @return The transpiled body as a string.
+     */
+    fun transpileBody(
+        body: KtBlockExpression?,
+        context: TranspilerContext,
+    ): String {
+        val innerWriter = getTranspilerWriter().createInnerWriter()
+        val bodyTranspiler = makeInner(innerWriter)
+        val statements = body?.statements ?: emptyList()
+        // All statements except the last are transpiled normally.
+        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
+        // The last statement is the implicit return value in Kotlin lambdas.
+        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
+        return innerWriter.toString().trimEnd()
+    }
+
+    /**
+     * Create a new transpiler for a nested body (lambda / `with` block / etc.)
+     * that writes to [writer] but inherits all other configuration from this instance.
+     */
+    fun makeInner(writer: BaseTranspilerWriter): KtExpressionTranspiler
+
+    /**
+     * Transpile [expression] as the last expression of a lambda body, treating it as
+     * an implicit return when it produces a value.
+     */
+    fun transpileStatementAsImplicitReturn(
+        expression: KtExpression,
+        context: TranspilerContext,
+    )
 
     /**
      * Transpiles a `null` literal.

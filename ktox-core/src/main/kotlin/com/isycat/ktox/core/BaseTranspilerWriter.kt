@@ -103,6 +103,9 @@ abstract class BaseTranspilerWriter(
         closeBlock(footer)
     }
 
+    /** Create a new writer of the same type with an increased indentation level. */
+    abstract override fun createInnerWriter(): BaseTranspilerWriter
+
     /**
      * Extension point for language-specific block opening (e.g. adding `{`).
      * Default implementation just writes the header and indents.

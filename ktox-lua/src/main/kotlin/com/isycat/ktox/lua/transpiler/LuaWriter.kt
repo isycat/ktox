@@ -31,4 +31,6 @@ class LuaWriter(
         val f = footer.ifEmpty { "end" }
         super.closeBlock(f)
     }
+
+    override fun createInnerWriter(): LuaWriter = LuaWriter(currentIndent + 1)
 }

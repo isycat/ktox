@@ -70,7 +70,7 @@ import org.jetbrains.kotlin.psi.KtWhileExpression
  * as a quoted Lua string literal instead of the bare identifier.
  */
 class LuaExpressionTranspiler(
-    private val writer: LuaWriter,
+    private val writer: BaseTranspilerWriter,
     private val ownerClass: KtClassOrObject?,
     private val replacements: Map<String, String> = emptyMap(),
     /**
@@ -951,17 +951,7 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
-                        val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                        val bodyTranspiler = makeInner(bodyWriter)
-                        val statements = lambda.bodyExpression?.statements ?: emptyList()
-                        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
-                        statements.lastOrNull()?.let {
-                            bodyTranspiler.transpileStatementAsImplicitReturn(
-                                it,
-                                context,
-                            )
-                        }
-                        val body = bodyWriter.toString().trimEnd()
+                        val body = transpileBody(lambda.bodyExpression, context)
                         val indent = writer.indentOf(writer.currentIndent)
                         return "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
                     }
@@ -1076,17 +1066,7 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
-                        val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                        val bodyTranspiler = makeInner(bodyWriter)
-                        val statements = lambda.bodyExpression?.statements ?: emptyList()
-                        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
-                        statements.lastOrNull()?.let {
-                            bodyTranspiler.transpileStatementAsImplicitReturn(
-                                it,
-                                context,
-                            )
-                        }
-                        val body = bodyWriter.toString().trimEnd()
+                        val body = transpileBody(lambda.bodyExpression, context)
                         val indent = writer.indentOf(writer.currentIndent)
                         val call = "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
                         return "$receiver ~= nil and $call or nil"
@@ -1192,17 +1172,7 @@ class LuaExpressionTranspiler(
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
                     ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
-                val bodyWriter = LuaWriter(writer.currentIndent + 1)
-                val bodyTranspiler = makeInner(bodyWriter)
-                val statements = lambda.bodyExpression?.statements ?: emptyList()
-                statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
-                statements.lastOrNull()?.let {
-                    bodyTranspiler.transpileStatementAsImplicitReturn(
-                        it,
-                        context,
-                    )
-                }
-                val body = bodyWriter.toString().trimEnd()
+                val body = transpileBody(lambda.bodyExpression, context)
                 val indent = writer.indentOf(writer.currentIndent)
                 return "(function(self)\n$body\n${indent}end)($receiverExpression)"
             }
@@ -1382,14 +1352,7 @@ class LuaExpressionTranspiler(
         // Start the body writer one level deeper than the current context so
         // that the body lines are properly indented when the lambda string is
         // embedded inside a writer.line() call.
-        val bodyWriter = LuaWriter(writer.currentIndent + 1)
-        val bodyTranspiler = makeInner(bodyWriter)
-        val statements = e.bodyExpression?.statements ?: emptyList()
-        // All statements except the last are transpiled normally.
-        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
-        // The last statement is the implicit return value in Kotlin lambdas.
-        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
-        val body = bodyWriter.toString().trimEnd()
+        val body = transpileBody(e.bodyExpression, context)
         // The closing `end` must align with the statement that opened the lambda,
         // i.e. at writer.currentIndent (not writer.currentIndent + 1).
         return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
@@ -1591,12 +1554,11 @@ class LuaExpressionTranspiler(
     private fun buildWhenBlock(
         e: KtWhenExpression,
         context: TranspilerContext,
-    ): String {
-        val tmp = LuaWriter()
-        val inner = makeInner(tmp)
-        inner.transpileWhenInternal(e, context, asImplicitReturn = true)
-        return tmp.toString().trimEnd()
-    }
+    ): String =
+        LuaWriter()
+            .also { makeInner(it).transpileWhenInternal(e, context, asImplicitReturn = true) }
+            .toString()
+            .trimEnd()
 
     private fun doTranspileLocalProperty(
         prop: KtProperty,
@@ -1637,18 +1599,7 @@ class LuaExpressionTranspiler(
         writer.line("local $name = $value")
     }
 
-    /**
-     * Transpile [expression] as the last expression of a lambda body, treating it as
-     * an implicit return when it produces a value.
-     *
-     * - Declarations (`val`/`var`) and pure control-flow (`while`, `for`, …)
-     *   are transpiled normally — they do not produce a return value.
-     * - `return` expressions are emitted unchanged (they already have `return`).
-     * - Null-safe chains (possibly wrapped in `?:`) are desugared into a
-     *   `do…end` block where the final step emits `return`.
-     * - Everything else gets a `return` prefix.
-     */
-    private fun transpileStatementAsImplicitReturn(
+    override fun transpileStatementAsImplicitReturn(
         expression: KtExpression,
         context: TranspilerContext,
     ) {
@@ -1728,11 +1679,11 @@ class LuaExpressionTranspiler(
 
     /**
      * Create a new [LuaExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
-     * that writes to [bodyWriter] but inherits all other configuration from this instance.
+     * that writes to [writer] but inherits all other configuration from this instance.
      */
-    private fun makeInner(bodyWriter: LuaWriter): LuaExpressionTranspiler =
+    override fun makeInner(writer: BaseTranspilerWriter): LuaExpressionTranspiler =
         LuaExpressionTranspiler(
-            bodyWriter,
+            writer,
             ownerClass,
             replacements,
             extensionFunctions,
