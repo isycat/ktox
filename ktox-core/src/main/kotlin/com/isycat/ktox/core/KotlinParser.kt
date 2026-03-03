@@ -38,12 +38,16 @@ open class KotlinParser : AutoCloseable {
 
     /** PSI factory shared by all parse calls on this instance. */
     protected val psiFactory: KtPsiFactory
+    
+    val project get() = env.project
+
+    private lateinit var env: KotlinCoreEnvironment
 
     init {
         val config = CompilerConfiguration().apply {
             put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
         }
-        val env = KotlinCoreEnvironment.createForProduction(
+        env = KotlinCoreEnvironment.createForProduction(
             disposable,
             config,
             EnvironmentConfigFiles.JVM_CONFIG_FILES,

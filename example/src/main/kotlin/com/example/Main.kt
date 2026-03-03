@@ -87,7 +87,7 @@ fun main() {
     println(demoWhenV2(5))          // four-to-six
     println("-----------------------")
 
-    // ---------- control flow (for/while/if-expr) ----------
+    // ---------- control flow (for/while/if-expression) ----------
     println("demoControlFlow()")
     println(demoControlFlow())      // 20
     println("-----------------------")

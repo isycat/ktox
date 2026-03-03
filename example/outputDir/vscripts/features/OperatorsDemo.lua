@@ -110,7 +110,7 @@ function demoElvisStandalone()
     return ra + rb
 end
 
-function demoInRangeExpr()
+function demoInRangeExpression()
     local x = 5
     local inRange = (x >= 1 and x <= 10)
     local notIn = not (x >= 1 and x <= 4)

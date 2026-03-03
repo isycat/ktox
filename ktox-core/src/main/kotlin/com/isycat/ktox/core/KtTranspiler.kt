@@ -82,7 +82,7 @@ interface TranspilerContext {
     /**
      * Lower an arbitrary Kotlin element into its target language representation.
      */
-    fun expr(element: KtElement?): String
+    fun expression(element: KtElement?): String
 
     /**
      * Transpiles an arbitrary [KtElement] using the file transpiler's registry.
@@ -103,8 +103,7 @@ interface TranspilerContext {
  */
 interface KtElementTranspiler<T : KtElement> {
     /**
-     * Transpile the given [element].
-     * Emits code directly to the [context]'s writer.
+     * Transpiles [element] to the target language using [context].
      */
     fun transpile(
         element: T,
@@ -184,6 +183,20 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction>
 interface KtPropertyTranspiler : KtElementTranspiler<KtProperty>
 
 /**
+ * Specialized interface for transpiling Kotlin binary expressions.
+ */
+interface KtBinaryExpressionTranspiler : KtElementTranspiler<KtBinaryExpression> {
+    /**
+     * Transpiles a binary expression and returns its target language representation as a string.
+     * Example: `a + b`
+     */
+    fun asExpression(
+        e: KtBinaryExpression,
+        context: TranspilerContext,
+    ): String
+}
+
+/**
  * Specialized interface for Kotlin-to-X expression transpilers.
  */
 interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
@@ -193,63 +206,236 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun getOwnerClass(): KtClassOrObject?
 
     /**
-     * Lowers an arbitrary Kotlin expression into its target language representation.
+     * Entry point for transpiling an expression or statement.
      */
-    fun transpileExpression(e: KtExpression?): String {
+    override fun transpile(
+        element: KtExpression,
+        context: TranspilerContext,
+    ) {
+        transpileStatement(element, context)
+    }
+
+    /**
+     * Lowers an arbitrary Kotlin expression into its target language representation as a string.
+     * Example: `42`
+     */
+    fun asExpression(
+        e: KtExpression?,
+        context: TranspilerContext,
+    ): String {
         if (e == null) return transpileNull()
-        return when (e) {
-            is KtConstantExpression -> transpileConstant(e)
-            is KtStringTemplateExpression -> transpileStringTemplate(e)
-            is KtNameReferenceExpression -> transpileName(e)
-            is KtThisExpression -> transpileThis(e)
-            is KtDotQualifiedExpression -> transpileDot(e)
-            is KtSafeQualifiedExpression -> transpileSafeDot(e)
-            is KtCallExpression -> transpileCall(e)
-            is KtBinaryExpression -> transpileBinary(e)
-            is KtPrefixExpression -> transpilePrefix(e)
-            is KtPostfixExpression -> transpilePostfix(e)
-            is KtParenthesizedExpression -> transpileParenthesized(e)
-            is KtIfExpression -> transpileIf(e, asStatement = false)
-            is KtWhenExpression -> transpileWhen(e, asStatement = false)
-            is KtLambdaExpression -> transpileLambda(e)
-            is KtObjectLiteralExpression -> transpileObjectLiteral(e)
-            is KtArrayAccessExpression -> transpileArrayAccess(e)
-            is KtBlockExpression -> transpileBlockExpr(e)
-            is KtReturnExpression -> transpileReturn(e)
-            is KtThrowExpression -> transpileThrow(e)
-            is KtIsExpression -> transpileIs(e)
-            is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e)
-            is KtAnnotatedExpression -> transpileAnnotated(e)
-            is KtLabeledExpression -> transpileLabeled(e)
-            is KtCollectionLiteralExpression -> transpileCollectionLiteral(e)
-            else -> transpileOther(e)
-        }
+        return dispatch(e, context, asStatement = false) ?: ""
     }
 
     /**
      * Transpile a block body, writing each statement on its own line(s).
      */
-    fun transpileBlock(block: KtBlockExpression) {
+    fun transpileBlock(
+        block: KtBlockExpression,
+        context: TranspilerContext,
+    ) {
         for (statement in block.statements) {
-            transpileStatement(statement)
+            transpileStatement(statement, context)
         }
     }
 
     /**
      * Transpile a single statement, ensuring source line hints are set.
      */
-    fun transpileStatement(statement: KtExpression) {
+    fun transpileStatement(
+        statement: KtExpression,
+        context: TranspilerContext,
+    ) {
         // Tag the writer with the Kotlin source line so the mapping is populated.
         getTranspilerWriter().sourceLineHint = statement.kotlinLine()
-        
-        // Handle block expressions specially when they appear as statements: 
+
+        // Handle block expressions specially when they appear as statements:
         // we want to transpile their contents, not wrap them in (function() end)()
         if (statement is KtBlockExpression) {
-            transpileBlock(statement)
+            transpileBlock(statement, context)
         } else {
-            doTranspileStatement(statement)
+            val result = dispatch(statement, context, asStatement = true)
+            if (result != null && result.isNotEmpty()) {
+                getTranspilerWriter().line(result)
+            }
         }
     }
+
+    /**
+     * Internal dispatch logic for both expressions and statements.
+     * If [asStatement] is true, it might return null if the element was handled by writing to the writer.
+     * If [asStatement] is false, it MUST return the expression string.
+     */
+    private fun dispatch(
+        e: KtExpression,
+        context: TranspilerContext,
+        asStatement: Boolean,
+    ): String? =
+        when (e) {
+            is KtConstantExpression -> {
+                transpileConstant(e, context)
+            }
+
+            is KtStringTemplateExpression -> {
+                transpileStringTemplate(e, context)
+            }
+
+            is KtNameReferenceExpression -> {
+                transpileName(e, context)
+            }
+
+            is KtThisExpression -> {
+                transpileThis(e, context)
+            }
+
+            is KtDotQualifiedExpression -> {
+                transpileDot(e, context)
+            }
+
+            is KtSafeQualifiedExpression -> {
+                transpileSafeDot(e, context)
+            }
+
+            is KtCallExpression -> {
+                transpileCall(e, context)
+            }
+
+            is KtBinaryExpression -> {
+                val binaryTranspiler = context.getTranspiler(KtBinaryExpressionTranspiler::class)
+                binaryTranspiler?.asExpression(e, context) ?: transpileBinary(e, context)
+            }
+
+            is KtPrefixExpression -> {
+                transpilePrefix(e, context)
+            }
+
+            is KtPostfixExpression -> {
+                transpilePostfix(e, context)
+            }
+
+            is KtParenthesizedExpression -> {
+                transpileParenthesized(e, context)
+            }
+
+            is KtIfExpression -> {
+                transpileIf(e, context, asStatement = asStatement)
+            }
+
+            is KtWhenExpression -> {
+                transpileWhen(e, context, asStatement = asStatement)
+            }
+
+            is KtLambdaExpression -> {
+                transpileLambda(e, context)
+            }
+
+            is KtObjectLiteralExpression -> {
+                transpileObjectLiteral(e, context)
+            }
+
+            is KtArrayAccessExpression -> {
+                transpileArrayAccess(e, context)
+            }
+
+            is KtBlockExpression -> {
+                transpileBlockExpression(e, context)
+            }
+
+            is KtReturnExpression -> {
+                transpileReturn(e, context)
+            }
+
+            is KtThrowExpression -> {
+                transpileThrow(e, context)
+            }
+
+            is KtIsExpression -> {
+                transpileIs(e, context)
+            }
+
+            is KtBinaryExpressionWithTypeRHS -> {
+                transpileBinaryWithTypeRHS(e, context)
+            }
+
+            is KtAnnotatedExpression -> {
+                transpileAnnotated(e, context)
+            }
+
+            is KtLabeledExpression -> {
+                transpileLabeled(e, context)
+            }
+
+            is KtCollectionLiteralExpression -> {
+                transpileCollectionLiteral(e, context)
+            }
+
+            is KtProperty -> {
+                if (asStatement) {
+                    transpileLocalProperty(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtWhileExpression -> {
+                if (asStatement) {
+                    transpileWhile(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtDoWhileExpression -> {
+                if (asStatement) {
+                    transpileDoWhile(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtForExpression -> {
+                if (asStatement) {
+                    transpileFor(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtBreakExpression -> {
+                if (asStatement) {
+                    transpileBreak(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtContinueExpression -> {
+                if (asStatement) {
+                    transpileContinue(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            is KtTryExpression -> {
+                if (asStatement) {
+                    transpileTry(e, context)
+                    null
+                } else {
+                    transpileOther(e, context)
+                }
+            }
+
+            else -> {
+                transpileOther(e, context)
+            }
+        }
 
     /**
      * Returns the writer for the transpiler.
@@ -257,72 +443,306 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun getTranspilerWriter(): BaseTranspilerWriter
 
     /**
-     * Target-specific statement transpilation logic.
+     * Transpiles a local property declaration statement.
+     * Example: `val x = 1`
      */
-    fun doTranspileStatement(stmt: KtExpression) {
-        when (stmt) {
-            is KtReturnExpression -> {
-                val text = transpileReturn(stmt)
-                if (text.isNotEmpty()) getTranspilerWriter().line(text)
-            }
-            is KtProperty -> transpileLocalProperty(stmt)
-            is KtIfExpression -> transpileIf(stmt, asStatement = true)
-            is KtWhenExpression -> transpileWhen(stmt, asStatement = true)
-            is KtWhileExpression -> transpileWhile(stmt)
-            is KtDoWhileExpression -> transpileDoWhile(stmt)
-            is KtForExpression -> transpileFor(stmt)
-            is KtBreakExpression -> transpileBreak(stmt)
-            is KtContinueExpression -> transpileContinue(stmt)
-            is KtThrowExpression -> {
-                val text = transpileThrow(stmt)
-                if (text.isNotEmpty()) getTranspilerWriter().line(text)
-            }
-            is KtTryExpression -> transpileTry(stmt)
-            is KtBlockExpression -> transpileBlock(stmt)
-            is KtCallExpression -> {
-                val text = transpileCall(stmt)
-                if (text.isNotEmpty()) getTranspilerWriter().line(text)
-            }
-            else -> transpileGenericStatement(stmt)
-        }
-    }
+    fun transpileLocalProperty(
+        property: KtProperty,
+        context: TranspilerContext,
+    )
 
-    fun transpileLocalProperty(stmt: KtProperty)
-    fun transpileWhile(stmt: KtWhileExpression)
-    fun transpileDoWhile(stmt: KtDoWhileExpression)
-    fun transpileFor(stmt: KtForExpression)
-    fun transpileBreak(stmt: KtBreakExpression)
-    fun transpileContinue(stmt: KtContinueExpression)
-    fun transpileTry(stmt: KtTryExpression)
-    fun transpileGenericStatement(stmt: KtExpression)
+    /**
+     * Transpiles a `while` loop statement.
+     * Example: `while (x > 0) { ... }`
+     */
+    fun transpileWhile(
+        expression: KtWhileExpression,
+        context: TranspilerContext,
+    )
 
-    fun transpileConstant(e: KtConstantExpression): String
-    fun transpileStringTemplate(e: KtStringTemplateExpression): String
-    fun transpileName(e: KtNameReferenceExpression): String
-    fun transpileThis(e: KtThisExpression): String
-    fun transpileDot(e: KtDotQualifiedExpression): String
-    fun transpileSafeDot(e: KtSafeQualifiedExpression): String
-    fun transpileCall(e: KtCallExpression): String {
-        return ""
-    }
+    /**
+     * Transpiles a `do-while` loop statement.
+     * Example: `do { ... } while (x > 0)`
+     */
+    fun transpileDoWhile(
+        expression: KtDoWhileExpression,
+        context: TranspilerContext,
+    )
 
-    fun transpileBinary(e: KtBinaryExpression): String
-    fun transpilePrefix(e: KtPrefixExpression): String
-    fun transpilePostfix(e: KtPostfixExpression): String
-    fun transpileParenthesized(e: KtParenthesizedExpression): String
-    fun transpileIf(e: KtIfExpression, asStatement: Boolean): String
-    fun transpileWhen(e: KtWhenExpression, asStatement: Boolean): String
-    fun transpileLambda(e: KtLambdaExpression): String
-    fun transpileObjectLiteral(e: KtObjectLiteralExpression): String
-    fun transpileArrayAccess(e: KtArrayAccessExpression): String
-    fun transpileBlockExpr(e: KtBlockExpression): String
-    fun transpileReturn(e: KtReturnExpression): String
-    fun transpileThrow(e: KtThrowExpression): String
-    fun transpileIs(e: KtIsExpression): String
-    fun transpileBinaryWithTypeRHS(e: KtBinaryExpressionWithTypeRHS): String
-    fun transpileAnnotated(e: KtAnnotatedExpression): String
-    fun transpileLabeled(e: KtLabeledExpression): String
-    fun transpileCollectionLiteral(e: KtCollectionLiteralExpression): String
+    /**
+     * Transpiles a `for` loop statement.
+     * Example: `for (i in 1..10) { ... }`
+     */
+    fun transpileFor(
+        expression: KtForExpression,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Transpiles a `break` statement.
+     * Example: `break`
+     */
+    fun transpileBreak(
+        expression: KtBreakExpression,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Transpiles a `continue` statement.
+     * Example: `continue`
+     */
+    fun transpileContinue(
+        expression: KtContinueExpression,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Transpiles a `try` statement.
+     * Example: `try { ... } catch (e: Exception) { ... }`
+     */
+    fun transpileTry(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Transpiles a generic expression as a statement.
+     * Example: `foo()`
+     */
+    fun transpileGenericStatement(
+        expression: KtExpression,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Transpiles a literal constant expression.
+     * Example: `42`, `"hello"`
+     */
+    fun transpileConstant(
+        constantExpression: KtConstantExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a string template expression.
+     * Example: `"Hello, $name!"`
+     */
+    fun transpileStringTemplate(
+        stringTemplate: KtStringTemplateExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a name reference expression.
+     * Example: `myVariable`
+     */
+    fun transpileName(
+        expression: KtNameReferenceExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a `this` expression.
+     * Example: `this`
+     */
+    fun transpileThis(
+        e: KtThisExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a dot-qualified expression.
+     * Example: `obj.method()`
+     */
+    fun transpileDot(
+        e: KtDotQualifiedExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a safe dot-qualified expression.
+     * Example: `obj?.method()`
+     */
+    fun transpileSafeDot(
+        e: KtSafeQualifiedExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a function call expression.
+     * Example: `foo(1, 2)`
+     */
+    fun transpileCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a binary expression.
+     * Example: `a + b`
+     */
+    fun transpileBinary(
+        e: KtBinaryExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a prefix expression.
+     * Example: `!flag`
+     */
+    fun transpilePrefix(
+        e: KtPrefixExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a postfix expression.
+     * Example: `i++`
+     */
+    fun transpilePostfix(
+        e: KtPostfixExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a parenthesized expression.
+     * Example: `(a + b)`
+     */
+    fun transpileParenthesized(
+        e: KtParenthesizedExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an `if` expression.
+     * Example: `if (a) b else c`
+     */
+    fun transpileIf(
+        e: KtIfExpression,
+        context: TranspilerContext,
+        asStatement: Boolean,
+    ): String
+
+    /**
+     * Transpiles a `when` expression.
+     * Example: `when(x) { 1 -> "one" }`
+     */
+    fun transpileWhen(
+        e: KtWhenExpression,
+        context: TranspilerContext,
+        asStatement: Boolean,
+    ): String
+
+    /**
+     * Transpiles a lambda expression.
+     * Example: `{ x -> x * 2 }`
+     */
+    fun transpileLambda(
+        e: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an object literal expression.
+     * Example: `object : MyInterface { ... }`
+     */
+    fun transpileObjectLiteral(
+        e: KtObjectLiteralExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an array access expression.
+     * Example: ```arr[i]```
+     */
+    fun transpileArrayAccess(
+        e: KtArrayAccessExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a block expression as an expression (e.g., inside another expression).
+     * Example: `run { foo(); 42 }`
+     */
+    fun transpileBlockExpression(
+        e: KtBlockExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a return expression.
+     * Example: `return x`
+     */
+    fun transpileReturn(
+        e: KtReturnExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a throw expression.
+     * Example: `throw Error()`
+     */
+    fun transpileThrow(
+        e: KtThrowExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an `is` check expression.
+     * Example: `x is String`
+     */
+    fun transpileIs(
+        e: KtIsExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a binary expression with type RHS (e.g., `as`, `as?`).
+     * Example: `x as String`
+     */
+    fun transpileBinaryWithTypeRHS(
+        e: KtBinaryExpressionWithTypeRHS,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an annotated expression.
+     * Example: `@Suppress("UNCHECKED_CAST") x`
+     */
+    fun transpileAnnotated(
+        e: KtAnnotatedExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a labeled expression.
+     * Example: `loop@ for (i in 1..10)`
+     */
+    fun transpileLabeled(
+        e: KtLabeledExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a collection literal expression.
+     * Example: `[...]` (used in annotations)
+     */
+    fun transpileCollectionLiteral(
+        e: KtCollectionLiteralExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles a `null` literal.
+     * Example: `null` -> `nil`
+     */
     fun transpileNull(): String
-    fun transpileOther(e: KtExpression?): String
+
+    /**
+     * Transpiles any other expression that doesn't have a specialized method.
+     */
+    fun transpileOther(
+        e: KtExpression?,
+        context: TranspilerContext,
+    ): String
 }

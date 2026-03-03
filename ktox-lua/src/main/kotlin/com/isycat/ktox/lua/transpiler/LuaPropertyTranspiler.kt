@@ -16,15 +16,15 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val exprTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
-        val owner = exprTranspiler.getOwnerClass()
+        val expressionTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
+        val owner = expressionTranspiler.getOwnerClass()
 
         // 1. Check for overrides or special annotations
         if (element.replaceReferencesWithLiteral() != null) return
 
         if (owner != null) {
             val isStatic = element.parent?.parent is KtObjectDeclaration
-            transpilePropertyAccessors(element, owner, isStatic, context, exprTranspiler)
+            transpilePropertyAccessors(element, owner, isStatic, context, expressionTranspiler)
         } else {
             // Standard top-level property
             val kotlinName = element.nativeName() ?: element.name ?: return
@@ -44,18 +44,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $luaName(self)")
-                                exprTranspiler.transpileBlock(body)
+                                expressionTranspiler.transpileBlock(body, context)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $luaName(self)")
-                                writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                                writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $luaName(self)")
-                            writer.line("return ${exprTranspiler.transpileExpression(element.initializer!!)}")
+                            writer.line("return ${expressionTranspiler.asExpression(element.initializer!!, context)}")
                             writer.endBlock()
                         }
 
@@ -71,18 +71,18 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                                 writer.beginBlock("function $baseType:$kotlinName()")
-                                exprTranspiler.transpileBlock(body)
+                                expressionTranspiler.transpileBlock(body, context)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $baseType:$kotlinName()")
-                                writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                                writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                                 writer.endBlock()
                             }
                         }
 
                         element.initializer != null -> {
                             writer.beginBlock("function $baseType:$kotlinName()")
-                            writer.line("return ${exprTranspiler.transpileExpression(element.initializer!!)}")
+                            writer.line("return ${expressionTranspiler.asExpression(element.initializer!!, context)}")
                             writer.endBlock()
                         }
 
@@ -96,7 +96,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             }
 
             val init = element.initializer
-            val value = if (init != null) exprTranspiler.transpileExpression(init) else "nil"
+            val value = if (init != null) expressionTranspiler.asExpression(init, context) else "nil"
             writer.line("$kotlinName = $value")
             writer.line()
         }
@@ -107,7 +107,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         owner: org.jetbrains.kotlin.psi.KtClassOrObject?,
         isStatic: Boolean,
         ctx: TranspilerContext,
-        exprTranspiler: LuaExpressionTranspiler,
+        expressionTranspiler: LuaExpressionTranspiler,
     ) {
         val writer = ctx.writer
         val className = owner?.name ?: "Unknown"
@@ -121,7 +121,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // Static (companion/object) property with initializer and no explicit getter:
         // emit as a plain table field `ClassName.prop = value`.
         if (isStatic && getter == null && nativeGetName == null && prop.initializer != null) {
-            writer.line("$className.$kotlinName = ${exprTranspiler.transpileExpression(prop.initializer!!)}")
+            writer.line("$className.$kotlinName = ${expressionTranspiler.asExpression(prop.initializer!!, ctx)}")
             writer.line()
             // Fall through to check for an explicit var setter below.
         } else {
@@ -134,11 +134,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     val body = getter.bodyExpression!!
                     if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                         writer.beginBlock("function $className$separator$getterName()")
-                        exprTranspiler.transpileBlock(body)
+                        expressionTranspiler.transpileBlock(body, ctx)
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$getterName()")
-                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                        writer.line("return ${expressionTranspiler.asExpression(body, ctx)}")
                         writer.endBlock()
                     }
                     writer.line()
@@ -175,11 +175,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     val body = setter.bodyExpression!!
                     if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
                         writer.beginBlock("function $className$separator$setterName($paramName)")
-                        exprTranspiler.transpileBlock(body)
+                        expressionTranspiler.transpileBlock(body, ctx)
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$setterName($paramName)")
-                        writer.line(exprTranspiler.transpileExpression(body))
+                        writer.line(expressionTranspiler.asExpression(body, ctx))
                         writer.endBlock()
                     }
                     writer.line()

@@ -88,7 +88,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     .firstOrNull()
                     ?.valueArgumentList
                     ?.arguments
-                    ?.joinToString(", ") { context.expr(it.getArgumentExpression()) }
+                    ?.joinToString(", ") { context.expression(it.getArgumentExpression()) }
                     ?: ""
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
@@ -114,7 +114,7 @@ object LuaClassTranspiler : KtClassTranspiler {
 
                 is KtProperty -> {
                     if (!decl.isLocal && decl.initializer != null) {
-                        writer.line("self.${decl.name} = ${context.expr(decl.initializer)}")
+                        writer.line("self.${decl.name} = ${context.expression(decl.initializer)}")
                     } else if (!decl.isLocal) {
                         writer.line("self.${decl.name} = nil")
                     }
@@ -323,7 +323,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry
             // to avoid accidentally picking up a KtValueArgumentList belonging to
             // an annotation like @NativeName("...") on the same entry.
-            val firstArgExpr =
+            val firstArgExpression =
                 PsiTreeUtil
                     .getChildOfType(entry, KtInitializerList::class.java)
                     ?.children
@@ -335,8 +335,8 @@ object LuaClassTranspiler : KtClassTranspiler {
                     ?.getArgumentExpression()
 
             val value =
-                if (firstArgExpr is KtExpression) {
-                    context.expr(firstArgExpr)
+                if (firstArgExpression is KtExpression) {
+                    context.expression(firstArgExpression)
                 } else {
                     "\"$nativeName\""
                 }
@@ -353,7 +353,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         val callee = call.calleeExpression?.text ?: return ""
         val args =
             call.valueArguments.joinToString(", ") {
-                context.expr(it.getArgumentExpression())
+                context.expression(it.getArgumentExpression())
             }
         return "$callee:new($args)"
     }

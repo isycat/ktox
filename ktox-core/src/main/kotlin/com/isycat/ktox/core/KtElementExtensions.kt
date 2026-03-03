@@ -53,7 +53,7 @@ data class NullSafeChain(
  * flattened [NullSafeChain].  Returns `null` for any other expression shape.
  */
 fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
-    val (chainExpr, default) =
+    val (chainExpression, default) =
         when {
             this is KtBinaryExpression && operationToken == KtTokens.ELVIS -> {
                 Pair(left ?: return null, right)
@@ -67,9 +67,9 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
                 return null
             }
         }
-    if (chainExpr !is KtSafeQualifiedExpression) return null
+    if (chainExpression !is KtSafeQualifiedExpression) return null
     val steps = mutableListOf<KtExpression>()
-    var node: KtExpression = chainExpr
+    var node: KtExpression = chainExpression
     while (node is KtSafeQualifiedExpression) {
         steps.add(0, node.selectorExpression ?: break)
         node = node.receiverExpression

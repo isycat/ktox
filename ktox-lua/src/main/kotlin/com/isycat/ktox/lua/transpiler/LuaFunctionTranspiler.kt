@@ -16,8 +16,8 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val exprTranspiler = context.expressionTranspiler
-        val owner = exprTranspiler.getOwnerClass()
+        val expressionTranspiler = context.expressionTranspiler
+        val owner = expressionTranspiler.getOwnerClass()
         val ownerName = owner?.name
 
         // 1. Check for overrides or special annotations
@@ -29,7 +29,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // emit its body as top-level Lua statements without a function wrapper.
             if (element.name == "defaultScript" && element.valueParameters.isEmpty()) {
                 val body = element.bodyExpression as? KtBlockExpression ?: return
-                exprTranspiler.transpileBlock(body)
+                expressionTranspiler.transpileBlock(body, context)
                 writer.line()
                 return
             }
@@ -40,7 +40,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             if (element.name == "main" && element.valueParameters.isEmpty()) {
                 val body = element.bodyExpression as? KtBlockExpression ?: return
                 writer.beginBlock("local function main()")
-                exprTranspiler.transpileBlock(body)
+                expressionTranspiler.transpileBlock(body, context)
                 writer.endBlock()
                 writer.line()
                 return
@@ -64,7 +64,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> {
                     writer.beginBlock("function $ownerName$separator$kotlinName($params)")
-                    exprTranspiler.transpileBlock(body)
+                    expressionTranspiler.transpileBlock(body, context)
                     writer.endBlock()
                 }
 
@@ -74,7 +74,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                 else -> {
                     writer.beginBlock("function $ownerName$separator$kotlinName($params)")
-                    writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                    writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                     writer.endBlock()
                 }
             }
@@ -89,7 +89,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $luaName($extParams)")
-                        exprTranspiler.transpileBlock(body)
+                        expressionTranspiler.transpileBlock(body, context)
                         writer.endBlock()
                     }
 
@@ -99,7 +99,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                     else -> {
                         writer.beginBlock("function $luaName($extParams)")
-                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                        writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                         writer.endBlock()
                     }
                 }
@@ -109,7 +109,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
-                        exprTranspiler.transpileBlock(body)
+                        expressionTranspiler.transpileBlock(body, context)
                         writer.endBlock()
                     }
 
@@ -119,7 +119,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                     else -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
-                        writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                        writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                         writer.endBlock()
                     }
                 }
@@ -129,7 +129,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             when (val body = element.bodyExpression) {
                 is KtBlockExpression -> {
                     writer.beginBlock("function $kotlinName($params)")
-                    exprTranspiler.transpileBlock(body)
+                    expressionTranspiler.transpileBlock(body, context)
                     writer.endBlock()
                 }
 
@@ -139,7 +139,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
                 else -> {
                     writer.beginBlock("function $kotlinName($params)")
-                    writer.line("return ${exprTranspiler.transpileExpression(body)}")
+                    writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                     writer.endBlock()
                 }
             }

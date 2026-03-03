@@ -45,9 +45,9 @@ private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean
  */
 fun stringArgument(entry: KtAnnotationEntry, index: Int): String? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
-    val expr = arg.getArgumentExpression()
-    if (expr is KtStringTemplateExpression) {
-        return expr.entries.firstOrNull()?.text
+    val expression = arg.getArgumentExpression()
+    if (expression is KtStringTemplateExpression) {
+        return expression.entries.firstOrNull()?.text
     }
     return null
 }
@@ -58,8 +58,8 @@ fun stringArgument(entry: KtAnnotationEntry, index: Int): String? {
  */
 fun <T : Any> classArgument(entry: KtAnnotationEntry, index: Int): KClass<out T>? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
-    val expr = arg.getArgumentExpression() ?: return null
-    val shortName = expr.text.removeSuffix("::class")
+    val expression = arg.getArgumentExpression() ?: return null
+    val shortName = expression.text.removeSuffix("::class")
     
     // We try to resolve the FQN of the class using the imports in the file.
     val file = entry.containingKtFile
@@ -91,6 +91,6 @@ private fun resolveFqn(shortName: String, file: org.jetbrains.kotlin.psi.KtFile)
  */
 fun enumArgument(entry: KtAnnotationEntry, index: Int): String? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
-    val expr = arg.getArgumentExpression() ?: return null
-    return expr.text.substringAfterLast('.')
+    val expression = arg.getArgumentExpression() ?: return null
+    return expression.text.substringAfterLast('.')
 }

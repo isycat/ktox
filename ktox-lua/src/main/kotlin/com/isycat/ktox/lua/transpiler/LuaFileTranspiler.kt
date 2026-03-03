@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -49,18 +50,30 @@ class LuaFileTranspiler(
     private val kotlinRelativePath: String = file.name,
     allFiles: List<KtFile> = listOf(file),
 ) : KtFileTranspiler(file, allFiles) {
-    override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
-        LuaTranspilerContext(writer, makeExpr(ownerClass), this)
+    private val extensionFunctions by lazy { collectExtensionFunctions() }
+    private val extensionProperties by lazy { collectExtensionProperties() }
+    private val classExtensionProperties by lazy { collectClassExtensionProperties() }
+    private val staticReceivers by lazy { collectStaticReceivers() }
+    private val operatorOverloadClasses by lazy { collectOperatorOverloadClasses() }
+    private val replacements by lazy { collectReplacements() }
+    private val stdlibMappings by lazy { collectStdlibMappings() }
 
-    override val transpilerDefaults
-        get() =
-            mapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
-                KtClassTranspiler::class to LuaClassTranspiler,
-                KtObjectTranspiler::class to LuaObjectTranspiler,
-                KtFunctionTranspiler::class to LuaFunctionTranspiler,
-                KtPropertyTranspiler::class to LuaPropertyTranspiler,
-                KtExpressionTranspiler::class to makeExpr(null),
-            )
+    override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
+        LuaTranspilerContext(writer, makeExpression(ownerClass), this)
+
+    override val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>> by lazy {
+        mapOf<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>(
+            KtClassTranspiler::class to LuaClassTranspiler,
+            KtObjectTranspiler::class to LuaObjectTranspiler,
+            KtFunctionTranspiler::class to LuaFunctionTranspiler,
+            KtPropertyTranspiler::class to LuaPropertyTranspiler,
+            KtExpressionTranspiler::class to makeExpression(null),
+            KtBinaryExpressionTranspiler::class to LuaBinaryExpressionTranspiler(
+                extensionFunctions,
+                operatorOverloadClasses
+            ),
+        )
+    }
 
     override fun transpileElement(element: KtElement) {
         if (element is KtAnonymousInitializer) {
@@ -230,70 +243,6 @@ class LuaFileTranspiler(
 
     private val writer = LuaWriter()
 
-    /**
-     * Map from Kotlin identifier -> replacement string literal, built from
-     * `@ReplaceReferencesWithLiteral`-annotated properties and functions in
-     * this file. Populated at the start of [transpile] before any output is
-     * emitted so that references earlier in the file are also replaced.
-     */
-    private var replacements: Map<String, String> = emptyMap()
-
-    /**
-     * Maps Kotlin extension function name -> Lua name for **primitive-receiver**
-     * extensions only (e.g. `"wordCount"` -> `"string_wordCount"`).
-     * Class-receiver extensions fall through to normal colon-call dispatch.
-     * Populated at the start of [transpile] and passed to [LuaExpressionTranspiler].
-     */
-    private var extensionFunctions: Map<String, String> = emptyMap()
-
-    /**
-     * Maps Kotlin extension property name -> Lua getter-function name for
-     * **primitive-receiver** extension properties only
-     * (e.g. `"wordCount"` -> `"string_wordCount"`).
-     * Populated at the start of [transpile] and passed to [LuaExpressionTranspiler].
-     */
-    private var extensionProperties: Map<String, String> = emptyMap()
-
-    /**
-     * Maps Kotlin extension property name -> Lua getter-function name for
-     * top-level extension properties whose receiver is a user-defined
-     * (non-primitive) class.  `receiver.propName` at the call site is routed to
-     * `receiver:luaName()`, where `luaName` is the `@NativeName` value when
-     * present, otherwise the Kotlin property name.
-     */
-    private var classExtensionProperties: Map<String, String> = emptyMap()
-
-    /**
-     * Names of top-level object declarations (singletons) and classes that own a
-     * companion object in this file.  Passed to [LuaExpressionTranspiler] so that
-     * method calls on these names use `.` (dot) rather than `:` (colon) syntax.
-     */
-    private var staticReceivers: Set<String> = emptySet()
-
-    /**
-     * Maps class names in this file to the set of compound-assignment operator
-     * method names they define (e.g. `"Counter" -> {"plusAssign", "minusAssign"}`).
-     * When `obj OP= arg` is encountered and `obj` can be resolved to one of these
-     * class types, the transpiler emits `obj:METHOD(arg)` (in-place mutation)
-     * instead of the default re-assignment pattern.
-     */
-    private var operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
-
-    /**
-     * Maps unqualified Kotlin stdlib function/constant names to their Lua equivalents.
-     * Built from the file's import directives (e.g., `import kotlin.math.sqrt` adds
-     * `"sqrt"` -> `"ktox_math.sqrt"`; wildcard `import kotlin.math.*` adds all known
-     * kotlin.math functions).
-     */
-    private var stdlibCallMappings: Map<String, String> = emptyMap()
-
-    /**
-     * Maps Kotlin stdlib receiver names to their Lua module equivalents.
-     * E.g., `import kotlin.random.Random` adds `"Random"` -> `"ktox_random"`.
-     */
-    private var stdlibReceiverMappings: Map<String, String> = emptyMap()
-
-
     fun transpile(): String = doTranspile().content
 
     /**
@@ -308,26 +257,8 @@ class LuaFileTranspiler(
     fun transpileWithMapping(): TranspileResult = doTranspile()
 
     private fun doTranspile(): TranspileResult {
-        replacements = collectReplacements()
-        extensionFunctions = collectExtensionFunctions()
-        extensionProperties = collectExtensionProperties()
-        classExtensionProperties = collectClassExtensionProperties()
-        staticReceivers = collectStaticReceivers()
-        operatorOverloadClasses = collectOperatorOverloadClasses()
-        val (callMappings, receiverMappings, propertyMappings, extFnMappings) = collectStdlibMappings()
-        stdlibCallMappings = callMappings
-        stdlibReceiverMappings = receiverMappings
-        // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
-        // extensionProperties so that receiver.propName -> ktox_lib.fn(receiver).
-        if (propertyMappings.isNotEmpty()) {
-            extensionProperties = extensionProperties + propertyMappings
-        }
-        // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
-        // extensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
-        if (extFnMappings.isNotEmpty()) {
-            extensionFunctions = extensionFunctions + extFnMappings
-        }
-
+        val stdlib = stdlibMappings
+        
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
             // Attribute the package comment to the package declaration line.
@@ -496,7 +427,7 @@ class LuaFileTranspiler(
     }
 
     /** Create an [LuaExpressionTranspiler] wired with the current replacements map. */
-    internal fun makeExpr(ownerClass: KtClassOrObject?) =
+    internal fun makeExpression(ownerClass: KtClassOrObject?) =
         LuaExpressionTranspiler(
             writer,
             ownerClass,
@@ -506,8 +437,8 @@ class LuaFileTranspiler(
             extensionProperties,
             classExtensionProperties,
             operatorOverloadClasses,
-            stdlibCallMappings,
-            stdlibReceiverMappings,
+            stdlibMappings.callMappings,
+            stdlibMappings.receiverMappings,
             allFiles,
             this,
         )
@@ -523,8 +454,8 @@ class LuaFileTranspiler(
         override val hasMain: Boolean
             get() = fileTranspiler.hasMain
 
-        override fun expr(element: KtElement?): String =
-            if (element is KtExpression) expressionTranspiler.transpileExpression(element) else ""
+        override fun expression(element: KtElement?): String =
+            if (element is KtExpression) expressionTranspiler.asExpression(element, this) else ""
 
         override fun transpileDefault(element: KtElement) {
             fileTranspiler.transpileElement(element)
@@ -577,6 +508,13 @@ class LuaFileTranspiler(
             val luaName = func.nativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
+        
+        // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
+        // extensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
+        val stdlib = stdlibMappings
+        if (stdlib.extFnMappings.isNotEmpty()) {
+            return result + stdlib.extFnMappings
+        }
         return result
     }
 
@@ -596,6 +534,13 @@ class LuaFileTranspiler(
             val kotlinName = prop.name ?: continue
             val luaName = prop.nativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
+        }
+        
+        // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
+        // extensionProperties so that receiver.propName -> ktox_lib.fn(receiver).
+        val stdlib = stdlibMappings
+        if (stdlib.propertyMappings.isNotEmpty()) {
+            return result + stdlib.propertyMappings
         }
         return result
     }
