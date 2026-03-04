@@ -46,7 +46,7 @@ open class KotlinParser : AutoCloseable {
         )
 
     /** PSI factory shared by all parse calls on this instance. */
-    protected val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)
+    val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)
 
     /**
      * Parse [sourceFile] and return its PSI representation as a [KtFile].
