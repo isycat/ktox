@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -11,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtWhenExpression
 import kotlin.reflect.KClass
 
 /**
@@ -99,6 +101,7 @@ abstract class KtFileTranspiler(
             KtObjectDeclaration::class to KtObjectTranspiler::class,
             KtNamedFunction::class to KtFunctionTranspiler::class,
             KtProperty::class to KtPropertyTranspiler::class,
+            KtWhenExpression::class to KtWhenTranspiler::class,
             KtExpression::class to KtExpressionTranspiler::class,
         )
 

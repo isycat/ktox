@@ -1,0 +1,218 @@
+package com.isycat.ktox.lua.transpiler
+
+import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.KOTLIN_TYPE_TO_LUA_TYPE
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.*
+
+object LuaWhenTranspiler : KtWhenTranspiler {
+
+    override fun transpile(
+        element: KtWhenExpression,
+        context: TranspilerContext,
+    ) {
+        transpile(element, context, inline = true)
+    }
+
+    override fun transpile(
+        e: KtWhenExpression,
+        context: TranspilerContext,
+        inline: Boolean,
+    ): String {
+        val expressionTranspiler = context.expressionTranspiler
+        val writer = context.writer
+
+        if (!inline) {
+            val innerWriter = writer.createInnerWriter()
+            innerWriter.beginBlock("(function()")
+            val bodyTranspiler = expressionTranspiler.makeInner(innerWriter)
+            val bodyContext = context.makeInner(innerWriter, bodyTranspiler)
+            
+            transpileAsExpression(e, bodyContext)
+            
+            innerWriter.endBlock("end)()")
+            return innerWriter.toString().trim()
+        }
+
+        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+
+        fun transpileEntry(entry: KtWhenEntry) {
+            val expr = entry.expression ?: return
+            expressionTranspiler.transpile(expr, context)
+        }
+
+        fun hasConditions(entry: KtWhenEntry) = !entry.isElse && entry.conditions.isNotEmpty()
+
+        if (e.entries.size == 1) {
+            val singleEntry = e.entries[0]
+            if (!hasConditions(singleEntry)) {
+                if (singleEntry.expression is KtBlockExpression) {
+                    transpileEntry(singleEntry)
+                } else {
+                    return expressionTranspiler.asExpression(singleEntry.expression, context)
+                }
+                return ""
+            }
+        }
+
+        e.entries.forEachIndexed { index, entry ->
+            val conds = entry.conditions
+            val isElse = !hasConditions(entry)
+            
+            if (index == 0) {
+                if (isElse) {
+                    writer.beginBlock("do")
+                } else {
+                    val joinedConds = conds.joinToString(" or ") { 
+                        transpileWhenCondition(it, context, subject) 
+                    }
+                    writer.beginBlock("if $joinedConds then")
+                }
+            } else {
+                writer.dedent()
+                if (isElse) {
+                    writer.line("else")
+                } else {
+                    val joinedConds = conds.joinToString(" or ") { 
+                        transpileWhenCondition(it, context, subject) 
+                    }
+                    writer.line("elseif $joinedConds then")
+                }
+                writer.indent()
+            }
+            transpileEntry(entry)
+        }
+        if (e.entries.isNotEmpty()) {
+            writer.endBlock()
+        }
+
+        return ""
+    }
+
+    private fun transpileAsExpression(
+        e: KtWhenExpression,
+        context: TranspilerContext,
+    ) {
+        val expressionTranspiler = context.expressionTranspiler
+        val writer = context.writer
+        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+
+        fun transpileEntry(entry: KtWhenEntry) {
+            val expr = entry.expression ?: return
+            if (expr is KtBlockExpression) {
+                expr.statements.dropLast(1).forEach { expressionTranspiler.transpile(it, context) }
+                expr.statements.lastOrNull()?.let { expressionTranspiler.transpileStatementAsImplicitReturn(it, context) }
+            } else {
+                expressionTranspiler.transpileStatementAsImplicitReturn(expr, context)
+            }
+        }
+
+        fun hasConditions(entry: KtWhenEntry) = !entry.isElse && entry.conditions.isNotEmpty()
+
+        if (e.entries.isEmpty()) return
+
+        if (e.entries.size == 1) {
+            val singleEntry = e.entries[0]
+            if (!hasConditions(singleEntry)) {
+                transpileEntry(singleEntry)
+                return
+            }
+        }
+
+        e.entries.forEachIndexed { index, entry ->
+            val conds = entry.conditions
+            val isElse = !hasConditions(entry)
+            
+            if (index == 0) {
+                if (isElse) {
+                    writer.beginBlock("do")
+                } else {
+                    val joinedConds = conds.joinToString(" or ") { 
+                        transpileWhenCondition(it, context, subject) 
+                    }
+                    writer.beginBlock("if $joinedConds then")
+                }
+            } else {
+                writer.dedent()
+                if (isElse) {
+                    writer.line("else")
+                } else {
+                    val joinedConds = conds.joinToString(" or ") { 
+                        transpileWhenCondition(it, context, subject) 
+                    }
+                    writer.line("elseif $joinedConds then")
+                }
+                writer.indent()
+            }
+            transpileEntry(entry)
+        }
+        writer.endBlock()
+    }
+
+    fun transpileWhenCondition(
+        cond: KtWhenCondition,
+        context: TranspilerContext,
+        subject: String?,
+    ): String {
+        val expressionTranspiler = context.expressionTranspiler
+        return when (cond) {
+            is KtWhenConditionWithExpression -> {
+                if (subject != null) {
+                    "$subject == ${expressionTranspiler.asExpression(cond.expression, context)}"
+                } else {
+                    expressionTranspiler.asExpression(cond.expression, context)
+                }
+            }
+
+            is KtWhenConditionIsPattern -> {
+                val target = subject ?: "it"
+                val typeName = cond.typeReference?.text ?: "?"
+                val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+                val check = if (luaType != null) {
+                    "type($target) == \"$luaType\""
+                } else {
+                    "true --[[ is $typeName ]]"
+                }
+                if (cond.isNegated) "not ($check)" else check
+            }
+
+            is KtWhenConditionInRange -> {
+                val target = subject ?: "it"
+                val rangeExpression = cond.rangeExpression ?: return "true"
+
+                val check = if (rangeExpression is KtBinaryExpression) {
+                    val opRef = rangeExpression.operationReference.text
+                    when {
+                        rangeExpression.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
+                            val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
+                            val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
+                            "($target >= $lo and $target <= $hi)"
+                        }
+
+                        opRef == "until" -> {
+                            val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
+                            val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
+                            "($target >= $lo and $target < $hi)"
+                        }
+
+                        opRef == "downTo" -> {
+                            val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
+                            val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
+                            "($target >= $lo and $target <= $hi)"
+                        }
+
+                        else -> null
+                    }
+                } else {
+                    null
+                } ?: "ktox_contains(${expressionTranspiler.asExpression(rangeExpression, context)}, $target)"
+
+                if (cond.isNegated) "not $check" else check
+            }
+
+            else -> "true"
+        }
+    }
+}

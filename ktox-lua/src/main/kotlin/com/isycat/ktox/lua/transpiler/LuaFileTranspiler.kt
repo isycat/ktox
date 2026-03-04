@@ -8,6 +8,7 @@ import com.isycat.ktox.core.KtFileTranspiler
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
+import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
@@ -72,6 +73,7 @@ class LuaFileTranspiler(
                 extensionFunctions,
                 operatorOverloadClasses
             ),
+            KtWhenTranspiler::class to LuaWhenTranspiler,
         )
     }
 
@@ -463,6 +465,11 @@ class LuaFileTranspiler(
 
         override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
             fileTranspiler.getTranspiler(transpilerClass)
+
+        override fun makeInner(
+            writer: TranspilerWriter,
+            expressionTranspiler: KtExpressionTranspiler,
+        ): TranspilerContext = LuaTranspilerContext(writer, expressionTranspiler as LuaExpressionTranspiler, fileTranspiler)
     }
 
     /**

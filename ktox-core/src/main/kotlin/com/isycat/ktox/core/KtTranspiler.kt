@@ -37,7 +37,6 @@ import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
-import org.jetbrains.kotlin.utils.addToStdlib.applyIf
 import kotlin.reflect.KClass
 
 /**
@@ -100,6 +99,14 @@ interface TranspilerContext {
      * Implementations should cache instances for efficiency.
      */
     fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T?
+
+    /**
+     * Create a new context that writes to [writer] and uses [expressionTranspiler].
+     */
+    fun makeInner(
+        writer: TranspilerWriter,
+        expressionTranspiler: KtExpressionTranspiler,
+    ): TranspilerContext
 }
 
 /**
@@ -203,6 +210,21 @@ interface KtBinaryExpressionTranspiler : KtElementTranspiler<KtBinaryExpression>
 }
 
 /**
+ * Specialized interface for transpiling Kotlin when expressions.
+ */
+interface KtWhenTranspiler : KtElementTranspiler<KtWhenExpression> {
+    /**
+     * Transpiles a when expression and returns its target language representation as a string.
+     * Example: `when(x) { 1 -> "one" }`
+     */
+    fun transpile(
+        e: KtWhenExpression,
+        context: TranspilerContext,
+        inline: Boolean,
+    ): String
+}
+
+/**
  * Specialized interface for Kotlin-to-X expression transpilers.
  */
 interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
@@ -226,7 +248,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (element is KtBlockExpression) {
             transpileBlock(element, context)
         } else {
-            val result = dispatch(element, context, asStatement = true)
+            val result = dispatch(element, context, inline = true)
             if (result != null && result.isNotEmpty()) {
                 getTranspilerWriter().line(result)
             }
@@ -254,22 +276,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return dispatch(e, context, asStatement = false) ?: ""
+        return dispatch(e, context, inline = false) ?: ""
     }
 
     /**
      * Internal dispatch logic for both expressions and statements.
-     * If [asStatement] is true, it might return null if the element was handled by writing to the writer.
-     * If [asStatement] is false, it MUST return the expression string.
+     * If [inline] is true, it might return null if the element was handled by writing to the writer.
+     * If [inline] is false, it MUST return the expression string.
      */
     private fun dispatch(
         e: KtExpression,
         context: TranspilerContext,
-        asStatement: Boolean,
+        inline: Boolean,
     ): String? {
-        fun asStatementOrOther(ifAsStatement: () -> Any?): String? =
-            if (asStatement) {
-                ifAsStatement()?.let { it as? String }
+        fun inlineOrOther(ifInline: () -> Any?): String? =
+            if (inline) {
+                ifInline()?.let { it as? String }
             } else {
                 transpileOther(e, context)
             }
@@ -285,8 +307,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtPrefixExpression -> transpilePrefix(e, context)
             is KtPostfixExpression -> transpilePostfix(e, context)
             is KtParenthesizedExpression -> transpileParenthesized(e, context)
-            is KtIfExpression -> transpileIf(e, context, asStatement = asStatement)
-            is KtWhenExpression -> transpileWhen(e, context, inline = asStatement)
+            is KtIfExpression -> transpileIf(e, context, inline = inline)
+            is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
@@ -298,13 +320,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtAnnotatedExpression -> transpileAnnotated(e, context)
             is KtLabeledExpression -> transpileLabeled(e, context)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
-            is KtProperty -> asStatementOrOther { transpileLocalProperty(e, context) }
-            is KtWhileExpression -> asStatementOrOther { transpileWhile(e, context) }
-            is KtDoWhileExpression -> asStatementOrOther { transpileDoWhile(e, context) }
-            is KtForExpression -> asStatementOrOther { transpileFor(e, context) }
-            is KtBreakExpression -> asStatementOrOther { transpileBreak(e, context) }
-            is KtContinueExpression -> asStatementOrOther { transpileContinue(e, context) }
-            is KtTryExpression -> asStatementOrOther { transpileTry(e, context) }
+            is KtProperty -> inlineOrOther { transpileLocalProperty(e, context) }
+            is KtWhileExpression -> inlineOrOther { transpileWhile(e, context) }
+            is KtDoWhileExpression -> inlineOrOther { transpileDoWhile(e, context) }
+            is KtForExpression -> inlineOrOther { transpileFor(e, context) }
+            is KtBreakExpression -> inlineOrOther { transpileBreak(e, context) }
+            is KtContinueExpression -> inlineOrOther { transpileContinue(e, context) }
+            is KtTryExpression -> inlineOrOther { transpileTry(e, context) }
             else -> transpileOther(e, context)
         }
     }
@@ -496,18 +518,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileIf(
         e: KtIfExpression,
         context: TranspilerContext,
-        asStatement: Boolean,
+        inline: Boolean,
     ): String
 
-    /**
-     * Transpiles a `when` expression.
-     * Example: `when(x) { 1 -> "one" }`
-     */
     fun transpileWhen(
         e: KtWhenExpression,
         context: TranspilerContext,
         inline: Boolean,
-    ): String
+    ): String = context.getTranspiler(KtWhenTranspiler::class)!!.transpile(e, context, inline)
 
     /**
      * Transpiles a lambda expression.
