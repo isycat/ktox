@@ -200,4 +200,25 @@ class OperatorOverloadTest {
 
         assertTrue(lua.contains(expected), "Missing expected contains operator calls:\n$lua")
     }
+    @Test
+    fun `plusAssign operator overload`() {
+        val lua = transpileSource("""
+            class Counter(var value: Int) {
+                operator fun plusAssign(other: Int) {
+                    value += other
+                }
+            }
+            fun test() {
+                val c = Counter(0)
+                c += 10
+            }
+        """.trimIndent()).normalizeLua()
+        
+        val expected = """
+            local c = Counter:new(0)
+            c:plusAssign(10)
+        """.trimIndent().normalizeLua()
+
+        assertTrue(lua.contains(expected), "Missing expected plusAssign call:\n$lua")
+    }
 }

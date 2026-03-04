@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
@@ -10,14 +11,14 @@ import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspileResult
-import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
+import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
-import org.jetbrains.kotlin.lexer.KtTokens
+import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -55,7 +56,7 @@ class LuaFileTranspiler(
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
-    private val operatorOverloadClasses by lazy { collectOperatorOverloadClasses() }
+    private val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
     private val replacements by lazy { collectReplacements() }
     private val stdlibMappings by lazy { collectStdlibMappings() }
 
@@ -69,10 +70,7 @@ class LuaFileTranspiler(
             KtFunctionTranspiler::class to LuaFunctionTranspiler,
             KtPropertyTranspiler::class to LuaPropertyTranspiler,
             KtExpressionTranspiler::class to makeExpression(null),
-            KtBinaryExpressionTranspiler::class to LuaBinaryExpressionTranspiler(
-                extensionFunctions,
-                operatorOverloadClasses
-            ),
+            KtBinaryExpressionTranspiler::class to LuaBinaryExpressionTranspiler(),
             KtWhenTranspiler::class to LuaWhenTranspiler,
         )
     }
@@ -165,7 +163,8 @@ class LuaFileTranspiler(
          * are called as receiver methods (`n.countOneBits()`) and must be
          * routed through [extensionFunctions] rather than [stdlibCallMappings].
          */
-        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> = KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS
+        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> =
+            KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS
 
         /**
          * Maps kotlinx.datetime type names to their ktox_datetime Lua equivalents.
@@ -223,7 +222,7 @@ class LuaFileTranspiler(
 
     private fun doTranspile(): TranspileResult {
         val stdlib = stdlibMappings
-        
+
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
             // Attribute the package comment to the package declaration line.
@@ -432,7 +431,8 @@ class LuaFileTranspiler(
         override fun makeInner(
             writer: TranspilerWriter,
             expressionTranspiler: KtExpressionTranspiler,
-        ): TranspilerContext = LuaTranspilerContext(writer, expressionTranspiler as LuaExpressionTranspiler, fileTranspiler)
+        ): TranspilerContext =
+            LuaTranspilerContext(writer, expressionTranspiler as LuaExpressionTranspiler, fileTranspiler)
     }
 
     /**
@@ -478,9 +478,9 @@ class LuaFileTranspiler(
             val luaName = func.nativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
-        
+
         // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
-        // extensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
+        // primitiveExtensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
         val stdlib = stdlibMappings
         if (stdlib.extFnMappings.isNotEmpty()) {
             return result + stdlib.extFnMappings
@@ -505,7 +505,7 @@ class LuaFileTranspiler(
             val luaName = prop.nativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
-        
+
         // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
         // extensionProperties so that receiver.propName -> ktox_lib.fn(receiver).
         val stdlib = stdlibMappings
@@ -560,56 +560,6 @@ class LuaFileTranspiler(
                 else -> {}
             }
         }
-        return result
-    }
-
-    /**
-     * Collect a map of class name -> set of compound-assignment operator method names
-     * for every class in this file that defines any of the operators in
-     * [LuaExpressionTranspiler.Companion.COMPOUND_ASSIGN_METHOD_NAMES] (`plusAssign`, `minusAssign`,
-     * `timesAssign`, `divAssign`, `remAssign`).
-     *
-     * Used to detect `obj OP= arg` patterns where `obj` is an instance of such a class,
-     * so the transpiler can emit `obj:METHOD(arg)` (in-place mutation) instead of the
-     * default re-assignment pattern.
-     */
-    private fun collectOperatorOverloadClasses(): Map<String, Set<String>> {
-        val result = mutableMapOf<String, Set<String>>()
-        
-        // Classes in this file
-        file.declarations
-            .filterIsInstance<KtClassOrObject>()
-            .forEach { cls ->
-                val ops =
-                    cls.body
-                        ?.declarations
-                        ?.filterIsInstance<KtNamedFunction>()
-                        ?.filter { func ->
-                            func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
-                        }?.mapNotNull { it.name }
-                        ?.toSet()
-                if (!ops.isNullOrEmpty()) {
-                    cls.name?.let { 
-                        result[it] = ops 
-                    }
-                }
-            }
-            
-        // Also look at top-level functions in this file that are operators
-        // (extensions)
-        file.declarations
-            .filterIsInstance<KtNamedFunction>()
-            .filter { it.hasModifier(KtTokens.OPERATOR_KEYWORD) }
-            .forEach { func ->
-                val receiverType = func.receiverTypeReference?.text?.substringBefore("<")?.substringBefore("?")?.trim()
-                val opName = func.name
-                if (receiverType != null && opName != null && opName in KotlinMetadata.OPERATOR_METHOD_NAMES) {
-                    val existing = result[receiverType] ?: emptySet()
-                    result[receiverType] = existing + opName
-                }
-            }
-            
         return result
     }
 

@@ -1,7 +1,22 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
 
 /**
  * Returns the 1-based Kotlin source line number of this PSI element by
@@ -152,6 +167,32 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
     return null
 }
 
+/**
+ * Resolves the type of the receiver of an array access expression.
+ * Handles local variables, 'this', and properties on 'this'.
+ */
+fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject?): String? {
+    val arrayExpr = arrayExpression ?: return null
+    val varType =
+        (arrayExpr as? KtNameReferenceExpression)?.let { ref ->
+            ref.resolveLocalVariableType(ref.getReferencedName())
+        } ?: (arrayExpr as? KtThisExpression)?.let { "this" }
+
+    if (varType != null) return varType
+
+    // If we can't resolve the variable type directly, check if it's a property on 'this'
+    if (arrayExpr is KtNameReferenceExpression && ownerClass != null) {
+        val propertyName = arrayExpr.getReferencedName()
+        ownerClass.declarations
+            .filterIsInstance<KtProperty>()
+            .find { it.name == propertyName }
+            ?.let { prop ->
+                return resolveTypeFromProperty(prop)
+            }
+    }
+    return null
+}
+
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
@@ -165,8 +206,60 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
     return null
 }
 
+/**
+ * Collect a map of class name -> set of operator method names
+ * for every class in the file that defines any operator overloads.
+ *
+ * This includes both member functions and top-level extension functions.
+ */
+fun KtFile.collectOperatorOverloadClasses(): Map<String, Set<String>> {
+    val result = mutableMapOf<String, Set<String>>()
+
+    // Classes in this file
+    declarations
+        .filterIsInstance<KtClassOrObject>()
+        .forEach { cls ->
+            val ops =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.filter { func ->
+                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                            func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
+                    }?.mapNotNull { it.name }
+                    ?.toSet()
+            if (!ops.isNullOrEmpty()) {
+                cls.name?.let {
+                    result[it] = ops
+                }
+            }
+        }
+
+    // Also look at top-level functions in this file that are operators
+    // (extensions)
+    declarations
+        .filterIsInstance<KtNamedFunction>()
+        .filter { it.hasModifier(KtTokens.OPERATOR_KEYWORD) }
+        .forEach { func ->
+            val receiverType =
+                func.receiverTypeReference
+                    ?.text
+                    ?.substringBefore("<")
+                    ?.substringBefore("?")
+                    ?.trim()
+            val opName = func.name
+            if (receiverType != null && opName != null && opName in KotlinMetadata.OPERATOR_METHOD_NAMES) {
+                val existing = result[receiverType] ?: emptySet()
+                result[receiverType] = existing + opName
+            }
+        }
+
+    return result
+}
+
 private fun String.cleanType(): String =
-    this.substringBefore("<")
+    this
+        .substringBefore("<")
         .substringBefore("?")
         .trim()
 
