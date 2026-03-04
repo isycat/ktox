@@ -1,10 +1,15 @@
 package com.isycat.ktox.core
 
+import com.isycat.ktox.core.KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS
+
 /**
  * Kotlin infix and standard extension function names.
  */
 object KotlinInfix {
     const val RANGE_UNTIL: String = "rangeUntil"
+    const val RANGE_TO: String = "rangeTo"
+    const val UNTIL: String = "until"
+    const val DOWN_TO: String = "downTo"
     const val STEP: String = "step"
     const val TO: String = "to"
     const val XOR: String = "xor"
@@ -15,13 +20,32 @@ object KotlinInfix {
     const val USHR: String = "ushr"
     const val ZIP: String = "zip"
     const val MATCHES: String = "matches"
+
+    const val CONTAINS: String = "contains"
+    const val INVOKE: String = "invoke"
+    const val EQUALS: String = "equals"
+    const val PLUS_ASSIGN: String = "plusAssign"
+    const val MINUS_ASSIGN: String = "minusAssign"
+    const val TIMES_ASSIGN: String = "timesAssign"
+    const val DIV_ASSIGN: String = "divAssign"
+    const val REM_ASSIGN: String = "remAssign"
+    const val ITERATOR: String = "iterator"
+    const val NEXT: String = "next"
+    const val HAS_NEXT: String = "hasNext"
+    const val TO_STRING: String = "toString"
+    const val HASH_CODE: String = "hashCode"
+    const val COPY: String = "copy"
+    const val UNARY_PLUS: String = "unaryPlus"
+    const val UNARY_MINUS: String = "unaryMinus"
+    const val INC: String = "inc"
+    const val DEC: String = "dec"
+    const val NOT: String = "not"
 }
 
 /**
  * Kotlin-specific constants and metadata that are independent of the target language.
  */
 object KotlinMetadata {
-
     /** Kotlin scope functions. */
     val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
 
@@ -87,11 +111,11 @@ object KotlinMetadata {
      */
     val UNARY_OPERATOR_MAP: Map<String, String> =
         mapOf(
-            "++" to "inc",
-            "--" to "dec",
-            "+" to "unaryPlus",
-            "-" to "unaryMinus",
-            "!" to "not",
+            "++" to KotlinInfix.INC,
+            "--" to KotlinInfix.DEC,
+            "+" to KotlinInfix.UNARY_PLUS,
+            "-" to KotlinInfix.UNARY_MINUS,
+            "!" to KotlinInfix.NOT,
         )
 
     /**
@@ -104,18 +128,18 @@ object KotlinMetadata {
             "*" to "times",
             "/" to "div",
             "%" to "rem",
-            ".." to "rangeTo",
+            ".." to KotlinInfix.RANGE_TO,
             "..<" to KotlinInfix.RANGE_UNTIL,
-            "in" to "contains",
-            "()" to "invoke",
+            "in" to KotlinInfix.CONTAINS,
+            "()" to KotlinInfix.INVOKE,
             "[]" to "get",
             "<" to "compareTo",
             ">" to "compareTo",
             "<=" to "compareTo",
             ">=" to "compareTo",
-            "==" to "equals",
-            "!=" to "equals",
-            "!in" to "contains",
+            "==" to KotlinInfix.EQUALS,
+            "!=" to KotlinInfix.EQUALS,
+            "!in" to KotlinInfix.CONTAINS,
         )
 
     /**
@@ -123,11 +147,11 @@ object KotlinMetadata {
      */
     val COMPOUND_ASSIGN_MAP: Map<String, String> =
         mapOf(
-            "+=" to "plusAssign",
-            "-=" to "minusAssign",
-            "*=" to "timesAssign",
-            "/=" to "divAssign",
-            "%=" to "remAssign",
+            "+=" to KotlinInfix.PLUS_ASSIGN,
+            "-=" to KotlinInfix.MINUS_ASSIGN,
+            "*=" to KotlinInfix.TIMES_ASSIGN,
+            "/=" to KotlinInfix.DIV_ASSIGN,
+            "%=" to KotlinInfix.REM_ASSIGN,
         )
 
     /**
@@ -137,7 +161,17 @@ object KotlinMetadata {
         UNARY_OPERATOR_MAP.values.toSet() +
             BINARY_OPERATOR_MAP.values.toSet() +
             COMPOUND_ASSIGN_MAP.values.toSet() +
-            setOf("set", "iterator", "hasNext", "next", "plusAssign", "minusAssign", "timesAssign", "divAssign", "remAssign")
+            setOf(
+                "set",
+                KotlinInfix.ITERATOR,
+                KotlinInfix.HAS_NEXT,
+                KotlinInfix.NEXT,
+                KotlinInfix.PLUS_ASSIGN,
+                KotlinInfix.MINUS_ASSIGN,
+                KotlinInfix.TIMES_ASSIGN,
+                KotlinInfix.DIV_ASSIGN,
+                KotlinInfix.REM_ASSIGN,
+            )
 
     /**
      * Kotlin collection / iterable extension functions.
@@ -178,7 +212,7 @@ object KotlinMetadata {
             "groupBy",
             "associateBy",
             KotlinInfix.ZIP,
-            "contains",
+            KotlinInfix.CONTAINS,
             "toList",
             "plus",
             "minus",

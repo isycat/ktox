@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.nativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -33,8 +34,8 @@ object LuaClassTranspiler : KtClassTranspiler {
             "times" to "__mul",
             "div" to "__div",
             "rem" to "__mod",
-            "equals" to "__eq",
-            "rangeTo" to "__concat",
+            KotlinInfix.EQUALS to "__eq",
+            KotlinInfix.RANGE_TO to "__concat",
         )
 
     /**
@@ -45,9 +46,9 @@ object LuaClassTranspiler : KtClassTranspiler {
      */
     private val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
         mapOf(
-            "unaryPlus" to "__add", // Not really supported as unary in Lua < 5.4 but used by some patterns
-            "unaryMinus" to "__unm",
-            "toString" to "__tostring",
+            KotlinInfix.UNARY_PLUS to "__add", // Not really supported as unary in Lua < 5.4 but used by some patterns
+            KotlinInfix.UNARY_MINUS to "__unm",
+            KotlinInfix.TO_STRING to "__tostring",
         )
 
     override fun transpileClassDeclaration(
@@ -161,7 +162,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                 func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
                     (
                         func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
-                            (func.name == "toString" || func.name == "equals" || func.name == "hashCode")
+                            (func.name == KotlinInfix.TO_STRING || func.name == KotlinInfix.EQUALS || func.name == KotlinInfix.HASH_CODE)
                     )
             } ?: return
 
@@ -184,7 +185,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     writer.line("$className.__le = function(a, b) return a:$funcName(b) <= 0 end")
                 }
 
-                funcName == "invoke" -> {
+                funcName == KotlinInfix.INVOKE -> {
                     writer.line("$className.__call = function(a, ...) return a:$funcName(...) end")
                 }
 
@@ -224,7 +225,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         val fields = ctorParams.mapNotNull { it.name }
 
         // equals()
-        if ("equals" !in definedMethods) {
+        if (KotlinInfix.EQUALS !in definedMethods) {
             writer.beginBlock("function $name:equals(other)")
             if (fields.isEmpty()) {
                 writer.line("return true")
@@ -237,7 +238,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         // toString()
-        if ("toString" !in definedMethods) {
+        if (KotlinInfix.TO_STRING !in definedMethods) {
             writer.beginBlock("function $name:toString()")
             if (fields.isEmpty()) {
                 writer.line("return \"$name()\"")
@@ -250,7 +251,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         // copy()
-        if ("copy" !in definedMethods) {
+        if (KotlinInfix.COPY !in definedMethods) {
             val params = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.beginBlock("function $name:copy($params)")
             for (param in ctorParams) {

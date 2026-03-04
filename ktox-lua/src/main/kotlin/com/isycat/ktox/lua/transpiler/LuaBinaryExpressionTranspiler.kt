@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -7,10 +9,8 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
-import com.isycat.ktox.core.KotlinMetadata
-import com.isycat.ktox.core.KotlinInfix
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.psi.KtThisExpression
  */
 class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     constructor()
+
     /**
      * Entry point for transpiling a binary expression as a statement.
      * Example: `a = b` -> `a = b`
@@ -46,7 +47,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler
         val operatorOverloadClasses = luaTranspiler?.operatorOverloadClasses ?: emptyMap()
         val primitiveExtensionFunctions = luaTranspiler?.primitiveExtensionFunctions ?: emptyMap()
-        
+
         // Handle set operator overload if this is an assignment to an array access
         if (e.operationToken == KtTokens.EQ) {
             val leftExpr = e.left
@@ -55,9 +56,19 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val ownerClass = expressionTranspiler.getOwnerClass()
                 val resolvedVarType = leftExpr.resolveArrayReceiverType(ownerClass)
 
-                if (resolvedVarType != null && "set" in (operatorOverloadClasses[resolvedVarType] ?: emptySet())) {
+                if (resolvedVarType != null && "set" in (
+                        operatorOverloadClasses[resolvedVarType]
+                            ?: emptySet()
+                    )
+                ) {
                     val arr = expressionTranspiler.asExpression(arrayExpr, context)
-                    val indices = leftExpr.indexExpressions.joinToString(", ") { expressionTranspiler.asExpression(it, context) }
+                    val indices =
+                        leftExpr.indexExpressions.joinToString(", ") {
+                            expressionTranspiler.asExpression(
+                                it,
+                                context,
+                            )
+                        }
                     val right = expressionTranspiler.asExpression(e.right, context)
                     return "$arr:set($indices, $right)"
                 }
@@ -144,7 +155,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.PLUSEQ -> {
-                    val methodName = KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text] ?: "plusAssign"
+                    val methodName =
+                        KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
+                            ?: KotlinInfix.PLUS_ASSIGN
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context)
                         ?.let { return it }
                     val rhs = e.right
@@ -183,10 +196,17 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.RANGE, KtTokens.RANGE_UNTIL -> {
-                    val methodName = KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: "rangeTo"
+                    val methodName =
+                        KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context)
                         ?.let { return it }
-                    return if (methodName == "rangeTo") "{$left, $right}" else "ktox_rangeUntil($left, $right)"
+                    return if (methodName ==
+                        KotlinInfix.RANGE_TO
+                    ) {
+                        "{$left, $right}"
+                    } else {
+                        "ktox_rangeUntil($left, $right)"
+                    }
                 }
 
                 KtTokens.ELVIS -> {
@@ -194,7 +214,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
-                    val methodName = KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: "contains"
+                    val methodName =
+                        KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.CONTAINS
                     val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context)
                     if (overload != null) {
                         return if (e.operationToken == KtTokens.NOT_IN) "not $overload" else overload
@@ -211,8 +232,20 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 else -> {
                     return when (val opText = e.operationReference.text) {
                         KotlinInfix.RANGE_UNTIL -> {
-                            resolveCompoundAssignOverload(KotlinInfix.RANGE_UNTIL, left, right, e.left, context)
-                                ?: resolveCompoundAssignOverload(KotlinInfix.RANGE_UNTIL, left, right, e.right, context)
+                            resolveCompoundAssignOverload(
+                                KotlinInfix.RANGE_UNTIL,
+                                left,
+                                right,
+                                e.left,
+                                context,
+                            )
+                                ?: resolveCompoundAssignOverload(
+                                    KotlinInfix.RANGE_UNTIL,
+                                    left,
+                                    right,
+                                    e.right,
+                                    context,
+                                )
                                 ?: "ktox_rangeUntil($left, $right)"
                         }
 
@@ -228,12 +261,16 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "$left ~ $right"
                         }
 
+                        // FIXME: This should emit & for numbers (bitwise), or is only for booleans
+                        //    lua and returns and of truthiness
                         KotlinInfix.AND -> {
-                            "$left & $right"
+                            "$left and $right"
                         }
 
+                        // FIXME: This should emit | for numbers (bitwise), or is only for booleans
+                        //    lua or returns first truthy value
                         KotlinInfix.OR -> {
-                            "$left | $right"
+                            "$left or $right"
                         }
 
                         KotlinInfix.SHL -> {
@@ -273,15 +310,22 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         lhs: KtExpression?,
         context: TranspilerContext,
     ): String? {
-        val operatorOverloadClasses = (context.getTranspiler(KtExpressionTranspiler::class) as? LuaExpressionTranspiler)?.operatorOverloadClasses ?: emptyMap()
+        val operatorOverloadClasses =
+            (
+                context.getTranspiler(
+                    KtExpressionTranspiler::class,
+                ) as? LuaExpressionTranspiler
+            )?.operatorOverloadClasses
+                ?: emptyMap()
         if (operatorOverloadClasses.isEmpty()) return null
-        val varType = if (lhs is KtNameReferenceExpression) {
-            lhs.resolveLocalVariableType(lhs.getReferencedName())
-        } else if (lhs is KtThisExpression) {
-            "this"
-        } else {
-            null
-        }
+        val varType =
+            if (lhs is KtNameReferenceExpression) {
+                lhs.resolveLocalVariableType(lhs.getReferencedName())
+            } else if (lhs is KtThisExpression) {
+                "this"
+            } else {
+                null
+            }
         if (varType == null) return null
         val ops = operatorOverloadClasses[varType] ?: emptySet()
         if (methodName !in ops) return null
@@ -318,23 +362,28 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (rangeExpression !is KtBinaryExpression) return null
         val opRef = rangeExpression.operationReference.text
         return when {
-            rangeExpression.operationToken == KtTokens.RANGE || rangeExpression.operationToken == KtTokens.RANGE_UNTIL || opRef == "rangeTo" || opRef == "rangeUntil" -> {
+            rangeExpression.operationToken == KtTokens.RANGE ||
+                rangeExpression.operationToken == KtTokens.RANGE_UNTIL ||
+                opRef == KotlinInfix.RANGE_TO ||
+                opRef == KotlinInfix.RANGE_UNTIL -> {
                 val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                 val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                if (rangeExpression.operationToken == KtTokens.RANGE_UNTIL || opRef == KotlinInfix.RANGE_UNTIL) {
+                if (rangeExpression.operationToken == KtTokens.RANGE_UNTIL ||
+                    opRef == KotlinInfix.RANGE_UNTIL
+                ) {
                     "($target >= $lo and $target < $hi)"
                 } else {
                     "($target >= $lo and $target <= $hi)"
                 }
             }
 
-            opRef == "until" -> {
+            opRef == KotlinInfix.UNTIL -> {
                 val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                 val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
                 "($target >= $lo and $target < $hi)"
             }
 
-            opRef == "downTo" -> {
+            opRef == KotlinInfix.DOWN_TO -> {
                 val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
                 val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
                 "($target >= $lo and $target <= $hi)"

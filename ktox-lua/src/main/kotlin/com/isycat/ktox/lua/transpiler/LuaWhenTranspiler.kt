@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.KOTLIN_TYPE_TO_LUA_TYPE
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
@@ -185,19 +186,19 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 val check = if (rangeExpression is KtBinaryExpression) {
                     val opRef = rangeExpression.operationReference.text
                     when {
-                        rangeExpression.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
+                        rangeExpression.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
                             val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                             val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
                             "($target >= $lo and $target <= $hi)"
                         }
 
-                        opRef == "until" -> {
+                        opRef == KotlinInfix.UNTIL -> {
                             val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                             val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
                             "($target >= $lo and $target < $hi)"
                         }
 
-                        opRef == "downTo" -> {
+                        opRef == KotlinInfix.DOWN_TO -> {
                             val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
                             val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
                             "($target >= $lo and $target <= $hi)"

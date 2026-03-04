@@ -1,8 +1,8 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
-import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -312,7 +312,7 @@ class LuaExpressionTranspiler(
         if (coreRange is KtBinaryExpression) {
             val opRef = coreRange.operationReference.text
             when {
-                coreRange.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
+                coreRange.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
                     val start = transpileExpression(coreRange.left, context)
                     val end = transpileExpression(coreRange.right, context)
                     if (stepExpression != null) {
@@ -322,7 +322,7 @@ class LuaExpressionTranspiler(
                     }
                 }
 
-                opRef == "until" -> {
+                opRef == KotlinInfix.UNTIL -> {
                     val start = transpileExpression(coreRange.left, context)
                     val end = "${transpileExpression(coreRange.right, context)} - 1"
                     if (stepExpression != null) {
@@ -332,7 +332,7 @@ class LuaExpressionTranspiler(
                     }
                 }
 
-                opRef == "downTo" -> {
+                opRef == KotlinInfix.DOWN_TO -> {
                     val start = transpileExpression(coreRange.left, context)
                     val end = transpileExpression(coreRange.right, context)
                     val step = if (stepExpression != null) "-$stepExpression" else "-1"
@@ -346,7 +346,11 @@ class LuaExpressionTranspiler(
                             ref.resolveLocalVariableType(ref.getReferencedName())
                         } ?: (range as? KtThisExpression)?.let { "this" }
 
-                    if (varType != null && "iterator" in (operatorOverloadClasses[varType] ?: emptySet())) {
+                    if (varType != null && KotlinInfix.ITERATOR in (
+                            operatorOverloadClasses[varType]
+                                ?: emptySet()
+                        )
+                    ) {
                         writer.beginBlock("for $param in $receiver:iterator() do")
                     } else {
                         writer.beginBlock("for _, $param in ipairs($receiver) do")
@@ -360,7 +364,7 @@ class LuaExpressionTranspiler(
                     ref.resolveLocalVariableType(ref.getReferencedName())
                 } ?: (range as? KtThisExpression)?.let { "this" }
 
-            if (varType != null && "iterator" in (operatorOverloadClasses[varType] ?: emptySet())) {
+            if (varType != null && KotlinInfix.ITERATOR in (operatorOverloadClasses[varType] ?: emptySet())) {
                 writer.beginBlock("for $param in $receiver:iterator() do")
             } else {
                 writer.beginBlock("for _, $param in ipairs($receiver) do")
@@ -1022,7 +1026,7 @@ class LuaExpressionTranspiler(
                 replacements[callee] == null &&
                 e.typeArguments.isEmpty()
 
-        val invokeOverload = resolveUnaryOverload("invoke", callee, e.calleeExpression)
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
         return when {
             invokeOverload != null -> "$callee:invoke($args)"
             isConstructorCall -> "$callee:new($args)"
