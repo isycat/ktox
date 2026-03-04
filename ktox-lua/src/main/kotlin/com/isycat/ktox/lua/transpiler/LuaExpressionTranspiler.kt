@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -214,9 +215,9 @@ class LuaExpressionTranspiler(
     override fun transpileIf(
         e: KtIfExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String {
-        if (!inline) return transpileIfExpression(e, context)
+        if (!inline.value) return transpileIfExpression(e, context)
 
         val cond = transpileExpression(e.condition, context)
         writer.beginBlock("if $cond then")

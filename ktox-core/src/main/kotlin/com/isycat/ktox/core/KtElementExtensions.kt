@@ -99,20 +99,17 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
 /**
  * Returns `true` when [this] is a call to a class constructor.
  *
- * The primary check uses the [BindingContext] to resolve the call to a
- * [org.jetbrains.kotlin.descriptors.ConstructorDescriptor].  When the type is
- * not on the analysis classpath (e.g. stdlib or third-party classes compiled
- * with [org.jetbrains.kotlin.load.kotlin.PackagePartProvider.Empty]), resolution
- * returns `null` and we fall back to a structural heuristic: a simple unqualified
- * name reference whose first character is uppercase and that has no explicit type
- * arguments is treated as a constructor call.
+ * Uses the [BindingContext] to resolve the call to a
+ * [org.jetbrains.kotlin.descriptors.ConstructorDescriptor].
+ * Returns `false` when the context cannot resolve the call (e.g. [BindingContext.EMPTY]
+ * or a type not on the analysis classpath).
+ *
+ * Callers that need to handle unresolved types (e.g. third-party classes not on the
+ * analysis classpath) should apply their own heuristic on top of this.
  */
 fun KtCallExpression.isConstructorCall(ctx: BindingContext): Boolean {
-    val rc = getResolvedCall(ctx)
-    if (rc != null) return rc.resultingDescriptor is ConstructorDescriptor
-    // Heuristic fallback for types not on the analysis classpath.
-    val ref = calleeExpression as? KtNameReferenceExpression ?: return false
-    return ref.getReferencedName().firstOrNull()?.isUpperCase() == true && typeArguments.isEmpty()
+    val rc = getResolvedCall(ctx) ?: return false
+    return rc.resultingDescriptor is ConstructorDescriptor
 }
 
 /**

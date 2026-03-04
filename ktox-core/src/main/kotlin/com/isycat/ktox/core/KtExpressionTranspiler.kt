@@ -35,6 +35,46 @@ import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
 /**
+ * Strong type for the `inline` boolean parameter used in [KtExpressionTranspiler.transpileIf],
+ * [KtExpressionTranspiler.transpileWhen], and related dispatch logic.
+ *
+ * - `Inline(true)` — the expression is being rendered **as a statement** (written directly to
+ *   the output writer; result may be `null`).
+ * - `Inline(false)` — the expression is being rendered **as an expression** (must return a
+ *   non-null string for use in a surrounding expression).
+ */
+@JvmInline
+value class Inline(val value: Boolean) {
+    companion object {
+        /** The expression is being transpiled as a statement written to the output writer. */
+        val AS_STATEMENT = Inline(true)
+
+        /** The expression is being transpiled as a value-producing expression. */
+        val AS_EXPRESSION = Inline(false)
+    }
+}
+
+/**
+ * Strong type for the `asImplicitReturn` boolean concept used when the last statement of a
+ * lambda or block body should be treated as the implicit return value.
+ *
+ * - `AsImplicitReturn(true)` — the expression is the last statement of a block and its
+ *   value should be emitted as an implicit return.
+ * - `AsImplicitReturn(false)` — the expression is a normal statement with no implicit return
+ *   semantics.
+ */
+@JvmInline
+value class AsImplicitReturn(val value: Boolean) {
+    companion object {
+        /** This expression should produce the implicit return value of its enclosing block. */
+        val YES = AsImplicitReturn(true)
+
+        /** This is a normal statement; no implicit return. */
+        val NO = AsImplicitReturn(false)
+    }
+}
+
+/**
  * Specialized interface for Kotlin-to-X expression transpilers.
  */
 interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
@@ -58,7 +98,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (element is KtBlockExpression) {
             transpileBlock(element, context)
         } else {
-            val result = dispatch(element, context, inline = true)
+            val result = dispatch(element, context, Inline.AS_STATEMENT)
             if (result != null && result.isNotEmpty()) {
                 getTranspilerWriter().line(result)
             }
@@ -86,21 +126,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         if (e == null) return transpileNull()
-        return dispatch(e, context, inline = false) ?: ""
+        return dispatch(e, context, Inline.AS_EXPRESSION) ?: ""
     }
 
     /**
      * Internal dispatch logic for both expressions and statements.
-     * If [inline] is true, it might return null if the element was handled by writing to the writer.
-     * If [inline] is false, it MUST return the expression string.
+     * If [inline] is [Inline.AS_STATEMENT], it might return null if the element was handled by writing to the writer.
+     * If [inline] is [Inline.AS_EXPRESSION], it MUST return the expression string.
      */
     private fun dispatch(
         e: KtExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String? {
         fun inlineOrOther(ifInline: () -> Any?): String? =
-            if (inline) {
+            if (inline.value) {
                 ifInline()?.let { it as? String }
             } else {
                 transpileOther(e, context)
@@ -279,12 +319,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * 1. First checks [isKnownNonConstructorCall] — implementors can override this to
      *    declare names they know are definitely not constructors (e.g. mapped stdlib functions),
      *    bypassing the heuristic entirely.
-     * 2. Checks `isConstructorCall` (BindingContext + heuristic fallback) to determine
-     *    whether the call is a constructor call.
-     * 3. For constructor calls, looks for an annotation-driven [KtClassTranspiler] override
-     *    via [TranspilerContext.findClassTranspilerOverride].  If found, delegates to
-     *    [KtClassTranspiler.transpileConstructorCall].
-     * 4. Otherwise delegates to [transpileConstructorCall] (for constructors) or
+     * 2. Checks [isConstructorCall] (BindingContext) to determine whether the call is a
+     *    constructor call.
+     * 3. For unresolved calls (BindingContext returned no result), applies a structural
+     *    heuristic: a simple unqualified name reference whose first character is uppercase
+     *    and that has no explicit type arguments is treated as a constructor call.  This
+     *    handles third-party or stdlib types that are not on the analysis classpath.
+     * 4. For detected constructor calls, looks for an annotation-driven [KtClassTranspiler]
+     *    override via [TranspilerContext.findClassTranspilerOverride].  If found, delegates
+     *    to [KtClassTranspiler.transpileConstructorCall].
+     * 5. Otherwise delegates to [transpileConstructorCall] (for constructors) or
      *    [transpileFunctionCall] (for regular calls).
      *
      * Example: `foo(1, 2)` → [transpileFunctionCall]
@@ -296,9 +340,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        if (isKnownNonConstructorCall(callee) || !e.isConstructorCall(context.bindingContext)) {
-            return transpileFunctionCall(e, context)
-        }
+        if (isKnownNonConstructorCall(callee)) return transpileFunctionCall(e, context)
+        val isConstructor =
+            e.isConstructorCall(context.bindingContext) ||
+                // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
+                // third-party classes). BindingContext returns false when it cannot resolve the
+                // call; a simple unqualified uppercase name with no type args is treated as a
+                // constructor call in that case.
+                (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
+        if (!isConstructor) return transpileFunctionCall(e, context)
         if (callee != null) {
             context.findClassTranspilerOverride(callee)?.let {
                 return it.transpileConstructorCall(e, context)
@@ -309,12 +359,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Returns `true` when the call with [callee] name is definitely NOT a constructor call,
-     * regardless of how [isConstructorCall] classifies it.
+     * regardless of how [transpileCall]'s heuristic would classify it.
      *
      * The default returns `false`.  Implementors override this to exclude names that the
-     * heuristic fallback in [isConstructorCall] might misidentify as constructors.
-     * For example, the Lua transpiler uses this to protect stdlib-mapped functions whose
-     * names happen to start with an uppercase letter (e.g. `IEEErem`).
+     * heuristic fallback in [transpileCall] might misidentify as constructors — for example,
+     * stdlib-mapped functions whose names start with an uppercase letter (e.g. `IEEErem`).
      *
      * [callee] is `null` when the callee is not a simple name reference (e.g. a lambda
      * or complex expression); implementations should return `false` in that case.
@@ -379,13 +428,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileIf(
         e: KtIfExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String
 
     fun transpileWhen(
         e: KtWhenExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String = context.getTranspiler(KtWhenTranspiler::class)!!.transpile(e, context, inline)
 
     /**
@@ -503,9 +552,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val bodyTranspiler = makeInner(innerWriter)
         val statements = body?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
-        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context) }
+        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context, AsImplicitReturn.NO) }
         // The last statement is the implicit return value in Kotlin lambdas.
-        statements.lastOrNull()?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
+        statements.lastOrNull()?.let { bodyTranspiler.transpile(it, context, AsImplicitReturn.YES) }
         return innerWriter.toString().trimEnd()
     }
 
@@ -514,6 +563,28 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * that writes to [writer] but inherits all other configuration from this instance.
      */
     fun makeInner(writer: BaseTranspilerWriter): KtExpressionTranspiler
+
+    /**
+     * Transpiles [expression] with optional [AsImplicitReturn] semantics.
+     *
+     * - [AsImplicitReturn.YES]: delegates to [transpileStatementAsImplicitReturn], treating
+     *   the expression as the last value-producing statement of a block.
+     * - [AsImplicitReturn.NO]: delegates to [transpile], treating it as a normal statement.
+     *
+     * This overload provides a strongly-typed single entry-point for [transpileBody] so
+     * callers do not need to branch on the boolean themselves.
+     */
+    fun transpile(
+        expression: KtExpression,
+        context: TranspilerContext,
+        asImplicitReturn: AsImplicitReturn,
+    ) {
+        if (asImplicitReturn.value) {
+            transpileStatementAsImplicitReturn(expression, context)
+        } else {
+            transpile(expression, context)
+        }
+    }
 
     /**
      * Transpile [expression] as the last expression of a lambda body, treating it as
