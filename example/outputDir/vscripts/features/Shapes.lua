@@ -49,30 +49,30 @@ end
 
 function demoWhenV2(n)
     return (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-elseif n == 3 then
-    return "three"
-elseif (n >= 4 and n <= 6) then
-    return "four-to-six"
-else
-    return "other"
-end
-end)()
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        elseif n == 3 then
+            return "three"
+        elseif (n >= 4 and n <= 6) then
+            return "four-to-six"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoWhenExpression(n)
     return (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-else
-    return "other"
-end
-end)()
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoWhenNoSubject(x)

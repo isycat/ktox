@@ -102,16 +102,16 @@ end
 
 function demoTypeWhen(x)
     return (function()
-if type(x) == "string" then
-    return "string"
-elseif type(x) == "number" then
-    return "number"
-elseif type(x) == "boolean" then
-    return "boolean"
-else
-    return "other"
-end
-end)()
+        if type(x) == "string" then
+            return "string"
+        elseif type(x) == "number" then
+            return "number"
+        elseif type(x) == "boolean" then
+            return "boolean"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoCounter()

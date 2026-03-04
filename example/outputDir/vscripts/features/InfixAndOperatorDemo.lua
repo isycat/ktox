@@ -156,7 +156,7 @@ function demoVec2Operators()
     local c = a + b
     local d = a - b
     local e = b * 3
-    local neg = -b
+    local neg = b:unaryMinus()
     local aGreater = a:compareTo(b) > 0
     local bSmaller = b:compareTo(a) < 0
     return c.x + d.x + e.x + neg.x + ((aGreater and 1 or 0)) + ((bSmaller and 1 or 0))
@@ -182,7 +182,7 @@ end
 function demoWith()
     local v = Vec2:new(10, 20)
     return (function(self)
-        return self.x + self.y
+    return self.x + self.y
     end)(v)
 end
 
