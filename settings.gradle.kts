@@ -1,4 +1,4 @@
-rootProject.name = "kotlin-to-lua"
+rootProject.name = "ktox"
 
 include("ktox-core")
 include("ktox-lua")
