@@ -1,0 +1,1380 @@
+package com.isycat.ktox.lua.transpiler
+
+import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.extractNullSafeChain
+import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.isFirstArgRegex
+import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.resolveArrayReceiverType
+import com.isycat.ktox.core.resolveLocalVariableType
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnnotatedExpression
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtBreakExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
+import org.jetbrains.kotlin.psi.KtConstantExpression
+import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDoWhileExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.KtIsExpression
+import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPostfixExpression
+import org.jetbrains.kotlin.psi.KtPrefixExpression
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtReturnExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
+import org.jetbrains.kotlin.psi.KtWhileExpression
+
+/**
+ * Converts Kotlin PSI expressions and statements to their Lua equivalents.
+ *
+ * All output is appended to the supplied [LuaWriter].  The [ownerClass] is the
+ * simple name of the enclosing class (or `null` for top-level / static context)
+ * so that `this`-references can be rendered as `self`.
+ *
+ * [replacements] maps Kotlin identifier names that are annotated with
+ * `@ReplaceReferencesWithLiteral` to their replacement string values.
+ * Any [KtNameReferenceExpression] whose name appears in this map is emitted
+ * as a quoted Lua string literal instead of the bare identifier.
+ */
+class LuaExpressionTranspiler(
+    private val writer: BaseTranspilerWriter,
+    private val ownerClass: KtClassOrObject?,
+    private val replacements: Map<String, String> = emptyMap(),
+    /**
+     * Maps Kotlin extension function name → Lua name for **primitive-receiver**
+     * extensions only (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Class-receiver extensions are NOT in this map; they fall through to the
+     * normal colon-call dispatch path.
+     */
+    val primitiveExtensionFunctions: Map<String, String> = emptyMap(),
+    /**
+     * Names of top-level object declarations (singletons) and classes that own a
+     * companion object.  Method calls on these receivers use `.` (dot) syntax
+     * instead of `:` (colon) syntax because there is no implicit `self` argument.
+     */
+    private val staticReceivers: Set<String> = emptySet(),
+    /**
+     * Maps Kotlin extension property name → Lua getter-function name for
+     * **primitive-receiver** extension properties only
+     * (e.g. `"wordCount"` → `"string_wordCount"`).
+     * Class-receiver extension properties are in [classExtensionProperties].
+     */
+    private val extensionProperties: Map<String, String> = emptyMap(),
+    /**
+     * Maps Kotlin extension property name → Lua method name for top-level extension
+     * properties whose receiver is a user-defined (non-primitive) class.
+     * Access `receiver.kotlinName` is routed to `receiver:luaName()` (colon getter
+     * call), where `luaName` honours `@NativeName` when present.
+     */
+    private val classExtensionProperties: Map<String, String> = emptyMap(),
+    private val stdlibCallMappings: Map<String, String> = emptyMap(),
+    private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
+    private val allFiles: List<KtFile> = emptyList(),
+    private val fileTranspiler: LuaFileTranspiler? = null,
+) : KtExpressionTranspiler {
+    val operatorOverloadClasses: Map<String, Set<String>>
+        get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
+
+    companion object {
+        /**
+         * Maps kotlin.math constant names to their ktox_math Lua equivalents.
+         */
+        val KOTLIN_MATH_CONSTANTS: Map<String, String> =
+            mapOf(
+                "PI" to "ktox_math.PI",
+                "E" to "ktox_math.E",
+                "INF" to "ktox_math.INF",
+                "NaN" to "ktox_math.NaN",
+            )
+
+        /**
+         * Maps Kotlin standard library collection functions to their Lua `ktox_map*`
+         * helper equivalents when used with a destructuring lambda (e.g. `{ (k, v) -> ... }`).
+         *
+         * Standard Kotlin `forEach`, `filter`, etc. on a `Map` iterate over `Entry` objects.
+         * In Lua, it is more efficient to iterate using `pairs()` which yields key and value
+         * directly. These helpers bridge that gap.
+         *
+         * Example: `scores.forEach { (k, v) -> ... }` -> `ktox_mapForEach(scores, function(k, v) ... end)`
+         */
+        val MAP_ENTRY_ROUTING: Map<String, String> =
+            mapOf(
+                "forEach" to "mapForEach",
+                "filter" to "mapFilter",
+                "map" to "mapTransform",
+                "flatMap" to "mapFlatMap",
+                "any" to "mapAny",
+                "all" to "mapAll",
+                "none" to "mapNone",
+                "count" to "mapCount",
+            )
+
+        /**
+         * Property names that map to a built-in Lua table-access function
+         * `ktox_PROP(receiver)`.  The Lua function name is the property name
+         * itself, lower-cased (already lower-case for all entries here).
+         */
+        val KTOX_TABLE_PROPERTIES: Set<String> = setOf("keys", "values", "entries")
+
+        /**
+         * Maps Kotlin primitive type names (as they appear in `is` / `when is` checks)
+         * to the Lua `type()` string they correspond to.
+         *
+         * Types absent from this map fall back to a `true --[[ is TYPE ]]` stub.
+         * To add support for a new type mapping, add an entry here.
+         */
+        val KOTLIN_TYPE_TO_LUA_TYPE: Map<String, String> =
+            mapOf(
+                "String" to "string",
+                "Int" to "number",
+                "Long" to "number",
+                "Short" to "number",
+                "Byte" to "number",
+                "Float" to "number",
+                "Double" to "number",
+                "Number" to "number",
+                "Boolean" to "boolean",
+            )
+    }
+
+    /**
+     * Returns the Kotlin class or object that owns this transpiler.
+     */
+    override fun getOwnerClass(): KtClassOrObject? = ownerClass
+
+    /**
+     * Returns the writer for the transpiler.
+     */
+    override fun getTranspilerWriter(): BaseTranspilerWriter = writer
+
+    /**
+     * Transpiles a `null` literal.
+     * Example: `null` -> `nil`
+     */
+    override fun transpileNull(): String = "nil"
+
+    /**
+     * Transpiles any other expression that doesn't have a specialized method.
+     */
+    override fun transpileOther(
+        e: KtExpression?,
+        context: TranspilerContext,
+    ): String {
+        if (e == null) return "nil"
+        val snippet =
+            e.text
+                .take(80)
+                .replace("\"", "\\\"")
+                .replace("\n", "\\n")
+        return "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
+    }
+
+    /**
+     * Transpiles a local property declaration statement.
+     * Example: `val x = 1` -> `local x = 1`
+     */
+    override fun transpileLocalProperty(
+        property: KtProperty,
+        context: TranspilerContext,
+    ) {
+        // Lua-specific implementation already exists, but now we're overriding the core method
+        doTranspileLocalProperty(property, context)
+    }
+
+    /**
+     * Transpiles an `if` expression.
+     * Example: `if (a) b else c` -> `a and b or c` (as expression) or `if a then b else c end` (as statement)
+     */
+    override fun transpileIf(
+        e: KtIfExpression,
+        context: TranspilerContext,
+        inline: Boolean,
+    ): String {
+        if (!inline) return transpileIfExpression(e, context)
+
+        val cond = transpileExpression(e.condition, context)
+        writer.beginBlock("if $cond then")
+        e.then?.let { transpile(it, context) }
+        val els = e.`else`
+        if (els != null) {
+            writer.dedent()
+            if (els is KtIfExpression) {
+                writer.line("elseif ${transpileExpression(els.condition, context)} then")
+                writer.indent()
+                els.then?.let { transpile(it, context) }
+                val nested = els.`else`
+                if (nested != null) {
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    transpile(nested, context)
+                }
+            } else {
+                writer.line("else")
+                writer.indent()
+                transpile(els, context)
+            }
+        }
+        writer.endBlock()
+        return ""
+    }
+
+    /**
+     * Transpiles a `while` loop statement.
+     * Example: `while (x > 0) { ... }` -> `while x > 0 do ... end`
+     */
+    override fun transpileWhile(
+        expression: KtWhileExpression,
+        context: TranspilerContext,
+    ) {
+        val cond = transpileExpression(expression.condition, context)
+        writer.beginBlock("while $cond do")
+        expression.body?.let { transpile(it, context) }
+        writer.endBlock()
+    }
+
+    /**
+     * Transpiles a `do-while` loop statement.
+     * Example: `do { ... } while (x > 0)` -> `repeat ... until not (x > 0)`
+     */
+    override fun transpileDoWhile(
+        expression: KtDoWhileExpression,
+        context: TranspilerContext,
+    ) {
+        writer.beginBlock("repeat")
+        expression.body?.let { transpile(it, context) }
+        writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
+    }
+
+    /**
+     * Transpiles a `for` loop statement.
+     * Example: `for (i in 1..10) { ... }` -> `for i = 1, 10 do ... end`
+     */
+    override fun transpileFor(
+        expression: KtForExpression,
+        context: TranspilerContext,
+    ) {
+        val loopParam = expression.loopParameter
+        val destr = loopParam?.destructuringDeclaration
+
+        // Destructuring loop: for ((k, v) in map) → for k, v in pairs(map) do
+        if (destr != null) {
+            val params = destr.entries.joinToString(", ") { it.name ?: "_" }
+            writer.beginBlock(
+                "for $params in pairs(${transpileExpression(expression.loopRange, context)}) do",
+            )
+            expression.body?.let { transpile(it, context) }
+            writer.endBlock()
+            return
+        }
+
+        val param = loopParam?.name ?: "_"
+        val range = expression.loopRange
+
+        // Detect `step` wrapping: (coreRange) step n
+        val (coreRange, stepExpression) =
+            if (range is KtBinaryExpression &&
+                range.operationReference.text == KotlinInfix.STEP
+            ) {
+                Pair(range.left, transpileExpression(range.right, context))
+            } else {
+                Pair(range, null)
+            }
+
+        if (coreRange is KtBinaryExpression) {
+            val opRef = coreRange.operationReference.text
+            when {
+                coreRange.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
+                    val start = transpileExpression(coreRange.left, context)
+                    val end = transpileExpression(coreRange.right, context)
+                    if (stepExpression != null) {
+                        writer.beginBlock("for $param = $start, $end, $stepExpression do")
+                    } else {
+                        writer.beginBlock("for $param = $start, $end do")
+                    }
+                }
+
+                opRef == KotlinInfix.UNTIL -> {
+                    val start = transpileExpression(coreRange.left, context)
+                    val end = "${transpileExpression(coreRange.right, context)} - 1"
+                    if (stepExpression != null) {
+                        writer.beginBlock("for $param = $start, $end, $stepExpression do")
+                    } else {
+                        writer.beginBlock("for $param = $start, $end do")
+                    }
+                }
+
+                opRef == KotlinInfix.DOWN_TO -> {
+                    val start = transpileExpression(coreRange.left, context)
+                    val end = transpileExpression(coreRange.right, context)
+                    val step = if (stepExpression != null) "-$stepExpression" else "-1"
+                    writer.beginBlock("for $param = $start, $end, $step do")
+                }
+
+                else -> {
+                    val receiver = transpileExpression(range, context)
+                    val varType =
+                        (range as? KtNameReferenceExpression)?.let { ref ->
+                            ref.resolveLocalVariableType(ref.getReferencedName())
+                        } ?: (range as? KtThisExpression)?.let { "this" }
+
+                    if (varType != null && KotlinInfix.ITERATOR in (
+                            operatorOverloadClasses[varType]
+                                ?: emptySet()
+                        )
+                    ) {
+                        writer.beginBlock("for $param in $receiver:iterator() do")
+                    } else {
+                        writer.beginBlock("for _, $param in ipairs($receiver) do")
+                    }
+                }
+            }
+        } else {
+            val receiver = transpileExpression(range, context)
+            val varType =
+                (range as? KtNameReferenceExpression)?.let { ref ->
+                    ref.resolveLocalVariableType(ref.getReferencedName())
+                } ?: (range as? KtThisExpression)?.let { "this" }
+
+            if (varType != null && KotlinInfix.ITERATOR in (operatorOverloadClasses[varType] ?: emptySet())) {
+                writer.beginBlock("for $param in $receiver:iterator() do")
+            } else {
+                writer.beginBlock("for _, $param in ipairs($receiver) do")
+            }
+        }
+        expression.body?.let { transpile(it, context) }
+        writer.endBlock()
+    }
+
+    /**
+     * Transpiles a `break` statement.
+     * Example: `break` -> `break`
+     */
+    override fun transpileBreak(
+        expression: KtBreakExpression,
+        context: TranspilerContext,
+    ) {
+        writer.line("break")
+    }
+
+    /**
+     * Transpiles a `continue` statement.
+     * Example: `continue` -> `-- continue (Lua uses goto continue)`
+     */
+    override fun transpileContinue(
+        expression: KtContinueExpression,
+        context: TranspilerContext,
+    ) {
+        writer.line("-- continue (Lua uses goto continue)")
+    }
+
+    /**
+     * Transpiles a `try` statement.
+     * Example: `try { ... } catch (e: Exception) { ... }` -> `local __ok, __err = pcall(function() ... end)`
+     */
+    override fun transpileTry(
+        expression: KtTryExpression,
+        context: TranspilerContext,
+    ) {
+        val hasCatch = expression.catchClauses.isNotEmpty()
+        val hasFinally = expression.finallyBlock != null
+
+        // Wrap the try-body in pcall so that Lua errors are catchable.
+        writer.beginBlock("local __ok, __err = pcall(function()")
+        val innerWriter = writer.createInnerWriter()
+        val innerTranspiler = makeInner(innerWriter)
+        innerTranspiler.transpile(expression.tryBlock, context)
+        writer.raw(innerWriter.toString())
+        writer.endBlock("end)")
+
+        if (hasCatch) {
+            writer.beginBlock("if not __ok then")
+            if (expression.catchClauses.size == 1) {
+                val catch = expression.catchClauses[0]
+                val param = catch.catchParameter?.name ?: "_"
+                writer.line("local $param = __err")
+                catch.catchBody?.let { transpile(it, context) }
+            } else {
+                // Multiple catch clauses – emit each with a comment; Lua has no typed
+                // exceptions so all branches see the same __err value.
+                for (catch in expression.catchClauses) {
+                    val param = catch.catchParameter?.name ?: "_"
+                    val typeName = catch.catchParameter?.typeReference?.text ?: "Exception"
+                    writer.line("-- catch ($typeName)")
+                    writer.line("local $param = __err")
+                    catch.catchBody?.let { transpile(it, context) }
+                }
+            }
+            writer.endBlock()
+        }
+
+        // finally block always runs.
+        expression.finallyBlock?.let {
+            transpile(it.finalExpression, context)
+        }
+
+        // If there is a finally but no catch, re-throw the original error after cleanup.
+        if (hasFinally && !hasCatch) {
+            writer.beginBlock("if not __ok then")
+            writer.line("error(__err, 0)")
+            writer.endBlock()
+        }
+    }
+
+    /**
+     * Transpiles a generic expression as a statement.
+     * Example: `foo()` -> `foo()`
+     */
+    override fun transpileGenericStatement(
+        expression: KtExpression,
+        context: TranspilerContext,
+    ) {
+        if (expression is KtBinaryExpression && expression.operationToken == KtTokens.EQ) {
+            val left = expression.left
+            if (left is KtArrayAccessExpression) {
+                val arrayExpr = left.arrayExpression
+                val varType =
+                    (arrayExpr as? KtNameReferenceExpression)?.let { ref ->
+                        ref.resolveLocalVariableType(ref.getReferencedName())
+                    } ?: (arrayExpr as? KtThisExpression)?.let { "this" }
+
+                val resolvedVarType =
+                    varType ?: if (arrayExpr is KtNameReferenceExpression) {
+                        val thisType = ownerClass?.name
+                        if (thisType != null) {
+                            // Check if thisType has a property with the same name as the reference
+                            val hasProperty =
+                                ownerClass?.declarations?.any {
+                                    it is KtProperty &&
+                                        it.name == arrayExpr.getReferencedName()
+                                }
+                                    ?: false
+                            if (hasProperty) {
+                                // We need to find the type of that property.
+                                // For simplicity in this transpiler, we'll try to resolve it from the class body.
+                                ownerClass
+                                    ?.declarations
+                                    ?.filterIsInstance<KtProperty>()
+                                    ?.find { it.name == arrayExpr.getReferencedName() }
+                                    ?.let { prop ->
+                                        val typeText =
+                                            prop.typeReference?.text
+                                                ?: (prop.initializer as? KtCallExpression)?.calleeExpression?.text
+                                        typeText?.substringBefore("<")?.substringBefore("?")?.trim()
+                                    }
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+
+                val arr = transpileExpression(arrayExpr, context)
+                val indices = left.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+                val right = transpileExpression(expression.right, context)
+
+                if (resolvedVarType != null && "set" in (
+                        operatorOverloadClasses[resolvedVarType]
+                            ?: emptySet()
+                    )
+                ) {
+                    writer.line("$arr:set($indices, $right)")
+                    return
+                }
+
+                // Use Lua assignment syntax if not an operator overload.
+                // We use indices joined with '][' for multi-dimensional support.
+                val indexText = left.indexExpressions.joinToString("][") { transpileExpression(it, context) }
+                writer.line("$arr[$indexText] = $right")
+                return
+            }
+        }
+        val text = transpileExpression(expression, context)
+        if (text.isNotEmpty()) writer.line(text)
+    }
+
+    /**
+     * Transpiles a `this` expression.
+     * Example: `this` -> `self`
+     */
+    override fun transpileThis(
+        e: KtThisExpression,
+        context: TranspilerContext,
+    ): String = "self"
+
+    /**
+     * Transpiles a parenthesized expression.
+     * Example: `(a + b)` -> `(a + b)`
+     */
+    override fun transpileParenthesized(
+        e: KtParenthesizedExpression,
+        context: TranspilerContext,
+    ): String = "(${transpileExpression(e.expression, context)})"
+
+    /**
+     * Transpiles an object literal expression.
+     * Example: `object : MyInterface { ... }` -> `{}`
+     */
+    override fun transpileObjectLiteral(
+        e: KtObjectLiteralExpression,
+        context: TranspilerContext,
+    ): String = "{}"
+
+    /**
+     * Transpiles a return expression.
+     * Example: `return x` -> `return x`
+     */
+    override fun transpileReturn(
+        e: KtReturnExpression,
+        context: TranspilerContext,
+    ): String {
+        val value = e.returnedExpression
+        return if (value == null) {
+            "return"
+        } else {
+            "return ${transpileExpression(value, context)}"
+        }
+    }
+
+    /**
+     * Transpiles a throw expression.
+     * Example: `throw Error()` -> `error(Error())`
+     */
+    override fun transpileThrow(
+        e: KtThrowExpression,
+        context: TranspilerContext,
+    ): String = "error(${transpileExpression(e.thrownExpression!!, context)})"
+
+    /**
+     * Transpiles a binary expression with type RHS (e.g., `as`, `as?`).
+     * Example: `x as String` -> `x` (no-op cast)
+     */
+    override fun transpileBinaryWithTypeRHS(
+        e: KtBinaryExpressionWithTypeRHS,
+        context: TranspilerContext,
+    ): String = transpileExpression(e.left, context)
+
+    /**
+     * Transpiles an annotated expression.
+     * Example: `@Suppress("UNCHECKED_CAST") x` -> `x`
+     */
+    override fun transpileAnnotated(
+        e: KtAnnotatedExpression,
+        context: TranspilerContext,
+    ): String = transpileExpression(e.baseExpression, context)
+
+    /**
+     * Transpiles a labeled expression.
+     * Example: `loop@ for (i in 1..10)` -> `for i = 1, 10 do ... end`
+     */
+    override fun transpileLabeled(
+        e: KtLabeledExpression,
+        context: TranspilerContext,
+    ): String = transpileExpression(e.baseExpression, context)
+
+    /**
+     * Transpiles a literal constant expression.
+     * Example: `42` -> `42`, `"hello"` -> `"hello"`, `null` -> `nil`
+     */
+    override fun transpileConstant(
+        constantExpression: KtConstantExpression,
+        context: TranspilerContext,
+    ): String =
+        if (constantExpression.text ==
+            "null"
+        ) {
+            "nil"
+        } else {
+            constantExpression.text
+        }
+
+    /**
+     * Transpiles a string template expression.
+     * Example: `"Hello, $name!"` -> `"Hello, " .. tostring(name) .. "!"`
+     */
+    override fun transpileStringTemplate(
+        stringTemplate: KtStringTemplateExpression,
+        context: TranspilerContext,
+    ): String {
+        if (stringTemplate.entries.isEmpty()) return "\"\""
+        // If there are only literal entries, emit a quoted string directly.
+        if (stringTemplate.entries.all { it is KtLiteralStringTemplateEntry }) {
+            val raw = stringTemplate.entries.joinToString("") { it.text }
+            return "\"${raw.escapeLua()}\""
+        }
+        // Otherwise build a concatenation, filtering out empty literal parts.
+        val parts =
+            stringTemplate.entries.mapNotNull { entry ->
+                when (entry) {
+                    is KtLiteralStringTemplateEntry -> {
+                        val escaped = entry.text.escapeLua()
+                        if (escaped.isEmpty()) null else "\"$escaped\""
+                    }
+
+                    is KtEscapeStringTemplateEntry -> {
+                        "\"${entry.unescapedValue.escapeLua()}\""
+                    }
+
+                    is KtSimpleNameStringTemplateEntry -> {
+                        "tostring(${entry.expression?.text ?: "nil"})"
+                    }
+
+                    is KtBlockStringTemplateEntry -> {
+                        "tostring(${transpileExpression(entry.expression, context)})"
+                    }
+
+                    else -> {
+                        "\"${entry.text.escapeLua()}\""
+                    }
+                }
+            }
+        return if (parts.isEmpty()) "\"\"" else parts.joinToString(" .. ")
+    }
+
+    /**
+     * Transpiles a name reference expression.
+     * Example: `myVariable` -> `myVariable`
+     */
+    override fun transpileName(
+        expression: KtNameReferenceExpression,
+        context: TranspilerContext,
+    ): String {
+        val name = expression.getReferencedName()
+        val literal = replacements[name]
+        if (literal != null) return "\"$literal\""
+        // Route stdlib constants (e.g. PI → ktox_math.PI, E → ktox_math.E).
+        val stdlibConst = stdlibCallMappings[name]
+        if (stdlibConst != null) return stdlibConst
+        return name
+    }
+
+    /**
+     * Transpiles a dot-qualified expression.
+     * Example: `obj.method()` -> `obj:method()`
+     */
+    override fun transpileDot(
+        e: KtDotQualifiedExpression,
+        context: TranspilerContext,
+    ): String {
+        // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
+        val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver =
+            if (rawReceiver != null) {
+                stdlibReceiverMappings[rawReceiver]
+                    ?: transpileExpression(e.receiverExpression, context)
+            } else {
+                transpileExpression(e.receiverExpression, context)
+            }
+        val selector = e.selectorExpression ?: return receiver
+        return when (selector) {
+            is KtCallExpression -> {
+                val funcName =
+                    (selector.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName() ?: return "$receiver.${transpileExpression(selector, context)}"
+                // Kotlin Pair constructor: a.to(b) → {a, b}
+                if (funcName == "to") {
+                    val args = transpileArgs(selector, context)
+                    return "{$receiver, $args}"
+                }
+                // obj.apply { ... } → ktox_apply(obj, function(self) body end)
+                if (funcName == "apply") {
+                    val lambda =
+                        selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                            ?: selector.valueArguments
+                                .firstOrNull()
+                                ?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val body = transpileBody(lambda.bodyExpression, context)
+                        val indent = writer.indentOf(writer.currentIndent)
+                        return "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                    }
+                }
+                // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
+                if ((funcName == "replace" || funcName == "replaceFirst") && selector.isFirstArgRegex) {
+                    return ktoxCall("replaceRegex", receiver, transpileArgs(selector, context))
+                }
+                if (isKtoxLibFunction(funcName)) {
+                    val effectiveName =
+                        MAP_ENTRY_ROUTING[funcName]
+                            ?.takeIf { selector.hasDestructuringLambdaArg == true }
+                            ?: funcName
+                    return ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
+                }
+                // Primitive extension function: emit as luaName(receiver, args)
+                val extLuaName = primitiveExtensionFunctions[funcName]
+                if (extLuaName != null) {
+                    val args = transpileArgs(selector, context)
+                    return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
+                }
+                val args = transpileArgs(selector, context)
+                // Static receivers (singletons / companion objects) use dot syntax.
+                // Also use dot syntax when the receiver is a stdlib module (e.g.
+                // ktox_random, ktox_time.Duration) — detected by a ktox_ prefix
+                // or by the raw receiver name being in stdlibReceiverMappings.
+                val isStdlibReceiver =
+                    (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
+                        receiver.startsWith("ktox_")
+                if (receiver in staticReceivers || isStdlibReceiver) {
+                    "$receiver.$funcName($args)"
+                } else {
+                    "$receiver:$funcName($args)"
+                }
+            }
+
+            is KtNameReferenceExpression -> {
+                val propName = selector.getReferencedName()
+                when {
+                    propName in KotlinMetadata.LENGTH_PROPERTIES -> {
+                        "#$receiver"
+                    }
+
+                    propName in KTOX_TABLE_PROPERTIES -> {
+                        "ktox_$propName($receiver)"
+                    }
+
+                    // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
+                    KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
+                        "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
+                    }
+
+                    // Primitive extension property: receiver.propName → luaName(receiver)
+                    extensionProperties[propName] != null -> {
+                        "${extensionProperties[propName]}($receiver)"
+                    }
+
+                    // Class extension property: receiver.kotlinName → receiver:luaName()
+                    classExtensionProperties[propName] != null -> {
+                        "$receiver:${classExtensionProperties[propName]}()"
+                    }
+
+                    else -> {
+                        "$receiver.$propName"
+                    }
+                }
+            }
+
+            else -> {
+                "$receiver.${transpileExpression(selector, context)}"
+            }
+        }
+    }
+
+    /**
+     * Transpiles a safe dot-qualified expression.
+     * Example: `obj?.method()` -> `obj and obj:method()`
+     */
+    override fun transpileSafeDot(
+        e: KtSafeQualifiedExpression,
+        context: TranspilerContext,
+    ): String {
+        // Flat fallback for safe access used in an expression context (e.g. inside
+        // an already-emitted do-block or as a return value). The full desugaring
+        // only triggers at statement level via transpileLocalProperty /
+        // transpileStatement.
+        val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver =
+            if (rawReceiver != null) {
+                stdlibReceiverMappings[rawReceiver]
+                    ?: transpileExpression(e.receiverExpression, context)
+            } else {
+                transpileExpression(e.receiverExpression, context)
+            }
+        val selector = e.selectorExpression ?: return receiver
+        return when (selector) {
+            is KtCallExpression -> {
+                val funcName =
+                    (selector.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName()
+                        ?: return "$receiver and $receiver.${transpileExpression(selector, context)}"
+                // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil
+                if (funcName == "to") {
+                    val args = transpileArgs(selector, context)
+                    return "$receiver ~= nil and {$receiver, $args} or nil"
+                }
+                // obj?.apply { ... } → obj ~= nil and ktox_apply(obj, function(self) body end) or nil
+                if (funcName == "apply") {
+                    val lambda =
+                        selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                            ?: selector.valueArguments
+                                .firstOrNull()
+                                ?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val body = transpileBody(lambda.bodyExpression, context)
+                        val indent = writer.indentOf(writer.currentIndent)
+                        val call = "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        return "$receiver ~= nil and $call or nil"
+                    }
+                }
+                if (isKtoxLibFunction(funcName)) {
+                    val effectiveName =
+                        MAP_ENTRY_ROUTING[funcName]
+                            ?.takeIf { selector.hasDestructuringLambdaArg }
+                            ?: funcName
+                    val call = ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
+                    return "$receiver ~= nil and $call or nil"
+                }
+                // Primitive extension function: emit as luaName(receiver, args)
+                val extLuaName = primitiveExtensionFunctions[funcName]
+                if (extLuaName != null) {
+                    val args = transpileArgs(selector, context)
+                    val call =
+                        if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
+                    return "$receiver ~= nil and $call or nil"
+                }
+                val args = transpileArgs(selector, context)
+                // Static receivers (singletons / companion objects) use dot syntax.
+                // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
+                val isStdlibReceiver =
+                    (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
+                        receiver.startsWith("ktox_")
+                if (receiver in staticReceivers || isStdlibReceiver) {
+                    "$receiver ~= nil and $receiver.$funcName($args) or nil"
+                } else {
+                    "$receiver and $receiver:$funcName($args)"
+                }
+            }
+
+            is KtNameReferenceExpression -> {
+                "$receiver and $receiver.${selector.getReferencedName()}"
+            }
+
+            else -> {
+                "$receiver and $receiver.${transpileExpression(selector, context)}"
+            }
+        }
+    }
+
+    /**
+     * Transpiles a function call expression.
+     * Example: `PlotPoint(x, y)` -> `PlotPoint:new(x, y)`
+     * Example: `add(a, b)` -> `add(a, b)`
+     * Example: `min(a, b) -> ktox_math.min(a, b)`
+     */
+    override fun transpileCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val args = transpileArgs(e, context)
+
+        val chain = singleArgNullSafeChain(e)
+        if (chain != null) {
+            emitNullSafeBlock(chain, context) { finalVar ->
+                if (chain.elvisDefault != null) {
+                    writer.beginBlock("if $finalVar ~= nil then")
+                    writer.line("$callee($finalVar)")
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    writer.line("$callee(${transpileExpression(chain.elvisDefault, context)})")
+                    writer.endBlock()
+                } else {
+                    writer.line("$callee($finalVar)")
+                }
+            }
+            return ""
+        }
+        // A constructor call can be overridden if the class it's calling has an override.
+        // Since we don't have a full TypeContext, we check if the callee name matches
+        // an annotated class in the current file set.
+        if (calleeRef != null && callee.firstOrNull()?.isUpperCase() == true) {
+            val targetClass =
+                allFiles
+                    .flatMap { it.declarations }
+                    .filterIsInstance<KtClass>()
+                    .firstOrNull { it.name == callee }
+
+            if (targetClass != null) {
+                val override = fileTranspiler?.findTranspilerOverride(targetClass)
+                if (override != null) {
+                    val context = LuaFileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
+                    val transpiler =
+                        context.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
+                    if (transpiler != null) {
+                        return transpiler.transpileConstructorCall(e, context)
+                    }
+                }
+            }
+        }
+
+        // with(receiver) { ... } → (function(self) body end)(receiver)
+        if (callee == "with" && e.valueArguments.isNotEmpty()) {
+            val receiverExpression = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+            val lambda =
+                e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
+            if (lambda != null) {
+                val body = transpileBody(lambda.bodyExpression, context)
+                val indent = writer.indentOf(writer.currentIndent)
+                return "(function(self)\n$body\n${indent}end)($receiverExpression)"
+            }
+        }
+
+        // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
+        val stdlibLua = stdlibCallMappings[callee]
+        if (calleeRef != null && stdlibLua != null) {
+            return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
+        }
+
+        // Kotlin collection / array constructors → Lua table literal {args}.
+        if (calleeRef != null && callee in KotlinMetadata.LIST_CONSTRUCTORS) {
+            return "{$args}"
+        }
+
+        // Kotlin map constructors → Lua table literal {[key] = value, ...}.
+        // Each argument should be a `key to value` pair expression.
+        if (calleeRef != null && callee in KotlinMetadata.MAP_CONSTRUCTORS) {
+            val pairs =
+                e.valueArguments.joinToString(", ") { arg ->
+                    val argExpression = arg.getArgumentExpression()
+                    if (argExpression is KtBinaryExpression &&
+                        argExpression.operationReference.text == "to"
+                    ) {
+                        "[${
+                            transpileExpression(
+                                argExpression.left,
+                                context,
+                            )
+                        }] = ${transpileExpression(argExpression.right, context)}"
+                    } else {
+                        transpileExpression(argExpression, context)
+                    }
+                }
+            return "{$pairs}"
+        }
+
+        // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
+        // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
+        if (callee == "Regex" && e.valueArguments.size == 1) {
+            return transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+        }
+
+        // Kotlin Pair(a, b) constructor → Lua 2-element table {a, b}
+        if (callee == "Pair" && e.valueArguments.size == 2) {
+            val a = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+            val b = transpileExpression(e.valueArguments[1].getArgumentExpression(), context)
+            return "{$a, $b}"
+        }
+
+        // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.
+        if (callee == "Random" && stdlibReceiverMappings["Random"] == "ktox_random") {
+            return "ktox_random_new($args)"
+        }
+
+        // kotlinx.datetime constructors: LocalDate(y,m,d), LocalDateTime(y,m,d,h,mi,s,ns),
+        // LocalTime(h,mi,s,ns), DatePeriod(...), DateTimePeriod(...).
+        val datetimeLua =
+            when {
+                stdlibReceiverMappings["LocalDate"] == "ktox_datetime.LocalDate" && callee == "LocalDate"
+                -> "ktox_datetime.LocalDate.new"
+
+                stdlibReceiverMappings["LocalDateTime"] == "ktox_datetime.LocalDateTime" &&
+                    callee == "LocalDateTime" -> "ktox_datetime.LocalDateTime.new"
+
+                stdlibReceiverMappings["LocalTime"] == "ktox_datetime.LocalTime" && callee == "LocalTime"
+                -> "ktox_datetime.LocalTime.new"
+
+                stdlibReceiverMappings["DatePeriod"] == "ktox_datetime.DatePeriod" && callee == "DatePeriod"
+                -> "ktox_datetime.DatePeriod.new"
+
+                stdlibReceiverMappings["DateTimePeriod"] == "ktox_datetime.DateTimePeriod" &&
+                    callee == "DateTimePeriod" -> "ktox_datetime.DateTimePeriod.new"
+
+                else -> null
+            }
+        if (datetimeLua != null) return "$datetimeLua($args)"
+
+        // Detect constructor calls: an unqualified name with an upper-case first
+        // letter that is NOT in the replacements map (those are string literals).
+        // Calls with explicit type arguments (e.g. assertType<Foo>()) are excluded
+        // since those are generic function calls, not constructors.
+        val isConstructorCall =
+            calleeRef != null &&
+                callee.firstOrNull()?.isUpperCase() == true &&
+                replacements[callee] == null &&
+                e.typeArguments.isEmpty()
+
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
+        return when {
+            invokeOverload != null -> "$callee:invoke($args)"
+            isConstructorCall -> "$callee:new($args)"
+            else -> "$callee($args)"
+        }
+    }
+
+    /**
+     * Transpiles a prefix expression.
+     * Example: `!flag` -> `not flag`
+     */
+    override fun transpilePrefix(
+        e: KtPrefixExpression,
+        context: TranspilerContext,
+    ): String {
+        val operand = transpileExpression(e.baseExpression, context)
+        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
+        if (methodName != null) {
+            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
+            if (overload != null) {
+                return if (methodName == "inc" || methodName == "dec") {
+                    "$operand = $overload"
+                } else {
+                    overload
+                }
+            }
+        }
+
+        return when (e.operationToken) {
+            KtTokens.MINUS -> {
+                "-$operand"
+            }
+
+            KtTokens.PLUS -> {
+                operand
+            }
+
+            KtTokens.EXCL -> {
+                "not $operand"
+            }
+
+            KtTokens.PLUSPLUS -> {
+                "$operand = $operand + 1"
+            }
+
+            KtTokens.MINUSMINUS -> {
+                "$operand = $operand - 1"
+            }
+
+            else -> {
+                "${e.operationReference.text}$operand"
+            }
+        }
+    }
+
+    /**
+     * Transpiles a postfix expression.
+     * Example: `i++` -> `i = i + 1`
+     */
+    override fun transpilePostfix(
+        e: KtPostfixExpression,
+        context: TranspilerContext,
+    ): String {
+        val operand = transpileExpression(e.baseExpression, context)
+        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
+        if (methodName != null) {
+            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
+            if (overload != null) {
+                return if (methodName == "inc" || methodName == "dec") {
+                    "$operand = $overload"
+                } else {
+                    overload
+                }
+            }
+        }
+
+        return when (e.operationToken) {
+            KtTokens.PLUSPLUS -> {
+                "$operand = $operand + 1"
+            }
+
+            KtTokens.MINUSMINUS -> {
+                "$operand = $operand - 1"
+            }
+
+            KtTokens.EXCLEXCL -> {
+                operand
+            }
+
+            // non-null assertion – no-op in Lua
+            else -> {
+                "$operand${e.operationReference.text}"
+            }
+        }
+    }
+
+    /**
+     * Checks whether [operandExpr] resolves to a class in [operatorOverloadClasses] that
+     * defines `operator fun [methodName]`.
+     */
+    private fun resolveUnaryOverload(
+        methodName: String,
+        operand: String,
+        operandExpr: KtExpression?,
+    ): String? {
+        if (operatorOverloadClasses.isEmpty()) return null
+        val ref = operandExpr as? KtNameReferenceExpression ?: return null
+        val varName = ref.getReferencedName()
+        val varType = ref.resolveLocalVariableType(varName)
+        if (varType == null) return null
+        val ops = operatorOverloadClasses[varType] ?: emptySet()
+        if (methodName !in ops) return null
+        return "$operand:$methodName()"
+    }
+
+    /**
+     * Transpiles a lambda expression.
+     * Example: `{ x -> x * 2 }` -> `function(x) return x * 2 end`
+     */
+    override fun transpileLambda(
+        e: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String {
+        val params =
+            if (e.valueParameters.isEmpty()) {
+                // Kotlin implicit lambda parameter: 'it'. Detect whether the body
+                // references the implicit 'it' name and inject it as a parameter.
+                val usesIt =
+                    PsiTreeUtil
+                        .findChildrenOfType(
+                            e.bodyExpression,
+                            KtNameReferenceExpression::class.java,
+                        ).any { ref -> ref.getReferencedName() == "it" }
+                if (usesIt) "it" else ""
+            } else {
+                e.valueParameters.joinToString(", ") { param ->
+                    // Destructuring entry: { (k, v) -> } → function(k, v)
+                    // Lua's pairs() delivers key and value as separate arguments,
+                    // so we expand the entries directly into the parameter list.
+                    param.destructuringDeclaration
+                        ?.entries
+                        ?.joinToString(", ") { entry -> entry.name ?: "_" }
+                        ?: (param.name ?: "_")
+                }
+            }
+        // Start the body writer one level deeper than the current context so
+        // that the body lines are properly indented when the lambda string is
+        // embedded inside a writer.line() call.
+        writer.indent()
+        val body = transpileBody(e.bodyExpression, context)
+        writer.dedent()
+        // The closing `end` must align with the statement that opened the lambda,
+        // i.e. at writer.currentIndent (not writer.currentIndent + 1).
+        return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
+    }
+
+    /**
+     * Transpiles an array access expression.
+     * Example: ```arr[i]``` -> `arr[i]`
+     */
+    override fun transpileArrayAccess(
+        e: KtArrayAccessExpression,
+        context: TranspilerContext,
+    ): String {
+        val arrayExpr = e.arrayExpression
+        val resolvedVarType = e.resolveArrayReceiverType(ownerClass)
+        val arr = transpileExpression(arrayExpr, context)
+
+        // Check if we are on the left-hand side of an assignment.
+        // We do this by checking if our parent is a KtBinaryExpression with token EQ
+        // and we are its 'left' child.
+        var p: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = e.parent
+        while (p is org.jetbrains.kotlin.psi.KtQualifiedExpression) {
+            p = p.parent
+        }
+        val isLhsOfAssignment =
+            p is KtBinaryExpression && p.operationToken == KtTokens.EQ &&
+                (
+                    p.left == e ||
+                        (p.left as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression == e
+                )
+
+        if (!isLhsOfAssignment && resolvedVarType != null &&
+            "get" in (
+                operatorOverloadClasses[resolvedVarType]
+                    ?: emptySet()
+            )
+        ) {
+            val indices = e.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+            return "$arr:get($indices)"
+        }
+
+        val indexText = e.indexExpressions.joinToString("][") { transpileExpression(it, context) }
+        return "$arr[$indexText]"
+    }
+
+    /**
+     * Transpiles a block expression as an expression (e.g., inside another expression).
+     * Example: `run { foo(); 42 }` -> `(function() foo(); return 42 end)()`
+     */
+    override fun transpileBlockExpression(
+        e: KtBlockExpression,
+        context: TranspilerContext,
+    ): String {
+        val statements = e.statements
+        if (statements.size == 1) return transpileExpression(statements[0], context)
+        val tmp = LuaWriter()
+        makeInner(tmp).transpile(e, context)
+        return "(function()\n${tmp.toString().trimEnd()}\nend)()"
+    }
+
+    /**
+     * Transpiles an `is` check expression.
+     * Example: `x is String` -> `type(x) == "string"`
+     */
+    override fun transpileIs(
+        e: KtIsExpression,
+        context: TranspilerContext,
+    ): String {
+        val operand = transpileExpression(e.leftHandSide, context)
+        val typeName = e.typeReference?.text ?: "?"
+        val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+        val check =
+            if (luaType != null) {
+                "type($operand) == \"$luaType\""
+            } else {
+                "-- is $typeName check on $operand"
+            }
+        return if (e.isNegated) "not ($check)" else check
+    }
+
+    /**
+     * Transpiles a collection literal expression.
+     * Example: `[...]` (used in annotations) -> `{...}`
+     */
+    override fun transpileCollectionLiteral(
+        e: KtCollectionLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val items = e.getInnerExpressions().joinToString(", ") { transpileExpression(it, context) }
+        return "{$items}"
+    }
+
+    private fun doTranspileLocalProperty(
+        prop: KtProperty,
+        context: TranspilerContext,
+    ) {
+        val name = prop.name ?: return
+        val init = prop.initializer
+
+        // Desugar null-safe chains into a do...end block.
+        if (init != null) {
+            val chain = init.extractNullSafeChain()
+            if (chain != null) {
+                writer.line("local $name")
+                emitNullSafeBlock(chain, context) { finalVar ->
+                    if (chain.elvisDefault != null) {
+                        writer.beginBlock("if $finalVar ~= nil then")
+                        writer.line("$name = $finalVar")
+                        writer.dedent()
+                        writer.line("else")
+                        writer.indent()
+                        writer.line("$name = ${transpileExpression(chain.elvisDefault, context)}")
+                        writer.endBlock()
+                    } else {
+                        writer.line("$name = $finalVar")
+                    }
+                }
+                return
+            }
+        }
+
+        val delegate = prop.delegate
+        val value =
+            when {
+                init != null -> transpileExpression(init, context)
+                delegate != null -> transpileExpression(delegate.expression, context)
+                else -> "nil"
+            }
+        writer.line("local $name = $value")
+    }
+
+    override fun transpileStatementAsImplicitReturn(
+        expression: KtExpression,
+        context: TranspilerContext,
+    ) {
+        writer.sourceLineHint = expression.kotlinLine()
+        when (expression) {
+            // Already a return — delegate unchanged.
+            is KtReturnExpression,
+            // Declarations don't produce a value.
+            is KtProperty,
+            // Pure control-flow: no value to return.
+            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
+            is KtBreakExpression, is KtContinueExpression,
+            // These terminate, don't return a value.
+            is KtThrowExpression, is KtTryExpression,
+            // A bare block — delegate to normal statement handling.
+            is KtBlockExpression,
+            -> {
+                transpile(expression, context)
+                return
+            }
+
+            else -> {
+                Unit
+            }
+        }
+
+        // Null-safe chain → desugar into do…end block, with `return` at each exit.
+        val chain = expression.extractNullSafeChain()
+        if (chain != null) {
+            emitNullSafeBlock(chain, context) { finalVar ->
+                if (chain.elvisDefault != null) {
+                    writer.beginBlock("if $finalVar ~= nil then")
+                    writer.line("return $finalVar")
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    writer.line("return ${transpileExpression(chain.elvisDefault, context)}")
+                    writer.endBlock()
+                } else {
+                    writer.line("return $finalVar")
+                }
+            }
+            return
+        }
+
+        // Regular value-producing expression.
+        writer.line("return ${transpileExpression(expression, context)}")
+    }
+
+    /**
+     * Create a new [LuaExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
+     * that writes to [writer] but inherits all other configuration from this instance.
+     */
+    override fun makeInner(writer: BaseTranspilerWriter): LuaExpressionTranspiler =
+        LuaExpressionTranspiler(
+            writer,
+            ownerClass,
+            replacements,
+            primitiveExtensionFunctions,
+            staticReceivers,
+            extensionProperties,
+            classExtensionProperties,
+            stdlibCallMappings,
+            stdlibReceiverMappings,
+            allFiles,
+            fileTranspiler,
+        )
+}

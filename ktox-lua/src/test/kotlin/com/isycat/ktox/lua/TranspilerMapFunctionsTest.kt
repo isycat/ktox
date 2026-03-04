@@ -1,6 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File

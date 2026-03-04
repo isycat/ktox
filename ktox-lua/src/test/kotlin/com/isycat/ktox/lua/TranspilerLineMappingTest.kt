@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.junit.After
 import org.junit.Before
@@ -9,14 +10,13 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
  * Tests for:
  *  1. [LuaWriter] line-tracking and sparse mapping
  *  2. The full mapping pipeline through [KotlinToLuaTranspiler.transpileWithMapping]
- *  3. [TranspileKotlinToLuaTask.writeMappingsYaml] output format
+ *  3. [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask.writeMappingsYaml] output format
  */
 class TranspilerLineMappingTest {
 
@@ -120,12 +120,12 @@ class TranspilerLineMappingTest {
             }
             """.trimIndent()
         )
-        val luaLines = result.lua.lines().size - 1  // trailing newline makes an extra empty entry
+        val outputLines = result.content.lines().size - 1  // trailing newline makes an extra empty entry
         val mappedLines = result.mapping.map { it.first }
 
-        // Every Lua line from 1 to luaLines must be present
+        // Every output line from 1 to result.mapping.last().first must be present
         for (l in 1..result.mapping.last().first) {
-            assertTrue(mappedLines.contains(l), "Lua line $l is missing from mapping")
+            assertTrue(mappedLines.contains(l), "Output line $l is missing from mapping")
         }
     }
 

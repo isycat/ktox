@@ -1,7 +1,7 @@
 -- test_class_features.lua
 -- Tests for class features not covered by test_calculator.lua / test_inheritance.lua:
 --   - Class body properties (non-constructor backing fields with initializers)
---   - Explicit property getters (get() = expr → ClassName:getXxx())
+--   - Explicit property getters (get() = expression → ClassName:getXxx())
 --   - Explicit property setters (set(v) { this.field = v } → ClassName:setXxx(v))
 --   - Interface stub emission (Describable table with no-op functions)
 --   - `when` with `is String / is Int / is Boolean` type-pattern conditions

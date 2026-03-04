@@ -1,6 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -8,6 +8,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class TranspilerPackageAndFunctionTest {
 
@@ -106,5 +107,27 @@ class TranspilerPackageAndFunctionTest {
             """.trimIndent()
         )
         assertContains(lua, "VERSION = 42")
+    }
+
+    @Test
+    fun `main function emitted as local with trailing call`() {
+        val lua = transpileSource(
+            """
+            fun main() {
+                print("Hello World")
+            }
+            """.trimIndent()
+        ).trim()
+        
+        val expectedMainDefinition = "local function main()"
+        val expectedMainCall = "main()"
+        
+        assertContains(lua, expectedMainDefinition)
+        assertTrue(lua.endsWith(expectedMainCall), "Output should end with 'main()', but was:\n$lua")
+        assertContains(lua, "-- Auto-generated call to main function")
+        
+        // Ensure main() call is not just part of the definition
+        val occurrences = lua.split(expectedMainCall).size - 1
+        assertTrue(occurrences >= 2, "Should contain 'main()' at least twice (definition and call), but found $occurrences")
     }
 }

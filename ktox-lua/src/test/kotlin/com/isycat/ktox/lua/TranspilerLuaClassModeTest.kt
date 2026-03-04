@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.LuaClassMode
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -37,11 +36,6 @@ class TranspilerLuaClassModeTest {
         return transpiler.transpile(file, rootNamespace = rootNamespace)
     }
 
-    private fun transpileSource(source: String, classMode: LuaClassMode): String {
-        val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, classMode)
-    }
-
     @Test
     fun `LUA_METATABLE no-param class emits global table and no-arg new, call rewrites`() {
         val lua = transpileSource(
@@ -50,8 +44,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val a = Animal()
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -77,8 +70,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val a = Animal("Woofer")
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -105,8 +97,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val a = Animal("Woofer", 3)
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -135,8 +126,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val d = Dog("Rex")
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -180,8 +170,7 @@ class TranspilerLuaClassModeTest {
                 val tracker = DamageTracker()
                 tracker.add(150)
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -213,13 +202,14 @@ class TranspilerLuaClassModeTest {
     fun `DOTA2_CLASS emits class-brace syntax, ignores constructor params, colon methods`() {
         val lua = transpileSource(
             """
+            import com.isycat.ktox.lua.dota.Dota2Class
+            @Dota2Class
             class FireballAbility(val level: Int) {
                 fun onSpellStart() {
                     val caster = getCaster()
                 }
             }
-            """.trimIndent(),
-            LuaClassMode.DOTA2_CLASS,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -236,10 +226,11 @@ class TranspilerLuaClassModeTest {
     fun `DOTA2_CLASS inherits with superclass argument`() {
         val lua = transpileSource(
             """
+            import com.isycat.ktox.lua.dota.Dota2Class
+            @Dota2Class
             open class Ability
             class FireballAbility : Ability()
-            """.trimIndent(),
-            LuaClassMode.DOTA2_CLASS,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -255,6 +246,8 @@ class TranspilerLuaClassModeTest {
     fun `DOTA2_CLASS class definition and constructor call in same output`() {
         val lua = transpileSource(
             """
+            import com.isycat.ktox.lua.dota.Dota2Class
+            @Dota2Class
             class FireballAbility {
                 fun onSpellStart() {
                     val caster = getCaster()
@@ -263,8 +256,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val ability = FireballAbility()
             }
-            """.trimIndent(),
-            LuaClassMode.DOTA2_CLASS,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -281,10 +273,10 @@ class TranspilerLuaClassModeTest {
     }
 
     @Test
-    fun `Dota2Class annotation per-class overrides project classMode`() {
+    fun `Dota2Class annotation per-class overrides default`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.Dota2Class
+            import com.isycat.ktox.lua.dota.Dota2Class
             @Dota2Class
             class FireballAbility {
                 fun onSpellStart() {}
@@ -293,8 +285,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val t = Tracker(0)
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -323,12 +314,11 @@ class TranspilerLuaClassModeTest {
     fun `Dota2Class on superclass enforces DOTA2_CLASS on subclass`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.Dota2Class
+            import com.isycat.ktox.lua.dota.Dota2Class
             @Dota2Class
             open class BaseAbility
             class FireballAbility : BaseAbility()
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -344,13 +334,12 @@ class TranspilerLuaClassModeTest {
     fun `Dota2Class propagates transitively through inheritance chain`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.Dota2Class
+            import com.isycat.ktox.lua.dota.Dota2Class
             @Dota2Class
             open class BaseAbility
             open class TargetedAbility : BaseAbility()
             class FireballAbility : TargetedAbility()
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -374,8 +363,7 @@ class TranspilerLuaClassModeTest {
             fun defaultScript() {
                 val d = Dog("Rex", 3)
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -409,7 +397,7 @@ class TranspilerLuaClassModeTest {
     fun `Dota2Class on interface enforces DOTA2_CLASS on implementing class`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.Dota2Class
+            import com.isycat.ktox.lua.dota.Dota2Class
             @Dota2Class
             interface IDotaAbility {
                 fun onSpellStart()
@@ -419,8 +407,7 @@ class TranspilerLuaClassModeTest {
                     val caster = getCaster()
                 }
             }
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """
@@ -437,13 +424,12 @@ class TranspilerLuaClassModeTest {
     fun `Dota2Class on interface propagates transitively through class hierarchy`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.Dota2Class
+            import com.isycat.ktox.lua.dota.Dota2Class
             @Dota2Class
             interface IDotaAbility
             open class BaseAbility : IDotaAbility
             class FireballAbility : BaseAbility()
-            """.trimIndent(),
-            LuaClassMode.LUA_METATABLE,
+            """.trimIndent()
         )
         assertContains(
             lua, """

@@ -1,16 +1,15 @@
 package com.isycat.ktox.core
 
 /**
- * Result returned by [com.isycat.ktox.lua.transpiler.FileTranspiler.transpileWithMapping] and
- * [com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler.transpileWithMapping].
+ * Result returned by a file transpiler's transpileWithMapping method.
  *
- * @param lua        The generated Lua source text.
- * @param mapping    Dense list of `(luaLine, kotlinLine)` pairs with full
- *                   coverage: every Lua line from 1 to the last line is
- *                   present, obtained by forward-filling the sparse mapping
- *                   from [com.isycat.ktox.lua.transpiler.LuaWriter].
+ * @param content     The generated source text.
+ * @param mapping     Dense list of `(outputLine, sourceLine)` pairs with full
+ *                    coverage: every output line from 1 to the last line is
+ *                    present, obtained by forward-filling the sparse mapping
+ *                    from the [TranspilerWriter].
  */
 data class TranspileResult(
-    val lua: String,
+    val content: String,
     val mapping: List<Pair<Int, Int>>,
 )

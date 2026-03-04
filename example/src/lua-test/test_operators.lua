@@ -80,8 +80,8 @@ end)
 
 -- ─── in / !in range expressions ──────────────────────────────────────────────
 
-ktox_test("demoInRangeExpr() returns 2 (5 in 1..10, 5 !in 1..4)", function()
-    ktox_assert_eq(demoInRangeExpr(), 2)
+ktox_test("demoInRangeExpression() returns 2 (5 in 1..10, 5 !in 1..4)", function()
+    ktox_assert_eq(demoInRangeExpression(), 2)
 end)
 
 -- ─── Destructuring for loop ──────────────────────────────────────────────────

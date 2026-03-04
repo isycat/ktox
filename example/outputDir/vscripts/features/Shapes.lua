@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-5"]=1,["6-11"]=14,["12-13"]=16,["14-18"]=17,["19-27"]=20,["28-31"]=22,["32-35"]=24,["36"]=27,["37"]=28,["38"]=29,["39-40"]=30,["41-42"]=31,["43-44"]=32,["45-46"]=33,["47-49"]=35,["50-65"]=39,["66-77"]=48,["78"]=56,["79"]=57,["80"]=58,["81-82"]=59,["83-84"]=60,["85-86"]=61,["87-88"]=62,["89-91"]=64,["92"]=68,["93"]=69,["94"]=70,["95-96"]=71,["97-98"]=72,["99-100"]=73,["101-102"]=74,["103-105"]=76})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-36"]=1,["37"]=28,["38"]=29,["39-40"]=30,["41-42"]=31,["43-44"]=32,["45-46"]=33,["47-78"]=35,["79"]=57,["80"]=58,["81-82"]=59,["83-84"]=60,["85-86"]=61,["87-88"]=62,["89-92"]=64,["93"]=69,["94"]=70,["95-96"]=71,["97-98"]=72,["99-100"]=73,["101-102"]=74,["103-105"]=76})
 
 local Color = {}
 
@@ -49,30 +49,30 @@ end
 
 function demoWhenV2(n)
     return (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-elseif n == 3 then
-    return "three"
-elseif (n >= 4 and n <= 6) then
-    return "four-to-six"
-else
-    return "other"
-end
-end)()
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        elseif n == 3 then
+            return "three"
+        elseif (n >= 4 and n <= 6) then
+            return "four-to-six"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoWhenExpression(n)
     return (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-else
-    return "other"
-end
-end)()
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoWhenNoSubject(x)

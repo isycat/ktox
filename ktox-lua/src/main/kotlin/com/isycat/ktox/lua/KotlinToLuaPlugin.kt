@@ -1,6 +1,9 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
+import com.isycat.ktox.lua.gradle.RunLuaTask
+import com.isycat.ktox.lua.gradle.RunLuaTestsTask
+import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
+import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -13,7 +16,7 @@ import org.gradle.api.tasks.SourceSetContainer
  * Gradle plugin that adds Kotlin-to-Lua transpilation support.
  *
  * Apply this plugin to a Kotlin project to automatically generate Lua output
- * from Kotlin source files. The [TranspileKotlinToLuaTask] is registered and
+ * from Kotlin source files. The [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] is registered and
  * wired to run as part of the `assemble` lifecycle task.
  *
  * When [KotlinToLuaExtension.failOnKotlinErrors] is `true` (the default),
@@ -23,7 +26,6 @@ import org.gradle.api.tasks.SourceSetContainer
  * Plugin id: `com.isycat.ktox.lua`
  */
 class KotlinToLuaPlugin : Plugin<Project> {
-
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
 
@@ -43,7 +45,6 @@ class KotlinToLuaPlugin : Plugin<Project> {
             }
             task.outputDirectory.convention(extension.outputDirectory)
             task.includePackages.convention(extension.includePackages)
-            task.classMode.convention(extension.defaultClassMode)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
@@ -101,14 +102,8 @@ abstract class KotlinToLuaExtension {
     abstract val includePackages: ListProperty<String>
 
     /**
-     * Class lowering strategy used when transpiling Kotlin classes to Lua.
-     * Defaults to [LuaClassMode.LUA_METATABLE].
-     */
-    abstract val defaultClassMode: Property<LuaClassMode>
-
-    /**
      * Import FQN prefixes that should NOT generate a `require()` call.
-     * Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     abstract val skipRequirePackages: SetProperty<String>
 
@@ -193,16 +188,14 @@ abstract class KotlinToLuaExtension {
 
     init {
         includePackages.convention(emptyList())
-        @Suppress("UNCHECKED_CAST")
-        (defaultClassMode as Property<LuaClassMode>).convention(LuaClassMode.LUA_METATABLE)
-        skipRequirePackages.convention(FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
+        skipRequirePackages.convention(LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
         rootNamespace.convention("")
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")
-        (copyKtoxLib as Property<Boolean>).convention(true)
+        copyKtoxLib.convention(true)
         @Suppress("UNCHECKED_CAST")
-        (failOnKotlinErrors as Property<Boolean>).convention(true)
+        failOnKotlinErrors.convention(true)
         @Suppress("UNCHECKED_CAST")
-        (writeMappingsYaml as Property<Boolean>).convention(false)
+        writeMappingsYaml.convention(false)
     }
 }

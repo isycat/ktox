@@ -1,7 +1,6 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -50,7 +49,7 @@ internal fun resolveRelativePath(
  * Gradle task that transpiles Kotlin `.kt` source files to Lua `.lua` files.
  *
  * Input source directories are discovered from the `main` source set by
- * [KotlinToLuaPlugin].  Output files are written under [outputDirectory],
+ * [com.isycat.ktox.lua.KotlinToLuaPlugin].  Output files are written under [outputDirectory],
  * mirroring the original package structure so that `foo/Bar.kt` becomes
  * `foo/Bar.lua`.
  */
@@ -72,15 +71,8 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     abstract val includePackages: ListProperty<String>
 
     /**
-     * Class lowering strategy — see [LuaClassMode] for available options.
-     * Defaults to [LuaClassMode.LUA_METATABLE].
-     */
-    @get:Input
-    abstract val classMode: Property<LuaClassMode>
-
-    /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
-     * transpiled output.  Defaults to [FileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
+     * transpiled output.  Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>
@@ -138,7 +130,6 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
         val transpiler = KotlinToLuaTranspiler()
         val packageFilter = includePackages.get()
-        val mode = classMode.get()
         val skipPackages = skipRequirePackages.get()
         val rootPkg = rootNamespace.get()
 
@@ -172,12 +163,12 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         return@forEach
                     }
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
-                    val result = transpiler.transpileWithMapping(ktFile, mode, skipPackages, rootPkg, symbolIndex, relativePath)
-                    if (result.lua.isNotBlank()) {
+                    val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, relativePath)
+                    if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
-                        outFile.writeText(result.lua)
+                        outFile.writeText(result.content)
                         allMappings[luaRelative] = relativePath to result.mapping
                         logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
                     }
