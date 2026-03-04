@@ -84,6 +84,15 @@ abstract class KtFileTranspiler(
     protected abstract fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext
 
     /**
+     * Maps class names in the current file to the set of compound-assignment
+     * operator method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
+     * When `obj OP= arg` is detected and `obj` resolves to one of these class types,
+     * the transpiler emits `obj:METHOD(arg)` (in-place mutation) instead of the
+     * default re-assignment pattern.
+     */
+    open val operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
+
+    /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
     private val transpilerCache =

@@ -56,7 +56,7 @@ class LuaFileTranspiler(
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
-    private val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+    override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
     private val replacements by lazy { collectReplacements() }
     private val stdlibMappings by lazy { collectStdlibMappings() }
 
@@ -400,7 +400,6 @@ class LuaFileTranspiler(
             staticReceivers,
             extensionProperties,
             classExtensionProperties,
-            operatorOverloadClasses,
             stdlibMappings.callMappings,
             stdlibMappings.receiverMappings,
             allFiles,

@@ -94,29 +94,14 @@ class LuaExpressionTranspiler(
      * call), where `luaName` honours `@NativeName` when present.
      */
     private val classExtensionProperties: Map<String, String> = emptyMap(),
-    /**
-     * Maps class names in the current file to the set of compound-assignment
-     * operator method names they define (e.g. `"Counter" → {"plusAssign", "minusAssign"}`).
-     * When `obj OP= arg` is detected and `obj` resolves to one of these class types,
-     * the transpiler emits `obj:METHOD(arg)` (in-place mutation) instead of the
-     * default re-assignment pattern.
-     */
-    override val operatorOverloadClasses: Map<String, Set<String>> = emptyMap(),
-    /**
-     * Maps unqualified Kotlin stdlib function names (imported from kotlin.math, etc.)
-     * to their Lua equivalents (e.g. `"sqrt"` → `"ktox_math.sqrt"`).
-     * Populated by [LuaFileTranspiler] from the file's import directives.
-     */
     private val stdlibCallMappings: Map<String, String> = emptyMap(),
-    /**
-     * Maps Kotlin stdlib receiver names to their Lua module equivalents
-     * (e.g. `"Random"` → `"ktox_random"`, `"Uuid"` → `"ktox_uuid"`).
-     * Populated by [LuaFileTranspiler] from the file's import directives.
-     */
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<KtFile> = emptyList(),
     private val fileTranspiler: LuaFileTranspiler? = null,
 ) : KtExpressionTranspiler {
+    val operatorOverloadClasses: Map<String, Set<String>>
+        get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
+
     companion object {
         /**
          * Maps kotlin.math constant names to their ktox_math Lua equivalents.
@@ -1382,7 +1367,6 @@ class LuaExpressionTranspiler(
             staticReceivers,
             extensionProperties,
             classExtensionProperties,
-            operatorOverloadClasses,
             stdlibCallMappings,
             stdlibReceiverMappings,
             allFiles,

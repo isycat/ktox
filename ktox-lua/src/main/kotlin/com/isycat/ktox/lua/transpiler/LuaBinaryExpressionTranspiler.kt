@@ -42,8 +42,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         context: TranspilerContext,
     ): String {
         val expressionTranspiler = context.expressionTranspiler
-        val operatorOverloadClasses = expressionTranspiler.operatorOverloadClasses
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler
+        val operatorOverloadClasses = luaTranspiler?.operatorOverloadClasses ?: emptyMap()
         val primitiveExtensionFunctions = luaTranspiler?.primitiveExtensionFunctions ?: emptyMap()
         
         // Handle set operator overload if this is an assignment to an array access
@@ -272,7 +272,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         lhs: KtExpression?,
         context: TranspilerContext,
     ): String? {
-        val operatorOverloadClasses = context.expressionTranspiler.operatorOverloadClasses
+        val operatorOverloadClasses = (context.getTranspiler(KtExpressionTranspiler::class) as? LuaExpressionTranspiler)?.operatorOverloadClasses ?: emptyMap()
         if (operatorOverloadClasses.isEmpty()) return null
         val varType = if (lhs is KtNameReferenceExpression) {
             lhs.resolveLocalVariableType(lhs.getReferencedName())
