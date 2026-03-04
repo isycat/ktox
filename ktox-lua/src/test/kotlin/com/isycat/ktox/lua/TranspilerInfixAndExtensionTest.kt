@@ -46,7 +46,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `infix and maps to Lua bitwise AND`() {
+    fun `infix and maps to Lua bitwise AND for numbers, etc`() {
         val lua =
             transpileSource(
                 """
@@ -63,11 +63,45 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `infix or maps to Lua bitwise OR`() {
+    fun `infix or maps to Lua bitwise OR for numbers, etc`() {
         val lua =
             transpileSource(
                 """
                 fun test(a: Int, b: Int): Int = a or b
+                """.trimIndent(),
+            )
+        val expected =
+            """
+            function test(a, b)
+                return a or b
+            end
+            """.trimIndent()
+        assertContains(lua, expected)
+    }
+
+    @Test
+    fun `infix and maps to Lua bitwise AND for booleans`() {
+        val lua =
+            transpileSource(
+                """
+                fun test(a: Boolean, b: Boolean): Boolean = a and b
+                """.trimIndent(),
+            )
+        val expected =
+            """
+            function test(a, b)
+                return a and b
+            end
+            """.trimIndent()
+        assertContains(lua, expected)
+    }
+
+    @Test
+    fun `infix or maps to Lua or for booleans`() {
+        val lua =
+            transpileSource(
+                """
+                fun test(a: Boolean, b: Boolean): Boolean = a or b
                 """.trimIndent(),
             )
         val expected =
