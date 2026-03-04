@@ -875,12 +875,14 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * Transpiles a function call expression.
-     * Example: `PlotPoint(x, y)` -> `PlotPoint:new(x, y)`
+     * Transpiles a non-constructor function call expression.
+     * Called by [KtExpressionTranspiler.transpileCall] when the binding context
+     * confirms the call is NOT a constructor call.
+     *
      * Example: `add(a, b)` -> `add(a, b)`
      * Example: `min(a, b) -> ktox_math.min(a, b)`
      */
-    override fun transpileCall(
+    override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
@@ -905,28 +907,6 @@ class LuaExpressionTranspiler(
             }
             return ""
         }
-        // A constructor call can be overridden if the class it's calling has an override.
-        // Since we don't have a full TypeContext, we check if the callee name matches
-        // an annotated class in the current file set.
-        if (calleeRef != null && callee.firstOrNull()?.isUpperCase() == true) {
-            val targetClass =
-                allFiles
-                    .flatMap { it.declarations }
-                    .filterIsInstance<KtClass>()
-                    .firstOrNull { it.name == callee }
-
-            if (targetClass != null) {
-                val override = fileTranspiler?.findTranspilerOverride(targetClass)
-                if (override != null) {
-                    val context = LuaFileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
-                    val transpiler =
-                        context.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
-                    if (transpiler != null) {
-                        return transpiler.transpileConstructorCall(e, context)
-                    }
-                }
-            }
-        }
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
         if (callee == "with" && e.valueArguments.isNotEmpty()) {
@@ -946,6 +926,12 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && stdlibLua != null) {
             return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
+
+        // Try the known Lua constructor mappings (Regex, Pair, Random, datetime).
+        // These are needed here as a fallback for when BindingContext cannot resolve the
+        // types (e.g. stdlib or kotlinx not on the analysis classpath). When BindingContext
+        // CAN resolve them as constructors, transpileConstructorCall handles them instead.
+        tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && callee in KotlinMetadata.LIST_CONSTRUCTORS) {
@@ -974,6 +960,85 @@ class LuaExpressionTranspiler(
             return "{$pairs}"
         }
 
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
+        return when {
+            invokeOverload != null -> "$callee:invoke($args)"
+            // Fallback for constructor-looking calls that BindingContext could not resolve
+            // (e.g. stdlib or third-party classes not on the analysis classpath). When
+            // BindingContext CAN resolve the call as a constructor, transpileConstructorCall
+            // is invoked directly by the base transpileCall and this branch is never reached.
+            calleeRef != null &&
+                callee.firstOrNull()?.isUpperCase() == true &&
+                replacements[callee] == null -> "$callee:new($args)"
+            else -> "$callee($args)"
+        }
+    }
+
+    /**
+     * Transpiles a constructor call in Lua.
+     * Called by [KtExpressionTranspiler.transpileCall] when the binding context
+     * confirms the call IS a constructor call.
+     *
+     * Handles:
+     * - Kotlin/Lua-specific type mappings (Regex, Pair, Random, datetime)
+     * - Annotation-driven transpiler overrides ([KtClassTranspiler.transpileConstructorCall])
+     * - Default Lua constructor syntax: `ClassName:new(args)`
+     *
+     * Example: `MyClass(arg1, arg2)` → `MyClass:new(arg1, arg2)`
+     */
+    override fun transpileConstructorCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val args = transpileArgs(e, context)
+
+        // Apply known Lua mappings for well-known Kotlin constructor types.
+        tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
+
+        // A constructor call can be overridden if the class being constructed has a
+        // transpiler override annotation (e.g. @Dota2Class). Delegate to the specialized
+        // KtClassTranspiler so it can emit its own constructor syntax.
+        if (calleeRef != null) {
+            val targetClass =
+                allFiles
+                    .flatMap { it.declarations }
+                    .filterIsInstance<KtClass>()
+                    .firstOrNull { it.name == callee }
+
+            if (targetClass != null) {
+                val override = fileTranspiler?.findTranspilerOverride(targetClass)
+                if (override != null) {
+                    val luaContext = LuaFileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler!!)
+                    val transpiler =
+                        luaContext.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
+                    if (transpiler != null) {
+                        return transpiler.transpileConstructorCall(e, luaContext)
+                    }
+                }
+            }
+        }
+
+        // Default Lua constructor: ClassName:new(args)
+        return "$callee:new($args)"
+    }
+
+    /**
+     * Checks whether [callee] maps to a well-known Kotlin type with a Lua-specific
+     * constructor representation (Regex, Pair, Random, or kotlinx.datetime types).
+     * Returns the Lua output string if a mapping was found, or `null` otherwise.
+     *
+     * Called from both [transpileFunctionCall] (as a fallback when BindingContext cannot
+     * resolve the type) and [transpileConstructorCall] (when BindingContext confirms it is
+     * a constructor call).
+     */
+    private fun tryTranspileAsKnownConstructor(
+        e: KtCallExpression,
+        callee: String,
+        args: String,
+        context: TranspilerContext,
+    ): String? {
         // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
         // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
         if (callee == "Regex" && e.valueArguments.size == 1) {
@@ -1015,36 +1080,7 @@ class LuaExpressionTranspiler(
             }
         if (datetimeLua != null) return "$datetimeLua($args)"
 
-        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
-        return when {
-            invokeOverload != null -> "$callee:invoke($args)"
-            isConstructorCall(e, callee, calleeRef) -> transpileConstructorCall(e, context)
-            else -> "$callee($args)"
-        }
-    }
-
-    /**
-     * Overrides the base constructor call detection to additionally exclude names that
-     * appear in the [replacements] map (those are rendered as string literals, not constructors).
-     */
-    override fun isConstructorCall(
-        e: KtCallExpression,
-        callee: String,
-        calleeRef: KtNameReferenceExpression?,
-    ): Boolean = super<KtExpressionTranspiler>.isConstructorCall(e, callee, calleeRef) && replacements[callee] == null
-
-    /**
-     * Transpiles a constructor call in Lua using the `:new(args)` pattern.
-     * Example: `MyClass(arg1, arg2)` → `MyClass:new(arg1, arg2)`
-     */
-    override fun transpileConstructorCall(
-        e: KtCallExpression,
-        context: TranspilerContext,
-    ): String {
-        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
-        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
-        val args = transpileArgs(e, context)
-        return "$callee:new($args)"
+        return null
     }
 
     /**

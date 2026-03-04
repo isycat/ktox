@@ -274,9 +274,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Transpiles a function call expression.
-     * Example: `foo(1, 2)`
+     *
+     * The default implementation intercepts constructor calls by querying the
+     * [BindingContext] and dispatches them to [transpileConstructorCall].
+     * All other calls are forwarded to [transpileFunctionCall].
+     *
+     * Example: `foo(1, 2)` → [transpileFunctionCall]
+     * Example: `MyClass(1, 2)` → [transpileConstructorCall]
      */
     fun transpileCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String =
+        if (e.isConstructorCall(context.bindingContext)) {
+            transpileConstructorCall(e, context)
+        } else {
+            transpileFunctionCall(e, context)
+        }
+
+    /**
+     * Transpiles a non-constructor function call expression.
+     * Called by [transpileCall] whenever [BindingContext] confirms the call is NOT
+     * a constructor call.
+     * Example: `foo(1, 2)`
+     */
+    fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String
@@ -508,19 +530,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         expression: KtExpression,
         context: TranspilerContext,
     )
-
-    /**
-     * Determines whether a call expression is a constructor call.
-     *
-     * The default implementation checks that the callee is an unqualified name reference
-     * whose first character is upper-case and that the call has no explicit type arguments.
-     * Implementors may override this to apply additional constraints.
-     */
-    fun isConstructorCall(
-        e: KtCallExpression,
-        callee: String,
-        calleeRef: KtNameReferenceExpression?,
-    ): Boolean = calleeRef != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty()
 
     /**
      * Transpiles a detected constructor call expression.
