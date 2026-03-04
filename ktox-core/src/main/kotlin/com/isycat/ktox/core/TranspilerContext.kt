@@ -40,6 +40,18 @@ interface TranspilerContext {
     fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T?
 
     /**
+     * Look up any annotation-driven [KtClassTranspiler] override registered on the
+     * class named [callee] in the current source set.
+     *
+     * Used by [KtExpressionTranspiler.transpileCall] to delegate constructor call
+     * transpilation to a specialized class transpiler (e.g. `@Dota2Class`) before
+     * falling back to [KtExpressionTranspiler.transpileConstructorCall].
+     *
+     * Returns the overriding [KtClassTranspiler], or `null` if none is registered.
+     */
+    fun findClassTranspilerOverride(callee: String): KtClassTranspiler?
+
+    /**
      * Create a new context that writes to [writer] and uses [expressionTranspiler].
      */
     fun makeInner(

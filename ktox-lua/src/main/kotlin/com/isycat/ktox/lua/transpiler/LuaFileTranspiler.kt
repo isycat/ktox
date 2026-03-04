@@ -432,6 +432,9 @@ class LuaFileTranspiler(
         override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
             fileTranspiler.getTranspiler(transpilerClass)
 
+        override fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
+            fileTranspiler.findClassTranspilerOverride(callee)
+
         override fun makeInner(
             writer: TranspilerWriter,
             expressionTranspiler: KtExpressionTranspiler,

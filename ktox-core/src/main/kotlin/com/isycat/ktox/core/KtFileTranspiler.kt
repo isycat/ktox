@@ -276,7 +276,28 @@ abstract class KtFileTranspiler(
         return if (pkg.isNotEmpty()) "$pkg.$shortName" else shortName
     }
 
+    /**
+     * Look up a [KtClassTranspiler] override registered (via [KtTranspilerOverride]) on
+     * the class named [callee] in the current source set.
+     *
+     * This is the core mechanism for annotation-driven constructor call overrides: when a
+     * Kotlin constructor call `Foo(...)` is detected, this method is used to find whether
+     * `Foo` has a specialized [KtClassTranspiler] that should handle the call site.
+     *
+     * Returns the resolved [KtClassTranspiler] if one is found, otherwise `null`.
+     */
     @Suppress("UNCHECKED_CAST")
+    fun findClassTranspilerOverride(callee: String): KtClassTranspiler? {
+        val targetClass =
+            allFiles
+                .flatMap { it.declarations }
+                .filterIsInstance<KtClass>()
+                .firstOrNull { it.name == callee }
+                ?: return null
+        val override = findTranspilerOverride(targetClass) ?: return null
+        return getTranspiler(override.first as KClass<out KtClassTranspiler>)
+    }
+
     protected fun <T : KtElement, TR : KtElementTranspiler<T>> transpile(
         element: T,
         defaultTranspilerInterface: KClass<TR>,

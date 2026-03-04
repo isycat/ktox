@@ -275,22 +275,51 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpiles a function call expression.
      *
-     * The default implementation intercepts constructor calls by querying the
-     * [BindingContext] and dispatches them to [transpileConstructorCall].
-     * All other calls are forwarded to [transpileFunctionCall].
+     * The default implementation:
+     * 1. First checks [isKnownNonConstructorCall] — implementors can override this to
+     *    declare names they know are definitely not constructors (e.g. mapped stdlib functions),
+     *    bypassing the heuristic entirely.
+     * 2. Checks `isConstructorCall` (BindingContext + heuristic fallback) to determine
+     *    whether the call is a constructor call.
+     * 3. For constructor calls, looks for an annotation-driven [KtClassTranspiler] override
+     *    via [TranspilerContext.findClassTranspilerOverride].  If found, delegates to
+     *    [KtClassTranspiler.transpileConstructorCall].
+     * 4. Otherwise delegates to [transpileConstructorCall] (for constructors) or
+     *    [transpileFunctionCall] (for regular calls).
      *
      * Example: `foo(1, 2)` → [transpileFunctionCall]
      * Example: `MyClass(1, 2)` → [transpileConstructorCall]
+     * Example: `@Dota2Class Foo(1, 2)` → overriding [KtClassTranspiler.transpileConstructorCall]
      */
     fun transpileCall(
         e: KtCallExpression,
         context: TranspilerContext,
-    ): String =
-        if (e.isConstructorCall(context.bindingContext)) {
-            transpileConstructorCall(e, context)
-        } else {
-            transpileFunctionCall(e, context)
+    ): String {
+        val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        if (isKnownNonConstructorCall(callee) || !e.isConstructorCall(context.bindingContext)) {
+            return transpileFunctionCall(e, context)
         }
+        if (callee != null) {
+            context.findClassTranspilerOverride(callee)?.let {
+                return it.transpileConstructorCall(e, context)
+            }
+        }
+        return transpileConstructorCall(e, context)
+    }
+
+    /**
+     * Returns `true` when the call with [callee] name is definitely NOT a constructor call,
+     * regardless of how [isConstructorCall] classifies it.
+     *
+     * The default returns `false`.  Implementors override this to exclude names that the
+     * heuristic fallback in [isConstructorCall] might misidentify as constructors.
+     * For example, the Lua transpiler uses this to protect stdlib-mapped functions whose
+     * names happen to start with an uppercase letter (e.g. `IEEErem`).
+     *
+     * [callee] is `null` when the callee is not a simple name reference (e.g. a lambda
+     * or complex expression); implementations should return `false` in that case.
+     */
+    fun isKnownNonConstructorCall(callee: String?): Boolean = false
 
     /**
      * Transpiles a non-constructor function call expression.
