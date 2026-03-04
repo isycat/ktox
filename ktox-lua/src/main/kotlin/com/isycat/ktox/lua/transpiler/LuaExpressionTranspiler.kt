@@ -2,13 +2,12 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.ITERABLE_FUNCTIONS
-import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.MAP_FUNCTIONS
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -117,65 +116,6 @@ class LuaExpressionTranspiler(
     private val fileTranspiler: LuaFileTranspiler? = null,
 ) : KtExpressionTranspiler {
     companion object {
-        /** Kotlin scope functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua. */
-        val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
-
-        /**
-         * All function names exported by [kotlin.math].
-         * When any of these appear in [stdlibCallMappings], the call is routed to
-         * the mapped Lua name (e.g. `sqrt(x)` → `ktox_math.sqrt(x)`).
-         */
-        val KOTLIN_MATH_FUNCTIONS: Set<String> =
-            setOf(
-                "abs",
-                "ceil",
-                "floor",
-                "round",
-                "roundToInt",
-                "roundToLong",
-                "truncate",
-                "sqrt",
-                "pow",
-                "hypot",
-                "sign",
-                "max",
-                "min",
-                "exp",
-                "expm1",
-                "ln",
-                "log",
-                "log2",
-                "log10",
-                "ln1p",
-                "sin",
-                "cos",
-                "tan",
-                "asin",
-                "acos",
-                "atan",
-                "atan2",
-                "sinh",
-                "cosh",
-                "tanh",
-                "asinh",
-                "acosh",
-                "atanh",
-                "nextDown",
-                "nextUp",
-                "nextTowards",
-                "ulp",
-                "withSign",
-                "IEEErem",
-                // Integer bit-operations (extension functions on Int/Long in kotlin.math)
-                "countOneBits",
-                "countLeadingZeroBits",
-                "countTrailingZeroBits",
-                "takeHighestOneBit",
-                "takeLowestOneBit",
-                "rotateLeft",
-                "rotateRight",
-            )
-
         /**
          * Maps kotlin.math constant names to their ktox_math Lua equivalents.
          */
@@ -188,192 +128,14 @@ class LuaExpressionTranspiler(
             )
 
         /**
-         * The set of Kotlin compound-assignment operator method names.
-         * Used by [LuaFileTranspiler] to collect which classes define any of these
-         * operators, and by [LuaBinaryExpressionTranspiler.resolveCompoundAssignOverload] to dispatch them.
+         * Maps Kotlin standard library collection functions to their Lua `ktox_map*`
+         * helper equivalents when used with a destructuring lambda (e.g. `{ (k, v) -> ... }`).
          *
-         * | Kotlin token | method name  |
-         * |--------------|--------------|
-         * | `+=`         | plusAssign   |
-         * | `-=`         | minusAssign  |
-         * | `*=`         | timesAssign  |
-         * | `/=`         | divAssign    |
-         * | `%=`         | remAssign    |
-         */
-        val COMPOUND_ASSIGN_METHOD_NAMES: Set<String> =
-            setOf(
-                "plusAssign",
-                "minusAssign",
-                "timesAssign",
-                "divAssign",
-                "remAssign",
-            )
-
-        /**
-         * Kotlin collection / iterable functions mapped to `ktox_<name>` helpers
-         * in ktox-lib.lua. Routed the same way as SCOPE_FUNCTIONS:
-         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
-         */
-        val ITERABLE_FUNCTIONS: Set<String> =
-            setOf(
-                "forEach",
-                "forEachIndexed",
-                "map",
-                "mapIndexed",
-                "filter",
-                "filterIndexed",
-                "flatMap",
-                "flatten",
-                "fold",
-                "reduce",
-                "sum",
-                "sumOf",
-                "any",
-                "all",
-                "none",
-                "count",
-                "find",
-                "first",
-                "firstOrNull",
-                "last",
-                "lastOrNull",
-                "minOrNull",
-                "maxOrNull",
-                "minByOrNull",
-                "maxByOrNull",
-                "distinct",
-                "reversed",
-                "sortedBy",
-                "sortedByDescending",
-                "groupBy",
-                "associateBy",
-                "zip",
-                "contains",
-                "toList",
-                "plus",
-                "minus",
-                "take",
-                "drop",
-                "joinToString",
-                "isNullOrEmpty",
-                "matches",
-            )
-
-        /**
-         * Kotlin collection / array constructor functions that are transpiled
-         * directly to Lua table literals `{...}` because no equivalent global
-         * function exists in Lua.
+         * Standard Kotlin `forEach`, `filter`, etc. on a `Map` iterate over `Entry` objects.
+         * In Lua, it is more efficient to iterate using `pairs()` which yields key and value
+         * directly. These helpers bridge that gap.
          *
-         * `listOf(1, 2, 3)` → `{1, 2, 3}`
-         * `emptyList()`     → `{}`
-         */
-        val LIST_CONSTRUCTORS: Set<String> =
-            setOf(
-                "listOf",
-                "mutableListOf",
-                "setOf",
-                "mutableSetOf",
-                "arrayOf",
-                "arrayListOf",
-                "emptyList",
-                "emptySet",
-                "emptyArray",
-            )
-
-        /**
-         * Kotlin map constructor functions that are transpiled to Lua table
-         * literals with key-value syntax `{\[key] = value, ...}`.
-         *
-         * `mapOf("a" to 1, "b" to 2)` → `{["a"] = 1, ["b"] = 2}`
-         * `emptyMap()`                 → `{}`
-         */
-        val MAP_CONSTRUCTORS: Set<String> =
-            setOf(
-                "mapOf",
-                "mutableMapOf",
-                "linkedMapOf",
-                "emptyMap",
-            )
-
-        /**
-         * Kotlin map functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua.
-         * Routed the same way as [ITERABLE_FUNCTIONS]:
-         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
-         */
-        val MAP_FUNCTIONS: Set<String> =
-            setOf(
-                "containsKey",
-                "containsValue",
-                "getOrDefault",
-                "getOrElse",
-                "mapValues",
-                "mapKeys",
-                "filterKeys",
-                "filterValues",
-                "toMap",
-                "isEmpty",
-                "isNotEmpty",
-                "isNullOrEmpty",
-                "getOrPut",
-                "putAll",
-            )
-
-        /**
-         * Kotlin String functions mapped to `ktox_<name>` Lua helpers in ktox-lib.lua.
-         * Routed the same way as [ITERABLE_FUNCTIONS]:
-         * `receiver.fn(args)` → `ktox_fn(receiver, args)`.
-         *
-         * Note: `isEmpty`, `isNotEmpty`, `isNullOrEmpty`, `contains`, `reversed`, and
-         * `count` are already in [MAP_FUNCTIONS] / [ITERABLE_FUNCTIONS]; the ktox-lib
-         * implementations of those functions handle string receivers transparently.
-         */
-        val STRING_FUNCTIONS: Set<String> =
-            setOf(
-                "uppercase",
-                "toUpperCase",
-                "lowercase",
-                "toLowerCase",
-                "trim",
-                "trimStart",
-                "trimEnd",
-                "trimIndent",
-                "trimMargin",
-                "substring",
-                "indexOf",
-                "lastIndexOf",
-                "startsWith",
-                "endsWith",
-                "replace",
-                "replaceFirst",
-                "split",
-                "lines",
-                "repeat",
-                "padStart",
-                "padEnd",
-                "removePrefix",
-                "removeSuffix",
-                "toInt",
-                "toIntOrNull",
-                "toDouble",
-                "toDoubleOrNull",
-                "toFloat",
-                "toFloatOrNull",
-                "toLong",
-                "toLongOrNull",
-                "isBlank",
-                "isNotBlank",
-                "isNullOrBlank",
-                "format",
-            )
-
-        /**
-         * Maps [ITERABLE_FUNCTIONS] names to their map-entry-aware Lua helper names.
-         *
-         * When a call to one of these functions has a lambda with a **destructuring**
-         * first parameter (e.g. `{ (k, v) -> … }`), the map variant is emitted so
-         * that `pairs()` iteration is used rather than the numeric-sequence loop.
-         *
-         * Example: `scores.forEach { (k, v) -> … }` → `ktox_mapForEach(scores, function(k, v) … end)`
+         * Example: `scores.forEach { (k, v) -> ... }` -> `ktox_mapForEach(scores, function(k, v) ... end)`
          */
         val MAP_ENTRY_ROUTING: Map<String, String> =
             mapOf(
@@ -388,23 +150,11 @@ class LuaExpressionTranspiler(
             )
 
         /**
-         * Property names that map to the Lua length operator `#receiver`.
-         * Both `length` (String) and `size` (collection) lower to `#`.
-         */
-        val LENGTH_PROPERTIES: Set<String> = setOf("length", "size")
-
-        /**
          * Property names that map to a built-in Lua table-access function
          * `ktox_PROP(receiver)`.  The Lua function name is the property name
          * itself, lower-cased (already lower-case for all entries here).
          */
         val KTOX_TABLE_PROPERTIES: Set<String> = setOf("keys", "values", "entries")
-
-        /**
-         * Maps Kotlin [Pair] property names to their zero-based Lua table index
-         * (`first` → index 1, `second` → index 2).
-         */
-        val PAIR_INDEX_PROPERTIES: Map<String, Int> = mapOf("first" to 1, "second" to 2)
 
         /**
          * Maps Kotlin primitive type names (as they appear in `is` / `when is` checks)
@@ -930,7 +680,7 @@ class LuaExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 when {
-                    propName in LENGTH_PROPERTIES -> {
+                    propName in KotlinMetadata.LENGTH_PROPERTIES -> {
                         "#$receiver"
                     }
 
@@ -939,8 +689,8 @@ class LuaExpressionTranspiler(
                     }
 
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
-                    PAIR_INDEX_PROPERTIES[propName] != null -> {
-                        "$receiver[${PAIR_INDEX_PROPERTIES[propName]}]"
+                    KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
+                        "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
                     }
 
                     // Primitive extension property: receiver.propName → luaName(receiver)
@@ -1124,13 +874,13 @@ class LuaExpressionTranspiler(
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
-        if (calleeRef != null && callee in LIST_CONSTRUCTORS) {
+        if (calleeRef != null && callee in KotlinMetadata.LIST_CONSTRUCTORS) {
             return "{$args}"
         }
 
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
         // Each argument should be a `key to value` pair expression.
-        if (calleeRef != null && callee in MAP_CONSTRUCTORS) {
+        if (calleeRef != null && callee in KotlinMetadata.MAP_CONSTRUCTORS) {
             val pairs =
                 e.valueArguments.joinToString(", ") { arg ->
                     val argExpression = arg.getArgumentExpression()

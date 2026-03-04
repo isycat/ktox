@@ -85,7 +85,7 @@ val KtExpression?.isListConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
         val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        return name in LIST_CONSTRUCTORS
+        return name in KotlinMetadata.LIST_CONSTRUCTORS
     }
 
 /**
@@ -96,35 +96,8 @@ val KtExpression?.isMapConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
         val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        return name in MAP_CONSTRUCTORS
+        return name in KotlinMetadata.MAP_CONSTRUCTORS
     }
-
-/**
- * Kotlin collection / array constructor functions.
- */
-val LIST_CONSTRUCTORS: Set<String> =
-    setOf(
-        "listOf",
-        "mutableListOf",
-        "setOf",
-        "mutableSetOf",
-        "arrayOf",
-        "arrayListOf",
-        "emptyList",
-        "emptySet",
-        "emptyArray",
-    )
-
-/**
- * Kotlin map constructor functions.
- */
-val MAP_CONSTRUCTORS: Set<String> =
-    setOf(
-        "mapOf",
-        "mutableMapOf",
-        "linkedMapOf",
-        "emptyMap",
-    )
 
 /**
  * Attempt to resolve the declared type of local variable [varName] visible

@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -32,10 +33,10 @@ fun ktoxCall(
 
 /** True when [name] should be routed through a `ktox_<name>` helper. */
 fun isKtoxLibFunction(name: String): Boolean =
-    name in LuaExpressionTranspiler.SCOPE_FUNCTIONS ||
-        name in LuaExpressionTranspiler.ITERABLE_FUNCTIONS ||
-        name in LuaExpressionTranspiler.MAP_FUNCTIONS ||
-        name in LuaExpressionTranspiler.STRING_FUNCTIONS
+    name in KotlinMetadata.SCOPE_FUNCTIONS ||
+        name in KotlinMetadata.ITERABLE_FUNCTIONS ||
+        name in KotlinMetadata.MAP_FUNCTIONS ||
+        name in KotlinMetadata.STRING_FUNCTIONS
 
 fun LuaExpressionTranspiler.transpileIfExpression(
     e: KtIfExpression,

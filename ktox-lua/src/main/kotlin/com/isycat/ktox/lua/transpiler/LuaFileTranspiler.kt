@@ -10,13 +10,13 @@ import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
-import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtClass
@@ -128,35 +128,7 @@ class LuaFileTranspiler(
          * treated as user-defined class extensions and emitted as class methods
          * using colon syntax (e.g. `fun CoolCat.printName` -> `function CoolCat:printName()`).
          */
-        val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> =
-            setOf(
-                "String",
-                "Int",
-                "Long",
-                "Short",
-                "Byte",
-                "Float",
-                "Double",
-                "Number",
-                "Char",
-                "Boolean",
-                "Any",
-                "Unit",
-                "List",
-                "MutableList",
-                "Set",
-                "MutableSet",
-                "Array",
-                "ArrayList",
-                "Map",
-                "MutableMap",
-                "HashMap",
-                "LinkedHashMap",
-                "HashSet",
-                "LinkedHashSet",
-                "Pair",
-                "Triple",
-            )
+        val KOTLIN_PRIMITIVE_RECEIVER_TYPES: Set<String> = KotlinMetadata.KOTLIN_BUILTIN_TYPES
 
         /**
          * Returns the Lua function-name prefix for an extension on [receiverTypeText],
@@ -193,16 +165,7 @@ class LuaFileTranspiler(
          * are called as receiver methods (`n.countOneBits()`) and must be
          * routed through [extensionFunctions] rather than [stdlibCallMappings].
          */
-        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> =
-            setOf(
-                "countOneBits",
-                "countLeadingZeroBits",
-                "countTrailingZeroBits",
-                "takeHighestOneBit",
-                "takeLowestOneBit",
-                "rotateLeft",
-                "rotateRight",
-            )
+        val KOTLIN_MATH_INT_EXTENSION_FUNCTIONS: Set<String> = KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS
 
         /**
          * Maps kotlinx.datetime type names to their ktox_datetime Lua equivalents.
@@ -620,7 +583,7 @@ class LuaFileTranspiler(
                         ?.filterIsInstance<KtNamedFunction>()
                         ?.filter { func ->
                             func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in LuaExpressionTranspiler.COMPOUND_ASSIGN_METHOD_NAMES
+                                func.name in KotlinMetadata.COMPOUND_ASSIGN_METHOD_NAMES
                         }?.mapNotNull { it.name }
                         ?.toSet()
                 if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
@@ -650,7 +613,7 @@ class LuaFileTranspiler(
                 fqn == "kotlin.math" || fqn.startsWith("kotlin.math.") -> {
                     if (import.isAllUnder || fqn == "kotlin.math") {
                         // Wildcard import: map all known kotlin.math functions.
-                        for (fn in LuaExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                        for (fn in KotlinMetadata.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[fn] = "ktox_math.$fn"
                         }
                         for ((k, v) in LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
@@ -666,7 +629,7 @@ class LuaFileTranspiler(
                         val luaConst = LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
                         if (luaConst != null) {
                             callMappings[simpleName] = luaConst
-                        } else if (simpleName in LuaExpressionTranspiler.KOTLIN_MATH_FUNCTIONS) {
+                        } else if (simpleName in KotlinMetadata.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
                             // Integer extension functions are also receiver-style; register in both maps.
                             if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
