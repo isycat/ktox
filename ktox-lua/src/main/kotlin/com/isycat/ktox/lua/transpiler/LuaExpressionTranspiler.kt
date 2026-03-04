@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -8,7 +9,6 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
-import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -21,7 +21,6 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
@@ -216,9 +215,9 @@ class LuaExpressionTranspiler(
     override fun transpileIf(
         e: KtIfExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String {
-        if (!inline) return transpileIfExpression(e, context)
+        if (!inline.value) return transpileIfExpression(e, context)
 
         val cond = transpileExpression(e.condition, context)
         writer.beginBlock("if $cond then")
@@ -876,12 +875,21 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * Transpiles a function call expression.
-     * Example: `PlotPoint(x, y)` -> `PlotPoint:new(x, y)`
+     * Protects stdlib-mapped function names (e.g. `IEEErem` from `kotlin.math`) from being
+     * mis-classified as constructor calls by the heuristic fallback in [isConstructorCall].
+     * Such names are registered in [stdlibCallMappings] and are definitively function calls.
+     */
+    override fun isKnownNonConstructorCall(callee: String?): Boolean = callee != null && stdlibCallMappings.containsKey(callee)
+
+    /**
+     * Transpiles a non-constructor function call expression.
+     * Called by [KtExpressionTranspiler.transpileCall] when the binding context
+     * (plus heuristic fallback) confirms the call is NOT a constructor call.
+     *
      * Example: `add(a, b)` -> `add(a, b)`
      * Example: `min(a, b) -> ktox_math.min(a, b)`
      */
-    override fun transpileCall(
+    override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
@@ -905,28 +913,6 @@ class LuaExpressionTranspiler(
                 }
             }
             return ""
-        }
-        // A constructor call can be overridden if the class it's calling has an override.
-        // Since we don't have a full TypeContext, we check if the callee name matches
-        // an annotated class in the current file set.
-        if (calleeRef != null && callee.firstOrNull()?.isUpperCase() == true) {
-            val targetClass =
-                allFiles
-                    .flatMap { it.declarations }
-                    .filterIsInstance<KtClass>()
-                    .firstOrNull { it.name == callee }
-
-            if (targetClass != null) {
-                val override = fileTranspiler?.findTranspilerOverride(targetClass)
-                if (override != null) {
-                    val context = LuaFileTranspiler.LuaTranspilerContext(writer, this, fileTranspiler)
-                    val transpiler =
-                        context.getTranspiler(override.first) as? com.isycat.ktox.core.KtClassTranspiler
-                    if (transpiler != null) {
-                        return transpiler.transpileConstructorCall(e, context)
-                    }
-                }
-            }
         }
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
@@ -975,6 +961,47 @@ class LuaExpressionTranspiler(
             return "{$pairs}"
         }
 
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
+        return if (invokeOverload != null) "$callee:invoke($args)" else "$callee($args)"
+    }
+
+    /**
+     * Transpiles a confirmed constructor call into Lua syntax.
+     * Called exclusively by [KtExpressionTranspiler.transpileCall] after it has:
+     * - Confirmed the call is a constructor via [isConstructorCall]
+     * - Checked for and found no annotation-driven [KtClassTranspiler] override
+     *
+     * Handles Lua-specific mappings for well-known Kotlin types (Regex, Pair,
+     * Random, datetime), then falls back to `ClassName:new(args)`.
+     *
+     * Example: `MyClass(arg1, arg2)` → `MyClass:new(arg1, arg2)`
+     */
+    override fun transpileConstructorCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val args = transpileArgs(e, context)
+
+        // Apply known Lua mappings for well-known Kotlin constructor types.
+        tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
+
+        // Default Lua constructor: ClassName:new(args)
+        return "$callee:new($args)"
+    }
+
+    /**
+     * Checks whether [callee] maps to a well-known Kotlin type with a Lua-specific
+     * constructor representation (Regex, Pair, Random, or kotlinx.datetime types).
+     * Returns the Lua output string if a mapping was found, or `null` otherwise.
+     */
+    private fun tryTranspileAsKnownConstructor(
+        e: KtCallExpression,
+        callee: String,
+        args: String,
+        context: TranspilerContext,
+    ): String? {
         // Kotlin Regex("pattern") → transparent: just pass through the pattern string.
         // In Lua there is no Regex type; ktox_matches / string.match use Lua patterns.
         if (callee == "Regex" && e.valueArguments.size == 1) {
@@ -1016,22 +1043,7 @@ class LuaExpressionTranspiler(
             }
         if (datetimeLua != null) return "$datetimeLua($args)"
 
-        // Detect constructor calls: an unqualified name with an upper-case first
-        // letter that is NOT in the replacements map (those are string literals).
-        // Calls with explicit type arguments (e.g. assertType<Foo>()) are excluded
-        // since those are generic function calls, not constructors.
-        val isConstructorCall =
-            calleeRef != null &&
-                callee.firstOrNull()?.isUpperCase() == true &&
-                replacements[callee] == null &&
-                e.typeArguments.isEmpty()
-
-        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
-        return when {
-            invokeOverload != null -> "$callee:invoke($args)"
-            isConstructorCall -> "$callee:new($args)"
-            else -> "$callee($args)"
-        }
+        return null
     }
 
     /**
@@ -1309,33 +1321,15 @@ class LuaExpressionTranspiler(
         writer.line("local $name = $value")
     }
 
-    override fun transpileStatementAsImplicitReturn(
+    /**
+     * Transpiles a value-producing expression as an implicit return in Lua.
+     * Handles null-safe chains by emitting a `do...end` block with `return` at each exit,
+     * or simply emits `return <expr>` for regular expressions.
+     */
+    override fun transpileImplicitReturnValueExpression(
         expression: KtExpression,
         context: TranspilerContext,
     ) {
-        writer.sourceLineHint = expression.kotlinLine()
-        when (expression) {
-            // Already a return — delegate unchanged.
-            is KtReturnExpression,
-            // Declarations don't produce a value.
-            is KtProperty,
-            // Pure control-flow: no value to return.
-            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
-            is KtBreakExpression, is KtContinueExpression,
-            // These terminate, don't return a value.
-            is KtThrowExpression, is KtTryExpression,
-            // A bare block — delegate to normal statement handling.
-            is KtBlockExpression,
-            -> {
-                transpile(expression, context)
-                return
-            }
-
-            else -> {
-                Unit
-            }
-        }
-
         // Null-safe chain → desugar into do…end block, with `return` at each exit.
         val chain = expression.extractNullSafeChain()
         if (chain != null) {
