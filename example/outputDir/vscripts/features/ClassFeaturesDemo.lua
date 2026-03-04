@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-5"]=1,["6-14"]=13,["15"]=16,["16"]=17,["17-19"]=18,["20"]=21,["21-23"]=22,["24-28"]=25,["29-40"]=29,["41-44"]=30,["45-49"]=33,["50-58"]=38,["59"]=39,["60-62"]=40,["63-67"]=42,["68-74"]=49,["75-84"]=59,["85-88"]=60,["89-93"]=61,["94-102"]=64,["103-116"]=67,["117"]=75,["118"]=76,["119"]=77,["120"]=78,["121"]=79,["122-124"]=80})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-59"]=22,["60-117"]=40,["118"]=76,["119"]=77,["120"]=78,["121"]=79,["122-124"]=80})
 
 Counter = {}
 Counter.__index = Counter
@@ -102,16 +102,16 @@ end
 
 function demoTypeWhen(x)
     return (function()
-if type(x) == "string" then
-    return "string"
-elseif type(x) == "number" then
-    return "number"
-elseif type(x) == "boolean" then
-    return "boolean"
-else
-    return "other"
-end
-end)()
+        if type(x) == "string" then
+            return "string"
+        elseif type(x) == "number" then
+            return "number"
+        elseif type(x) == "boolean" then
+            return "boolean"
+        else
+            return "other"
+        end
+    end)()
 end
 
 function demoCounter()

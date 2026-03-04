@@ -17,7 +17,7 @@ import java.io.File
  *
  * A single [KotlinCoreEnvironment] is created per instance and reused across
  * multiple calls to amortise the JVM warm-up cost.  Subclasses (e.g.
- * `KotlinToLuaTranspiler`) extend this class to add language-specific
+ * `KotlinToXTranspiler`) extend this class to add language-specific
  * transpilation or analysis logic on top of the shared parsing infrastructure.
  *
  * Instances must be [close]d when no longer needed to release the underlying
@@ -32,23 +32,21 @@ import java.io.File
  * ```
  */
 open class KotlinParser : AutoCloseable {
-
     private val disposable = Disposer.newDisposable("KotlinParser")
 
-    /** PSI factory shared by all parse calls on this instance. */
-    protected val psiFactory: KtPsiFactory
+    val project get() = env.project
 
-    init {
-        val config = CompilerConfiguration().apply {
-            put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
-        }
-        val env = KotlinCoreEnvironment.createForProduction(
+    private val env: KotlinCoreEnvironment =
+        KotlinCoreEnvironment.createForProduction(
             disposable,
-            config,
+            CompilerConfiguration().apply {
+                put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
+            },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         )
-        psiFactory = KtPsiFactory(env.project, markGenerated = false)
-    }
+
+    /** PSI factory shared by all parse calls on this instance. */
+    protected val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)
 
     /**
      * Parse [sourceFile] and return its PSI representation as a [KtFile].
@@ -56,15 +54,13 @@ open class KotlinParser : AutoCloseable {
      * The file is read from disk on each call.  Callers that need to parse
      * the same file multiple times should cache the result themselves.
      */
-    fun parseFile(sourceFile: File): KtFile =
-        psiFactory.createFile(sourceFile.name, sourceFile.readText())
+    fun parseFile(sourceFile: File): KtFile = psiFactory.createFile(sourceFile.name, sourceFile.readText())
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],
      * or an empty string if there is none.
      */
-    fun packageOf(sourceFile: File): String =
-        parseFile(sourceFile).packageFqName.asString()
+    fun packageOf(sourceFile: File): String = parseFile(sourceFile).packageFqName.asString()
 
     /**
      * Build a symbol index mapping every top-level Kotlin declaration FQN to
@@ -87,23 +83,33 @@ open class KotlinParser : AutoCloseable {
         rootNamespace: String = "",
     ): Map<String, String> {
         val index = mutableMapOf<String, String>()
-        val rootPrefix = if (rootNamespace.isNotEmpty())
-            rootNamespace.replace('.', '/') + "/"
-        else ""
+        val rootPrefix =
+            if (rootNamespace.isNotEmpty()) {
+                rootNamespace.replace('.', '/') + "/"
+            } else {
+                ""
+            }
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
                 val pkg = ktFile.packageFqName.asString()
-                val requirePath = run {
-                    val srcDir = sourceDirs.firstOrNull { file.startsWith(it) }
-                    val rel = if (srcDir != null)
-                        file.relativeTo(srcDir).invariantSeparatorsPath
-                    else file.name
-                    val stripped = if (rootPrefix.isNotEmpty() && rel.startsWith(rootPrefix))
-                        rel.removePrefix(rootPrefix)
-                    else rel
-                    stripped.removeSuffix(".kt")
-                }
+                val requirePath =
+                    run {
+                        val srcDir = sourceDirs.firstOrNull { file.startsWith(it) }
+                        val rel =
+                            if (srcDir != null) {
+                                file.relativeTo(srcDir).invariantSeparatorsPath
+                            } else {
+                                file.name
+                            }
+                        val stripped =
+                            if (rootPrefix.isNotEmpty() && rel.startsWith(rootPrefix)) {
+                                rel.removePrefix(rootPrefix)
+                            } else {
+                                rel
+                            }
+                        stripped.removeSuffix(".kt")
+                    }
                 for (decl in ktFile.declarations) {
                     val name = (decl as? KtNamedDeclaration)?.name ?: continue
                     val fqn = if (pkg.isEmpty()) name else "$pkg.$name"

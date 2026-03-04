@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -33,7 +33,6 @@ import java.io.File
  * Then run: `./gradlew runLuaTests`
  */
 abstract class RunLuaTestsTask : DefaultTask() {
-
     /**
      * Root directory containing the generated `.lua` files produced by
      * [TranspileKotlinToLuaTask].  Used as the Lua package root so that
@@ -59,15 +58,19 @@ abstract class RunLuaTestsTask : DefaultTask() {
     fun runTests() {
         val testDir = luaTestDirectory.asFile.orNull
         if (testDir == null || !testDir.exists()) {
-            logger.lifecycle("Lua test directory not found — skipping Lua tests. " +
-                "Set `kotlinToLua { luaTestDirectory.set(...) }` to configure.")
+            logger.lifecycle(
+                "Lua test directory not found — skipping Lua tests. " +
+                    "Set `kotlinToLua { luaTestDirectory.set(...) }` to configure.",
+            )
             return
         }
 
-        val testFiles = testDir.walkTopDown()
-            .filter { it.isFile && it.name.endsWith(".lua") }
-            .toList()
-            .sortedBy { it.name }
+        val testFiles =
+            testDir
+                .walkTopDown()
+                .filter { it.isFile && it.name.endsWith(".lua") }
+                .toList()
+                .sortedBy { it.name }
 
         if (testFiles.isEmpty()) {
             logger.lifecycle("No Lua test files found in ${testDir.absolutePath} — skipping.")
@@ -81,19 +84,25 @@ abstract class RunLuaTestsTask : DefaultTask() {
         // Replace the default file-based package searcher (same fix as RunLuaTask to avoid
         // file-descriptor leaks on Windows with LuaJ's built-in loader).
         val searchers = globals["package"]["searchers"]
-        searchers.rawset(2, object : OneArgFunction() {
-            override fun call(modName: LuaValue): LuaValue {
-                val moduleRelPath = modName.tojstring().replace('/', File.separatorChar)
-                val file = luaDir.resolve("$moduleRelPath.lua")
-                    .takeIf { it.exists() }
-                    ?: luaDir.resolve("$moduleRelPath${File.separatorChar}init.lua")
-                        .takeIf { it.exists() }
-                    ?: return valueOf(
-                        "\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'"
-                    )
-                return globals.load(file.readText(), "@${file.name}")
-            }
-        })
+        searchers.rawset(
+            2,
+            object : OneArgFunction() {
+                override fun call(modName: LuaValue): LuaValue {
+                    val moduleRelPath = modName.tojstring().replace('/', File.separatorChar)
+                    val file =
+                        luaDir
+                            .resolve("$moduleRelPath.lua")
+                            .takeIf { it.exists() }
+                            ?: luaDir
+                                .resolve("$moduleRelPath${File.separatorChar}init.lua")
+                                .takeIf { it.exists() }
+                            ?: return valueOf(
+                                "\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'",
+                            )
+                    return globals.load(file.readText(), "@${file.name}")
+                }
+            },
+        )
 
         val existingPath = globals["package"]["path"].tojstring()
         globals["package"]["path"] = LuaValue.valueOf("$existingPath;${luaDir.absolutePath}/?.lua")
@@ -103,8 +112,9 @@ abstract class RunLuaTestsTask : DefaultTask() {
         globals.load(DebugLib())
 
         // Load the ktox-test-lib.lua runtime helpers globally before running any test file.
-        val testLibStream = this::class.java.classLoader.getResourceAsStream("ktox-test-lib.lua")
-            ?: throw GradleException("ktox-test-lib.lua not found in plugin classpath")
+        val testLibStream =
+            this::class.java.classLoader.getResourceAsStream("ktox-test-lib.lua")
+                ?: throw GradleException("ktox-test-lib.lua not found in plugin classpath")
         val testLibSource = testLibStream.reader().use { it.readText() }
         try {
             globals.load(testLibSource, "@ktox-test-lib.lua").call()
@@ -130,13 +140,15 @@ abstract class RunLuaTestsTask : DefaultTask() {
         val pass = globals.get("_ktox_tests_pass").toint()
         val fail = globals.get("_ktox_tests_fail").toint()
 
-        logger.lifecycle("Lua tests: $pass passed, $fail failed" +
-            (if (fileErrors > 0) ", $fileErrors file error(s)" else ""))
+        logger.lifecycle(
+            "Lua tests: $pass passed, $fail failed" +
+                (if (fileErrors > 0) ", $fileErrors file error(s)" else ""),
+        )
 
         if (fail > 0 || fileErrors > 0) {
             throw GradleException(
                 "Lua tests failed: $fail assertion failure(s)" +
-                    (if (fileErrors > 0) ", $fileErrors file error(s)" else "")
+                    (if (fileErrors > 0) ", $fileErrors file error(s)" else ""),
             )
         }
     }

@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.transpiler.FileTranspiler
-import com.isycat.ktox.lua.transpiler.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -13,7 +12,7 @@ import kotlin.test.assertTrue
 
 /**
  * Tests for the sourcemap registration call (`ktox_sourcemap_traceback(...)`)
- * emitted by [FileTranspiler] in every generated Lua module.
+ * emitted by [LuaFileTranspiler] in every generated Lua module.
  */
 class TranspilerSourcemapTest {
 
@@ -163,7 +162,7 @@ class TranspilerSourcemapTest {
         """.trimIndent()
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
         val result = transpiler.transpileWithMapping(file)
-        val entryCount = ANY_ENTRY_PATTERN.findAll(result.lua).count()
+        val entryCount = ANY_ENTRY_PATTERN.findAll(result.content).count()
         // With range condensing there must be fewer entries than total Lua lines
         assertTrue(
             entryCount < result.mapping.size,
@@ -184,7 +183,7 @@ class TranspilerSourcemapTest {
         // Every Lua line from 1..totalLines must be covered by some entry in the table.
         // Build covered ranges from the table entries.
         val covered = mutableSetOf<Int>()
-        for (match in ANY_ENTRY_PATTERN.findAll(result.lua)) {
+        for (match in ANY_ENTRY_PATTERN.findAll(result.content)) {
             val key = match.groupValues[1]
             val dashIdx = key.indexOf('-')
             if (dashIdx >= 0) {
@@ -248,7 +247,7 @@ class TranspilerSourcemapTest {
             """.trimIndent()
         )
         assertFalse(
-            lua.contains(FileTranspiler.SOURCEMAP_PLACEHOLDER),
+            lua.contains(LuaFileTranspiler.SOURCEMAP_PLACEHOLDER),
             "SOURCEMAP_PLACEHOLDER must be replaced in final output",
         )
     }

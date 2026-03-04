@@ -3,7 +3,7 @@ package com.example.features
 /**
  * Demonstrates class features not covered by Calculator / Animal / Shapes:
  *   - Class body properties (non-constructor backing fields)
- *   - Explicit property getter (get() = expr)
+ *   - Explicit property getter (get() = expression)
  *   - Explicit property setter (set(v) { this.field = v })
  *   - Interface stub emission
  *   - `when` with `is` type-pattern conditions

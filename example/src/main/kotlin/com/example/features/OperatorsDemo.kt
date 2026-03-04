@@ -120,7 +120,7 @@ fun demoElvisStandalone(): Int {
 }
 
 /** in / !in on a range, used as a boolean expression */
-fun demoInRangeExpr(): Int {
+fun demoInRangeExpression(): Int {
     val x = 5
     val inRange = x in 1..10      // true (5 ≥ 1 and 5 ≤ 10)
     val notIn = x !in 1..4        // true (5 > 4)

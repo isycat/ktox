@@ -1,5 +1,6 @@
 package com.isycat.ktox.core
 
+import kotlin.reflect.KClass
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
@@ -20,7 +21,7 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
             entry.shortName?.asString() == NATIVE_NAME &&
                 useSiteMatches(entry, useSiteTarget)
         }
-        ?.firstStringArgument()
+        ?.let { stringArgument(it, 0) }
 }
 
 /**
@@ -30,7 +31,7 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
 fun KtAnnotated.replaceReferencesWithLiteral(): String? =
     annotationEntries
         .firstOrNull { it.shortName?.asString() == REPLACE_REFERENCES_WITH_LITERAL }
-        ?.firstStringArgument()
+        ?.let { stringArgument(it, 0) }
 
 private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean {
     val actual = entry.useSiteTarget
@@ -39,8 +40,57 @@ private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean
     return actual == expected
 }
 
-private fun KtAnnotationEntry.firstStringArgument(): String? {
-    val arg = valueArguments.firstOrNull() ?: return null
-    val expr = arg.getArgumentExpression() as? KtStringTemplateExpression ?: return null
-    return expr.entries.firstOrNull()?.text
+/**
+ * Returns the value of a string argument from the annotation entry at the given index.
+ */
+fun stringArgument(entry: KtAnnotationEntry, index: Int): String? {
+    val arg = entry.valueArguments.getOrNull(index) ?: return null
+    val expression = arg.getArgumentExpression()
+    if (expression is KtStringTemplateExpression) {
+        return expression.entries.firstOrNull()?.text
+    }
+    return null
+}
+
+/**
+ * Returns the value of a class argument (e.g., `SomeClass::class`) from the
+ * annotation entry at the given index.
+ */
+fun <T : Any> classArgument(entry: KtAnnotationEntry, index: Int): KClass<out T>? {
+    val arg = entry.valueArguments.getOrNull(index) ?: return null
+    val expression = arg.getArgumentExpression() ?: return null
+    val shortName = expression.text.removeSuffix("::class")
+    
+    // We try to resolve the FQN of the class using the imports in the file.
+    val file = entry.containingKtFile
+    val fqn = resolveFqn(shortName, file) ?: shortName
+    
+    return try {
+        @Suppress("UNCHECKED_CAST")
+        val cls = Class.forName(fqn)
+        cls.kotlin as KClass<out T>
+    } catch (e: Exception) {
+        null
+    }
+}
+
+private fun resolveFqn(shortName: String, file: org.jetbrains.kotlin.psi.KtFile): String? {
+    for (import in file.importDirectives) {
+        val fqn = import.importedFqName?.asString() ?: continue
+        if (fqn.endsWith(".$shortName") || fqn == shortName) {
+            return fqn
+        }
+    }
+    val pkg = file.packageFqName.asString()
+    return if (pkg.isNotEmpty()) "$pkg.$shortName" else shortName
+}
+
+/**
+ * Returns the value of an enum argument (e.g., `AnnotationTarget.CLASS`)
+ * from the annotation entry at the given index.
+ */
+fun enumArgument(entry: KtAnnotationEntry, index: Int): String? {
+    val arg = entry.valueArguments.getOrNull(index) ?: return null
+    val expression = arg.getArgumentExpression() ?: return null
+    return expression.text.substringAfterLast('.')
 }

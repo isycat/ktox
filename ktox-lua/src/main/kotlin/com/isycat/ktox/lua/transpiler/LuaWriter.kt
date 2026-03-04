@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.BaseTranspilerWriter
+
 /**
  * Indentation-aware string builder for Lua source output.
  *
@@ -8,7 +10,7 @@ package com.isycat.ktox.lua.transpiler
  * `(luaLine, kotlinLine)` pair is appended to [sparseMapping].  The mapping is
  * intentionally sparse — lines produced without a hint (blank separator lines,
  * structural `end` keywords, etc.) are omitted and are filled in later by
- * [TranspileKotlinToLuaTask] using a forward-fill pass.
+ * [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] using a forward-fill pass.
  *
  * Multi-line text passed to [line] (e.g. an inlined lambda body with embedded
  * `\n`) is handled correctly: every Lua line in the block is attributed to the
@@ -18,92 +20,18 @@ package com.isycat.ktox.lua.transpiler
  *   non-zero value when building a fragment that will be embedded inside
  *   an already-indented context (e.g. a lambda body).
  */
-class LuaWriter(initialIndent: Int = 0) {
-    private val sb = StringBuilder()
-    private var indent = initialIndent
-    private val indentUnit = "    "
+class LuaWriter(
+    indentUnit: String = "    ",
+    initialIndent: Int = 0,
+) : BaseTranspilerWriter(indentUnit = indentUnit, initialIndent = initialIndent) {
+    /** Append an empty line. */
+    fun line() = line("")
 
-    // -------------------------------------------------------------------------
-    // Source mapping
-    // -------------------------------------------------------------------------
-
-    /**
-     * The Kotlin source line number to associate with the next emitted Lua
-     * line(s).  Set by [ExpressionTranspiler] and [FileTranspiler] before each
-     * call to [line] / [beginBlock] / [endBlock].  Retains its value between
-     * calls; setting it to `null` disables recording until the next assignment.
-     */
-    var sourceLineHint: Int? = null
-
-    /** Running count of Lua output lines emitted so far (1-based). */
-    private var luaLineCount = 0
-
-    /**
-     * Sparse list of `(luaLine, kotlinLine)` pairs recorded during output.
-     * Only lines emitted while [sourceLineHint] is non-null appear here.
-     * Use [TranspileKotlinToLuaTask] (or a caller) to forward-fill gaps and
-     * obtain a dense mapping.
-     */
-    val sparseMapping: List<Pair<Int, Int>> get() = _sparseMapping
-    private val _sparseMapping = mutableListOf<Pair<Int, Int>>()
-
-    /** Total number of Lua lines emitted (equals the last line's number). */
-    val lineCount: Int get() = luaLineCount
-
-    // -------------------------------------------------------------------------
-    // Indentation helpers
-    // -------------------------------------------------------------------------
-
-    /** The current indentation depth. */
-    val currentIndent: Int get() = indent
-
-    /** Return the whitespace prefix for [level] indentation steps. */
-    fun indentOf(level: Int): String = indentUnit.repeat(level)
-
-    fun indent() { indent++ }
-    fun dedent() { if (indent > 0) indent-- }
-
-    // -------------------------------------------------------------------------
-    // Output methods
-    // -------------------------------------------------------------------------
-
-    /** Append a complete line (with current indentation + newline). */
-    fun line(text: String = "") {
-        val hint = sourceLineHint
-        // text may contain embedded newlines (e.g. inlined lambda bodies).
-        // Count ALL Lua lines that will be added and record each one.
-        val lineCount = text.count { it == '\n' } + 1  // +1 for the appendLine '\n'
-        if (hint != null) {
-            val start = luaLineCount + 1
-            repeat(lineCount) { i -> _sparseMapping.add((start + i) to hint) }
-        }
-        luaLineCount += lineCount
-
-        if (text.isEmpty()) {
-            sb.appendLine()
-        } else {
-            sb.append(indentUnit.repeat(indent))
-            sb.appendLine(text)
-        }
+    /** Override block closing to use "end" by default if no footer is provided. */
+    override fun closeBlock(footer: String) {
+        val f = footer.ifEmpty { "end" }
+        super.closeBlock(f)
     }
 
-    /** Append raw text without indentation or newline. */
-    fun raw(text: String) {
-        luaLineCount += text.count { it == '\n' }
-        sb.append(text)
-    }
-
-    /** Open a block with [header], increase indent. */
-    fun beginBlock(header: String) {
-        line(header)
-        indent()
-    }
-
-    /** Decrease indent and write [footer]. */
-    fun endBlock(footer: String = "end") {
-        dedent()
-        line(footer)
-    }
-
-    override fun toString(): String = sb.toString()
+    override fun createInnerWriter(): LuaWriter = LuaWriter(indentUnit, indent)
 }

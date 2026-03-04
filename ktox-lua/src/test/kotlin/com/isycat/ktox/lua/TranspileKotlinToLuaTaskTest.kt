@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.gradle.resolveRelativePath
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -8,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Unit tests for the [resolveRelativePath] helper.
+ * Unit tests for the [com.isycat.ktox.lua.gradle.resolveRelativePath] helper.
  *
  * The function must work correctly on all platforms — in particular it must not
  * rely on a specific path separator character, because [File.relativeTo] returns

@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+package com.isycat.ktox.lua.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
@@ -31,7 +31,6 @@ import java.io.File
  * Then run: `./gradlew runLua`
  */
 abstract class RunLuaTask : DefaultTask() {
-
     /**
      * The Lua file to execute, relative to [luaDirectory].
      * Must be set explicitly — there is no default entry point.
@@ -57,7 +56,7 @@ abstract class RunLuaTask : DefaultTask() {
         if (entryPoint.isNullOrBlank()) {
             throw GradleException(
                 "No Lua entry point configured. " +
-                        "Set `kotlinToLua { luaEntryPoint.set(\"Main.lua\") }` in your build script."
+                    "Set `kotlinToLua { luaEntryPoint.set(\"Main.lua\") }` in your build script.",
             )
         }
 
@@ -65,7 +64,7 @@ abstract class RunLuaTask : DefaultTask() {
         val scriptFile = dir.resolve(entryPoint)
         if (!scriptFile.exists()) {
             throw GradleException(
-                "Lua entry point '$entryPoint' not found in ${dir.absolutePath}"
+                "Lua entry point '$entryPoint' not found in ${dir.absolutePath}",
             )
         }
 
@@ -78,21 +77,25 @@ abstract class RunLuaTask : DefaultTask() {
         // Windows and leaking OS file-descriptor slots on every require() call.
         val luaDir = dir
         val searchers = globals["package"]["searchers"]
-        searchers.rawset(2, object : OneArgFunction() {
-            override fun call(modName: LuaValue): LuaValue {
-                // Replace forward slashes with the OS separator so that
-                // "math/Calculator" → "math/Calculator.lua" on Unix
-                //                   → "math\Calculator.lua" on Windows.
-                val moduleRelPath = modName.tojstring().replace('/', File.separatorChar)
-                val file = luaDir.resolve("$moduleRelPath.lua")
-                    .takeIf { it.exists() }
-                    ?: luaDir.resolve("$moduleRelPath${File.separatorChar}init.lua")
-                        .takeIf { it.exists() }
-                    ?: return LuaValue.valueOf("\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'")
-                val source = file.readText()
-                return globals.load(source, "@${file.name}")
-            }
-        })
+        searchers.rawset(
+            2,
+            object : OneArgFunction() {
+                override fun call(modName: LuaValue): LuaValue {
+                    // Replace forward slashes with the OS separator so that
+                    // "math/Calculator" → "math/Calculator.lua" on Unix
+                    //                   → "math\Calculator.lua" on Windows.
+                    val moduleRelPath = modName.tojstring().replace('/', File.separatorChar)
+                    val file =
+                        luaDir.resolve("$moduleRelPath.lua").takeIf { it.exists() }
+                            ?: luaDir
+                                .resolve("$moduleRelPath${File.separatorChar}init.lua")
+                                .takeIf { it.exists() }
+                            ?: return valueOf("\n\tno file '${luaDir.absolutePath}/$moduleRelPath.lua'")
+                    val source = file.readText()
+                    return globals.load(source, "@${file.name}")
+                }
+            },
+        )
 
         // Append the generated Lua directory to the package search path so that
         // require("math/Calculator") resolves to <dir>/math/Calculator.lua
@@ -109,7 +112,8 @@ abstract class RunLuaTask : DefaultTask() {
         try {
             globals.load(scriptFile.readText(), "@${scriptFile.name}").call()
         } catch (e: LuaError) {
-            throw globals.get("debug")
+            throw globals
+                .get("debug")
                 .get("traceback")
                 .call(LuaValue.valueOf(e.message), LuaValue.valueOf(2))
                 .let { LuaError(it) }
