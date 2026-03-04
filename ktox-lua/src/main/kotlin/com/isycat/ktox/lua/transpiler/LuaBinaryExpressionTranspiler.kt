@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KotlinMetadata.BITWISE_AND_OR_TYPES
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -261,16 +262,28 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "$left ~ $right"
                         }
 
-                        // FIXME: This should emit & for numbers (bitwise), or is only for booleans
-                        //    lua and returns and of truthiness
                         KotlinInfix.AND -> {
-                            "$left and $right"
+                            val leftType =
+                                (e.left as? KtNameReferenceExpression)?.let {
+                                    it.resolveLocalVariableType(it.getReferencedName())
+                                }
+                            if (leftType in BITWISE_AND_OR_TYPES) {
+                                "$left & $right"
+                            } else {
+                                "$left and $right"
+                            }
                         }
 
-                        // FIXME: This should emit | for numbers (bitwise), or is only for booleans
-                        //    lua or returns first truthy value
                         KotlinInfix.OR -> {
-                            "$left or $right"
+                            val leftType =
+                                (e.left as? KtNameReferenceExpression)?.let {
+                                    it.resolveLocalVariableType(it.getReferencedName())
+                                }
+                            if (leftType in BITWISE_AND_OR_TYPES) {
+                                "$left | $right"
+                            } else {
+                                "$left or $right"
+                            }
                         }
 
                         KotlinInfix.SHL -> {

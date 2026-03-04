@@ -49,6 +49,9 @@ object KotlinMetadata {
     /** Kotlin scope functions. */
     val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
 
+    /** Types that use bitwise operators for infix `and`, `or` */
+    val BITWISE_AND_OR_TYPES = setOf("Int", "Long", "Short", "Byte")
+
     /**
      * All function names exported by [kotlin.math].
      *

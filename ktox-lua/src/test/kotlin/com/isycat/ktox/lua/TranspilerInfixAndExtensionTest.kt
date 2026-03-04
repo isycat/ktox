@@ -56,7 +56,7 @@ class TranspilerInfixAndExtensionTest {
         val expected =
             """
             function test(a, b)
-                return a and b
+                return a & b
             end
             """.trimIndent()
         assertContains(lua, expected)
@@ -73,7 +73,7 @@ class TranspilerInfixAndExtensionTest {
         val expected =
             """
             function test(a, b)
-                return a or b
+                return a | b
             end
             """.trimIndent()
         assertContains(lua, expected)
