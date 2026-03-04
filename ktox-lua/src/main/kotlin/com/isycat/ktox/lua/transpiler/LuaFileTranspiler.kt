@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
 
 /**
@@ -51,6 +52,7 @@ class LuaFileTranspiler(
     private val symbolIndex: Map<String, String> = emptyMap(),
     private val kotlinRelativePath: String = file.name,
     allFiles: List<KtFile> = listOf(file),
+    val bindingContext: BindingContext = BindingContext.EMPTY,
 ) : KtFileTranspiler(file, allFiles) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
@@ -417,6 +419,9 @@ class LuaFileTranspiler(
         override val hasMain: Boolean
             get() = fileTranspiler.hasMain
 
+        override val bindingContext: BindingContext
+            get() = fileTranspiler.bindingContext
+
         override fun expression(element: KtElement?): String =
             if (element is KtExpression) expressionTranspiler.asExpression(element, this) else ""
 
@@ -426,6 +431,9 @@ class LuaFileTranspiler(
 
         override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
             fileTranspiler.getTranspiler(transpilerClass)
+
+        override fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
+            fileTranspiler.findClassTranspilerOverride(callee)
 
         override fun makeInner(
             writer: TranspilerWriter,

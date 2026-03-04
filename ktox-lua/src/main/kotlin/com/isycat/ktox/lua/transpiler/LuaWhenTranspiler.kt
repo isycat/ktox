@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -14,18 +15,18 @@ object LuaWhenTranspiler : KtWhenTranspiler {
         element: KtWhenExpression,
         context: TranspilerContext,
     ) {
-        transpile(element, context, inline = true)
+        transpile(element, context, Inline.AS_STATEMENT)
     }
 
     override fun transpile(
         e: KtWhenExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String {
         val expressionTranspiler = context.expressionTranspiler
         val writer = context.writer
 
-        if (!inline) {
+        if (!inline.value) {
             val innerWriter = writer.createInnerWriter()
             innerWriter.beginBlock("(function()")
             val bodyTranspiler = expressionTranspiler.makeInner(innerWriter)

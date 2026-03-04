@@ -31,6 +31,10 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.named("test") {
+    dependsOn(":ktox-core:test")
+}
+
 gradlePlugin {
     plugins {
         create("kotlinToLua") {

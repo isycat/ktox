@@ -13,6 +13,6 @@ interface KtWhenTranspiler : KtElementTranspiler<KtWhenExpression> {
     fun transpile(
         e: KtWhenExpression,
         context: TranspilerContext,
-        inline: Boolean,
+        inline: Inline,
     ): String
 }
