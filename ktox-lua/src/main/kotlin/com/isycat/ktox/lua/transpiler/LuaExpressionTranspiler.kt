@@ -54,6 +54,7 @@ import org.jetbrains.kotlin.psi.KtWhenCondition
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
+import org.jetbrains.kotlin.psi.KtWhenEntry
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
@@ -530,27 +531,51 @@ class LuaExpressionTranspiler(
         val bodyTranspiler = if (inline) this else makeInner(writer)
         val subject = e.subjectExpression?.let { bodyTranspiler.transpileExpression(it, context) }
 
-        e.entries
-            .onEachIndexed { index, entry ->
-                val hasConditions = !entry.isElse && !entry.conditions.isEmpty()
-                val header =
-                    "do".takeIf { !hasConditions }
-                        ?: "if ${entry.conditions.join(context, bodyTranspiler, subject)} then"
-                if (index == 0) {
-                    writer.beginBlock(header)
-                } else {
-                    writer.dedent()
-                    writer.line(if (hasConditions) "else$header" else "else")
-                    writer.indent()
+        fun KtWhenEntry.transpile() {
+            when (inline) {
+                true -> bodyTranspiler::transpile
+                false -> bodyTranspiler::transpileStatementAsImplicitReturn
+            }.let { transpile ->
+                transpile(this.expression ?: return@transpile, context)
+            }
+        }
+
+        fun KtWhenEntry.hasConditions() = !isElse && !conditions.isEmpty()
+        when (val singleEntry = e.entries.singleOrNull()) {
+            null,
+            { singleEntry.hasConditions() },
+            -> {
+                e.entries.onEachIndexed { index, entry ->
+                    val header =
+                        "do".takeIf { !entry.hasConditions() }
+                            ?: "if ${entry.conditions.join(context, bodyTranspiler, subject)} then"
+                    if (index == 0) {
+                        writer.beginBlock(header)
+                    } else {
+                        writer.dedent()
+                        writer.line(if (entry.hasConditions()) "else$header" else "else")
+                        writer.indent()
+                    }
+                    entry.transpile()
                 }
-                when (inline) {
-                    true -> bodyTranspiler::transpile
-                    false -> bodyTranspiler::transpileStatementAsImplicitReturn
-                }.let { transpile ->
-                    transpile(entry.expression ?: return@onEachIndexed, context)
+
+                writer.endBlock()
+            }
+
+            else -> {
+                // Handle blocks
+                if (singleEntry.expression is KtBlockExpression) {
+                    singleEntry.transpile()
+                } else {
+                    // if it's not a block then we inline it
+                    //    e.g. `return "always"`
+                    return LuaWriter()
+                        .also { makeInner(it).transpile(singleEntry.expression!!, context) }
+                        .toString()
+                        .trimEnd()
                 }
             }
-        writer.endBlock()
+        }
 
         return "".takeIf { inline }
             ?: writer

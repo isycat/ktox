@@ -50,9 +50,15 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "if n == 1 then")
-        assertContains(lua, "elseif n == 2 then")
-        assertContains(lua, "else")
+        assertContains(lua, """
+    if n == 1 then
+        result = "one"
+    elseif n == 2 then
+        result = "two"
+    else
+        result = "other"
+    end
+""".trim())
     }
 
     @Test
@@ -91,9 +97,15 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "if x > 0 then")
-        assertContains(lua, "elseif x < 0 then")
-        assertContains(lua, "else")
+        assertContains(lua, """
+    if x > 0 then
+        result = "positive"
+    elseif x < 0 then
+        result = "negative"
+    else
+        result = "zero"
+    end
+""".trim())
     }
 
     @Test
@@ -276,7 +288,17 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """type(x) == "number"""")
+        assertContains(lua, """
+            function test(x)
+                local r = ""
+                if type(x) == "number" then
+                    r = "int"
+                else
+                    r = "other"
+                end
+                return r
+            end
+            """.trimIndent())
     }
 
     @Test
@@ -314,11 +336,17 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "(function()")
-        assertContains(lua, "end)()")
-        assertContains(lua, """return "one"""")
-        assertContains(lua, """return "two"""")
-        assertContains(lua, """return "other"""")
+        assertContains(lua, """
+    local r = (function()
+if n == 1 then
+    return "one"
+elseif n == 2 then
+    return "two"
+else
+    return "other"
+end
+end)()
+""".trimIndent())
     }
 
     @Test
@@ -334,16 +362,78 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "(function()")
-        assertContains(lua, "end)()")
-        assertContains(lua, """return "positive"""")
-        assertContains(lua, """return "negative"""")
-        assertContains(lua, """return "zero"""")
+        assertContains(lua, """
+    return (function()
+if x > 0 then
+    return "positive"
+elseif x < 0 then
+    return "negative"
+else
+    return "zero"
+end
+end)()
+""".trimIndent())
     }
 
     // -------------------------------------------------------------------------
     // when - else only
     // -------------------------------------------------------------------------
+    @Test
+    fun `when with one branch and else`() {
+        val lua = transpileSource(
+            """
+        fun test(n: Int): String {
+            var r = ""
+            when (n) {
+                1 -> r = "one"
+                else -> r = "other"
+            }
+            return r
+        }
+        """.trimIndent()
+        )
+        assertContains(lua, """
+        function test(n)
+            local r = ""
+            if n == 1 then
+                r = "one"
+            else
+                r = "other"
+            end
+            return r
+        end
+    """.trimIndent())
+    }
+
+    @Test
+    fun `when with two branches and else`() {
+        val lua = transpileSource(
+            """
+        fun test(n: Int): String {
+            var r = ""
+            when (n) {
+                1 -> r = "one"
+                2 -> r = "two"
+                else -> r = "other"
+            }
+            return r
+        }
+        """.trimIndent()
+        )
+        assertContains(lua, """
+        function test(n)
+            local r = ""
+            if n == 1 then
+                r = "one"
+            elseif n == 2 then
+                r = "two"
+            else
+                r = "other"
+            end
+            return r
+        end
+    """.trimIndent())
+    }
 
     @Test
     fun `when with only else branch`() {
@@ -358,7 +448,86 @@ class TranspilerWhenTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "r = \"always\"")
-        assertFalse(lua.contains("if n =="), "Else-only when should not emit if")
+
+        assertContains(lua, """
+            function test(n)
+                local r = ""
+                r = "always"
+                return r
+            end
+        """.trimIndent())
+    }
+
+    @Test
+    fun `when expression with only block else`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String {
+                return when (n) {
+                    else -> {
+                        val x = "always"
+                        x
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+
+        assertContains(lua, """
+            function test(n)
+                return (function()
+                    local x = "always"
+                    return x
+                end)()
+            end
+        """.trimIndent())
+    }
+
+    @Test
+    fun `when expression with only inline else`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String {
+                return when (n) {
+                    else -> "always"
+                }
+            }
+            """.trimIndent(),
+        )
+
+        assertContains(lua, """
+            function test(n)
+                return "always"
+            end
+        """.trimIndent())
+    }
+
+    @Test
+    fun `when with four cases`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String {
+                return when (n) {
+                    1 -> "one"
+                    2 -> "two"
+                    3 -> "three"
+                    else -> "other"
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """
+    return (function()
+if n == 1 then
+    return "one"
+elseif n == 2 then
+    return "two"
+elseif n == 3 then
+    return "three"
+else
+    return "other"
+end
+end)()
+""".trimIndent())
     }
 }
