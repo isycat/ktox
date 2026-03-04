@@ -21,8 +21,9 @@ import com.isycat.ktox.core.BaseTranspilerWriter
  *   an already-indented context (e.g. a lambda body).
  */
 class LuaWriter(
+    indentUnit: String = "    ",
     initialIndent: Int = 0,
-) : BaseTranspilerWriter(initialIndent = initialIndent) {
+) : BaseTranspilerWriter(indentUnit = indentUnit, initialIndent = initialIndent) {
     /** Append an empty line. */
     fun line() = line("")
 
@@ -32,5 +33,5 @@ class LuaWriter(
         super.closeBlock(f)
     }
 
-    override fun createInnerWriter(): LuaWriter = LuaWriter(currentIndent + 1)
+    override fun createInnerWriter(): LuaWriter = LuaWriter(indentUnit, indent)
 }

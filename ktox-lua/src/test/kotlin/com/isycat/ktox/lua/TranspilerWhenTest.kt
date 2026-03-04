@@ -338,15 +338,15 @@ class TranspilerWhenTest {
         )
         assertContains(lua, """
     local r = (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-else
-    return "other"
-end
-end)()
-""".trimIndent())
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        else
+            return "other"
+        end
+    end)()
+""".trim())
     }
 
     @Test
@@ -364,15 +364,15 @@ end)()
         )
         assertContains(lua, """
     return (function()
-if x > 0 then
-    return "positive"
-elseif x < 0 then
-    return "negative"
-else
-    return "zero"
-end
-end)()
-""".trimIndent())
+        if x > 0 then
+            return "positive"
+        elseif x < 0 then
+            return "negative"
+        else
+            return "zero"
+        end
+    end)()
+""".trim())
     }
 
     // -------------------------------------------------------------------------
@@ -474,13 +474,13 @@ end)()
         )
 
         assertContains(lua, """
-            function test(n)
-                return (function()
-                    local x = "always"
-                    return x
-                end)()
-            end
-        """.trimIndent())
+        function test(n)
+            return (function()
+                local x = "always"
+                return x
+            end)()
+        end
+    """.trimIndent())
     }
 
     @Test
@@ -496,10 +496,12 @@ end)()
         )
 
         assertContains(lua, """
-            function test(n)
+        function test(n)
+            return (function()
                 return "always"
-            end
-        """.trimIndent())
+            end)()
+        end
+    """.trimIndent())
     }
 
     @Test
@@ -518,16 +520,16 @@ end)()
         )
         assertContains(lua, """
     return (function()
-if n == 1 then
-    return "one"
-elseif n == 2 then
-    return "two"
-elseif n == 3 then
-    return "three"
-else
-    return "other"
-end
-end)()
-""".trimIndent())
+        if n == 1 then
+            return "one"
+        elseif n == 2 then
+            return "two"
+        elseif n == 3 then
+            return "three"
+        else
+            return "other"
+        end
+    end)()
+""".trim())
     }
 }
