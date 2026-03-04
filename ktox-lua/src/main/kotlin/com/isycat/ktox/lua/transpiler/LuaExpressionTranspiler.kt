@@ -8,7 +8,6 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
-import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -1016,22 +1015,36 @@ class LuaExpressionTranspiler(
             }
         if (datetimeLua != null) return "$datetimeLua($args)"
 
-        // Detect constructor calls: an unqualified name with an upper-case first
-        // letter that is NOT in the replacements map (those are string literals).
-        // Calls with explicit type arguments (e.g. assertType<Foo>()) are excluded
-        // since those are generic function calls, not constructors.
-        val isConstructorCall =
-            calleeRef != null &&
-                callee.firstOrNull()?.isUpperCase() == true &&
-                replacements[callee] == null &&
-                e.typeArguments.isEmpty()
-
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
         return when {
             invokeOverload != null -> "$callee:invoke($args)"
-            isConstructorCall -> "$callee:new($args)"
+            isConstructorCall(e, callee, calleeRef) -> transpileConstructorCall(e, context)
             else -> "$callee($args)"
         }
+    }
+
+    /**
+     * Overrides the base constructor call detection to additionally exclude names that
+     * appear in the [replacements] map (those are rendered as string literals, not constructors).
+     */
+    override fun isConstructorCall(
+        e: KtCallExpression,
+        callee: String,
+        calleeRef: KtNameReferenceExpression?,
+    ): Boolean = super<KtExpressionTranspiler>.isConstructorCall(e, callee, calleeRef) && replacements[callee] == null
+
+    /**
+     * Transpiles a constructor call in Lua using the `:new(args)` pattern.
+     * Example: `MyClass(arg1, arg2)` → `MyClass:new(arg1, arg2)`
+     */
+    override fun transpileConstructorCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val args = transpileArgs(e, context)
+        return "$callee:new($args)"
     }
 
     /**
@@ -1309,33 +1322,15 @@ class LuaExpressionTranspiler(
         writer.line("local $name = $value")
     }
 
-    override fun transpileStatementAsImplicitReturn(
+    /**
+     * Transpiles a value-producing expression as an implicit return in Lua.
+     * Handles null-safe chains by emitting a `do...end` block with `return` at each exit,
+     * or simply emits `return <expr>` for regular expressions.
+     */
+    override fun transpileImplicitReturnValueExpression(
         expression: KtExpression,
         context: TranspilerContext,
     ) {
-        writer.sourceLineHint = expression.kotlinLine()
-        when (expression) {
-            // Already a return — delegate unchanged.
-            is KtReturnExpression,
-            // Declarations don't produce a value.
-            is KtProperty,
-            // Pure control-flow: no value to return.
-            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
-            is KtBreakExpression, is KtContinueExpression,
-            // These terminate, don't return a value.
-            is KtThrowExpression, is KtTryExpression,
-            // A bare block — delegate to normal statement handling.
-            is KtBlockExpression,
-            -> {
-                transpile(expression, context)
-                return
-            }
-
-            else -> {
-                Unit
-            }
-        }
-
         // Null-safe chain → desugar into do…end block, with `return` at each exit.
         val chain = expression.extractNullSafeChain()
         if (chain != null) {

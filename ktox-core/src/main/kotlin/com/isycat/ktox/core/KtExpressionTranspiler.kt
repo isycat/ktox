@@ -467,11 +467,69 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpile [expression] as the last expression of a lambda body, treating it as
      * an implicit return when it produces a value.
+     *
+     * The default implementation handles Kotlin-specific non-value-producing statements
+     * (declarations, control-flow, etc.) by delegating them to [transpile] unchanged,
+     * and routes all other value-producing expressions to [transpileImplicitReturnValueExpression].
      */
     fun transpileStatementAsImplicitReturn(
         expression: KtExpression,
         context: TranspilerContext,
+    ) {
+        getTranspilerWriter().sourceLineHint = expression.kotlinLine()
+        when (expression) {
+            // Already a return — delegate unchanged.
+            is KtReturnExpression,
+            // Declarations don't produce a value.
+            is KtProperty,
+            // Pure control-flow: no value to return.
+            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
+            is KtBreakExpression, is KtContinueExpression,
+            // These terminate, don't return a value.
+            is KtThrowExpression, is KtTryExpression,
+            // A bare block — delegate to normal statement handling.
+            is KtBlockExpression,
+            -> {
+                transpile(expression, context)
+                return
+            }
+
+            else -> Unit
+        }
+        transpileImplicitReturnValueExpression(expression, context)
+    }
+
+    /**
+     * Transpiles a value-producing expression as an implicit return.
+     * Called by the default implementation of [transpileStatementAsImplicitReturn] for
+     * expressions that produce a value (i.e. not a declaration, loop, throw, etc.).
+     */
+    fun transpileImplicitReturnValueExpression(
+        expression: KtExpression,
+        context: TranspilerContext,
     )
+
+    /**
+     * Determines whether a call expression is a constructor call.
+     *
+     * The default implementation checks that the callee is an unqualified name reference
+     * whose first character is upper-case and that the call has no explicit type arguments.
+     * Implementors may override this to apply additional constraints.
+     */
+    fun isConstructorCall(
+        e: KtCallExpression,
+        callee: String,
+        calleeRef: KtNameReferenceExpression?,
+    ): Boolean = calleeRef != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty()
+
+    /**
+     * Transpiles a detected constructor call expression.
+     * Example: `MyClass(arg1, arg2)` → target-language constructor syntax.
+     */
+    fun transpileConstructorCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String
 
     /**
      * Transpiles a `null` literal.
