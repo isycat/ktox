@@ -1,9 +1,27 @@
 package com.isycat.ktox.core
 
 /**
+ * Kotlin infix and standard extension function names.
+ */
+object KotlinInfix {
+    const val RANGE_UNTIL: String = "rangeUntil"
+    const val STEP: String = "step"
+    const val TO: String = "to"
+    const val XOR: String = "xor"
+    const val AND: String = "and"
+    const val OR: String = "or"
+    const val SHL: String = "shl"
+    const val SHR: String = "shr"
+    const val USHR: String = "ushr"
+    const val ZIP: String = "zip"
+    const val MATCHES: String = "matches"
+}
+
+/**
  * Kotlin-specific constants and metadata that are independent of the target language.
  */
 object KotlinMetadata {
+
     /** Kotlin scope functions. */
     val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
 
@@ -87,7 +105,7 @@ object KotlinMetadata {
             "/" to "div",
             "%" to "rem",
             ".." to "rangeTo",
-            "..<" to "rangeUntil",
+            "..<" to KotlinInfix.RANGE_UNTIL,
             "in" to "contains",
             "()" to "invoke",
             "[]" to "get",
@@ -159,7 +177,7 @@ object KotlinMetadata {
             "sortedByDescending",
             "groupBy",
             "associateBy",
-            "zip",
+            KotlinInfix.ZIP,
             "contains",
             "toList",
             "plus",
@@ -168,7 +186,7 @@ object KotlinMetadata {
             "drop",
             "joinToString",
             "isNullOrEmpty",
-            "matches",
+            KotlinInfix.MATCHES,
         )
 
     /**

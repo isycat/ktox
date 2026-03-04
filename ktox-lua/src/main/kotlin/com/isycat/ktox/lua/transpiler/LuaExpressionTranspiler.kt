@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -301,7 +302,7 @@ class LuaExpressionTranspiler(
         // Detect `step` wrapping: (coreRange) step n
         val (coreRange, stepExpression) =
             if (range is KtBinaryExpression &&
-                range.operationReference.text == "step"
+                range.operationReference.text == KotlinInfix.STEP
             ) {
                 Pair(range.left, transpileExpression(range.right, context))
             } else {

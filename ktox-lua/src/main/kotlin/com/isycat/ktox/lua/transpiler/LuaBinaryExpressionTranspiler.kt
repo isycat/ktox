@@ -8,6 +8,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KotlinInfix
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -148,7 +149,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         ?.let { return it }
                     val rhs = e.right
                     return when {
-                        rhs is KtBinaryExpression && rhs.operationReference.text == "to" -> {
+                        rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
                             "$left = ktox_mapPlus($left, $right)"
                         }
 
@@ -209,45 +210,45 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
                 else -> {
                     return when (val opText = e.operationReference.text) {
-                        "rangeUntil" -> {
-                            resolveCompoundAssignOverload("rangeUntil", left, right, e.left, context)
-                                ?: resolveCompoundAssignOverload("rangeUntil", left, right, e.right, context)
+                        KotlinInfix.RANGE_UNTIL -> {
+                            resolveCompoundAssignOverload(KotlinInfix.RANGE_UNTIL, left, right, e.left, context)
+                                ?: resolveCompoundAssignOverload(KotlinInfix.RANGE_UNTIL, left, right, e.right, context)
                                 ?: "ktox_rangeUntil($left, $right)"
                         }
 
-                        "step" -> {
+                        KotlinInfix.STEP -> {
                             "$left, $right"
                         }
 
-                        "to" -> {
+                        KotlinInfix.TO -> {
                             "{$left, $right}"
                         }
 
-                        "xor" -> {
+                        KotlinInfix.XOR -> {
                             "$left ~ $right"
                         }
 
-                        "and" -> {
+                        KotlinInfix.AND -> {
                             "$left & $right"
                         }
 
-                        "or" -> {
+                        KotlinInfix.OR -> {
                             "$left | $right"
                         }
 
-                        "shl" -> {
+                        KotlinInfix.SHL -> {
                             "$left << $right"
                         }
 
-                        "shr", "ushr" -> {
+                        KotlinInfix.SHR, KotlinInfix.USHR -> {
                             "$left >> $right"
                         }
 
-                        "zip" -> {
+                        KotlinInfix.ZIP -> {
                             "ktox_zip($left, $right)"
                         }
 
-                        "matches" -> {
+                        KotlinInfix.MATCHES -> {
                             "ktox_matches($left, $right)"
                         }
 
@@ -320,7 +321,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             rangeExpression.operationToken == KtTokens.RANGE || rangeExpression.operationToken == KtTokens.RANGE_UNTIL || opRef == "rangeTo" || opRef == "rangeUntil" -> {
                 val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
                 val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                if (rangeExpression.operationToken == KtTokens.RANGE_UNTIL || opRef == "rangeUntil") {
+                if (rangeExpression.operationToken == KtTokens.RANGE_UNTIL || opRef == KotlinInfix.RANGE_UNTIL) {
                     "($target >= $lo and $target < $hi)"
                 } else {
                     "($target >= $lo and $target <= $hi)"
