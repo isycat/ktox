@@ -7,7 +7,6 @@ import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
 import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
@@ -33,27 +32,21 @@ import java.io.File
  * ```
  */
 open class KotlinParser : AutoCloseable {
-
     private val disposable = Disposer.newDisposable("KotlinParser")
 
-    /** PSI factory shared by all parse calls on this instance. */
-    protected val psiFactory: KtPsiFactory
-    
     val project get() = env.project
 
-    private lateinit var env: KotlinCoreEnvironment
-
-    init {
-        val config = CompilerConfiguration().apply {
-            put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
-        }
-        env = KotlinCoreEnvironment.createForProduction(
+    private val env: KotlinCoreEnvironment =
+        KotlinCoreEnvironment.createForProduction(
             disposable,
-            config,
+            CompilerConfiguration().apply {
+                put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
+            },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         )
-        psiFactory = KtPsiFactory(env.project, markGenerated = false)
-    }
+
+    /** PSI factory shared by all parse calls on this instance. */
+    protected val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)
 
     /**
      * Parse [sourceFile] and return its PSI representation as a [KtFile].
@@ -61,15 +54,13 @@ open class KotlinParser : AutoCloseable {
      * The file is read from disk on each call.  Callers that need to parse
      * the same file multiple times should cache the result themselves.
      */
-    fun parseFile(sourceFile: File): KtFile =
-        psiFactory.createFile(sourceFile.name, sourceFile.readText())
+    fun parseFile(sourceFile: File): KtFile = psiFactory.createFile(sourceFile.name, sourceFile.readText())
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],
      * or an empty string if there is none.
      */
-    fun packageOf(sourceFile: File): String =
-        parseFile(sourceFile).packageFqName.asString()
+    fun packageOf(sourceFile: File): String = parseFile(sourceFile).packageFqName.asString()
 
     /**
      * Build a symbol index mapping every top-level Kotlin declaration FQN to
@@ -92,23 +83,33 @@ open class KotlinParser : AutoCloseable {
         rootNamespace: String = "",
     ): Map<String, String> {
         val index = mutableMapOf<String, String>()
-        val rootPrefix = if (rootNamespace.isNotEmpty())
-            rootNamespace.replace('.', '/') + "/"
-        else ""
+        val rootPrefix =
+            if (rootNamespace.isNotEmpty()) {
+                rootNamespace.replace('.', '/') + "/"
+            } else {
+                ""
+            }
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
                 val pkg = ktFile.packageFqName.asString()
-                val requirePath = run {
-                    val srcDir = sourceDirs.firstOrNull { file.startsWith(it) }
-                    val rel = if (srcDir != null)
-                        file.relativeTo(srcDir).invariantSeparatorsPath
-                    else file.name
-                    val stripped = if (rootPrefix.isNotEmpty() && rel.startsWith(rootPrefix))
-                        rel.removePrefix(rootPrefix)
-                    else rel
-                    stripped.removeSuffix(".kt")
-                }
+                val requirePath =
+                    run {
+                        val srcDir = sourceDirs.firstOrNull { file.startsWith(it) }
+                        val rel =
+                            if (srcDir != null) {
+                                file.relativeTo(srcDir).invariantSeparatorsPath
+                            } else {
+                                file.name
+                            }
+                        val stripped =
+                            if (rootPrefix.isNotEmpty() && rel.startsWith(rootPrefix)) {
+                                rel.removePrefix(rootPrefix)
+                            } else {
+                                rel
+                            }
+                        stripped.removeSuffix(".kt")
+                    }
                 for (decl in ktFile.declarations) {
                     val name = (decl as? KtNamedDeclaration)?.name ?: continue
                     val fqn = if (pkg.isEmpty()) name else "$pkg.$name"
@@ -119,37 +120,6 @@ open class KotlinParser : AutoCloseable {
             }
         }
         return index
-    }
-
-    /**
-     * Finds any annotation on [annotated] that carries the `@TranspilerOverride`
-     * annotation.
-     *
-     * To support this without a full TypeContext, we check if the annotation's
-     * declaration is among the [sourceFiles] and if it is annotated with
-     * `@TranspilerOverride`.
-     */
-    fun findTranspilerOverride(
-        annotated: KtAnnotated,
-        sourceFiles: Iterable<KtFile>,
-    ): Pair<String, String>? {
-        for (entry in annotated.annotationEntries) {
-            val shortName = entry.shortName?.asString() ?: continue
-            // Search for the declaration of this annotation
-            for (file in sourceFiles) {
-                val decl = file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
-                    .firstOrNull { it.isAnnotation() && it.name == shortName } ?: continue
-
-                val overrideEntry = decl.annotationEntries.firstOrNull {
-                    it.shortName?.asString() == KtTranspilerOverride::class.simpleName
-                } ?: continue
-
-                val transpilerClass = stringArgument(overrideEntry, 0) ?: continue
-                val target = enumArgument(overrideEntry, 1) ?: continue
-                return transpilerClass to target
-            }
-        }
-        return null
     }
 
     override fun close() {
