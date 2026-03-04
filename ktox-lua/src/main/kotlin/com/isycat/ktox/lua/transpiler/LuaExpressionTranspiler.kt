@@ -565,7 +565,15 @@ class LuaExpressionTranspiler(
             else -> {
                 // Handle blocks
                 if (singleEntry.expression is KtBlockExpression) {
-                    singleEntry.transpile()
+                    if (inline) {
+                        singleEntry.transpile()
+                    } else {
+                        // Directly return the transpiled body inside the function wrapper
+                        return "(function()\n${transpileBody(
+                            singleEntry.expression as KtBlockExpression,
+                            context,
+                        )}\n    end)()"
+                    }
                 } else {
                     // if it's not a block then we inline it
                     //    e.g. `return "always"`
