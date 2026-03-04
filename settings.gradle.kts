@@ -2,6 +2,7 @@ rootProject.name = "ktox"
 
 include("ktox-core")
 include("ktox-lua")
+include("ktox-cpp")
 include("ktox-annotations")
 
 // Include the example project as a composite build so that IDEs (IntelliJ IDEA)
