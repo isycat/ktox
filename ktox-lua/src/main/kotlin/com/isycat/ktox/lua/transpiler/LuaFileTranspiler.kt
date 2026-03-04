@@ -573,21 +573,45 @@ class LuaFileTranspiler(
      * so the transpiler can emit `obj:METHOD(arg)` (in-place mutation) instead of the
      * default re-assignment pattern.
      */
-    private fun collectOperatorOverloadClasses(): Map<String, Set<String>> =
+    private fun collectOperatorOverloadClasses(): Map<String, Set<String>> {
+        val result = mutableMapOf<String, Set<String>>()
+        
+        // Classes in this file
         file.declarations
-            .filterIsInstance<KtClass>()
-            .mapNotNull { cls ->
+            .filterIsInstance<KtClassOrObject>()
+            .forEach { cls ->
                 val ops =
                     cls.body
                         ?.declarations
                         ?.filterIsInstance<KtNamedFunction>()
                         ?.filter { func ->
                             func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                                func.name in KotlinMetadata.COMPOUND_ASSIGN_METHOD_NAMES
+                                func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
                         }?.mapNotNull { it.name }
                         ?.toSet()
-                if (!ops.isNullOrEmpty()) cls.name?.let { it to ops } else null
-            }.toMap()
+                if (!ops.isNullOrEmpty()) {
+                    cls.name?.let { 
+                        result[it] = ops 
+                    }
+                }
+            }
+            
+        // Also look at top-level functions in this file that are operators
+        // (extensions)
+        file.declarations
+            .filterIsInstance<KtNamedFunction>()
+            .filter { it.hasModifier(KtTokens.OPERATOR_KEYWORD) }
+            .forEach { func ->
+                val receiverType = func.receiverTypeReference?.text?.substringBefore("<")?.substringBefore("?")?.trim()
+                val opName = func.name
+                if (receiverType != null && opName != null && opName in KotlinMetadata.OPERATOR_METHOD_NAMES) {
+                    val existing = result[receiverType] ?: emptySet()
+                    result[receiverType] = existing + opName
+                }
+            }
+            
+        return result
+    }
 
     /**
      * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents

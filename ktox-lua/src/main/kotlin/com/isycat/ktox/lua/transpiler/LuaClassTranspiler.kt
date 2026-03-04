@@ -34,6 +34,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             "div" to "__div",
             "rem" to "__mod",
             "equals" to "__eq",
+            "rangeTo" to "__concat",
         )
 
     /**
@@ -44,6 +45,7 @@ object LuaClassTranspiler : KtClassTranspiler {
      */
     private val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
         mapOf(
+            "unaryPlus" to "__add", // Not really supported as unary in Lua < 5.4 but used by some patterns
             "unaryMinus" to "__unm",
             "toString" to "__tostring",
         )

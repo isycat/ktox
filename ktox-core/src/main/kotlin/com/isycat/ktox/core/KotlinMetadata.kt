@@ -65,29 +65,61 @@ object KotlinMetadata {
         )
 
     /**
-     * The set of Kotlin compound-assignment operator method names.
-     *
-     * When `obj OP= arg` is detected and `obj` resolves to a user-defined
-     * class that defines one of these as an `operator fun`, the transpiler
-     * emits `obj:METHOD(arg)` (in-place mutation) instead of the default
-     * re-assignment pattern `obj = obj OP arg`.
-     *
-     * | Kotlin token | method name  |
-     * |--------------|--------------|
-     * | `+=`         | plusAssign   |
-     * | `-=`         | minusAssign  |
-     * | `*=`         | timesAssign  |
-     * | `/=`         | divAssign    |
-     * | `%=`         | remAssign    |
+     * Maps Kotlin unary operator tokens to their method names.
      */
-    val COMPOUND_ASSIGN_METHOD_NAMES: Set<String> =
-        setOf(
-            "plusAssign",
-            "minusAssign",
-            "timesAssign",
-            "divAssign",
-            "remAssign",
+    val UNARY_OPERATOR_MAP: Map<String, String> =
+        mapOf(
+            "++" to "inc",
+            "--" to "dec",
+            "+" to "unaryPlus",
+            "-" to "unaryMinus",
+            "!" to "not",
         )
+
+    /**
+     * Maps Kotlin binary operator tokens/names to their method names.
+     */
+    val BINARY_OPERATOR_MAP: Map<String, String> =
+        mapOf(
+            "+" to "plus",
+            "-" to "minus",
+            "*" to "times",
+            "/" to "div",
+            "%" to "rem",
+            ".." to "rangeTo",
+            "..<" to "rangeUntil",
+            "in" to "contains",
+            "()" to "invoke",
+            "[]" to "get",
+            "<" to "compareTo",
+            ">" to "compareTo",
+            "<=" to "compareTo",
+            ">=" to "compareTo",
+            "==" to "equals",
+            "!=" to "equals",
+            "!in" to "contains",
+        )
+
+    /**
+     * Maps Kotlin compound-assignment operator tokens to their method names.
+     */
+    val COMPOUND_ASSIGN_MAP: Map<String, String> =
+        mapOf(
+            "+=" to "plusAssign",
+            "-=" to "minusAssign",
+            "*=" to "timesAssign",
+            "/=" to "divAssign",
+            "%=" to "remAssign",
+        )
+
+    /**
+     * All Kotlin operator method names (unary, binary, and compound-assignment).
+     */
+    val OPERATOR_METHOD_NAMES: Set<String> =
+        UNARY_OPERATOR_MAP.values.toSet() +
+            BINARY_OPERATOR_MAP.values.toSet() +
+            COMPOUND_ASSIGN_MAP.values.toSet() +
+            setOf("set", "iterator", "hasNext", "next", "plusAssign", "minusAssign", "timesAssign", "divAssign", "remAssign")
 
     /**
      * Kotlin collection / iterable extension functions.

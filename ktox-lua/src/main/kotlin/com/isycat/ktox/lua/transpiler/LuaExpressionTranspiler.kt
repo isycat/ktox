@@ -4,6 +4,7 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
@@ -352,11 +353,29 @@ class LuaExpressionTranspiler(
                 }
 
                 else -> {
-                    writer.beginBlock("for _, $param in ipairs(${transpileExpression(range, context)}) do")
+                    val receiver = transpileExpression(range, context)
+                    val varType = (range as? KtNameReferenceExpression)?.let { ref ->
+                        ref.resolveLocalVariableType(ref.getReferencedName())
+                    } ?: (range as? KtThisExpression)?.let { "this" }
+                    
+                    if (varType != null && "iterator" in (operatorOverloadClasses[varType] ?: emptySet())) {
+                        writer.beginBlock("for $param in $receiver:iterator() do")
+                    } else {
+                        writer.beginBlock("for _, $param in ipairs($receiver) do")
+                    }
                 }
             }
         } else {
-            writer.beginBlock("for _, $param in ipairs(${transpileExpression(range, context)}) do")
+            val receiver = transpileExpression(range, context)
+            val varType = (range as? KtNameReferenceExpression)?.let { ref ->
+                ref.resolveLocalVariableType(ref.getReferencedName())
+            } ?: (range as? KtThisExpression)?.let { "this" }
+            
+            if (varType != null && "iterator" in (operatorOverloadClasses[varType] ?: emptySet())) {
+                writer.beginBlock("for $param in $receiver:iterator() do")
+            } else {
+                writer.beginBlock("for _, $param in ipairs($receiver) do")
+            }
         }
         expression.body?.let { transpile(it, context) }
         writer.endBlock()
@@ -445,6 +464,48 @@ class LuaExpressionTranspiler(
         expression: KtExpression,
         context: TranspilerContext,
     ) {
+        if (expression is KtBinaryExpression && expression.operationToken == KtTokens.EQ) {
+            val left = expression.left
+            if (left is KtArrayAccessExpression) {
+                val arrayExpr = left.arrayExpression
+                val varType = (arrayExpr as? KtNameReferenceExpression)?.let { ref ->
+                    ref.resolveLocalVariableType(ref.getReferencedName())
+                } ?: (arrayExpr as? KtThisExpression)?.let { "this" }
+                
+                val resolvedVarType = varType ?: if (arrayExpr is KtNameReferenceExpression) {
+                    val thisType = ownerClass?.name
+                    if (thisType != null) {
+                        // Check if thisType has a property with the same name as the reference
+                        val hasProperty = ownerClass?.declarations?.any { it is KtProperty && it.name == arrayExpr.getReferencedName() } ?: false
+                        if (hasProperty) {
+                            // We need to find the type of that property. 
+                            // For simplicity in this transpiler, we'll try to resolve it from the class body.
+                            ownerClass?.declarations?.filterIsInstance<KtProperty>()
+                                ?.find { it.name == arrayExpr.getReferencedName() }
+                                ?.let { prop ->
+                                    val typeText = prop.typeReference?.text ?: (prop.initializer as? KtCallExpression)?.calleeExpression?.text
+                                    typeText?.substringBefore("<")?.substringBefore("?")?.trim()
+                                }
+                        } else null
+                    } else null
+                } else null
+
+                val arr = transpileExpression(arrayExpr, context)
+                val indices = left.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+                val right = transpileExpression(expression.right, context)
+
+                if (resolvedVarType != null && "set" in (operatorOverloadClasses[resolvedVarType] ?: emptySet())) {
+                    writer.line("$arr:set($indices, $right)")
+                    return
+                }
+                
+                // Use Lua assignment syntax if not an operator overload.
+                // We use indices joined with '][' for multi-dimensional support.
+                val indexText = left.indexExpressions.joinToString("][") { transpileExpression(it, context) }
+                writer.line("$arr[$indexText] = $right")
+                return
+            }
+        }
         val text = transpileExpression(expression, context)
         if (text.isNotEmpty()) writer.line(text)
     }
@@ -951,7 +1012,12 @@ class LuaExpressionTranspiler(
                 replacements[callee] == null &&
                 e.typeArguments.isEmpty()
 
-        return if (isConstructorCall) "$callee:new($args)" else "$callee($args)"
+        val invokeOverload = resolveUnaryOverload("invoke", callee, e.calleeExpression)
+        return when {
+            invokeOverload != null -> "$callee:invoke($args)"
+            isConstructorCall -> "$callee:new($args)"
+            else -> "$callee($args)"
+        }
     }
 
     /**
@@ -963,9 +1029,25 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.baseExpression, context)
+        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
+        if (methodName != null) {
+            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
+            if (overload != null) {
+                return if (methodName == "inc" || methodName == "dec") {
+                    "$operand = $overload"
+                } else {
+                    overload
+                }
+            }
+        }
+
         return when (e.operationToken) {
             KtTokens.MINUS -> {
                 "-$operand"
+            }
+
+            KtTokens.PLUS -> {
+                operand
             }
 
             KtTokens.EXCL -> {
@@ -973,7 +1055,6 @@ class LuaExpressionTranspiler(
             }
 
             KtTokens.PLUSPLUS -> {
-                // handled as statement
                 "$operand = $operand + 1"
             }
 
@@ -996,16 +1077,51 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.baseExpression, context)
-        return when (e.operationToken) {
-            KtTokens.PLUSPLUS -> "$operand = $operand + 1"
+        val methodName = KotlinMetadata.UNARY_OPERATOR_MAP[e.operationReference.text]
+        if (methodName != null) {
+            val overload = resolveUnaryOverload(methodName, operand, e.baseExpression)
+            if (overload != null) {
+                return if (methodName == "inc" || methodName == "dec") {
+                    "$operand = $overload"
+                } else {
+                    overload
+                }
+            }
+        }
 
-            KtTokens.MINUSMINUS -> "$operand = $operand - 1"
+        return when (e.operationToken) {
+            KtTokens.PLUSPLUS -> {
+                "$operand = $operand + 1"
+            }
+
+            KtTokens.MINUSMINUS -> {
+                "$operand = $operand - 1"
+            }
 
             KtTokens.EXCLEXCL -> operand
 
             // non-null assertion – no-op in Lua
             else -> "$operand${e.operationReference.text}"
         }
+    }
+
+    /**
+     * Checks whether [operandExpr] resolves to a class in [operatorOverloadClasses] that
+     * defines `operator fun [methodName]`.
+     */
+    private fun resolveUnaryOverload(
+        methodName: String,
+        operand: String,
+        operandExpr: KtExpression?,
+    ): String? {
+        if (operatorOverloadClasses.isEmpty()) return null
+        val ref = operandExpr as? KtNameReferenceExpression ?: return null
+        val varName = ref.getReferencedName()
+        val varType = ref.resolveLocalVariableType(varName)
+        if (varType == null) return null
+        val ops = operatorOverloadClasses[varType] ?: emptySet()
+        if (methodName !in ops) return null
+        return "$operand:$methodName()"
     }
 
     /**
@@ -1057,9 +1173,42 @@ class LuaExpressionTranspiler(
         e: KtArrayAccessExpression,
         context: TranspilerContext,
     ): String {
-        val arr = transpileExpression(e.arrayExpression, context)
-        val indices = e.indexExpressions.joinToString("][") { transpileExpression(it, context) }
-        return "$arr[$indices]"
+        val arrayExpr = e.arrayExpression
+        val varType = (arrayExpr as? KtNameReferenceExpression)?.let { ref ->
+            ref.resolveLocalVariableType(ref.getReferencedName())
+        } ?: (arrayExpr as? KtThisExpression)?.let { "this" }
+
+        // If we can't resolve the variable type directly, check if it's a property on 'this'
+        val resolvedVarType = varType ?: if (arrayExpr is KtNameReferenceExpression) {
+            val thisType = ownerClass?.name
+            if (thisType != null) {
+                ownerClass?.declarations?.filterIsInstance<KtProperty>()
+                    ?.find { it.name == arrayExpr.getReferencedName() }
+                    ?.let { prop ->
+                        val typeText = prop.typeReference?.text ?: (prop.initializer as? KtCallExpression)?.calleeExpression?.text
+                        typeText?.substringBefore("<")?.substringBefore("?")?.trim()
+                    }
+            } else null
+        } else null
+
+        val arr = transpileExpression(arrayExpr, context)
+        
+        // Check if we are on the left-hand side of an assignment.
+        // We do this by checking if our parent is a KtBinaryExpression with token EQ
+        // and we are its 'left' child.
+        var p: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = e.parent
+        while (p is org.jetbrains.kotlin.psi.KtQualifiedExpression) {
+            p = p.parent
+        }
+        val isLhsOfAssignment = p is KtBinaryExpression && p.operationToken == KtTokens.EQ && (p.left == e || (p.left as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression == e)
+
+        if (!isLhsOfAssignment && resolvedVarType != null && "get" in (operatorOverloadClasses[resolvedVarType] ?: emptySet())) {
+            val indices = e.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+            return "$arr:get($indices)"
+        }
+        
+        val indexText = e.indexExpressions.joinToString("][") { transpileExpression(it, context) }
+        return "$arr[$indexText]"
     }
 
     /**

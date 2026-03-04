@@ -100,33 +100,75 @@ val KtExpression?.isMapConstructor: Boolean
     }
 
 /**
- * Attempt to resolve the declared type of local variable [varName] visible
- * at [context] by scanning the statements of its enclosing block expressions.
+ * Attempt to resolve the declared type of variable [varName] visible
+ * at [context] by scanning enclosing blocks, function parameters, and class properties.
  */
 fun KtExpression.resolveLocalVariableType(varName: String): String? {
-    var block = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(this, KtBlockExpression::class.java)
-    while (block != null) {
-        for (stmt in block.statements) {
-            val prop = stmt as? KtProperty ?: continue
-            if (prop.name != varName) continue
-            // Explicit type annotation: val cat: CoolCat = ...
-            val typeRef = prop.typeReference
-            if (typeRef != null) {
-                return typeRef.text
-                    .substringBefore("<")
-                    .substringBefore("?")
-                    .trim()
+    // 1. Scan enclosing blocks for local properties.
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
+    while (current != null) {
+        if (current is KtBlockExpression) {
+            for (stmt in current.statements) {
+                if (stmt.textOffset >= textOffset) break
+                val prop = stmt as? KtProperty ?: continue
+                if (prop.name != varName) continue
+                val type = resolveTypeFromProperty(prop)
+                if (type != null) return type
             }
-            // Infer from constructor-call initializer: val cat = CoolCat(...)
-            val init = prop.initializer
-            if (init is KtCallExpression) {
-                return (init.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        } else if (current is KtNamedFunction) {
+            for (param in current.valueParameters) {
+                if (param.name == varName) {
+                    val typeRef = param.typeReference
+                    if (typeRef != null) return typeRef.text.cleanType()
+                }
+            }
+        } else if (current is KtClassOrObject) {
+            for (decl in current.declarations) {
+                val prop = decl as? KtProperty ?: continue
+                if (prop.name == varName) {
+                    val type = resolveTypeFromProperty(prop)
+                    if (type != null) return type
+                }
+            }
+            if (current is KtClass) {
+                for (param in current.primaryConstructorParameters) {
+                    if (param.name == varName) {
+                        val typeRef = param.typeReference
+                        if (typeRef != null) return typeRef.text.cleanType()
+                    }
+                }
             }
         }
-        block = org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil.getParentOfType(block, KtBlockExpression::class.java)
+        current = current.parent
+    }
+    // Fallback: search anywhere in the file for class declarations (too broad but might work for simple tests)
+    val file = this.containingFile as? KtFile ?: return null
+    for (decl in file.declarations) {
+        if (decl is KtProperty && decl.name == varName) {
+            val type = resolveTypeFromProperty(decl)
+            if (type != null) return type
+        }
     }
     return null
 }
+
+private fun resolveTypeFromProperty(prop: KtProperty): String? {
+    val typeRef = prop.typeReference
+    if (typeRef != null) return typeRef.text.cleanType()
+    val init = prop.initializer
+    if (init is KtCallExpression) {
+        val callee = init.calleeExpression
+        if (callee is KtNameReferenceExpression) {
+            return callee.getReferencedName().cleanType()
+        }
+    }
+    return null
+}
+
+private fun String.cleanType(): String =
+    this.substringBefore("<")
+        .substringBefore("?")
+        .trim()
 
 /**
  * Returns `true` if the first argument of the call is a `Regex` constructor call.
