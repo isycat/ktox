@@ -70,18 +70,19 @@ object CppWhenTranspiler : KtWhenTranspiler {
                         val range = cond.rangeExpression?.let { expr.asExpression(it, context) } ?: ""
                         val neg = if (cond.isNegated) "!" else ""
                         if (subject != null) "${neg}ktox::contains($range, $subject)"
-                        else "${neg}ktox::contains($range, /*subject*/)"
+                        else null
                     }
                     is KtWhenConditionIsPattern -> {
                         val type = cond.typeReference?.text ?: "auto"
                         val neg = if (cond.isNegated) "!" else ""
                         if (subject != null) "${neg}(dynamic_cast<${type}*>(&$subject) != nullptr)"
-                        else "/* is $type */"
+                        else null
                     }
                     else -> null
                 }
             }
 
+            if (conditions.isEmpty()) continue
             val condStr = conditions.joinToString(" || ")
             val keyword = if (first) "if ($condStr)" else "else if ($condStr)"
             writer.beginBlock(keyword)

@@ -331,7 +331,7 @@ class CppExpressionTranspiler(
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         transpileBlock(e, innerCtx)
-        return "[&]() {\n${innerWriter}}"
+        return "[&]() {\n${innerWriter}}()"
     }
 
     override fun transpileIf(e: KtIfExpression, context: TranspilerContext, inline: Inline): String {
