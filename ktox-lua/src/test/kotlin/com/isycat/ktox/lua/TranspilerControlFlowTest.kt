@@ -649,9 +649,9 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local __destr = pair")
-        assertContains(lua, "local a = __destr[1]")
-        assertContains(lua, "local b = __destr[2]")
+        assertContains(lua, "local __ktox_d = pair")
+        assertContains(lua, "local a = __ktox_d[1]")
+        assertContains(lua, "local b = __ktox_d[2]")
     }
 
     // -------------------------------------------------------------------------

@@ -109,16 +109,25 @@ end
 -- or any of its parent classes (i.e. supports inheritance).
 -- Returns true if `obj` was constructed from `cls` or a subclass of `cls`.
 -- For primitive types (string, number, boolean) use Lua's type() directly.
+--
+-- Class metatable chain (as emitted by ktox-lua):
+--   instance         → getmetatable → DogClass
+--   DogClass         = setmetatable({}, {__index = AnimalClass})
+--                       getmetatable → {__index = AnimalClass}
+--   AnimalClass      = setmetatable({}, …) or plain {}
+--                       getmetatable → {__index = …} or nil (no further parent)
 function ktox_isinstance(obj, cls)
     if obj == nil then return false end
     local mt = getmetatable(obj)
     while mt ~= nil do
         if mt == cls then return true end
-        -- Walk up the prototype chain (set by the transpiler via setmetatable)
-        local parent = getmetatable(mt)
-        if parent == nil then break end
-        mt = parent.__index or parent
-        if mt == getmetatable(mt) then break end  -- avoid infinite loop
+        -- Each class table's metatable is an anonymous proxy {__index = ParentClass}.
+        -- Walk through it to reach the parent class table.
+        local proxy = getmetatable(mt)
+        if proxy == nil then break end
+        local parent = proxy.__index
+        if parent == nil or parent == mt then break end
+        mt = parent
     end
     return false
 end

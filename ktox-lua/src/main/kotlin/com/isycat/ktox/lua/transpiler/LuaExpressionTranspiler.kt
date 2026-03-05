@@ -1512,12 +1512,14 @@ class LuaExpressionTranspiler(
 
         val initLua = if (init != null) transpileExpression(init, context) else "nil"
         if (entries.size == 1) {
-            // Single entry: no need for a temp variable
+            // Single entry: no temp variable needed; the initializer is accessed once.
             val name = entries[0].name ?: "_"
             writer.line("local $name = $initLua")
         } else {
-            // Multiple entries: store the initializer in a temp so it is only evaluated once
-            val tempVar = "__destr"
+            // Multiple entries: store in a temp so the initializer is evaluated only once.
+            // The `__ktox_d` prefix is unlikely to collide with user-defined identifiers
+            // (it uses the internal `ktox` namespace).
+            val tempVar = "__ktox_d"
             writer.line("local $tempVar = $initLua")
             for ((index, entry) in entries.withIndex()) {
                 val name = entry.name ?: "_"
