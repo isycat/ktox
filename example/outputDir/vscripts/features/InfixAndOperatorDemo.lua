@@ -38,7 +38,7 @@ function Vec2:unaryMinus()
 end
 
 function Vec2:equals(other)
-    return -- is Vec2 check on other and self.x == other.x and self.y == other.y
+    return ktox_isinstance(other, Vec2) and self.x == other.x and self.y == other.y
 end
 
 function Vec2:hashCode()
