@@ -14,6 +14,7 @@
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
 !example/gradle/wrapper/gradle-wrapper.jar
+!cpp-example/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear

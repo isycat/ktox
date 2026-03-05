@@ -1,0 +1,33 @@
+#pragma once
+
+#include "ktox-lib.hpp"
+
+// package: com.example.math
+
+namespace com {
+    namespace example {
+        namespace math {
+
+            struct Calculator {
+
+                int32_t add(int32_t a, int32_t b) {
+                    return a + b;
+                }
+
+                int32_t multiply(int32_t a, int32_t b) {
+                    return a * b;
+                }
+
+                double divide(double a, double b) {
+                    return a / b;
+                }
+
+                bool isPositive(int32_t n) {
+                    return n > 0;
+                }
+
+            };
+
+        } // namespace math
+    } // namespace example
+} // namespace com

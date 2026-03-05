@@ -1,0 +1,15 @@
+plugins {
+    kotlin("jvm") version "2.1.21"
+    id("com.isycat.ktox.cpp")
+}
+
+repositories {
+    mavenCentral()
+}
+
+kotlinToCpp {
+    // Strip "com.example" from all paths so generated headers sit at the project root
+    rootNamespace = "com.example"
+    // Output directory for generated C++ headers (committed to source control)
+    outputDirectory = layout.projectDirectory.dir("outputDir/include")
+}

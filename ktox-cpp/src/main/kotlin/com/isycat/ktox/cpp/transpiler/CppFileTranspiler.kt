@@ -114,14 +114,14 @@ class CppFileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (skipIncludePackages.any { fqn.startsWith(it) }) continue
-            val headerPath = symbolIndex[fqn] ?: run {
+            val rawPath = symbolIndex[fqn] ?: run {
                 val p = fqn.replace('.', '/')
-                val stripped = if (rootNamespace.isNotEmpty()) {
+                if (rootNamespace.isNotEmpty()) {
                     val prefix = rootNamespace.replace('.', '/') + "/"
                     if (p.startsWith(prefix)) p.removePrefix(prefix) else p
                 } else p
-                "$stripped.hpp"
             }
+            val headerPath = if (rawPath.contains('.')) rawPath else "$rawPath.hpp"
             if (included.add(headerPath)) {
                 writer.line("#include \"$headerPath\"")
             }
