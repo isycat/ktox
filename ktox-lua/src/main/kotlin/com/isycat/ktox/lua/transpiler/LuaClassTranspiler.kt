@@ -116,7 +116,15 @@ object LuaClassTranspiler : KtClassTranspiler {
                 }
 
                 is KtProperty -> {
-                    if (!decl.isLocal && decl.initializer != null) {
+                    val isLazyDelegate = decl.delegate?.expression?.let {
+                        (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
+                    } == true
+                    if (isLazyDelegate) {
+                        // `by lazy` → emit hidden backing field for lazy caching
+                        writer.line("self.__${decl.name}_lazy = nil")
+                    } else if (!decl.isLocal && decl.getter?.bodyExpression != null) {
+                        // Property with explicit getter has no backing field in the instance table
+                    } else if (!decl.isLocal && decl.initializer != null) {
                         writer.line("self.${decl.name} = ${context.expression(decl.initializer)}")
                     } else if (!decl.isLocal) {
                         writer.line("self.${decl.name} = nil")

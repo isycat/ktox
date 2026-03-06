@@ -104,6 +104,12 @@ function ktox_apply(obj, fn)
     return obj
 end
 
+-- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.
+-- This avoids the `a and a or b` pitfall where `false` is treated as nil.
+function ktox_elvis(a, b)
+    if a ~= nil then return a else return b end
+end
+
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).

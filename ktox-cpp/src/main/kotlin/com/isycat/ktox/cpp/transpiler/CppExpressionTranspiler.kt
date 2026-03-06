@@ -55,6 +55,9 @@ class CppExpressionTranspiler(
     private val fileTranspiler: CppFileTranspiler,
 ) : KtExpressionTranspiler {
 
+    /** Exposes the file transpiler for use in companion transpilers (e.g. CppBinaryExpressionTranspiler). */
+    val fileTranspilerRef: CppFileTranspiler get() = fileTranspiler
+
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
 
