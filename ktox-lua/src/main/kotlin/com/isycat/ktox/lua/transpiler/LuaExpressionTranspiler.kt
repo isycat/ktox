@@ -1460,12 +1460,36 @@ class LuaExpressionTranspiler(
         }
 
         val delegate = prop.delegate
-        val value =
-            when {
-                init != null -> transpileExpression(init, context)
-                delegate != null -> transpileExpression(delegate.expression, context)
-                else -> "nil"
+        // `val x by lazy { expr }` → emit a proper lazy closure
+        if (delegate != null) {
+            val lazyLambda = extractLazyLambda(delegate.expression)
+            if (lazyLambda != null) {
+                val lazyBody = lazyLambda.bodyExpression
+                // Emit: local __x_value, __x_init; local function x() ... end
+                writer.line("local __${name}_value = nil")
+                writer.line("local __${name}_init = false")
+                writer.beginBlock("local function $name()")
+                writer.beginBlock("if not __${name}_init then")
+                if (lazyBody != null) {
+                    val stmts = lazyBody.statements
+                    if (stmts.size == 1) {
+                        writer.line("__${name}_value = ${transpileExpression(stmts[0], context)}")
+                    } else {
+                        transpileBlock(lazyBody, context)
+                    }
+                }
+                writer.line("__${name}_init = true")
+                writer.endBlock()
+                writer.line("return __${name}_value")
+                writer.endBlock()
+                return
             }
+            // Unknown delegate: evaluate the delegate expression directly
+            writer.line("local $name = ${transpileExpression(delegate.expression, context)}")
+            return
+        }
+
+        val value = if (init != null) transpileExpression(init, context) else "nil"
         writer.line("local $name = $value")
     }
 
@@ -1592,4 +1616,16 @@ class LuaExpressionTranspiler(
             allFiles,
             fileTranspiler,
         )
+
+    /**
+     * If [expression] is a `lazy { ... }` call, returns the inner lambda expression.
+     * Returns `null` for any other expression.
+     */
+    private fun extractLazyLambda(expression: KtExpression?): KtLambdaExpression? {
+        if (expression !is KtCallExpression) return null
+        val callee = expression.calleeExpression as? KtNameReferenceExpression ?: return null
+        if (callee.getReferencedName() != "lazy") return null
+        return expression.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: expression.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+    }
 }

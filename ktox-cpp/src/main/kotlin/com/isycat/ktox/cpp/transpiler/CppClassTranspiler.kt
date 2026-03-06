@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
@@ -38,13 +39,36 @@ object CppClassTranspiler : KtClassTranspiler {
         }
 
         // Member properties declared in the body
+        // Emit backing fields only for properties that need them:
+        // - Properties without explicit getter: normal backing field
+        // - Properties with `by lazy`: hidden lazy backing field
+        // - Properties with explicit getter using `field` keyword: hidden backing field
+        // Properties with pure computed getters (no `field`) have no backing field.
         val body = cls.body
         if (body != null) {
             for (decl in body.declarations) {
                 if (decl is KtProperty) {
                     val pName = decl.name ?: continue
                     val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    writer.line("$pType $pName;")
+                    val hasExplicitGetter = decl.getter?.bodyExpression != null
+                    val isLazyDelegate = decl.delegate?.expression?.let {
+                        (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                            ?.calleeExpression?.text == "lazy"
+                    } == true
+                    val getterUsesField = hasExplicitGetter &&
+                        decl.getter?.bodyExpression?.text?.contains(Regex("\\bfield\\b")) == true
+                    val setterUsesField = decl.setter?.bodyExpression?.text?.contains(Regex("\\bfield\\b")) == true
+
+                    when {
+                        isLazyDelegate ->
+                            writer.line("mutable std::optional<$pType> __${pName}_lazy;")
+                        !hasExplicitGetter ->
+                            writer.line("$pType $pName;")
+                        getterUsesField || setterUsesField ->
+                            // Has explicit getter/setter that references backing field
+                            writer.line("$pType __${pName}_field;")
+                        // else: pure computed property, no backing field
+                    }
                 }
             }
         }
@@ -63,17 +87,103 @@ object CppClassTranspiler : KtClassTranspiler {
 
         writer.line()
 
-        // Member functions
+        // Member functions and property accessors
+        val expr = context.expressionTranspiler as? CppExpressionTranspiler
         if (body != null) {
             for (decl in body.declarations) {
-                if (decl is KtNamedFunction) {
-                    context.transpileDefault(decl)
+                when (decl) {
+                    is KtNamedFunction -> context.transpileDefault(decl)
+                    is KtProperty -> {
+                        val pName = decl.name ?: continue
+                        val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                        val getter = decl.getter
+                        val isLazyDelegate = decl.delegate?.expression?.let {
+                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                ?.calleeExpression?.text == "lazy"
+                        } == true
+                        val backingFieldName = "__${pName}_field"
+                        // Explicit getter → emit as a member function
+                        if (getter?.bodyExpression != null) {
+                            val body2 = getter.bodyExpression!!
+                            if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                                writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
+                                transpileBodyWithField(body2, backingFieldName, expr, context, writer)
+                                writer.endBlock()
+                            } else {
+                                writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
+                                val code = expr?.asExpression(body2, context)?.replace(Regex("\\bfield\\b"), backingFieldName) ?: body2.text
+                                writer.line("return $code;")
+                                writer.endBlock()
+                            }
+                            writer.line()
+                        }
+                        // `by lazy` delegate → emit cached getter
+                        if (isLazyDelegate) {
+                            val lazyExpr = decl.delegate!!.expression
+                            val lazyLambda = (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
+                                ?: (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                    ?.valueArguments?.firstOrNull()?.getArgumentExpression()
+                                    as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                            val lazyBody = lazyLambda?.bodyExpression
+                            writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
+                            writer.beginBlock("if (!__${pName}_lazy.has_value())")
+                            if (lazyBody != null && expr != null) {
+                                val stmts = lazyBody.statements
+                                if (stmts.size == 1) {
+                                    writer.line("__${pName}_lazy = ${expr.asExpression(stmts[0], context)};")
+                                } else {
+                                    expr.transpileBlock(lazyBody, context)
+                                }
+                            }
+                            writer.endBlock()
+                            writer.line("return *__${pName}_lazy;")
+                            writer.endBlock()
+                            writer.line()
+                        }
+                        // Explicit setter (var)
+                        val setter = decl.setter
+                        if (decl.isVar && setter?.bodyExpression != null) {
+                            val setterBody = setter.bodyExpression!!
+                            val paramName = setter.parameter?.name ?: "value"
+                            if (setterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
+                                writer.beginBlock("void set${pName.replaceFirstChar { it.uppercaseChar() }}($pType $paramName)")
+                                transpileBodyWithField(setterBody, backingFieldName, expr, context, writer)
+                                writer.endBlock()
+                            } else {
+                                val code = expr?.asExpression(setterBody, context)?.replace(Regex("\\bfield\\b"), backingFieldName) ?: setterBody.text
+                                writer.beginBlock("void set${pName.replaceFirstChar { it.uppercaseChar() }}($pType $paramName)")
+                                writer.line("$code;")
+                                writer.endBlock()
+                            }
+                            writer.line()
+                        }
+                    }
                 }
             }
         }
 
         writer.endBlock(";")
         writer.line()
+    }
+
+    /**
+     * Transpile [body] block into [writer], replacing bare `field` references with [backingFieldName].
+     */
+    private fun transpileBodyWithField(
+        body: org.jetbrains.kotlin.psi.KtBlockExpression,
+        backingFieldName: String,
+        expr: CppExpressionTranspiler?,
+        context: TranspilerContext,
+        writer: CppWriter,
+    ) {
+        if (expr == null) return
+        val innerWriter = writer.createInnerWriter() as CppWriter
+        val innerExpr = expr.makeInner(innerWriter)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        innerExpr.transpileBlock(body, innerCtx)
+        val code = innerWriter.toString().replace(Regex("\\bfield\\b"), backingFieldName)
+        writer.raw(code)
     }
 
     override fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext) {
