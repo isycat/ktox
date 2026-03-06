@@ -6,27 +6,23 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 /**
  * Handles Lua object (singleton and companion) transpilation.
+ *
+ * Companion object handling (expanding members into the parent scope) is
+ * managed entirely by the core [KtObjectTranspiler.transpile] default — this
+ * transpiler only needs to handle the singleton (non-companion) case.
  */
 object LuaObjectTranspiler : KtObjectTranspiler {
-    override fun transpile(element: KtObjectDeclaration, context: TranspilerContext) {
+    override fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext) {
         val writer = context.writer
-        val name = element.name ?: "Companion" // Default to Companion for companion objects
-        
-        if (element.isCompanion()) {
-            // Companion object: members are emitted as static members of the outer class table.
-            element.body?.declarations?.forEach { member ->
-                context.transpileDefault(member)
-            }
-            return
-        }
+        // Non-companion object declarations always have a name in valid Kotlin.
+        // Companion handling (which may be anonymous) is dealt with in the core transpile().
+        val name = element.name ?: return
 
         // Object declarations are global singletons so they can be accessed from other files.
         writer.line("$name = {}")
         writer.line()
 
-        element.body?.declarations?.forEach { member ->
-            context.transpileDefault(member)
-        }
+        transpileObjectMembers(element, context)
         writer.line()
     }
 }

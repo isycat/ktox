@@ -359,13 +359,6 @@ class LuaFileTranspiler(
         return "{" + entries.joinToString(",") + "}"
     }
 
-    /**
-     * Resolve the Lua function name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
-     * annotation if present.
-     */
-    internal fun resolveMethodName(func: KtNamedFunction): String =
-        func.nativeName() ?: func.name ?: "_anonymous"
-
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     internal fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { param ->

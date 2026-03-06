@@ -24,8 +24,50 @@ interface KtElementTranspiler<T : KtElement> {
 
 /**
  * Specialized interface for Kotlin-to-X object transpilers.
+ *
+ * Provides a core default [transpile] implementation that handles the Kotlin-semantic
+ * decision for companion objects: their members are always expanded inline into the
+ * enclosing scope, regardless of target language.  Non-companion objects are delegated
+ * to [transpileObjectDeclaration], which language modules must implement.
+ *
+ * The core [transpileObjectMembers] utility iterates and dispatches each body declaration
+ * via [TranspilerContext.transpileDefault].  Language modules call this from within their
+ * [transpileObjectDeclaration] implementation to avoid duplicating AST traversal logic.
  */
-interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration>
+interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
+    /**
+     * Core dispatch: companion objects expand their members into the parent scope
+     * (pure Kotlin semantics — identical for every target language); non-companion
+     * objects are forwarded to [transpileObjectDeclaration].
+     */
+    override fun transpile(element: KtObjectDeclaration, context: TranspilerContext) {
+        if (element.isCompanion()) {
+            // Kotlin semantics: companion object members belong to the enclosing class scope.
+            transpileObjectMembers(element, context)
+        } else {
+            transpileObjectDeclaration(element, context)
+        }
+    }
+
+    /**
+     * Transpile a non-companion object (singleton) declaration.
+     * Language modules provide the target-specific rendering here (e.g. Lua table,
+     * C++ singleton struct).  Use [transpileObjectMembers] to traverse the body.
+     */
+    fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext)
+
+    /**
+     * Traverse and transpile all body declarations of [element] using the registry.
+     *
+     * This is a core traversal utility: the decision that body members *need* to be
+     * transpiled belongs to the core, not to individual language modules.  Language
+     * modules call this within [transpileObjectDeclaration] rather than duplicating the
+     * `body.declarations.forEach { context.transpileDefault(it) }` loop.
+     */
+    fun transpileObjectMembers(element: KtObjectDeclaration, context: TranspilerContext) {
+        element.body?.declarations?.forEach { context.transpileDefault(it) }
+    }
+}
 
 /**
  * Specialized interface for Kotlin-to-X function transpilers.

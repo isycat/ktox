@@ -149,8 +149,6 @@ class CppFileTranspiler(
 
     fun mapType(kotlinType: String): String = kotlinTypeToCpp(kotlinType)
 
-    fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
-
     fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { param ->
             val name = param.name ?: "_"

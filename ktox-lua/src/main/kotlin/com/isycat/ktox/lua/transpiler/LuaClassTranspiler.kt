@@ -12,7 +12,6 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtInitializerList
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
@@ -137,18 +136,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         writer.line()
 
         // Members (methods, properties, companion objects, etc.)
-        cls.body?.let { body ->
-            for (member in body.declarations) {
-                if (member is KtNamedFunction || member is KtProperty || member is KtObjectDeclaration ||
-                    member is KtClass
-                ) {
-                    // Filter out properties that were already handled in constructor
-                    // But we still need to transpile their accessors if any.
-                    // LuaFileTranspiler.transpilePropertyAccessors handles this.
-                    context.transpileDefault(member)
-                }
-            }
-        }
+        transpileBodyDeclarations(cls, context)
 
         // Data class: auto-generate equals(), toString(), copy(), componentN()
         if (cls.isData()) {

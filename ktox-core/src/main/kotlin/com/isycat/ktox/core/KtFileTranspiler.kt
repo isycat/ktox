@@ -94,6 +94,17 @@ abstract class KtFileTranspiler(
     open val operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
 
     /**
+     * Resolve the target-language name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
+     * annotation if present. Falls back to the Kotlin function name, then to `"unknown"` as
+     * a last resort.
+     *
+     * This is language-agnostic (any target language honours `@NativeName` the same way),
+     * so it lives here in the core rather than being duplicated in each language module.
+     * Language modules may override it if they need different fallback behaviour.
+     */
+    open fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
+
+    /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
     private val transpilerCache =

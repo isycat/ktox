@@ -4,19 +4,20 @@ import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
+/**
+ * Handles C++ object (singleton and companion) transpilation.
+ *
+ * Companion object handling (expanding members into the parent scope) is
+ * managed entirely by the core [KtObjectTranspiler.transpile] default — this
+ * transpiler only needs to handle the singleton (non-companion) case.
+ */
 object CppObjectTranspiler : KtObjectTranspiler {
 
-    override fun transpile(element: KtObjectDeclaration, context: TranspilerContext) {
+    override fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
-        val name = element.name ?: "Companion"
-
-        if (element.isCompanion()) {
-            // Companion object: emit members inline (they become part of the enclosing class).
-            element.body?.declarations?.forEach { member ->
-                context.transpileDefault(member)
-            }
-            return
-        }
+        // Non-companion object declarations always have a name in valid Kotlin.
+        // Companion handling (which may be anonymous) is dealt with in the core transpile().
+        val name = element.name ?: return
 
         // Singleton pattern in C++: struct with a static instance() accessor.
         writer.beginBlock("struct $name")
@@ -26,9 +27,7 @@ object CppObjectTranspiler : KtObjectTranspiler {
         writer.line("return inst;")
         writer.endBlock()
         writer.line()
-        element.body?.declarations?.forEach { member ->
-            context.transpileDefault(member)
-        }
+        transpileObjectMembers(element, context)
         writer.endBlock(";")
         writer.line()
     }
