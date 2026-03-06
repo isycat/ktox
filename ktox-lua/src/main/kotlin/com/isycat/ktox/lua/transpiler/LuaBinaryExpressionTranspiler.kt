@@ -303,8 +303,28 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         }
 
                         else -> {
-                            val luaName = primitiveExtensionFunctions[opText] ?: opText
-                            "$luaName($left, $right)"
+                            // Check if this is a user-defined infix MEMBER function:
+                            // `a infixFn b` should become `a:infixFn(b)` when `infixFn`
+                            // is declared as a member of the receiver's class.
+                            val varType =
+                                if (e.left is KtNameReferenceExpression) {
+                                    (e.left as KtNameReferenceExpression).let {
+                                        it.resolveLocalVariableType(it.getReferencedName())
+                                    }
+                                } else if (e.left is KtThisExpression) {
+                                    "this"
+                                } else {
+                                    null
+                                }
+                            if (varType != null && opText in (operatorOverloadClasses[varType] ?: emptySet())) {
+                                // Infix member method dispatch: a:method(b)
+                                "$left:$opText($right)"
+                            } else {
+                                // Top-level infix function (possibly mapped to a Lua name)
+                                // or unknown: fallback to free function call.
+                                val luaName = primitiveExtensionFunctions[opText] ?: opText
+                                "$luaName($left, $right)"
+                            }
                         }
                     }
                 }

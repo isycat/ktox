@@ -231,6 +231,8 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
  * for every class in the file that defines any operator overloads.
  *
  * This includes both member functions and top-level extension functions.
+ * **Infix member functions** are also included so that `a infixFn b` can be
+ * dispatched as `a:infixFn(b)` at call sites.
  */
 fun KtFile.collectOperatorOverloadClasses(): Map<String, Set<String>> {
     val result = mutableMapOf<String, Set<String>>()
@@ -244,8 +246,11 @@ fun KtFile.collectOperatorOverloadClasses(): Map<String, Set<String>> {
                     ?.declarations
                     ?.filterIsInstance<KtNamedFunction>()
                     ?.filter { func ->
-                        func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
-                            func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
+                        (
+                            func.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                                func.name in KotlinMetadata.OPERATOR_METHOD_NAMES
+                        ) ||
+                            func.hasModifier(KtTokens.INFIX_KEYWORD)
                     }?.mapNotNull { it.name }
                     ?.toSet()
             if (!ops.isNullOrEmpty()) {

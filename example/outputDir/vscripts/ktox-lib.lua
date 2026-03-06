@@ -104,6 +104,25 @@ function ktox_apply(obj, fn)
     return obj
 end
 
+-- Kotlin `is` check for user-defined class types.
+-- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
+-- or any of its parent classes (i.e. supports inheritance).
+-- Returns true if `obj` was constructed from `cls` or a subclass of `cls`.
+-- For primitive types (string, number, boolean) use Lua's type() directly.
+function ktox_isinstance(obj, cls)
+    if obj == nil then return false end
+    local mt = getmetatable(obj)
+    while mt ~= nil do
+        if mt == cls then return true end
+        -- Walk up the prototype chain (set by the transpiler via setmetatable)
+        local parent = getmetatable(mt)
+        if parent == nil then break end
+        mt = parent.__index or parent
+        if mt == getmetatable(mt) then break end  -- avoid infinite loop
+    end
+    return false
+end
+
 -- -------------------------------------------------------------------------
 -- Iteration / side-effects
 -- -------------------------------------------------------------------------
