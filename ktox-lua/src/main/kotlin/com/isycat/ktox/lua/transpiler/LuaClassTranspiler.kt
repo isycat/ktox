@@ -111,11 +111,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         cls.body?.declarations?.forEach { decl ->
             when (decl) {
                 is KtAnonymousInitializer -> {
-                    // Expand init {} block inline into the constructor body
-                    val expressionTranspiler = context.expressionTranspiler as? LuaExpressionTranspiler
-                    (decl.body as? org.jetbrains.kotlin.psi.KtBlockExpression)?.let { block ->
-                        expressionTranspiler?.transpileBlock(block, context)
-                    }
+                    context.transpileDefault(decl)
                 }
 
                 is KtProperty -> {

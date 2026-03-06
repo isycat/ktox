@@ -19,7 +19,6 @@ import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
-import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -75,14 +74,6 @@ class LuaFileTranspiler(
             KtBinaryExpressionTranspiler::class to LuaBinaryExpressionTranspiler(),
             KtWhenTranspiler::class to LuaWhenTranspiler,
         )
-    }
-
-    override fun transpileElement(element: KtElement) {
-        if (element is KtAnonymousInitializer) {
-            // init {} blocks are expanded inline by LuaClassTranspiler; skip here
-            return
-        }
-        super.transpileElement(element)
     }
 
     override fun onUnsupportedElement(element: KtElement) {

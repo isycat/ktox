@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
@@ -110,12 +111,29 @@ abstract class KtFileTranspiler(
             KtObjectDeclaration::class to KtObjectTranspiler::class,
             KtNamedFunction::class to KtFunctionTranspiler::class,
             KtProperty::class to KtPropertyTranspiler::class,
+            KtAnonymousInitializer::class to KtAnonymousInitializerTranspiler::class,
             KtWhenExpression::class to KtWhenTranspiler::class,
             KtExpression::class to KtExpressionTranspiler::class,
         )
 
     /**
      * Default transpiler implementations for core element types.
+     *
+     * These are used as a fallback when a language-specific [transpilerDefaults] does not
+     * register an implementation for a given interface, before the reflection-based fallback.
+     * Language modules may override individual entries by registering them in [transpilerDefaults].
+     */
+    protected open val coreTranspilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>> =
+        mapOf(
+            KtAnonymousInitializerTranspiler::class to KtDefaultAnonymousInitializerTranspiler,
+        )
+
+    /**
+     * Language-specific transpiler implementations.
+     *
+     * Language modules (e.g. ktox-lua, ktox-cpp) provide their concrete transpiler instances here,
+     * keyed by the interface from [elementToTranspilerInterface]. These take priority over
+     * [coreTranspilerDefaults], so a language module can override a core default when needed.
      */
     protected abstract val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>
 
@@ -136,12 +154,18 @@ abstract class KtFileTranspiler(
 
     /**
      * Instantiate a transpiler of the given class.
-     * Default implementation checks [transpilerDefaults], then uses reflection to find an `object` instance or call a no-arg constructor.
+     * Checks [transpilerDefaults] first (language-specific overrides), then [coreTranspilerDefaults]
+     * (core Kotlin-semantic defaults), then uses reflection to find an `object` instance or call a
+     * no-arg constructor.
      */
     protected open fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? {
         @Suppress("UNCHECKED_CAST")
         val default = transpilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T
         if (default != null) return default
+
+        @Suppress("UNCHECKED_CAST")
+        val coreDefault = coreTranspilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T
+        if (coreDefault != null) return coreDefault
 
         return try {
             transpilerClass.objectInstance ?: transpilerClass.java.getDeclaredConstructor().newInstance()
