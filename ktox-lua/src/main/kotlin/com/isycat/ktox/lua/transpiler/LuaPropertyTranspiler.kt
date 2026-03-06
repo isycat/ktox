@@ -245,6 +245,10 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
     /**
      * Transpile [body] into [ctx]'s writer, replacing any bare `field` references
      * with [backingFieldRef] (e.g. `self.propName`).
+     *
+     * Note: replacement is done via word-boundary regex on the generated code.
+     * In the rare case where a getter/setter body contains the literal string "field"
+     * (e.g. `val x = "field"`), it would also be replaced. This is an accepted limitation.
      */
     private fun transpileBodyWithField(
         body: KtBlockExpression,

@@ -115,7 +115,13 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         writer.line()
     }
 
-    /** Transpile [block] replacing bare `field` references with [backingName]. */
+    /**
+     * Transpile [block] replacing bare `field` references with [backingName].
+     *
+     * Note: replacement is done via word-boundary regex on the generated code.
+     * In the rare case where a getter/setter body contains the literal string "field",
+     * it would also be replaced. This is an accepted limitation.
+     */
     private fun transpileBlockWithField(
         block: KtBlockExpression,
         propName: String,

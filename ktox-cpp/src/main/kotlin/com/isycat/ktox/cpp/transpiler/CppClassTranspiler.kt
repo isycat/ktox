@@ -169,6 +169,10 @@ object CppClassTranspiler : KtClassTranspiler {
 
     /**
      * Transpile [body] block into [writer], replacing bare `field` references with [backingFieldName].
+     *
+     * Note: replacement is done via word-boundary regex on the generated code.
+     * In the rare case where a getter/setter body contains the literal string "field",
+     * it would also be replaced. This is an accepted limitation.
      */
     private fun transpileBodyWithField(
         body: org.jetbrains.kotlin.psi.KtBlockExpression,
