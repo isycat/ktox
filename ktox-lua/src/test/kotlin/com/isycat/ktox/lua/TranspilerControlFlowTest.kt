@@ -552,8 +552,21 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "goto continue")
-        assertContains(lua, "::continue::")
+        assertContains(
+            lua,
+            """
+            function test()
+                local i = 0
+                while i < 10 do
+                    i = i + 1
+                    if i == 5 then
+                        goto continue
+                    end
+                    ::continue::
+                end
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -568,8 +581,20 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "goto continue")
-        assertContains(lua, "::continue::")
+        assertContains(
+            lua,
+            """
+            function test()
+                for i = 1, 10 do
+                    if i == 5 then
+                        goto continue
+                    end
+                    println(i)
+                    ::continue::
+                end
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -584,10 +609,11 @@ class TranspilerControlFlowTest {
             """.trimIndent()
         )
         assertFalse(lua.contains("::continue::"), "loop without continue must not emit label")
+        assertFalse(lua.contains("goto continue"), "loop without continue must not emit goto")
     }
 
     @Test
-    fun `nested continue targets correct loop`() {
+    fun `nested loops only inner gets continue label`() {
         val lua = transpileSource(
             """
             fun test() {
@@ -599,10 +625,21 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        // The outer loop should NOT have a ::continue:: label since no continue in it
-        // The inner loop SHOULD have one.
-        assertContains(lua, "goto continue")
-        assertContains(lua, "::continue::")
+        assertContains(
+            lua,
+            """
+            function test()
+                for i = 1, 5 do
+                    for j = 1, 5 do
+                        if j == 3 then
+                            goto continue
+                        end
+                        ::continue::
+                    end
+                end
+            end
+            """.trimIndent().trim()
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -610,7 +647,7 @@ class TranspilerControlFlowTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `run block emits self-calling lambda`() {
+    fun `standalone run block emits IIFE`() {
         val lua = transpileSource(
             """
             fun test(): Int {
@@ -618,12 +655,20 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "(function()")
-        assertContains(lua, "return 42")
+        assertContains(
+            lua,
+            """
+            function test()
+                return (function()
+                    return 42
+                end)()
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `receiver run emits self-calling lambda with receiver`() {
+    fun `receiver run emits self-calling lambda with receiver as self`() {
         val lua = transpileSource(
             """
             fun test(s: String): Int {
@@ -631,8 +676,16 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "(function(self)")
-        assertContains(lua, "end)(s)")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return (function(self)
+                    return length
+                end)(s)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -640,7 +693,7 @@ class TranspilerControlFlowTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `destructuring declaration unpacks to local variables`() {
+    fun `destructuring declaration unpacks pair to indexed locals`() {
         val lua = transpileSource(
             """
             fun test(pair: Pair<Int, Int>) {
@@ -649,9 +702,17 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local __ktox_d = pair")
-        assertContains(lua, "local a = __ktox_d[1]")
-        assertContains(lua, "local b = __ktox_d[2]")
+        assertContains(
+            lua,
+            """
+            function test(pair)
+                local __ktox_d = pair
+                local a = __ktox_d[1]
+                local b = __ktox_d[2]
+                println(a + b)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -665,65 +726,108 @@ class TranspilerControlFlowTest {
             fun test(): Int = 0b1010
             """.trimIndent()
         )
-        assertContains(lua, "return 10")
-        assertFalse(lua.contains("0b"), "binary literal must not appear in Lua output")
+        assertContains(
+            lua,
+            """
+            function test()
+                return 10
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("0b"), "binary literal prefix must not appear in Lua output")
     }
 
     @Test
-    fun `long literal suffix is stripped`() {
+    fun `long literal L suffix is stripped`() {
         val lua = transpileSource(
             """
             fun test(): Long = 42L
             """.trimIndent()
         )
-        assertContains(lua, "return 42")
-        assertFalse(lua.contains("42L"), "L suffix must be stripped in Lua output")
+        assertContains(
+            lua,
+            """
+            function test()
+                return 42
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("42L"), "Long L suffix must not appear in Lua output")
     }
 
     @Test
-    fun `float literal suffix is stripped`() {
+    fun `float literal f suffix is stripped`() {
         val lua = transpileSource(
             """
             fun test(): Float = 3.14f
             """.trimIndent()
         )
-        assertContains(lua, "return 3.14")
-        assertFalse(lua.contains("3.14f"), "f suffix must be stripped in Lua output")
+        assertContains(
+            lua,
+            """
+            function test()
+                return 3.14
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("3.14f"), "Float f suffix must not appear in Lua output")
     }
 
     // -------------------------------------------------------------------------
-    // is check for user-defined types
+    // is / !is checks
     // -------------------------------------------------------------------------
 
     @Test
-    fun `is check on primitive type emits type() comparison`() {
+    fun `is check on primitive String emits Lua type() comparison`() {
         val lua = transpileSource(
             """
             fun test(x: Any): Boolean = x is String
             """.trimIndent()
         )
-        assertContains(lua, "type(x) == \"string\"")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return type(x) == "string"
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("is String"), "Kotlin is-check must not appear verbatim in Lua")
     }
 
     @Test
-    fun `is check on user-defined type emits ktox_isinstance`() {
+    fun `is check on user-defined class emits ktox_isinstance`() {
         val lua = transpileSource(
             """
             class Foo
             fun test(x: Any): Boolean = x is Foo
             """.trimIndent()
         )
-        assertContains(lua, "ktox_isinstance(x, Foo)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_isinstance(x, Foo)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `negated is check on user type wraps in not()`() {
+    fun `negated is check on user-defined class wraps in not()`() {
         val lua = transpileSource(
             """
             class Bar
             fun test(x: Any): Boolean = x !is Bar
             """.trimIndent()
         )
-        assertContains(lua, "not (ktox_isinstance(x, Bar))")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return not (ktox_isinstance(x, Bar))
+            end
+            """.trimIndent().trim()
+        )
     }
 }

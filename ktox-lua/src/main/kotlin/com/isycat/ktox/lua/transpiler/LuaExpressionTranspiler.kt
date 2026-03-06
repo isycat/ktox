@@ -800,9 +800,11 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        return "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        writer.dedent()
+                        return "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
                     }
                 }
                 // obj.run { ... } → (function(self) body end)(obj)
@@ -813,9 +815,11 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        return "(function(self)\n$body\n${indent}end)($receiver)"
+                        writer.dedent()
+                        return "(function(self)\n$body\n${outerIndent}end)($receiver)"
                     }
                 }
                 // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
@@ -928,9 +932,11 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        val call = "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        writer.dedent()
+                        val call = "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
@@ -942,9 +948,11 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        val call = "(function(self)\n$body\n${indent}end)($receiver)"
+                        writer.dedent()
+                        val call = "(function(self)\n$body\n${outerIndent}end)($receiver)"
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
@@ -1035,19 +1043,26 @@ class LuaExpressionTranspiler(
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
                     ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
+                val outerIndent = writer.indentOf(writer.currentIndent)
+                writer.indent()
                 val body = transpileBody(lambda.bodyExpression, context)
-                val indent = writer.indentOf(writer.currentIndent)
-                return "(function(self)\n$body\n${indent}end)($receiverExpression)"
+                writer.dedent()
+                return "(function(self)\n$body\n${outerIndent}end)($receiverExpression)"
             }
         }
 
         // run { ... } → (function() body end)()
-        if (callee == "run" && e.valueArguments.isEmpty()) {
+        // Note: in Kotlin PSI, e.valueArguments includes trailing lambda arguments.
+        // A bare `run { ... }` has no explicit args and exactly one trailing lambda.
+        if (callee == "run") {
             val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
-            if (lambda != null) {
+            val hasOnlyLambdaArgs = e.valueArguments.size == e.lambdaArguments.size
+            if (lambda != null && hasOnlyLambdaArgs) {
+                val outerIndent = writer.indentOf(writer.currentIndent)
+                writer.indent()
                 val body = transpileBody(lambda.bodyExpression, context)
-                val indent = writer.indentOf(writer.currentIndent)
-                return "(function()\n$body\n${indent}end)()"
+                writer.dedent()
+                return "(function()\n$body\n${outerIndent}end)()"
             }
         }
 
