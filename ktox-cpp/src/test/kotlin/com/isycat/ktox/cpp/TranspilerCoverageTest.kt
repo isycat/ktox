@@ -175,11 +175,9 @@ class TranspilerCoverageTest {
             cpp,
             """
             std::string shout(std::string self) {
-                return this + "!";
+                return self + "!";
             }
             """.trimIndent(),
-            // Note: `this` in the body is a known transpiler limitation — the receiver
-            // reference in extension function bodies is not remapped to `self`.
         )
         assertFalse(cpp.contains("shout()"), "extension function must have receiver parameter")
     }
@@ -195,11 +193,9 @@ class TranspilerCoverageTest {
             cpp,
             """
             std::string repeat(std::string self, int32_t n) {
-                return this;
+                return self;
             }
             """.trimIndent(),
-            // Note: `this` in the body is a known transpiler limitation — the receiver
-            // reference in extension function bodies is not remapped to `self`.
         )
     }
 

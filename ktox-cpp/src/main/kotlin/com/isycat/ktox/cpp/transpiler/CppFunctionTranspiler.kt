@@ -29,6 +29,13 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             writer.line(templateLine)
         }
 
+        // For extension functions, `this` in the body refers to the `self` receiver parameter.
+        val bodyExpr = if (receiverTypeRef != null) {
+            CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+        } else {
+            expr
+        }
+
         val ownerClass = element.parent?.parent as? KtClass
         val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
             ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
@@ -51,7 +58,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock(funcSig)
-                expr.transpileBlock(body, context)
+                bodyExpr.transpileBlock(body, context)
                 writer.endBlock()
             }
             null -> {
@@ -63,7 +70,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             }
             else -> {
                 writer.beginBlock(funcSig)
-                writer.line("return ${expr.asExpression(body, context)};")
+                writer.line("return ${bodyExpr.asExpression(body, context)};")
                 writer.endBlock()
             }
         }

@@ -54,6 +54,8 @@ class CppExpressionTranspiler(
     internal val writer: CppWriter,
     private val ownerClass: KtClassOrObject?,
     private val fileTranspiler: CppFileTranspiler,
+    /** When non-null, `this` expressions inside the body are rendered as this alias (e.g. `"self"` for extension functions). */
+    private val receiverAlias: String? = null,
 ) : KtExpressionTranspiler {
 
     /** Exposes the file transpiler for use in companion transpilers (e.g. CppBinaryExpressionTranspiler). */
@@ -319,7 +321,8 @@ class CppExpressionTranspiler(
     override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String =
         expression.getReferencedName()
 
-    override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String = "this"
+    override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String =
+        receiverAlias ?: "this"
 
     override fun transpileParenthesized(e: KtParenthesizedExpression, context: TranspilerContext): String {
         val inner = e.expression ?: return "()"
@@ -373,7 +376,7 @@ class CppExpressionTranspiler(
 
     override fun transpileBlockExpression(e: KtBlockExpression, context: TranspilerContext): String {
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         transpileBlock(e, innerCtx)
         return "[&]() {\n${innerWriter}}()"
@@ -423,7 +426,7 @@ class CppExpressionTranspiler(
             "$pType ${param.name ?: "_"}"
         }
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         e.bodyExpression?.let { transpileBlock(it, innerCtx) }
         return "[&]($params) {\n${innerWriter}}"
@@ -547,5 +550,5 @@ class CppExpressionTranspiler(
     }
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
-        CppExpressionTranspiler(writer as? CppWriter ?: CppWriter(), ownerClass, fileTranspiler)
+        CppExpressionTranspiler(writer as? CppWriter ?: CppWriter(), ownerClass, fileTranspiler, receiverAlias)
 }
