@@ -114,6 +114,21 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(cpp, "value_or(0)")
     }
 
+    @Test
+    fun `safe call followed by elvis maps to safe_call then value_or`() {
+        val cpp = transpileSource(
+            """
+            fun test(s: String?): String {
+                val upper = s?.uppercase() ?: "none"
+                return upper
+            }
+            """.trimIndent(),
+        )
+        // The safe_call result is optional; ?: on it becomes .value_or()
+        assertContains(cpp, "value_or(\"none\")")
+        assertFalse(cpp.contains("?:"), "Raw ?: must not appear in C++ output")
+    }
+
     // -------------------------------------------------------------------------
     // Item 3: Infix function support
     // -------------------------------------------------------------------------
