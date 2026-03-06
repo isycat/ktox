@@ -79,15 +79,14 @@ class LuaFileTranspiler(
 
     override fun transpileElement(element: KtElement) {
         if (element is KtAnonymousInitializer) {
-            // handled in constructor
+            // init {} blocks are expanded inline by LuaClassTranspiler; skip here
             return
         }
-
         super.transpileElement(element)
+    }
 
-        if (element is KtDeclaration && element !is KtClass && element !is KtObjectDeclaration &&
-            element !is KtNamedFunction && element !is KtProperty
-        ) {
+    override fun onUnsupportedElement(element: KtElement) {
+        if (element is KtDeclaration) {
             val name = (element as? KtNamedDeclaration)?.name ?: "?"
             writer.line(
                 "error(\"ktox: unsupported declaration (${element::class.simpleName}): $name\")",
@@ -477,19 +476,9 @@ class LuaFileTranspiler(
      */
     private fun collectReplacements(): Map<String, String> {
         val map = mutableMapOf<String, String>()
-        for (decl in file.declarations) {
-            val literal =
-                when (decl) {
-                    is KtProperty -> decl.replaceReferencesWithLiteral()
-                    is KtNamedFunction -> decl.replaceReferencesWithLiteral()
-                    else -> null
-                } ?: continue
-            val name =
-                when (decl) {
-                    is KtProperty -> decl.name
-                    is KtNamedFunction -> decl.name
-                    else -> null
-                } ?: continue
+        for (decl in file.declarations.filterIsInstance<KtNamedDeclaration>()) {
+            val literal = decl.replaceReferencesWithLiteral() ?: continue
+            val name = decl.name ?: continue
             map[name] = literal
         }
         return map

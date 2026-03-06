@@ -312,6 +312,7 @@ abstract class KtFileTranspiler(
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
+     * When no transpiler is found, [onUnsupportedElement] is called instead.
      */
     open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
@@ -325,6 +326,17 @@ abstract class KtFileTranspiler(
             }
         }
 
+        onUnsupportedElement(element)
+    }
+
+    /**
+     * Called by [transpileElement] when no transpiler is registered for [element].
+     *
+     * The default implementation prints a warning to stderr for named declarations.
+     * Language-specific subclasses may override this to emit a target-language error
+     * expression (e.g. a Lua `error(...)` call or a C++ `static_assert(false, ...)`).
+     */
+    protected open fun onUnsupportedElement(element: KtElement) {
         if (element is KtNamedDeclaration) {
             val name = element.name ?: "?"
             System.err.println("Warning: unsupported declaration (${element::class.simpleName}): $name")
