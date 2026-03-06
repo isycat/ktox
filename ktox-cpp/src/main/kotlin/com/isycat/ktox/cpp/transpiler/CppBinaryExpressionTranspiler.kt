@@ -2,7 +2,10 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
 
 class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
@@ -33,7 +36,35 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             "shl" -> "$left << $right"
             "shr" -> "$left >> $right"
             "ushr" -> "static_cast<uint64_t>($left) >> $right"
-            else -> "$left $op $right"
+            "?:" -> {
+                // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
+                // of Kotlin nullable types). Non-optional pointer handling is not implemented.
+                "$left.value_or($right)"
+            }
+            else -> {
+                // For alphabetic operators: check if this is a user-defined infix function.
+                // Non-alphabetic operators not in the explicit cases above fall through to
+                // standard infix notation to avoid invalid C++ function-call syntax.
+                if (op.any { it.isLetter() || it == '_' }) {
+                    val fileTranspiler = expr.fileTranspilerRef
+                    val operatorOverloadClasses = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
+                    val varType = when (val lhs = e.left) {
+                        is KtNameReferenceExpression -> lhs.resolveLocalVariableType(lhs.getReferencedName())
+                        is KtThisExpression -> "this"
+                        else -> null
+                    }
+                    if (varType != null && op in (operatorOverloadClasses[varType] ?: emptySet())) {
+                        // User-defined infix member function: a infixFn b → a.infixFn(b)
+                        "$left.$op($right)"
+                    } else {
+                        // Top-level infix function: a infixFn b → infixFn(a, b)
+                        "$op($left, $right)"
+                    }
+                } else {
+                    // Unknown symbol operator → standard infix notation
+                    "$left $op $right"
+                }
+            }
         }
     }
 }

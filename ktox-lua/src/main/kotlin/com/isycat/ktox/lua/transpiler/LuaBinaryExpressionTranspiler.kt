@@ -211,7 +211,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.ELVIS -> {
-                    return "($left ~= nil and $left or $right)"
+                    return "ktox_elvis($left, $right)"
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
