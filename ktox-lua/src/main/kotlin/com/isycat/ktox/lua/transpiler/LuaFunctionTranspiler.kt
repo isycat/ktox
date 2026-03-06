@@ -2,7 +2,6 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -14,8 +13,11 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
     /**
      * Transpiles a named function.
      * Example: `fun foo() { ... }` -> `function foo() ... end`
+     *
+     * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtFunctionTranspiler.transpile];
+     * only functions that genuinely need a declaration reach this method.
      */
-    override fun transpile(
+    override fun transpileNamedFunction(
         element: KtNamedFunction,
         context: TranspilerContext,
     ) {
@@ -24,10 +26,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val owner = expressionTranspiler.getOwnerClass()
         val ownerName = owner?.name
 
-        // 1. Check for overrides or special annotations
-        if (element.replaceReferencesWithLiteral() != null) return
-
-        // 2. Handle special top-level functions (if no owner class)
+        // Handle special top-level functions (if no owner class)
         if (owner == null) {
             // `fun defaultScript()` (no parameters) is the Lua script entry point â€”
             // emit its body as top-level Lua statements without a function wrapper.
@@ -54,7 +53,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
 
-        // 3. Resolve the function/method name and parameters
+        // Resolve the function/method name and parameters
         val kotlinName = fileTranspiler.resolveMethodName(element)
         val params = fileTranspiler.buildParamList(element)
         val receiverTypeRef = element.receiverTypeReference
@@ -76,7 +75,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             writer.line("return ${expressionTranspiler.asExpression(body, context)}")
         }
 
-        // 4. Determine the transpilation style based on the context
+        // Determine the transpilation style based on the context
         if (owner != null) {
             // Member function: dispatch based on companion/object status
             val isStatic = element.parent?.parent is KtObjectDeclaration

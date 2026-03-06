@@ -3,7 +3,6 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -13,9 +12,11 @@ import org.jetbrains.kotlin.psi.KtProperty
 
 object CppPropertyTranspiler : KtPropertyTranspiler {
 
-    override fun transpile(element: KtProperty, context: TranspilerContext) {
-        if (element.replaceReferencesWithLiteral() != null) return
-
+    /**
+     * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile];
+     * only properties that genuinely need a declaration reach this method.
+     */
+    override fun transpileProperty(element: KtProperty, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return

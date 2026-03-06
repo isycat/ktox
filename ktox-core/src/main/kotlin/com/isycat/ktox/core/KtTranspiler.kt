@@ -71,13 +71,65 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
 
 /**
  * Specialized interface for Kotlin-to-X function transpilers.
+ *
+ * Provides a core default [transpile] that handles the Kotlin-semantic decision:
+ * if a function is annotated with `@ReplaceReferencesWithLiteral` it should NOT be
+ * emitted as a declaration (references to it are inlined at every call site).
+ * This check is identical for every target language and therefore lives here in core.
+ *
+ * Language modules implement [transpileNamedFunction] and receive only functions that
+ * genuinely need to be emitted.
  */
-interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction>
+interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
+    /**
+     * Core dispatch: skip `@ReplaceReferencesWithLiteral`-annotated functions
+     * (Kotlin semantics — the same in every target language) then delegate to
+     * [transpileNamedFunction] for target-specific rendering.
+     */
+    override fun transpile(element: KtNamedFunction, context: TranspilerContext) {
+        if (element.replaceReferencesWithLiteral() != null) return
+        transpileNamedFunction(element, context)
+    }
+
+    /**
+     * Transpile a named function to the target language.
+     *
+     * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
+     * core [transpile]; implement only the target-specific rendering here.
+     */
+    fun transpileNamedFunction(element: KtNamedFunction, context: TranspilerContext)
+}
 
 /**
  * Specialized interface for Kotlin-to-X property transpilers.
+ *
+ * Provides a core default [transpile] that handles the Kotlin-semantic decision:
+ * if a property is annotated with `@ReplaceReferencesWithLiteral` it should NOT be
+ * emitted as a declaration (references to it are inlined at every call site).
+ * This check is identical for every target language and therefore lives here in core.
+ *
+ * Language modules implement [transpileProperty] and receive only properties that
+ * genuinely need to be emitted.
  */
-interface KtPropertyTranspiler : KtElementTranspiler<KtProperty>
+interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
+    /**
+     * Core dispatch: skip `@ReplaceReferencesWithLiteral`-annotated properties
+     * (Kotlin semantics — the same in every target language) then delegate to
+     * [transpileProperty] for target-specific rendering.
+     */
+    override fun transpile(element: KtProperty, context: TranspilerContext) {
+        if (element.replaceReferencesWithLiteral() != null) return
+        transpileProperty(element, context)
+    }
+
+    /**
+     * Transpile a property declaration to the target language.
+     *
+     * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
+     * core [transpile]; implement only the target-specific rendering here.
+     */
+    fun transpileProperty(element: KtProperty, context: TranspilerContext)
+}
 
 /**
  * Specialized interface for Kotlin-to-X anonymous initializer (`init {}` block) transpilers.

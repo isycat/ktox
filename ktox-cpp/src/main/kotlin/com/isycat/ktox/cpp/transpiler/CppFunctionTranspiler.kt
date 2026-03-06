@@ -2,16 +2,13 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
 
-    override fun transpile(element: KtNamedFunction, context: TranspilerContext) {
-        if (element.replaceReferencesWithLiteral() != null) return
-
+    override fun transpileNamedFunction(element: KtNamedFunction, context: TranspilerContext) {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
