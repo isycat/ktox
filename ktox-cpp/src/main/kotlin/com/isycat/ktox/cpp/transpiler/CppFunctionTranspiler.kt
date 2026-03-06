@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
@@ -28,9 +29,22 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             writer.line(templateLine)
         }
 
+        val ownerClass = element.parent?.parent as? KtClass
+        val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
+            ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
+        val ownerIsOpen = ownerClass?.hasModifier(KtTokens.OPEN_KEYWORD) == true
+        val funcIsOpen = element.hasModifier(KtTokens.OPEN_KEYWORD)
+        val funcIsAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
+        val funcIsOverride = element.hasModifier(KtTokens.OVERRIDE_KEYWORD)
+        val needsVirtual = ownerClass != null &&
+            (ownerIsAbstract || ownerIsOpen || funcIsOpen || funcIsAbstract || funcIsOverride)
+        val isAbstractMethod = ownerClass != null &&
+            (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
+
         // Build function qualifier prefix: inline, virtual, etc.
         val modifiers = buildList {
             if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
+            if (needsVirtual) add("virtual")
         }.joinToString(" ")
         val funcSig = if (modifiers.isNotEmpty()) "$modifiers $returnType $name($params)" else "$returnType $name($params)"
 
@@ -41,7 +55,11 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
                 writer.endBlock()
             }
             null -> {
-                writer.line("$funcSig;")
+                if (isAbstractMethod) {
+                    writer.line("$funcSig = 0;")
+                } else {
+                    writer.line("$funcSig;")
+                }
             }
             else -> {
                 writer.beginBlock(funcSig)

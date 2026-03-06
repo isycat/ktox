@@ -98,9 +98,9 @@ std::string greet(std::string name) {
 | `var x: Int` (no init) | ✅ | `int32_t x;` | Uninitialized — undefined behaviour in C++ if read before write |
 | Top-level `val` / `var` | ✅ | File-scope constant / variable | |
 | `lateinit var` | ⚠️ | Emitted as uninitialized field | No lazy-init semantics; must be assigned before use |
-| Computed property `get()` | ❌ | Getter body not emitted for class properties | Member variable is declared but getter function is not generated. Workaround: convert to a member function. |
-| Backing field `field` | ❌ | Not supported | Use an explicit private member name. |
-| Delegated property `by lazy` | ❌ | Not supported | Workaround: use `std::call_once` / `mutable` lazy member. |
+| Computed property `get()` | ✅ | Getter emitted as `RetType getPropName() const` member function | |
+| Backing field `field` | ✅ | `__propName_field` backing member emitted; getter/setter use it | |
+| Delegated property `by lazy` | ✅ | `mutable std::optional<T> __name_lazy` + cached `getName() const` getter | |
 | Delegated property `by Delegates.*` | ❌ | Not supported | |
 | Property `@NativeName` | ✅ | Emitted under the annotated name | |
 | Property `@ReplaceReferencesWithLiteral` | ✅ | Replaced with inline literal | |
@@ -126,7 +126,7 @@ std::string greet(std::string name) {
 | `..<` until | `ktox::range_until(a, b)` | ✅ |
 | `to` (Pair) | `std::make_pair(a, b)` | ✅ |
 | `in` / `!in` | `ktox::contains(c, v)` / `!ktox::contains(c, v)` | ✅ |
-| `?:` (Elvis) | emitted verbatim | ❌ | **Does not compile.** Rewrite as `x.value_or(default)` for `std::optional`, or an explicit `if`. |
+| `?:` (Elvis) | ✅ | `x.value_or(default)` | Mapped to `.value_or()` for `std::optional`; if the left-hand side is not nullable, emits a ternary. |
 
 ### Bitwise (Kotlin stdlib infix functions)
 
@@ -209,7 +209,7 @@ std::string describe(int32_t x) {
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
 | Top-level function | ✅ | `RetType name(params)` | |
-| Member function | ✅ | Emitted inside the struct body | |
+| Member function | ✅ | Emitted inside the class body under `public:` | |
 | Generic function `<T>` | ✅ | `template <typename T>` line prepended | |
 | Expression body `fun f() = expr` | ✅ | `{ return expr; }` | |
 | Declaration-only `fun f()` (no body) | ✅ | `RetType f(params);` (forward declaration) | |
@@ -223,7 +223,7 @@ std::string describe(int32_t x) {
 | `inline fun` | ✅ | `inline` keyword prepended to function signature | |
 | `tailrec fun` | ⚠️ | Emitted as regular recursion | |
 | `suspend fun` | ❌ | Not supported | See §15. |
-| `operator fun` | ✅ | Free operator overloads emitted after the struct | See §4. |
+| `operator fun` | ✅ | Free operator overloads emitted after the class | See §4. |
 
 ---
 
@@ -235,7 +235,7 @@ std::string describe(int32_t x) {
 | Non-null assertion `x!!` | ✅ | `x.value()` | Throws `std::bad_optional_access` at runtime if empty |
 | Safe call `x?.method()` | ✅ | `ktox::safe_call(x, [&](auto& __it) { return __it.method(); })` | Returns `std::optional` |
 | Safe property `x?.prop` | ✅ | `ktox::safe_get(x, [&](auto& __it) { return __it.prop; })` | Returns `std::optional` |
-| Elvis `x ?: default` | ❌ | Emitted verbatim as `x ?: default` — **invalid C++** | **Use `x.value_or(default)` instead.** |
+| Elvis `x ?: default` | ✅ | `x.value_or(default)` | Mapped to `.value_or()` for nullable types. |
 | Smart cast after null check | ⚠️ | No change; C++ does not narrow `std::optional` | Dereference with `*x` or `x.value()` after the null check. |
 | `null` literal | ✅ | `std::nullopt` | |
 
@@ -263,20 +263,20 @@ std::string describe(int32_t x) {
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
-| `class Foo(val x: Int)` | ✅ | `struct Foo { int32_t x; Foo(int32_t x) : x(x) {} };` | |
-| `class Foo` (no constructor) | ✅ | `struct Foo {};` | |
-| Member functions | ✅ | Emitted inside the struct body | |
-| `data class` | ⚠️ | Plain struct only; no auto-generated `==`, `toString`, `copy`, `hash`, `componentN` | Provide them manually or via a macro. |
-| `open class` | ⚠️ | Emitted as `struct`; no virtual methods are generated automatically | Add `virtual` to methods that need to be overridden. |
-| `abstract class` | ⚠️ | Emitted as regular `struct`; abstract methods are not marked `= 0` | |
-| `sealed class` | ⚠️ | Emitted as regular `struct`; subclasses are independent structs | No exhaustiveness check. |
+| `class Foo(val x: Int)` | ✅ | `class Foo { public: int32_t x; Foo(int32_t x) : x(x) {} };` | |
+| `class Foo` (no constructor) | ✅ | `class Foo { public: };` | |
+| Member functions | ✅ | Emitted inside the class body under `public:` | |
+| `data class` | ✅ | Generates `operator==`, `toString()`, `copy()`, `componentN()` after the constructor | No `hashCode()` equivalent. |
+| `open class` | ✅ | Virtual methods and `virtual ~ClassName() = default;` emitted | Methods in an open class are marked `virtual`. |
+| `abstract class` | ✅ | Abstract methods emitted as pure virtual (`= 0`); virtual destructor added | |
+| `sealed class` | ⚠️ | Emitted as abstract class; subclass hierarchy not enforced | No exhaustiveness check. Subclasses are independent classes. |
 | `enum class` | ✅ | `enum class Name { ENTRY, … };` | No ordinal or `values()` |
-| `object` declaration | ✅ | Singleton via `static T& instance()` | Meyer's singleton |
-| `companion object` | ✅ | Members emitted directly into the enclosing struct | |
+| `object` declaration | ✅ | Singleton via `static T& instance()` | Meyer's singleton; still uses `struct`. |
+| `companion object` | ✅ | Members emitted directly into the enclosing class | |
 | `inner class` | ❌ | Not supported | Outer pointer not captured. Workaround: pass the outer object as a constructor parameter. |
 | Secondary constructors | ❌ | Not supported | Workaround: use factory functions. |
 | `value class` / `inline class` | ❌ | Not supported | |
-| Primary constructor `init {}` | ❌ | `init` block is not emitted | Initialisation belongs in the constructor body; rewrite manually. |
+| Primary constructor `init {}` | ✅ | Statements emitted in the constructor body | |
 
 **Example — class:**
 
@@ -285,11 +285,13 @@ class Person(val name: String, val age: Int)
 ```
 
 ```cpp
-struct Person {
+class Person {
+public:
     std::string name;
     int32_t age;
 
     Person(std::string name, int32_t age) : name(name), age(age) {}
+
 };
 ```
 
@@ -321,10 +323,10 @@ struct Config {
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
-| Single inheritance `class B : A(args)` | ✅ | `struct B : public A` | Arguments to super constructor are dropped — the super constructor is not called in C++. Provide it explicitly in the initializer list. |
-| Interface | ✅ | Pure-virtual struct with `= 0` methods and virtual destructor | |
+| Single inheritance `class B : A(args)` | ✅ | `class B : public A` | Arguments to super constructor are dropped — the super constructor is not called in C++. Provide it explicitly in the initializer list. |
+| Interface | ✅ | `class` with pure virtual (`= 0`) methods and virtual destructor | |
 | Multiple interface implementation | ⚠️ | Only the first `KtSuperTypeCallEntry` super type is used; additional interfaces are dropped | Provide them manually with multiple inheritance. |
-| `override fun` | ⚠️ | Method emitted without `override` keyword | Add `override` manually or this will compile but may hide a base virtual. |
+| `override fun` | ✅ | Method emitted with `virtual` keyword | Methods with `override` are marked `virtual` in C++. |
 | `super.method()` | ⚠️ | Emitted as `super.method()` — not valid C++ | Use `Base::method(this_args)` syntax. |
 | `is` / `!is` check | ⚠️ | `dynamic_cast<T*>(&expr) != nullptr` | Requires the type to have at least one virtual function. Does not work for value types. |
 | `as` cast | ✅ | `static_cast<T>(expr)` | Unsafe; no runtime check. |
@@ -336,7 +338,7 @@ struct Config {
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
-| Generic class `class Foo<T>` | ✅ | `template <typename T> struct Foo` | |
+| Generic class `class Foo<T>` | ✅ | `template <typename T> class Foo` | |
 | Generic function `fun <T> foo()` | ✅ | `template <typename T> RetType foo(…)` | |
 | Type argument inference | ✅ | Emitted explicitly at call site when present | |
 | Bounded type parameter `<T : Comparable<T>>` | ⚠️ | Bound is dropped; `typename T` only | Use `requires` (C++20) manually. |
@@ -469,7 +471,7 @@ auto test() {
 | `val (a, b) = pair` | ❌ | Emitted as `/* unsupported: KtDestructuringDeclaration */` | **Will not compile.** Workaround: `auto [a, b] = pair;` (C++17 structured bindings) and rewrite the Kotlin with `@NativeName` or a helper. |
 | `for ((k, v) in map)` | ⚠️ | `for (auto& (k, v) : map)` — not valid C++ | Use `for (auto& [k, v] : map)` (C++17). This requires a manual rewrite. |
 | `val (a, b) = listOf(1, 2)` | ❌ | Unsupported | |
-| `componentN()` on data class | ❌ | Not auto-generated | |
+| `componentN()` on data class | ✅ | Auto-generated `auto componentN() const { return fieldN; }` methods | |
 
 ---
 
@@ -503,12 +505,12 @@ auto test() {
 
 The following issues will cause the generated C++ code to **fail to compile** without manual fixes:
 
-1. **`?:` (Elvis operator)** — emitted as `x ?: y` which is invalid C++. Use `x.value_or(y)` for `std::optional`, or an explicit `if`/ternary.
-2. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
-3. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
-4. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
-5. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
-6. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
-7. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table.
-8. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
-9. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
+1. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
+2. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
+3. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
+4. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
+5. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
+6. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table. Ensure at least one `virtual` method exists.
+7. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
+8. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
+9. **`sealed class` subclass enforcement** — sealed classes are emitted as abstract classes; the compiler does not enforce that all subclasses are declared in the same file.

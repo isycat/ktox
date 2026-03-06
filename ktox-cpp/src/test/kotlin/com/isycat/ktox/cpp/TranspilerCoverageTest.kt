@@ -54,7 +54,16 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto i = 5; i >= 1; i -= 1)")
+        assertContains(
+            cpp,
+            """
+            auto countDown() {
+                for (auto i = 5; i >= 1; i -= 1) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("ktox::range"), "downTo must not use ktox::range")
     }
 
@@ -69,7 +78,16 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto i = 0; i <= 10; i += 2)")
+        assertContains(
+            cpp,
+            """
+            auto evens() {
+                for (auto i = 0; i <= 10; i += 2) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("ktox::range"), "stepped range must not use ktox::range")
     }
 
@@ -84,7 +102,16 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto i = 9; i >= 1; i -= 2)")
+        assertContains(
+            cpp,
+            """
+            auto odds() {
+                for (auto i = 9; i >= 1; i -= 2) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -98,7 +125,16 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto i = 1; i <= 10; i += 1)")
+        assertContains(
+            cpp,
+            """
+            auto sum() {
+                for (auto i = 1; i <= 10; i += 1) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -112,7 +148,16 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto i = 0; i < 5; i += 1)")
+        assertContains(
+            cpp,
+            """
+            auto loop() {
+                for (auto i = 0; i < 5; i += 1) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -126,7 +171,16 @@ class TranspilerCoverageTest {
             fun String.shout(): String = this + "!"
             """.trimIndent(),
         )
-        assertContains(cpp, "std::string shout(std::string self)")
+        assertContains(
+            cpp,
+            """
+            std::string shout(std::string self) {
+                return this + "!";
+            }
+            """.trimIndent(),
+            // Note: `this` in the body is a known transpiler limitation — the receiver
+            // reference in extension function bodies is not remapped to `self`.
+        )
         assertFalse(cpp.contains("shout()"), "extension function must have receiver parameter")
     }
 
@@ -137,7 +191,16 @@ class TranspilerCoverageTest {
             fun String.repeat(n: Int): String = this
             """.trimIndent(),
         )
-        assertContains(cpp, "std::string repeat(std::string self, int32_t n)")
+        assertContains(
+            cpp,
+            """
+            std::string repeat(std::string self, int32_t n) {
+                return this;
+            }
+            """.trimIndent(),
+            // Note: `this` in the body is a known transpiler limitation — the receiver
+            // reference in extension function bodies is not remapped to `self`.
+        )
     }
 
     @Test
@@ -148,7 +211,14 @@ class TranspilerCoverageTest {
             fun test(s: String): String = s.shout()
             """.trimIndent(),
         )
-        assertContains(cpp, "shout(s)")
+        assertContains(
+            cpp,
+            """
+            std::string test(std::string s) {
+                return shout(s);
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("s.shout("), "extension function call must not use dot syntax")
     }
 
@@ -160,7 +230,14 @@ class TranspilerCoverageTest {
             fun test(s: String): String = s.prefix("hello")
             """.trimIndent(),
         )
-        assertContains(cpp, """prefix(s, "hello")""")
+        assertContains(
+            cpp,
+            """
+            std::string test(std::string s) {
+                return prefix(s, "hello");
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("s.prefix("), "extension call must not use dot syntax")
     }
 
@@ -177,7 +254,14 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::string greet(std::string name = \"World\")")
+        assertContains(
+            cpp,
+            """
+            std::string greet(std::string name = "World") {
+                return "Hello, " + std::to_string(name) + "!";
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -187,7 +271,14 @@ class TranspilerCoverageTest {
             fun add(a: Int, b: Int = 0): Int = a + b
             """.trimIndent(),
         )
-        assertContains(cpp, "int32_t b = 0")
+        assertContains(
+            cpp,
+            """
+            int32_t add(int32_t a, int32_t b = 0) {
+                return a + b;
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -203,7 +294,14 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::initializer_list<int32_t> items")
+        assertContains(
+            cpp,
+            """
+            int32_t sum(std::initializer_list<int32_t> items) {
+                return 0;
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -217,7 +315,14 @@ class TranspilerCoverageTest {
             inline fun twice(x: Int): Int = x * 2
             """.trimIndent(),
         )
-        assertContains(cpp, "inline int32_t twice(int32_t x)")
+        assertContains(
+            cpp,
+            """
+            inline int32_t twice(int32_t x) {
+                return x * 2;
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -233,8 +338,24 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline Vec operator+(Vec a, Vec b)")
-        assertContains(cpp, "a.plus(b)")
+        assertContains(
+            cpp,
+            """
+            class Vec {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Vec(int32_t x, int32_t y) : x(x), y(y) {}
+
+                Vec plus(Vec other) {
+                    return Vec(x + other.x, y + other.y);
+                }
+
+            };
+            inline Vec operator+(Vec a, Vec b) { return a.plus(b); }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -246,8 +367,24 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline Vec operator-(Vec a, Vec b)")
-        assertContains(cpp, "a.minus(b)")
+        assertContains(
+            cpp,
+            """
+            class Vec {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Vec(int32_t x, int32_t y) : x(x), y(y) {}
+
+                Vec minus(Vec other) {
+                    return Vec(x - other.x, y - other.y);
+                }
+
+            };
+            inline Vec operator-(Vec a, Vec b) { return a.minus(b); }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -259,8 +396,24 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline Vec operator-(Vec a)")
-        assertContains(cpp, "a.unaryMinus()")
+        assertContains(
+            cpp,
+            """
+            class Vec {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Vec(int32_t x, int32_t y) : x(x), y(y) {}
+
+                Vec unaryMinus() {
+                    return Vec(-x, -y);
+                }
+
+            };
+            inline Vec operator-(Vec a) { return a.unaryMinus(); }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -272,9 +425,26 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline bool operator==(Point a, Point b)")
-        assertContains(cpp, "a.equals(b)")
-        assertContains(cpp, "inline bool operator!=(Point a, Point b)")
+        assertContains(
+            cpp,
+            """
+            class Point {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Point(int32_t x, int32_t y) : x(x), y(y) {}
+
+                virtual bool equals(std::optional<ktox::Any> other) {
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            inline bool operator==(Point a, Point b) { return a.equals(b); }
+            inline bool operator!=(Point a, Point b) { return !a.equals(b); }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -286,10 +456,26 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline bool operator<(Score a, Score b)")
-        assertContains(cpp, "inline bool operator<=(Score a, Score b)")
-        assertContains(cpp, "inline bool operator>(Score a, Score b)")
-        assertContains(cpp, "inline bool operator>=(Score a, Score b)")
+        assertContains(
+            cpp,
+            """
+            class Score {
+            public:
+                int32_t value;
+
+                Score(int32_t value) : value(value) {}
+
+                int32_t compareTo(Score other) {
+                    return value - other.value;
+                }
+
+            };
+            inline bool operator<(Score a, Score b) { return a.compareTo(b) < 0; }
+            inline bool operator<=(Score a, Score b) { return a.compareTo(b) <= 0; }
+            inline bool operator>(Score a, Score b) { return a.compareTo(b) > 0; }
+            inline bool operator>=(Score a, Score b) { return a.compareTo(b) >= 0; }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -301,7 +487,23 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "inline Vec operator*(Vec a, int32_t b)")
-        assertContains(cpp, "a.times(b)")
+        assertContains(
+            cpp,
+            """
+            class Vec {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Vec(int32_t x, int32_t y) : x(x), y(y) {}
+
+                Vec times(int32_t scalar) {
+                    return Vec(x * scalar, y * scalar);
+                }
+
+            };
+            inline Vec operator*(Vec a, int32_t b) { return a.times(b); }
+            """.trimIndent(),
+        )
     }
 }

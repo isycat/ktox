@@ -119,9 +119,16 @@ class TranspilerBasicTest {
             class Person(val name: String, val age: Int)
             """.trimIndent(),
         )
-        assertContains(cpp, "struct Person")
-        assertContains(cpp, "std::string name")
-        assertContains(cpp, "int32_t age")
+        assertContains(
+            cpp,
+            """
+            class Person {
+            public:
+                std::string name;
+                int32_t age;
+            """.trimIndent(),
+        )
+        assertContains(cpp, "Person(std::string name, int32_t age) : name(name), age(age) {}")
     }
 
     @Test
@@ -203,8 +210,15 @@ class TranspilerBasicTest {
             class Box<T>(val value: T)
             """.trimIndent(),
         )
-        assertContains(cpp, "template <typename T>")
-        assertContains(cpp, "struct Box")
+        assertContains(
+            cpp,
+            """
+            template <typename T>
+            class Box {
+            public:
+                T value;
+            """.trimIndent(),
+        )
     }
 
     @Test
