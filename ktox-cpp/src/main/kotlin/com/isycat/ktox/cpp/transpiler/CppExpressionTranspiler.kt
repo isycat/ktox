@@ -46,6 +46,7 @@ import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import org.jetbrains.kotlin.KtNodeTypes
 
@@ -190,10 +191,51 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileFor(expression: KtForExpression, context: TranspilerContext) {
-        val param = expression.loopParameter?.text ?: "_"
+        val loopParam = expression.loopParameter
+        val param = loopParam?.text ?: "_"
         val range = expression.loopRange ?: return
-        val rangeExpr = asExpression(range, context)
-        writer.beginBlock("for (auto& $param : $rangeExpr)")
+
+        // Detect `step` wrapping: (coreRange) step n
+        val (coreRange, stepExpression) =
+            if (range is KtBinaryExpression &&
+                range.operationReference.text == KotlinInfix.STEP
+            ) {
+                Pair(range.left, asExpression(range.right, context))
+            } else {
+                Pair(range, null)
+            }
+
+        if (coreRange is KtBinaryExpression) {
+            val opRef = coreRange.operationReference.text
+            when {
+                coreRange.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
+                    val start = asExpression(coreRange.left, context)
+                    val end = asExpression(coreRange.right, context)
+                    val step = stepExpression ?: "1"
+                    writer.beginBlock("for (auto $param = $start; $param <= $end; $param += $step)")
+                }
+                opRef == KotlinInfix.UNTIL -> {
+                    val start = asExpression(coreRange.left, context)
+                    val end = asExpression(coreRange.right, context)
+                    val step = stepExpression ?: "1"
+                    writer.beginBlock("for (auto $param = $start; $param < $end; $param += $step)")
+                }
+                opRef == KotlinInfix.DOWN_TO -> {
+                    val start = asExpression(coreRange.left, context)
+                    val end = asExpression(coreRange.right, context)
+                    val step = stepExpression ?: "1"
+                    writer.beginBlock("for (auto $param = $start; $param >= $end; $param -= $step)")
+                }
+                else -> {
+                    val rangeExpr = asExpression(range, context)
+                    writer.beginBlock("for (auto& $param : $rangeExpr)")
+                }
+            }
+        } else {
+            val rangeExpr = asExpression(range, context)
+            writer.beginBlock("for (auto& $param : $rangeExpr)")
+        }
+
         val body = expression.body
         if (body is KtBlockExpression) transpileBlock(body, context)
         else if (body != null) transpile(body, context)
@@ -401,6 +443,11 @@ class CppExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 val args = selector.valueArguments.joinToString(", ") {
                     it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+                }
+                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
+                if (funcName in fileTranspiler.extensionFunctions) {
+                    val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
+                    return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
                 }
                 "$receiver.$funcName($args)"
             }

@@ -1,7 +1,9 @@
 package com.isycat.ktox.cpp.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -164,7 +166,92 @@ object CppClassTranspiler : KtClassTranspiler {
         }
 
         writer.endBlock(";")
+
+        // Emit free operator overloads for `operator fun` methods
+        if (body != null && expr != null) {
+            emitOperatorOverloads(name, cls, fileTranspiler, expr, writer, context)
+        }
+
         writer.line()
+    }
+
+    /**
+     * Maps Kotlin operator method names to the corresponding C++ operator symbol.
+     */
+    private val BINARY_OPERATOR_MAP: Map<String, String> = mapOf(
+        "plus" to "+",
+        "minus" to "-",
+        "times" to "*",
+        "div" to "/",
+        "rem" to "%",
+        "plusAssign" to "+=",
+        "minusAssign" to "-=",
+        "timesAssign" to "*=",
+        "divAssign" to "/=",
+        "remAssign" to "%=",
+    )
+
+    private val UNARY_OPERATOR_MAP: Map<String, String> = mapOf(
+        "unaryMinus" to "-",
+        "unaryPlus" to "+",
+        "not" to "!",
+        "inc" to "++",
+        "dec" to "--",
+    )
+
+    private fun emitOperatorOverloads(
+        className: String,
+        cls: KtClass,
+        fileTranspiler: CppFileTranspiler,
+        expr: CppExpressionTranspiler,
+        writer: CppWriter,
+        context: TranspilerContext,
+    ) {
+        val body = cls.body ?: return
+        for (decl in body.declarations) {
+            if (decl !is KtNamedFunction) continue
+            if (!decl.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                !decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)
+            ) continue
+            val funcName = decl.name ?: continue
+            val params = decl.valueParameters
+            val returnType = fileTranspiler.buildReturnType(decl)
+
+            when {
+                UNARY_OPERATOR_MAP.containsKey(funcName) -> {
+                    val op = UNARY_OPERATOR_MAP[funcName]!!
+                    writer.line("inline $returnType operator$op($className a) { return a.$funcName(); }")
+                }
+                funcName == "equals" -> {
+                    writer.line("inline bool operator==($className a, $className b) { return a.equals(b); }")
+                    writer.line("inline bool operator!=($className a, $className b) { return !a.equals(b); }")
+                }
+                funcName == "compareTo" -> {
+                    writer.line("inline bool operator<($className a, $className b) { return a.compareTo(b) < 0; }")
+                    writer.line("inline bool operator<=($className a, $className b) { return a.compareTo(b) <= 0; }")
+                    writer.line("inline bool operator>($className a, $className b) { return a.compareTo(b) > 0; }")
+                    writer.line("inline bool operator>=($className a, $className b) { return a.compareTo(b) >= 0; }")
+                }
+                funcName == "get" -> {
+                    val idxType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    writer.line("inline $returnType operator[]($className& a, $idxType k) { return a.get(k); }")
+                }
+                funcName == "set" -> {
+                    val idxType = params.getOrNull(0)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    val valType = params.getOrNull(1)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    writer.line("inline void operator[]($className& a, $idxType k, $valType v) { a.set(k, v); }")
+                }
+                BINARY_OPERATOR_MAP.containsKey(funcName) -> {
+                    val op = BINARY_OPERATOR_MAP[funcName]!!
+                    val rhsType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    if (funcName.endsWith("Assign")) {
+                        writer.line("inline $className& operator$op($className& a, $rhsType b) { a.$funcName(b); return a; }")
+                    } else {
+                        writer.line("inline $returnType operator$op($className a, $rhsType b) { return a.$funcName(b); }")
+                    }
+                }
+            }
+        }
     }
 
     /**

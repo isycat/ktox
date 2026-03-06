@@ -143,11 +143,11 @@ std::string greet(std::string name) {
 
 | Feature | Status | Notes |
 |---------|--------|-------|
-| `operator fun plus/minus/times/div/rem` | ⚠️ | Operator method bodies are transpiled, but no `friend operator+` is generated. C++ requires free functions or member `operator+` for `a + b` syntax. |
-| `operator fun compareTo` | ⚠️ | Method emitted; not wired to `<`, `>` etc. |
-| `operator fun get/set` | ⚠️ | Method emitted as regular member; not wired to `operator[]`. |
+| `operator fun plus/minus/times/div/rem` | ✅ | Method body transpiled + free `operator+/-/*//%` emitted | Unary variants also supported. |
+| `operator fun compareTo` | ✅ | All four relational operators (`<`, `<=`, `>`, `>=`) emitted as free functions | |
+| `operator fun get/set` | ✅ | `operator[]` emitted as free functions | |
 | `operator fun invoke` | ⚠️ | Method emitted; not wired to `operator()`. |
-| User-defined infix functions | ❌ | Emitted verbatim as `a fn b`; not valid C++. |
+| User-defined infix functions | ✅ | Top-level infix: `infixFn(a, b)`. Member infix: `a.infixFn(b)`. | |
 
 ---
 
@@ -163,10 +163,11 @@ std::string greet(std::string name) {
 | `when` with range `in` | ✅ | `ktox::contains(range, subject)` | |
 | `when` without subject | ✅ | Each condition as standalone expression | |
 | `for (x in collection)` | ✅ | `for (auto& x : collection)` | |
-| `for (i in a..b)` | ✅ | `for (auto& i : ktox::range(a, b))` | |
-| `for (i in a until b)` | ✅ | `for (auto& i : ktox::range_until(a, b))` | |
-| `for (i in a downTo b)` | ❌ | Not specially handled; emitted as plain range | Workaround: use a reverse iterator manually. |
-| `for (i in a..b step n)` | ❌ | `step` not handled | `ktox::range` does not accept a step argument. |
+| `for (i in a..b)` | ✅ | `for (auto i = a; i <= b; i += 1)` | C-style loop |
+| `for (i in a until b)` | ✅ | `for (auto i = a; i < b; i += 1)` | C-style loop |
+| `for (i in a downTo b)` | ✅ | `for (auto i = a; i >= b; i -= 1)` | C-style decrementing loop |
+| `for (i in a..b step n)` | ✅ | `for (auto i = a; i <= b; i += n)` | C-style loop with custom step |
+| `for (i in a downTo b step n)` | ✅ | `for (auto i = a; i >= b; i -= n)` | |
 | `while` | ✅ | `while (cond) { }` | |
 | `do…while` | ✅ | `do { } while (cond);` | |
 | `break` | ✅ | `break;` | |
@@ -214,15 +215,15 @@ std::string describe(int32_t x) {
 | Declaration-only `fun f()` (no body) | ✅ | `RetType f(params);` (forward declaration) | |
 | `@NativeName` | ✅ | Function emitted under the annotated name | |
 | `@ReplaceReferencesWithLiteral` | ✅ | Function not emitted; references inlined | |
-| Extension function | ❌ | Receiver type is **not** added to parameters | `fun String.shout()` transpiles to `std::string shout()` — missing the receiver parameter. **All call sites will fail to compile.** Workaround: rewrite as a free function `shout(std::string self)` using `@NativeName`. |
-| `infix fun` member | ❌ | Not handled; method exists but call site emits `a fn b` which is invalid C++ | |
-| Default parameter values | ❌ | Not emitted | Parameters appear without defaults. Supply all arguments at every call site, or provide C++ overloads manually. |
+| Extension function | ✅ | Receiver type added as first `self` parameter; call sites emit `fn(receiver, args)` | `fun String.shout()` → `std::string shout(std::string self)` |
+| `infix fun` member | ✅ | Top-level infix: `infixFn(a, b)`. Member infix: `a.infixFn(b)`. | |
+| Default parameter values | ✅ | `= defaultExpr` appended in C++ parameter declaration | |
 | Named arguments | ❌ | Ignored; positional only | |
-| `vararg` parameters | ❌ | Not specially handled | Emitted as a plain parameter; variadic C++ requires `...` or `std::initializer_list<T>`. |
-| `inline fun` | ⚠️ | Emitted as a regular function; no C++ `inline` keyword | |
+| `vararg` parameters | ✅ | Emitted as `std::initializer_list<T> name` | |
+| `inline fun` | ✅ | `inline` keyword prepended to function signature | |
 | `tailrec fun` | ⚠️ | Emitted as regular recursion | |
 | `suspend fun` | ❌ | Not supported | See §15. |
-| `operator fun` | ⚠️ | Method emitted; not wired to C++ operator syntax | See §4. |
+| `operator fun` | ✅ | Free operator overloads emitted after the struct | See §4. |
 
 ---
 
@@ -503,12 +504,11 @@ auto test() {
 The following issues will cause the generated C++ code to **fail to compile** without manual fixes:
 
 1. **`?:` (Elvis operator)** — emitted as `x ?: y` which is invalid C++. Use `x.value_or(y)` for `std::optional`, or an explicit `if`/ternary.
-2. **Extension functions** — the Kotlin receiver type is not added as the first parameter. Every generated extension function body and its call sites will be missing the receiver variable.
-3. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
-4. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
-5. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
-6. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
-7. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
-8. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table.
-9. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
-10. **`for ... downTo`** — not handled; use a manual `for (int i = end; i >= start; --i)` loop.
+2. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
+3. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
+4. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
+5. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
+6. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
+7. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table.
+8. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
+9. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.

@@ -378,9 +378,8 @@ class LuaFileTranspiler(
 
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     internal fun buildParamList(func: KtNamedFunction): String =
-        func.valueParameters.joinToString(", ") {
-            it.name
-                ?: "_"
+        func.valueParameters.joinToString(", ") { param ->
+            if (param.isVarArg) "..." else param.name ?: "_"
         }
 
     /**
@@ -388,8 +387,36 @@ class LuaFileTranspiler(
      * prepending `self` to represent the extension receiver.
      */
     internal fun buildExtensionParamList(func: KtNamedFunction): String {
-        val valueParams = func.valueParameters.joinToString(", ") { it.name ?: "_" }
+        val valueParams = func.valueParameters.joinToString(", ") { param ->
+            if (param.isVarArg) "..." else param.name ?: "_"
+        }
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
+    }
+
+    /**
+     * Builds Lua statements to initialize default parameter values and vararg locals at the
+     * top of a function body.  Returns an empty string if there is nothing to emit.
+     *
+     * For each parameter with a default value `fun foo(x: Int = 0)`, emits:
+     *   `if x == nil then x = <default> end`
+     *
+     * For a vararg parameter `fun foo(vararg items: Int)`, emits:
+     *   `local items = {...}`
+     */
+    internal fun buildParamDefaults(func: KtNamedFunction, context: TranspilerContext): String {
+        val lines = mutableListOf<String>()
+        for (param in func.valueParameters) {
+            if (param.isVarArg) {
+                val name = param.name ?: continue
+                lines.add("local $name = {...}")
+            } else {
+                val default = param.defaultValue ?: continue
+                val name = param.name ?: continue
+                val defaultExpr = context.expression(default)
+                lines.add("if $name == nil then $name = $defaultExpr end")
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     /** Create an [LuaExpressionTranspiler] wired with the current replacements map. */

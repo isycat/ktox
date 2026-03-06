@@ -3,6 +3,7 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.replaceReferencesWithLiteral
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
@@ -17,7 +18,12 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
         val name = fileTranspiler.resolveMethodName(element)
-        val params = fileTranspiler.buildParamList(element)
+        val receiverTypeRef = element.receiverTypeReference
+        val params = if (receiverTypeRef != null) {
+            fileTranspiler.buildExtensionParamList(element)
+        } else {
+            fileTranspiler.buildParamList(element)
+        }
         val returnType = fileTranspiler.buildReturnType(element)
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
@@ -25,7 +31,11 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             writer.line(templateLine)
         }
 
-        val funcSig = "$returnType $name($params)"
+        // Build function qualifier prefix: inline, virtual, etc.
+        val modifiers = buildList {
+            if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
+        }.joinToString(" ")
+        val funcSig = if (modifiers.isNotEmpty()) "$modifiers $returnType $name($params)" else "$returnType $name($params)"
 
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
