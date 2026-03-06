@@ -1,0 +1,43 @@
+site_name: ktox-cpp
+site_description: Kotlin-to-C++ transpiler — Language Coverage Reference
+site_url: https://isycat.github.io/ktox-cpp-docs/
+repo_url: https://github.com/isycat/KotlinToLua
+repo_name: isycat/KotlinToLua
+
+docs_dir: docs
+
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: blue
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Language Coverage: LANGUAGE_COVERAGE.md

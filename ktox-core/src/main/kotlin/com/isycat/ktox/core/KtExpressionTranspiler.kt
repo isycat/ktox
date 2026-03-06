@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -171,6 +172,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtLabeledExpression -> transpileLabeled(e, context)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
             is KtProperty -> inlineOrOther { transpileLocalProperty(e, context) }
+            is KtDestructuringDeclaration -> inlineOrOther { transpileDestructuringDeclaration(e, context) }
             is KtWhileExpression -> inlineOrOther { transpileWhile(e, context) }
             is KtDoWhileExpression -> inlineOrOther { transpileDoWhile(e, context) }
             is KtForExpression -> inlineOrOther { transpileFor(e, context) }
@@ -194,6 +196,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         property: KtProperty,
         context: TranspilerContext,
     )
+
+    /**
+     * Transpiles a destructuring declaration statement.
+     * Example: `val (a, b) = pair` -> `local a = pair[1]; local b = pair[2]`
+     */
+    fun transpileDestructuringDeclaration(
+        declaration: KtDestructuringDeclaration,
+        context: TranspilerContext,
+    ) {
+        // Default: emit an unsupported error.
+        getTranspilerWriter().line(
+            "error(\"ktox: unsupported destructuring declaration\")",
+        )
+    }
 
     /**
      * Transpiles a `while` loop statement.
@@ -604,6 +620,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtReturnExpression,
             // Declarations don't produce a value.
             is KtProperty,
+            is KtDestructuringDeclaration,
             // Pure control-flow: no value to return.
             is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
             is KtBreakExpression, is KtContinueExpression,

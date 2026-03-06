@@ -25,6 +25,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
@@ -37,6 +38,7 @@ import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -257,6 +259,7 @@ class LuaExpressionTranspiler(
         val cond = transpileExpression(expression.condition, context)
         writer.beginBlock("while $cond do")
         expression.body?.let { transpile(it, context) }
+        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
         writer.endBlock()
     }
 
@@ -270,6 +273,7 @@ class LuaExpressionTranspiler(
     ) {
         writer.beginBlock("repeat")
         expression.body?.let { transpile(it, context) }
+        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
         writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
     }
 
@@ -291,6 +295,7 @@ class LuaExpressionTranspiler(
                 "for $params in pairs(${transpileExpression(expression.loopRange, context)}) do",
             )
             expression.body?.let { transpile(it, context) }
+            if (expression.body.bodyContainsContinue()) writer.line("::continue::")
             writer.endBlock()
             return
         }
@@ -370,6 +375,7 @@ class LuaExpressionTranspiler(
             }
         }
         expression.body?.let { transpile(it, context) }
+        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
         writer.endBlock()
     }
 
@@ -386,13 +392,18 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles a `continue` statement.
-     * Example: `continue` -> `-- continue (Lua uses goto continue)`
+     *
+     * Lua 5.2+ supports `goto continue` paired with a `::continue::` label placed
+     * at the end of the enclosing loop body. Every loop transpilation in this file
+     * emits `::continue::` when the body contains a `continue` statement.
+     *
+     * Example: `continue` -> `goto continue`
      */
     override fun transpileContinue(
         expression: KtContinueExpression,
         context: TranspilerContext,
     ) {
-        writer.line("-- continue (Lua uses goto continue)")
+        writer.line("goto continue")
     }
 
     /**
@@ -543,12 +554,72 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles an object literal expression.
-     * Example: `object : MyInterface { ... }` -> `{}`
+     *
+     * Emits a Lua table that includes all named function members of the anonymous object.
+     * Each function is emitted with `self` as the first parameter so that `this`-references
+     * inside the body are correctly lowered.  Properties are emitted as simple key = value
+     * pairs.  Supertype declarations are noted in a comment but not enforced at runtime
+     * (Lua has no interface dispatch).
+     *
+     * Example:
+     * ```kotlin
+     * object : Runnable {
+     *     override fun run() { doSomething() }
+     * }
+     * ```
+     * ->
+     * ```lua
+     * {
+     *     run = function(self)
+     *         doSomething()
+     *     end,
+     * }
+     * ```
      */
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
-    ): String = "{}"
+    ): String {
+        val declarations = e.objectDeclaration.declarations
+        if (declarations.isEmpty()) return "{}"
+
+        val indent = writer.indentOf(writer.currentIndent)
+        val innerIndent = writer.indentOf(writer.currentIndent + 1)
+        val parts = mutableListOf<String>()
+
+        for (decl in declarations) {
+            when (decl) {
+                is KtNamedFunction -> {
+                    val name = decl.name ?: continue
+                    val params = decl.valueParameters.joinToString(", ") { it.name ?: "_" }
+                    val allParams = if (params.isEmpty()) "self" else "self, $params"
+                    val innerWriter = writer.createInnerWriter()
+                    innerWriter.indent()
+                    val innerTranspiler = makeInner(innerWriter)
+                    decl.bodyExpression?.let { innerTranspiler.transpile(it, context) }
+                    innerWriter.dedent()
+                    val body = innerWriter.toString().trimEnd()
+                    parts.add("$innerIndent$name = function($allParams)\n$body\n$innerIndent end")
+                }
+
+                is KtProperty -> {
+                    val name = decl.name ?: continue
+                    val value =
+                        if (decl.initializer != null) {
+                            transpileExpression(decl.initializer, context)
+                        } else {
+                            "nil"
+                        }
+                    parts.add("$innerIndent$name = $value")
+                }
+
+                else -> Unit
+            }
+        }
+
+        if (parts.isEmpty()) return "{}"
+        return "{\n${parts.joinToString(",\n")},\n$indent}"
+    }
 
     /**
      * Transpiles a return expression.
@@ -604,19 +675,34 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles a literal constant expression.
-     * Example: `42` -> `42`, `"hello"` -> `"hello"`, `null` -> `nil`
+     *
+     * Most literals are emitted verbatim.  Two Kotlin-specific formats are converted:
+     * - **Binary literals** (`0b1010`) – not supported by Lua; converted to decimal.
+     * - **Long suffix** (`42L`) – Lua's number type is always 64-bit; the `L` is stripped.
+     * - **`null`** – mapped to Lua `nil`.
+     * - **`true` / `false`** – passed through as-is (Lua uses the same keywords).
+     *
+     * Examples: `42` -> `42`, `null` -> `nil`, `0b1010` -> `10`, `42L` -> `42`
      */
     override fun transpileConstant(
         constantExpression: KtConstantExpression,
         context: TranspilerContext,
-    ): String =
-        if (constantExpression.text ==
-            "null"
-        ) {
-            "nil"
-        } else {
-            constantExpression.text
+    ): String {
+        val text = constantExpression.text
+        return when {
+            text == "null" -> "nil"
+            // Binary integer literal (Kotlin: 0b1010 or 0B1010) — not valid Lua syntax.
+            text.startsWith("0b", ignoreCase = true) -> {
+                val binaryStr = text.drop(2).replace("_", "")
+                binaryStr.toLongOrNull(2)?.toString() ?: text
+            }
+            // Long literal suffix (42L) — strip the L; Lua numbers are always double/int64.
+            text.endsWith("L") || text.endsWith("l") -> text.dropLast(1)
+            // Float/double suffix (1.0f, 1.0F) — strip the f; Lua uses plain numbers.
+            text.endsWith("f") || text.endsWith("F") -> text.dropLast(1)
+            else -> text
         }
+    }
 
     /**
      * Transpiles a string template expression.
@@ -714,9 +800,26 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        return "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        writer.dedent()
+                        return "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
+                    }
+                }
+                // obj.run { ... } → (function(self) body end)(obj)
+                if (funcName == "run") {
+                    val lambda =
+                        selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                            ?: selector.valueArguments
+                                .firstOrNull()
+                                ?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
+                        val body = transpileBody(lambda.bodyExpression, context)
+                        writer.dedent()
+                        return "(function(self)\n$body\n${outerIndent}end)($receiver)"
                     }
                 }
                 // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
@@ -829,9 +932,27 @@ class LuaExpressionTranspiler(
                                 .firstOrNull()
                                 ?.getArgumentExpression() as? KtLambdaExpression
                     if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
                         val body = transpileBody(lambda.bodyExpression, context)
-                        val indent = writer.indentOf(writer.currentIndent)
-                        val call = "ktox_apply($receiver, function(self)\n$body\n${indent}end)"
+                        writer.dedent()
+                        val call = "ktox_apply($receiver, function(self)\n$body\n${outerIndent}end)"
+                        return "$receiver ~= nil and $call or nil"
+                    }
+                }
+                // obj?.run { ... } → obj ~= nil and (function(self) body end)(obj) or nil
+                if (funcName == "run") {
+                    val lambda =
+                        selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                            ?: selector.valueArguments
+                                .firstOrNull()
+                                ?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        val outerIndent = writer.indentOf(writer.currentIndent)
+                        writer.indent()
+                        val body = transpileBody(lambda.bodyExpression, context)
+                        writer.dedent()
+                        val call = "(function(self)\n$body\n${outerIndent}end)($receiver)"
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
@@ -922,9 +1043,26 @@ class LuaExpressionTranspiler(
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
                     ?: (e.valueArguments.getOrNull(1)?.getArgumentExpression() as? KtLambdaExpression)
             if (lambda != null) {
+                val outerIndent = writer.indentOf(writer.currentIndent)
+                writer.indent()
                 val body = transpileBody(lambda.bodyExpression, context)
-                val indent = writer.indentOf(writer.currentIndent)
-                return "(function(self)\n$body\n${indent}end)($receiverExpression)"
+                writer.dedent()
+                return "(function(self)\n$body\n${outerIndent}end)($receiverExpression)"
+            }
+        }
+
+        // run { ... } → (function() body end)()
+        // Note: in Kotlin PSI, e.valueArguments includes trailing lambda arguments.
+        // A bare `run { ... }` has no explicit args and exactly one trailing lambda.
+        if (callee == "run") {
+            val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            val hasOnlyLambdaArgs = e.valueArguments.size == e.lambdaArguments.size
+            if (lambda != null && hasOnlyLambdaArgs) {
+                val outerIndent = writer.indentOf(writer.currentIndent)
+                writer.indent()
+                val body = transpileBody(lambda.bodyExpression, context)
+                writer.dedent()
+                return "(function()\n$body\n${outerIndent}end)()"
             }
         }
 
@@ -1252,7 +1390,16 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles an `is` check expression.
-     * Example: `x is String` -> `type(x) == "string"`
+     *
+     * For Kotlin primitive types (String, Int, Boolean, etc.) the check is lowered to a
+     * Lua `type()` comparison.  For user-defined class types the check delegates to the
+     * `ktox_isinstance(obj, Class)` runtime helper (defined in ktox-lib.lua) which walks
+     * the metatable chain, enabling correct `is` results for inheritance hierarchies.
+     *
+     * Examples:
+     *   `x is String`  -> `type(x) == "string"`
+     *   `x !is Int`    -> `not (type(x) == "number")`
+     *   `x is MyClass` -> `ktox_isinstance(x, MyClass)`
      */
     override fun transpileIs(
         e: KtIsExpression,
@@ -1265,7 +1412,8 @@ class LuaExpressionTranspiler(
             if (luaType != null) {
                 "type($operand) == \"$luaType\""
             } else {
-                "-- is $typeName check on $operand"
+                // User-defined type: use metatable chain check from ktox-lib.lua
+                "ktox_isinstance($operand, $typeName)"
             }
         return if (e.isNegated) "not ($check)" else check
     }
@@ -1351,6 +1499,79 @@ class LuaExpressionTranspiler(
 
         // Regular value-producing expression.
         writer.line("return ${transpileExpression(expression, context)}")
+    }
+
+    /**
+     * Transpiles a destructuring declaration statement.
+     *
+     * `val (a, b, c) = expr` is lowered to individual `local` assignments:
+     * ```lua
+     * local __destr = expr
+     * local a = __destr[1]
+     * local b = __destr[2]
+     * local c = __destr[3]
+     * ```
+     *
+     * This uses 1-based numeric indexing, consistent with how `Pair.first` / `Pair.second`
+     * are already transpiled (`[1]` / `[2]`).  Data-class `componentN()` accessors follow
+     * the same pattern.  Entries whose name is `_` (the Kotlin discard placeholder) are
+     * emitted as `local _ = ...` which is valid Lua and simply discards the value.
+     */
+    override fun transpileDestructuringDeclaration(
+        declaration: KtDestructuringDeclaration,
+        context: TranspilerContext,
+    ) {
+        val entries = declaration.entries
+        val init = declaration.initializer
+        if (entries.isEmpty()) return
+
+        val initLua = if (init != null) transpileExpression(init, context) else "nil"
+        if (entries.size == 1) {
+            // Single entry: no temp variable needed; the initializer is accessed once.
+            val name = entries[0].name ?: "_"
+            writer.line("local $name = $initLua")
+        } else {
+            // Multiple entries: store in a temp so the initializer is evaluated only once.
+            // The `__ktox_d` prefix is unlikely to collide with user-defined identifiers
+            // (it uses the internal `ktox` namespace).
+            val tempVar = "__ktox_d"
+            writer.line("local $tempVar = $initLua")
+            for ((index, entry) in entries.withIndex()) {
+                val name = entry.name ?: "_"
+                writer.line("local $name = $tempVar[${index + 1}]")
+            }
+        }
+    }
+
+    /**
+     * Returns true if [this] expression body contains a `continue` statement that directly
+     * targets a loop at the current nesting level (i.e., not a `continue` inside a nested
+     * loop, which targets the inner loop).
+     *
+     * This is used by loop transpilation methods to decide whether to emit a `::continue::`
+     * label at the end of the loop body (required for the Lua `goto continue` emulation).
+     */
+    private fun KtExpression?.bodyContainsContinue(): Boolean {
+        if (this == null) return false
+        val continues =
+            PsiTreeUtil.findChildrenOfType(this, KtContinueExpression::class.java)
+        return continues.any { cont ->
+            // Walk up from the continue to the current expression.
+            // If we pass through any nested loop, this continue targets that loop, not ours.
+            var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = cont.parent
+            var isNested = false
+            while (current != null && current != this) {
+                if (current is KtForExpression ||
+                    current is KtWhileExpression ||
+                    current is KtDoWhileExpression
+                ) {
+                    isNested = true
+                    break
+                }
+                current = current.parent
+            }
+            !isNested
+        }
     }
 
     /**

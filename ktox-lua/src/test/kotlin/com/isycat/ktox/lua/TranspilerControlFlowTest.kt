@@ -534,4 +534,300 @@ class TranspilerControlFlowTest {
         )
         assertContains(lua, "return getValue()")
     }
+
+    // -------------------------------------------------------------------------
+    // continue statement (Lua 5.2+ goto emulation)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `continue in while loop emits goto continue and label`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                var i = 0
+                while (i < 10) {
+                    i++
+                    if (i == 5) continue
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                local i = 0
+                while i < 10 do
+                    i = i + 1
+                    if i == 5 then
+                        goto continue
+                    end
+                    ::continue::
+                end
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `continue in for loop emits goto continue and label`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                for (i in 1..10) {
+                    if (i == 5) continue
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                for i = 1, 10 do
+                    if i == 5 then
+                        goto continue
+                    end
+                    println(i)
+                    ::continue::
+                end
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `for loop without continue has no continue label`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                for (i in 1..10) {
+                    println(i)
+                }
+            }
+            """.trimIndent()
+        )
+        assertFalse(lua.contains("::continue::"), "loop without continue must not emit label")
+        assertFalse(lua.contains("goto continue"), "loop without continue must not emit goto")
+    }
+
+    @Test
+    fun `nested loops only inner gets continue label`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                for (i in 1..5) {
+                    for (j in 1..5) {
+                        if (j == 3) continue
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                for i = 1, 5 do
+                    for j = 1, 5 do
+                        if j == 3 then
+                            goto continue
+                        end
+                        ::continue::
+                    end
+                end
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // run scope function
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `standalone run block emits IIFE`() {
+        val lua = transpileSource(
+            """
+            fun test(): Int {
+                return run { 42 }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return (function()
+                    return 42
+                end)()
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `receiver run emits self-calling lambda with receiver as self`() {
+        val lua = transpileSource(
+            """
+            fun test(s: String): Int {
+                return s.run { length }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return (function(self)
+                    return length
+                end)(s)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Destructuring declarations
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `destructuring declaration unpacks pair to indexed locals`() {
+        val lua = transpileSource(
+            """
+            fun test(pair: Pair<Int, Int>) {
+                val (a, b) = pair
+                println(a + b)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(pair)
+                local __ktox_d = pair
+                local a = __ktox_d[1]
+                local b = __ktox_d[2]
+                println(a + b)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Numeric literal conversions
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `binary integer literal is converted to decimal`() {
+        val lua = transpileSource(
+            """
+            fun test(): Int = 0b1010
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return 10
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("0b"), "binary literal prefix must not appear in Lua output")
+    }
+
+    @Test
+    fun `long literal L suffix is stripped`() {
+        val lua = transpileSource(
+            """
+            fun test(): Long = 42L
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return 42
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("42L"), "Long L suffix must not appear in Lua output")
+    }
+
+    @Test
+    fun `float literal f suffix is stripped`() {
+        val lua = transpileSource(
+            """
+            fun test(): Float = 3.14f
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return 3.14
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("3.14f"), "Float f suffix must not appear in Lua output")
+    }
+
+    // -------------------------------------------------------------------------
+    // is / !is checks
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `is check on primitive String emits Lua type() comparison`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Any): Boolean = x is String
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return type(x) == "string"
+            end
+            """.trimIndent().trim()
+        )
+        assertFalse(lua.contains("is String"), "Kotlin is-check must not appear verbatim in Lua")
+    }
+
+    @Test
+    fun `is check on user-defined class emits ktox_isinstance`() {
+        val lua = transpileSource(
+            """
+            class Foo
+            fun test(x: Any): Boolean = x is Foo
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_isinstance(x, Foo)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `negated is check on user-defined class wraps in not()`() {
+        val lua = transpileSource(
+            """
+            class Bar
+            fun test(x: Any): Boolean = x !is Bar
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return not (ktox_isinstance(x, Bar))
+            end
+            """.trimIndent().trim()
+        )
+    }
 }
