@@ -143,7 +143,7 @@ class TranspilerClassTest {
                 Point(int32_t x, int32_t y) : x(x), y(y) {}
 
                 bool operator==(const Point& other) const { return x == other.x && y == other.y; }
-                std::string toString() const { return "Point(x=" + std::to_string(x) + ", y=" + std::to_string(y) + ")"; }
+                std::string toString() const { return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")"; }
                 Point copy() const { return *this; }
                 auto component1() const { return x; }
                 auto component2() const { return y; }

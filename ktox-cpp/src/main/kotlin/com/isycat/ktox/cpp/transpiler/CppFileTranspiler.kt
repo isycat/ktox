@@ -14,12 +14,15 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtTypeParameter
 import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
@@ -44,6 +47,45 @@ class CppFileTranspiler(
      * `receiver.fn(args)` is emitted as `fn(receiver, args)`.
      */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
+
+    /**
+     * Set of enum class names declared at top level in this file.
+     * Used by [CppExpressionTranspiler] to emit `EnumClass::MEMBER` (with `::`)
+     * instead of the Kotlin `.` dot syntax.
+     */
+    internal val enumClassNames: Set<String> by lazy {
+        file.declarations
+            .filterIsInstance<KtClass>()
+            .filter { it.hasModifier(KtTokens.ENUM_KEYWORD) }
+            .mapNotNull { it.name }
+            .toSet()
+    }
+
+    /**
+     * Set of non-companion object declaration names in this file.
+     * Used by [CppExpressionTranspiler] to emit `Obj::instance().fn()` instead
+     * of `Obj.fn()` when accessing a singleton's members.
+     */
+    internal val objectDeclarationNames: Set<String> by lazy {
+        file.declarations
+            .filterIsInstance<KtObjectDeclaration>()
+            .filter { !it.isCompanion() }
+            .mapNotNull { it.name }
+            .toSet()
+    }
+
+    /**
+     * Set of class names that have a companion object in this file.
+     * Dot access on these names should use `::` (static member access in C++).
+     * Example: `Config.default()` → `Config::default()`.
+     */
+    internal val companionClassNames: Set<String> by lazy {
+        file.declarations
+            .filterIsInstance<KtClass>()
+            .filter { cls -> cls.companionObjects.isNotEmpty() }
+            .mapNotNull { it.name }
+            .toSet()
+    }
 
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()

@@ -309,9 +309,9 @@ class CppExpressionTranspiler(
                     .replace("\"", "\\\"")
                 is KtEscapeStringTemplateEntry -> entry.text
                 is KtSimpleNameStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.text ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.text ?: ""}) + \""
                 is KtBlockStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
                 else -> entry.text
             }
         }
@@ -447,23 +447,75 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
-        val receiver = asExpression(e.receiverExpression, context)
+        val receiverExpr = e.receiverExpression
+        val isThisReceiver = receiverExpr is KtThisExpression
+        val receiverName = (receiverExpr as? KtNameReferenceExpression)?.getReferencedName()
+        val isEnumReceiver = receiverName != null && receiverName in fileTranspiler.enumClassNames
+        val isObjectReceiver = receiverName != null && receiverName in fileTranspiler.objectDeclarationNames
+        // Companion class access: Config.fn() → Config::fn() (static member in C++)
+        val isCompanionClassReceiver = receiverName != null && receiverName in fileTranspiler.companionClassNames
+
+        val receiver = asExpression(receiverExpr, context)
         val selector = e.selectorExpression
-        return when (selector) {
-            is KtCallExpression -> {
-                val funcName = selector.calleeExpression?.text ?: return receiver
-                val args = selector.valueArguments.joinToString(", ") {
-                    it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+
+        return when {
+            // Enum class member access: Color.RED → Color::RED
+            isEnumReceiver && selector is KtNameReferenceExpression ->
+                "$receiver::${selector.getReferencedName()}"
+
+            // Object singleton access: Obj.fn(args) → Obj::instance().fn(args)
+            isObjectReceiver -> when (selector) {
+                is KtCallExpression -> {
+                    val funcName = selector.calleeExpression?.text ?: return receiver
+                    val args = selector.valueArguments.joinToString(", ") {
+                        it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+                    }
+                    if (args.isEmpty()) "$receiver::instance().$funcName()"
+                    else "$receiver::instance().$funcName($args)"
                 }
-                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
-                if (funcName in fileTranspiler.extensionFunctions) {
-                    val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
-                    return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
-                }
-                "$receiver.$funcName($args)"
+                is KtNameReferenceExpression ->
+                    "$receiver::instance().${selector.getReferencedName()}"
+                else -> "$receiver::instance().${selector?.text ?: ""}"
             }
-            is KtNameReferenceExpression -> "$receiver.${selector.getReferencedName()}"
-            else -> "$receiver.${selector?.text ?: ""}"
+
+            // Companion object static access: Config.fn(args) → Config::fn(args)
+            isCompanionClassReceiver -> when (selector) {
+                is KtCallExpression -> {
+                    val funcName = selector.calleeExpression?.text ?: return receiver
+                    val args = selector.valueArguments.joinToString(", ") {
+                        it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+                    }
+                    if (args.isEmpty()) "$receiver::$funcName()" else "$receiver::$funcName($args)"
+                }
+                is KtNameReferenceExpression -> "$receiver::${selector.getReferencedName()}"
+                else -> "$receiver::${selector?.text ?: ""}"
+            }
+
+            else -> when (selector) {
+                is KtCallExpression -> {
+                    val funcName = selector.calleeExpression?.text ?: return receiver
+                    val args = selector.valueArguments.joinToString(", ") {
+                        it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+                    }
+                    // If this is a same-file extension function, emit as free call: funcName(receiver, args)
+                    if (funcName in fileTranspiler.extensionFunctions) {
+                        val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
+                        return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
+                    }
+                    // `this` is a pointer in C++ structs: use -> for member calls
+                    val dot = if (isThisReceiver) "->" else "."
+                    "$receiver$dot$funcName($args)"
+                }
+                is KtNameReferenceExpression -> {
+                    // `this` is a pointer in C++ structs: use -> for field access
+                    val dot = if (isThisReceiver) "->" else "."
+                    "$receiver$dot${selector.getReferencedName()}"
+                }
+                else -> {
+                    val dot = if (isThisReceiver) "->" else "."
+                    "$receiver$dot${selector?.text ?: ""}"
+                }
+            }
         }
     }
 
