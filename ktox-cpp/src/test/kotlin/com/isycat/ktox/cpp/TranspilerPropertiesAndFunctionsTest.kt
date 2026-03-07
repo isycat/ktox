@@ -50,9 +50,23 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        // Area is a computed property — should emit a getter method
-        assertContains(cpp, "getArea()")
-        assertContains(cpp, "return width * height;")
+        assertContains(
+            cpp,
+            """
+            class Box {
+            public:
+                int32_t width;
+                int32_t height;
+
+                Box(int32_t width, int32_t height) : width(width), height(height) {}
+
+                int32_t getArea() const {
+                    return width * height;
+                }
+
+            };
+            """.trimIndent(),
+        )
         // No backing field named `area` should be emitted
         assertFalse(cpp.contains("int32_t area;"), "computed property must not emit a backing field")
     }
@@ -69,8 +83,19 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "getLabel() const")
-        assertContains(cpp, "return \"Counter\"")
+        assertContains(
+            cpp,
+            """
+            class Counter {
+            public:
+
+                std::string getLabel() const {
+                    return "Counter";
+                }
+
+            };
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("std::string label;"), "computed property must not emit a backing field")
     }
 
@@ -81,8 +106,14 @@ class TranspilerPropertiesAndFunctionsTest {
             val greeting: String get() = "Hello"
             """.trimIndent(),
         )
-        assertContains(cpp, "getGreeting()")
-        assertContains(cpp, "return \"Hello\"")
+        assertContains(
+            cpp,
+            """
+            std::string getGreeting() {
+                return "Hello";
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -98,7 +129,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "value_or(\"default\")")
+        assertContains(
+            cpp,
+            """
+            std::string getName(std::optional<std::string> x) {
+                return x.value_or("default");
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -111,7 +149,37 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "value_or(0)")
+        assertContains(
+            cpp,
+            """
+            int32_t test(std::optional<int32_t> x) {
+                const auto y = x.value_or(0);
+                return y;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `safe call followed by elvis maps to safe_call then value_or`() {
+        val cpp = transpileSource(
+            """
+            fun test(s: String?): String {
+                val upper = s?.uppercase() ?: "none"
+                return upper
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::string test(std::optional<std::string> s) {
+                const auto upper = ktox::safe_call(s, [&](auto& __it) { return __it.uppercase(); }).value_or("none");
+                return upper;
+            }
+            """.trimIndent(),
+        )
+        assertFalse(cpp.contains("?:"), "Raw ?: must not appear in C++ output")
     }
 
     // -------------------------------------------------------------------------
@@ -131,7 +199,31 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "a.dot(b)")
+        assertContains(
+            cpp,
+            """
+            class Vec {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Vec(int32_t x, int32_t y) : x(x), y(y) {}
+
+                int32_t dot(Vec other) {
+                    return x * other.x + y * other.y;
+                }
+
+            };
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            int32_t test(Vec a, Vec b) {
+                return a.dot(b);
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -145,7 +237,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "concat(s, \"world\")")
+        assertContains(
+            cpp,
+            """
+            std::string test(std::string s) {
+                return concat(s, "world");
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -161,11 +260,23 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "mutable std::optional<int32_t> __expensive_lazy;")
-        assertContains(cpp, "getExpensive() const")
-        assertContains(cpp, "__expensive_lazy.has_value()")
-        assertContains(cpp, "__expensive_lazy = computeIt();")
-        assertContains(cpp, "return *__expensive_lazy;")
+        assertContains(
+            cpp,
+            """
+            class Foo {
+            public:
+                mutable std::optional<int32_t> __expensive_lazy;
+
+                int32_t getExpensive() const {
+                    if (!__expensive_lazy.has_value()) {
+                        __expensive_lazy = computeIt();
+                    }
+                    return *__expensive_lazy;
+                }
+
+            };
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -183,11 +294,23 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        // Should emit a backing field named __x_field
-        assertContains(cpp, "__x_field")
-        // Getter should return the backing field times 2
-        assertContains(cpp, "__x_field * 2")
-        // Setter should divide value by 2 and store in backing field
-        assertContains(cpp, "__x_field = value / 2")
+        assertContains(
+            cpp,
+            """
+            class Wrapper {
+            public:
+                int32_t __x_field;
+
+                int32_t getX() const {
+                    return __x_field * 2;
+                }
+
+                void setX(int32_t value) {
+                    __x_field = value / 2;
+                }
+
+            };
+            """.trimIndent(),
+        )
     }
 }

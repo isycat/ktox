@@ -1,7 +1,11 @@
 package com.isycat.ktox.cpp.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -16,6 +20,13 @@ object CppClassTranspiler : KtClassTranspiler {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val name = cls.name ?: return
+        val expr = context.expressionTranspiler as? CppExpressionTranspiler
+
+        val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
+        val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
+        val isAbstract = cls.hasModifier(KtTokens.ABSTRACT_KEYWORD)
+        val isSealed = cls.hasModifier(KtTokens.SEALED_KEYWORD)
+        val isOpenLike = isOpen || isAbstract || isSealed
 
         val typeParams = cls.typeParameters
         if (typeParams.isNotEmpty()) {
@@ -27,8 +38,11 @@ object CppClassTranspiler : KtClassTranspiler {
             .firstOrNull()
             ?.typeReference?.text?.substringBefore("(")
 
-        val classHeader = if (superClass != null) "struct $name : public $superClass" else "struct $name"
+        val classHeader = if (superClass != null) "class $name : public $superClass" else "class $name"
         writer.beginBlock(classHeader)
+        writer.dedent()
+        writer.line("public:")
+        writer.indent()
 
         // Constructor parameters as member fields
         val ctorParams = cls.primaryConstructorParameters
@@ -73,8 +87,11 @@ object CppClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // init blocks
+        val initBlocks = body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
+
         // Constructor initializer list
-        if (ctorParams.isNotEmpty()) {
+        if (ctorParams.isNotEmpty() || initBlocks.isNotEmpty()) {
             val paramList = ctorParams.joinToString(", ") { param ->
                 val pName = param.name ?: "_"
                 val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
@@ -82,13 +99,44 @@ object CppClassTranspiler : KtClassTranspiler {
             }
             val initList = ctorParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
             writer.line()
-            writer.line("$name($paramList) : $initList {}")
+            if (initBlocks.isNotEmpty()) {
+                val ctorHeader = if (ctorParams.isNotEmpty()) {
+                    if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
+                } else {
+                    "$name()"
+                }
+                writer.beginBlock(ctorHeader)
+                for (initBlock in initBlocks) {
+                    val blockBody = initBlock.body as? KtBlockExpression ?: continue
+                    if (expr != null) {
+                        expr.transpileBlock(blockBody, context)
+                    }
+                }
+                writer.endBlock()
+            } else {
+                writer.line("$name($paramList) : $initList {}")
+            }
+        }
+
+        // data class auto-generated methods
+        if (isData && ctorParams.isNotEmpty()) {
+            writer.line()
+            val equalsCond = ctorParams.joinToString(" && ") { p -> "${p.name!!} == other.${p.name!!}" }
+            writer.line("bool operator==(const $name& other) const { return $equalsCond; }")
+            val toStringParts = ctorParams.mapIndexed { i, p ->
+                val pName = p.name!!
+                if (i == 0) "\"$name($pName=\" + std::to_string($pName)" else " + \", $pName=\" + std::to_string($pName)"
+            }.joinToString("") + " + \")\""
+            writer.line("std::string toString() const { return $toStringParts; }")
+            writer.line("$name copy() const { return *this; }")
+            ctorParams.forEachIndexed { i, p ->
+                writer.line("auto component${i + 1}() const { return ${p.name!!}; }")
+            }
         }
 
         writer.line()
 
         // Member functions and property accessors
-        val expr = context.expressionTranspiler as? CppExpressionTranspiler
         if (body != null) {
             for (decl in body.declarations) {
                 when (decl) {
@@ -163,8 +211,99 @@ object CppClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // Virtual destructor for open/abstract/sealed classes
+        if (isOpenLike) {
+            writer.line("virtual ~$name() = default;")
+            writer.line()
+        }
+
         writer.endBlock(";")
+
+        // Emit free operator overloads for `operator fun` methods
+        if (body != null && expr != null) {
+            emitOperatorOverloads(name, cls, fileTranspiler, expr, writer, context)
+        }
+
         writer.line()
+    }
+
+    /**
+     * Maps Kotlin operator method names to the corresponding C++ operator symbol.
+     */
+    private val BINARY_OPERATOR_MAP: Map<String, String> = mapOf(
+        "plus" to "+",
+        "minus" to "-",
+        "times" to "*",
+        "div" to "/",
+        "rem" to "%",
+        "plusAssign" to "+=",
+        "minusAssign" to "-=",
+        "timesAssign" to "*=",
+        "divAssign" to "/=",
+        "remAssign" to "%=",
+    )
+
+    private val UNARY_OPERATOR_MAP: Map<String, String> = mapOf(
+        "unaryMinus" to "-",
+        "unaryPlus" to "+",
+        "not" to "!",
+        "inc" to "++",
+        "dec" to "--",
+    )
+
+    private fun emitOperatorOverloads(
+        className: String,
+        cls: KtClass,
+        fileTranspiler: CppFileTranspiler,
+        expr: CppExpressionTranspiler,
+        writer: CppWriter,
+        context: TranspilerContext,
+    ) {
+        val body = cls.body ?: return
+        for (decl in body.declarations) {
+            if (decl !is KtNamedFunction) continue
+            if (!decl.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
+                !decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)
+            ) continue
+            val funcName = decl.name ?: continue
+            val params = decl.valueParameters
+            val returnType = fileTranspiler.buildReturnType(decl)
+
+            when {
+                UNARY_OPERATOR_MAP.containsKey(funcName) -> {
+                    val op = UNARY_OPERATOR_MAP[funcName]!!
+                    writer.line("inline $returnType operator$op($className a) { return a.$funcName(); }")
+                }
+                funcName == "equals" -> {
+                    writer.line("inline bool operator==($className a, $className b) { return a.equals(b); }")
+                    writer.line("inline bool operator!=($className a, $className b) { return !a.equals(b); }")
+                }
+                funcName == "compareTo" -> {
+                    writer.line("inline bool operator<($className a, $className b) { return a.compareTo(b) < 0; }")
+                    writer.line("inline bool operator<=($className a, $className b) { return a.compareTo(b) <= 0; }")
+                    writer.line("inline bool operator>($className a, $className b) { return a.compareTo(b) > 0; }")
+                    writer.line("inline bool operator>=($className a, $className b) { return a.compareTo(b) >= 0; }")
+                }
+                funcName == "get" -> {
+                    val idxType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    writer.line("inline $returnType operator[]($className& a, $idxType k) { return a.get(k); }")
+                }
+                funcName == "set" -> {
+                    val idxType = params.getOrNull(0)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    val valType = params.getOrNull(1)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    writer.line("inline void operator[]($className& a, $idxType k, $valType v) { a.set(k, v); }")
+                }
+                BINARY_OPERATOR_MAP.containsKey(funcName) -> {
+                    val op = BINARY_OPERATOR_MAP[funcName]!!
+                    val rhsType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    if (funcName.endsWith("Assign")) {
+                        writer.line("inline $className& operator$op($className& a, $rhsType b) { a.$funcName(b); return a; }")
+                    } else {
+                        writer.line("inline $returnType operator$op($className a, $rhsType b) { return a.$funcName(b); }")
+                    }
+                }
+            }
+        }
     }
 
     /**
@@ -194,7 +333,10 @@ object CppClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val name = iface.name ?: return
-        writer.beginBlock("struct $name")
+        writer.beginBlock("class $name")
+        writer.dedent()
+        writer.line("public:")
+        writer.indent()
         iface.body?.declarations?.forEach { decl ->
             if (decl is KtNamedFunction) {
                 val returnType = ctx.fileTranspiler.buildReturnType(decl)

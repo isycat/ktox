@@ -23,8 +23,8 @@ By default the plugin transpiles every `.kt` file in `src/main/kotlin` and write
 | Kotlin concept | C++ output |
 |---|---|
 | `package com.example` | `namespace com { namespace example { … } }` |
-| `class Foo(val x: Int)` | `struct Foo { int32_t x; … };` |
-| `interface Bar` | `struct Bar { virtual … = 0; };` |
+| `class Foo(val x: Int)` | `class Foo { public: int32_t x; … };` |
+| `interface Bar` | `class Bar { public: virtual … = 0; };` |
 | `enum class Direction` | `enum class Direction { … };` |
 | `object Config` | `struct Config` with `static Config& instance()` |
 | `fun foo(a: Int): String` | `std::string foo(int32_t a)` |
@@ -54,9 +54,8 @@ See the [Language Coverage](LANGUAGE_COVERAGE.md) page for a complete feature-by
 
 ## Known Limitations (summary)
 
-1. **`?:` (Elvis operator)** — emitted verbatim; not valid C++. Rewrite as an explicit `if` / `std::optional` value_or call.
-2. **Extension functions** — the receiver type is not added to the C++ parameter list; call sites may not compile.
-3. **`data class`** — generates a plain struct; no auto-generated `equals`, `toString`, `copy`, or `componentN`.
+1. **`?:` (Elvis operator)** — fully supported; maps to `.value_or()` for nullable types.
+2. **Extension functions** — the receiver is added as a first `self` parameter; call sites use free-function syntax automatically.
+3. **`data class`** — generates `operator==`, `toString()`, `copy()`, and `componentN()` methods.
 4. **String templates** — uses `std::to_string()` which only works for numeric types; custom types need explicit `toString()`.
 5. **`finally`** — emitted as a trailing comment block, not as a guaranteed-execution block; use RAII instead.
-6. **`?:` and destructuring** — see Language Coverage for full list.

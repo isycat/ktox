@@ -38,6 +38,24 @@ class CppFileTranspiler(
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
+    /**
+     * Maps Kotlin extension function name → C++ free-function name for top-level
+     * extension functions declared in this file.  At call sites,
+     * `receiver.fn(args)` is emitted as `fn(receiver, args)`.
+     */
+    internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
+
+    private fun collectExtensionFunctions(): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
+            func.receiverTypeReference ?: continue
+            val kotlinName = func.name ?: continue
+            val cppName = func.nativeName() ?: kotlinName
+            result[kotlinName] = cppName
+        }
+        return result
+    }
+
     private fun makeExpression(ownerClass: KtClassOrObject?): CppExpressionTranspiler =
         CppExpressionTranspiler(writer, ownerClass, this)
 
@@ -131,14 +149,29 @@ class CppFileTranspiler(
 
     fun mapType(kotlinType: String): String = kotlinTypeToCpp(kotlinType)
 
-    fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
-
     fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { param ->
             val name = param.name ?: "_"
-            val type = param.typeReference?.text?.let { mapType(it) } ?: "auto"
-            "$type $name"
+            val rawType = param.typeReference?.text ?: "auto"
+            val type = if (param.isVarArg) {
+                val inner = mapType(rawType)
+                "std::initializer_list<$inner>"
+            } else {
+                mapType(rawType)
+            }
+            val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+            "$type $name$default"
         }
+
+    /**
+     * Build a parameter list for an extension function, prepending `ReceiverType self`
+     * as the first parameter.
+     */
+    fun buildExtensionParamList(func: KtNamedFunction): String {
+        val receiverType = func.receiverTypeReference?.text?.let { mapType(it) } ?: "auto"
+        val params = buildParamList(func)
+        return if (params.isEmpty()) "$receiverType self" else "$receiverType self, $params"
+    }
 
     fun buildReturnType(func: KtNamedFunction): String {
         val typeRef = func.typeReference?.text ?: return "auto"

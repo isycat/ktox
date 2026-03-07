@@ -413,4 +413,49 @@ class TranspilerClassTest {
         assertContains(lua, "function Item:copy(name)")
         assertContains(lua, "function Item:component1()")
     }
+
+    // -------------------------------------------------------------------------
+    // init {} block
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `init block body is emitted inside the constructor`() {
+        val lua = transpileSource(
+            """
+            class Counter {
+                var count: Int = 0
+                init {
+                    count = 42
+                }
+            }
+            """.trimIndent(),
+        )
+        // The init block statement should appear inside the constructor, before `return self`
+        assertContains(lua, "count = 42")
+        val constructorIdx = lua.indexOf("function Counter:new(")
+        val initIdx = lua.indexOf("count = 42")
+        assert(constructorIdx >= 0) { "Expected Counter:new() constructor" }
+        assert(initIdx >= 0) { "Expected init block body in output" }
+        assert(initIdx > constructorIdx) { "init block body should be inside the constructor" }
+    }
+
+    @Test
+    fun `init block with multiple statements is emitted in order`() {
+        val lua = transpileSource(
+            """
+            class Foo {
+                var a: Int = 0
+                var b: Int = 0
+                init {
+                    a = 1
+                    b = 2
+                }
+            }
+            """.trimIndent(),
+        )
+        val aIdx = lua.indexOf("a = 1")
+        val bIdx = lua.indexOf("b = 2")
+        assert(aIdx >= 0 && bIdx >= 0) { "Expected both init block statements" }
+        assert(aIdx < bIdx) { "Statements should appear in order" }
+    }
 }
