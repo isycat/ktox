@@ -3,7 +3,6 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -15,16 +14,17 @@ import org.jetbrains.kotlin.psi.KtProperty
  * Handles Lua property (top-level and member) transpilation.
  */
 object LuaPropertyTranspiler : KtPropertyTranspiler {
-    override fun transpile(
+    /**
+     * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile];
+     * only properties that genuinely need a declaration reach this method.
+     */
+    override fun transpileProperty(
         element: KtProperty,
         context: TranspilerContext,
     ) {
         val writer = context.writer
         val expressionTranspiler = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = expressionTranspiler.getOwnerClass()
-
-        // 1. Check for overrides or special annotations
-        if (element.replaceReferencesWithLiteral() != null) return
 
         if (owner != null) {
             val isStatic = element.parent?.parent is KtObjectDeclaration

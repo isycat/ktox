@@ -2,22 +2,26 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.replaceReferencesWithLiteral
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
 
-    override fun transpile(element: KtNamedFunction, context: TranspilerContext) {
-        if (element.replaceReferencesWithLiteral() != null) return
-
+    override fun transpileNamedFunction(element: KtNamedFunction, context: TranspilerContext) {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
         val name = fileTranspiler.resolveMethodName(element)
-        val params = fileTranspiler.buildParamList(element)
+        val receiverTypeRef = element.receiverTypeReference
+        val params = if (receiverTypeRef != null) {
+            fileTranspiler.buildExtensionParamList(element)
+        } else {
+            fileTranspiler.buildParamList(element)
+        }
         val returnType = fileTranspiler.buildReturnType(element)
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
@@ -25,20 +29,50 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             writer.line(templateLine)
         }
 
-        val funcSig = "$returnType $name($params)"
+        // For extension functions, `this` in the body refers to the `self` receiver parameter.
+        // We also wrap the context so nested dispatches (e.g. CppBinaryExpressionTranspiler) use bodyExpr.
+        val bodyExpr = if (receiverTypeRef != null) {
+            CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+        } else {
+            expr
+        }
+        val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
+
+        val ownerClass = element.parent?.parent as? KtClass
+        val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
+            ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
+        val ownerIsOpen = ownerClass?.hasModifier(KtTokens.OPEN_KEYWORD) == true
+        val funcIsOpen = element.hasModifier(KtTokens.OPEN_KEYWORD)
+        val funcIsAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
+        val funcIsOverride = element.hasModifier(KtTokens.OVERRIDE_KEYWORD)
+        val needsVirtual = ownerClass != null &&
+            (ownerIsAbstract || ownerIsOpen || funcIsOpen || funcIsAbstract || funcIsOverride)
+        val isAbstractMethod = ownerClass != null &&
+            (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
+
+        // Build function qualifier prefix: inline, virtual, etc.
+        val modifiers = buildList {
+            if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
+            if (needsVirtual) add("virtual")
+        }.joinToString(" ")
+        val funcSig = if (modifiers.isNotEmpty()) "$modifiers $returnType $name($params)" else "$returnType $name($params)"
 
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock(funcSig)
-                expr.transpileBlock(body, context)
+                bodyExpr.transpileBlock(body, bodyCtx)
                 writer.endBlock()
             }
             null -> {
-                writer.line("$funcSig;")
+                if (isAbstractMethod) {
+                    writer.line("$funcSig = 0;")
+                } else {
+                    writer.line("$funcSig;")
+                }
             }
             else -> {
                 writer.beginBlock(funcSig)
-                writer.line("return ${expr.asExpression(body, context)};")
+                writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")
                 writer.endBlock()
             }
         }

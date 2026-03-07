@@ -19,7 +19,6 @@ import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
-import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -77,17 +76,8 @@ class LuaFileTranspiler(
         )
     }
 
-    override fun transpileElement(element: KtElement) {
-        if (element is KtAnonymousInitializer) {
-            // handled in constructor
-            return
-        }
-
-        super.transpileElement(element)
-
-        if (element is KtDeclaration && element !is KtClass && element !is KtObjectDeclaration &&
-            element !is KtNamedFunction && element !is KtProperty
-        ) {
+    override fun onUnsupportedElement(element: KtElement) {
+        if (element is KtDeclaration) {
             val name = (element as? KtNamedDeclaration)?.name ?: "?"
             writer.line(
                 "error(\"ktox: unsupported declaration (${element::class.simpleName}): $name\")",
@@ -369,18 +359,10 @@ class LuaFileTranspiler(
         return "{" + entries.joinToString(",") + "}"
     }
 
-    /**
-     * Resolve the Lua function name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
-     * annotation if present.
-     */
-    internal fun resolveMethodName(func: KtNamedFunction): String =
-        func.nativeName() ?: func.name ?: "_anonymous"
-
     /** Build a comma-separated parameter list. In Lua `:` syntax `self` is implicit. */
     internal fun buildParamList(func: KtNamedFunction): String =
-        func.valueParameters.joinToString(", ") {
-            it.name
-                ?: "_"
+        func.valueParameters.joinToString(", ") { param ->
+            if (param.isVarArg) "..." else param.name ?: "_"
         }
 
     /**
@@ -388,8 +370,36 @@ class LuaFileTranspiler(
      * prepending `self` to represent the extension receiver.
      */
     internal fun buildExtensionParamList(func: KtNamedFunction): String {
-        val valueParams = func.valueParameters.joinToString(", ") { it.name ?: "_" }
+        val valueParams = func.valueParameters.joinToString(", ") { param ->
+            if (param.isVarArg) "..." else param.name ?: "_"
+        }
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
+    }
+
+    /**
+     * Builds Lua statements to initialize default parameter values and vararg locals at the
+     * top of a function body.  Returns an empty string if there is nothing to emit.
+     *
+     * For each parameter with a default value `fun foo(x: Int = 0)`, emits:
+     *   `if x == nil then x = <default> end`
+     *
+     * For a vararg parameter `fun foo(vararg items: Int)`, emits:
+     *   `local items = {...}`
+     */
+    internal fun buildParamDefaults(func: KtNamedFunction, context: TranspilerContext): String {
+        val lines = mutableListOf<String>()
+        for (param in func.valueParameters) {
+            if (param.isVarArg) {
+                val name = param.name ?: continue
+                lines.add("local $name = {...}")
+            } else {
+                val default = param.defaultValue ?: continue
+                val name = param.name ?: continue
+                val defaultExpr = context.expression(default)
+                lines.add("if $name == nil then $name = $defaultExpr end")
+            }
+        }
+        return lines.joinToString("\n")
     }
 
     /** Create an [LuaExpressionTranspiler] wired with the current replacements map. */
@@ -450,19 +460,9 @@ class LuaFileTranspiler(
      */
     private fun collectReplacements(): Map<String, String> {
         val map = mutableMapOf<String, String>()
-        for (decl in file.declarations) {
-            val literal =
-                when (decl) {
-                    is KtProperty -> decl.replaceReferencesWithLiteral()
-                    is KtNamedFunction -> decl.replaceReferencesWithLiteral()
-                    else -> null
-                } ?: continue
-            val name =
-                when (decl) {
-                    is KtProperty -> decl.name
-                    is KtNamedFunction -> decl.name
-                    else -> null
-                } ?: continue
+        for (decl in file.declarations.filterIsInstance<KtNamedDeclaration>()) {
+            val literal = decl.replaceReferencesWithLiteral() ?: continue
+            val name = decl.name ?: continue
             map[name] = literal
         }
         return map

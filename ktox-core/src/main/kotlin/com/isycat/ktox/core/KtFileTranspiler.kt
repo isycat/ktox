@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassBody
@@ -93,6 +94,17 @@ abstract class KtFileTranspiler(
     open val operatorOverloadClasses: Map<String, Set<String>> = emptyMap()
 
     /**
+     * Resolve the target-language name for [func], preferring a [com.isycat.ktox.annotations.NativeName]
+     * annotation if present. Falls back to the Kotlin function name, then to `"unknown"` as
+     * a last resort.
+     *
+     * This is language-agnostic (any target language honours `@NativeName` the same way),
+     * so it lives here in the core rather than being duplicated in each language module.
+     * Language modules may override it if they need different fallback behaviour.
+     */
+    open fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
+
+    /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
     private val transpilerCache =
@@ -110,12 +122,29 @@ abstract class KtFileTranspiler(
             KtObjectDeclaration::class to KtObjectTranspiler::class,
             KtNamedFunction::class to KtFunctionTranspiler::class,
             KtProperty::class to KtPropertyTranspiler::class,
+            KtAnonymousInitializer::class to KtAnonymousInitializerTranspiler::class,
             KtWhenExpression::class to KtWhenTranspiler::class,
             KtExpression::class to KtExpressionTranspiler::class,
         )
 
     /**
      * Default transpiler implementations for core element types.
+     *
+     * These are used as a fallback when a language-specific [transpilerDefaults] does not
+     * register an implementation for a given interface, before the reflection-based fallback.
+     * Language modules may override individual entries by registering them in [transpilerDefaults].
+     */
+    protected open val coreTranspilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>> =
+        mapOf(
+            KtAnonymousInitializerTranspiler::class to KtDefaultAnonymousInitializerTranspiler,
+        )
+
+    /**
+     * Language-specific transpiler implementations.
+     *
+     * Language modules (e.g. ktox-lua, ktox-cpp) provide their concrete transpiler instances here,
+     * keyed by the interface from [elementToTranspilerInterface]. These take priority over
+     * [coreTranspilerDefaults], so a language module can override a core default when needed.
      */
     protected abstract val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>>
 
@@ -136,12 +165,18 @@ abstract class KtFileTranspiler(
 
     /**
      * Instantiate a transpiler of the given class.
-     * Default implementation checks [transpilerDefaults], then uses reflection to find an `object` instance or call a no-arg constructor.
+     * Checks [transpilerDefaults] first (language-specific overrides), then [coreTranspilerDefaults]
+     * (core Kotlin-semantic defaults), then uses reflection to find an `object` instance or call a
+     * no-arg constructor.
      */
     protected open fun <T : KtElementTranspiler<*>> instantiateTranspiler(transpilerClass: KClass<T>): T? {
         @Suppress("UNCHECKED_CAST")
         val default = transpilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T
         if (default != null) return default
+
+        @Suppress("UNCHECKED_CAST")
+        val coreDefault = coreTranspilerDefaults[transpilerClass as KClass<out KtElementTranspiler<*>>] as? T
+        if (coreDefault != null) return coreDefault
 
         return try {
             transpilerClass.objectInstance ?: transpilerClass.java.getDeclaredConstructor().newInstance()
@@ -312,6 +347,7 @@ abstract class KtFileTranspiler(
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
+     * When no transpiler is found, [onUnsupportedElement] is called instead.
      */
     open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
@@ -325,6 +361,17 @@ abstract class KtFileTranspiler(
             }
         }
 
+        onUnsupportedElement(element)
+    }
+
+    /**
+     * Called by [transpileElement] when no transpiler is registered for [element].
+     *
+     * The default implementation prints a warning to stderr for named declarations.
+     * Language-specific subclasses may override this to emit a target-language error
+     * expression (e.g. a Lua `error(...)` call or a C++ `static_assert(false, ...)`).
+     */
+    protected open fun onUnsupportedElement(element: KtElement) {
         if (element is KtNamedDeclaration) {
             val name = element.name ?: "?"
             System.err.println("Warning: unsupported declaration (${element::class.simpleName}): $name")

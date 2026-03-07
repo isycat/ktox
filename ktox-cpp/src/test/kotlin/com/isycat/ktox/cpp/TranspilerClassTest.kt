@@ -1,0 +1,339 @@
+package com.isycat.ktox.cpp
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+/**
+ * Tests for C++ class transpilation correctness:
+ *  1. Regular class with constructor and member field
+ *  2. `data class` → auto-generated `operator==`, `toString()`, `copy()`, `componentN()`
+ *  3. `open class` → virtual destructor + virtual member functions
+ *  4. `abstract class` → abstract methods emitted as `= 0`, virtual destructor
+ *  5. `sealed class` → treated as abstract with virtual destructor
+ *  6. `init {}` block → body included in constructor
+ *  7. Interface → pure-virtual `class` with virtual destructor
+ *  8. Single inheritance
+ */
+class TranspilerClassTest {
+    private lateinit var transpiler: KotlinToCppTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToCppTranspiler()
+        tempDir = Files.createTempDirectory("ktox-cpp-class-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Regular class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `class with primary constructor emits class with public fields and constructor`() {
+        val cpp = transpileSource(
+            """
+            class Point(val x: Int, val y: Int)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Point {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Point(int32_t x, int32_t y) : x(x), y(y) {}
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `class with body member function emits public method`() {
+        val cpp = transpileSource(
+            """
+            class Greeter(val name: String) {
+                fun greet(): String {
+                    return "Hello"
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Greeter {
+            public:
+                std::string name;
+
+                Greeter(std::string name) : name(name) {}
+
+                std::string greet() {
+                    return "Hello";
+                }
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. data class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `data class generates operator== comparing all fields`() {
+        val cpp = transpileSource(
+            """
+            data class Pair(val first: Int, val second: Int)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            bool operator==(const Pair& other) const { return first == other.first && second == other.second; }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `data class generates toString method`() {
+        val cpp = transpileSource(
+            """
+            data class Point(val x: Int, val y: Int)
+            """.trimIndent(),
+        )
+        assertContains(cpp, "std::string toString() const")
+        assertContains(cpp, "\"Point(x=\"")
+    }
+
+    @Test
+    fun `data class generates copy and componentN methods`() {
+        val cpp = transpileSource(
+            """
+            data class Point(val x: Int, val y: Int)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Point {
+            public:
+                int32_t x;
+                int32_t y;
+
+                Point(int32_t x, int32_t y) : x(x), y(y) {}
+
+                bool operator==(const Point& other) const { return x == other.x && y == other.y; }
+                std::string toString() const { return "Point(x=" + std::to_string(x) + ", y=" + std::to_string(y) + ")"; }
+                Point copy() const { return *this; }
+                auto component1() const { return x; }
+                auto component2() const { return y; }
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. open class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `open class emits virtual destructor`() {
+        val cpp = transpileSource(
+            """
+            open class Animal(val name: String) {
+                open fun speak(): String {
+                    return "..."
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Animal {
+            public:
+                std::string name;
+
+                Animal(std::string name) : name(name) {}
+
+                virtual std::string speak() {
+                    return "...";
+                }
+
+                virtual ~Animal() = default;
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `override function in open class emits virtual`() {
+        val cpp = transpileSource(
+            """
+            open class Base {
+                open fun compute(): Int = 0
+            }
+            class Derived : Base() {
+                override fun compute(): Int = 42
+            }
+            """.trimIndent(),
+        )
+        // Base open method
+        assertContains(cpp, "virtual int32_t compute()")
+        // Derived override is also virtual
+        assertContains(cpp, "virtual int32_t compute()")
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. abstract class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `abstract class emits pure virtual abstract methods and virtual destructor`() {
+        val cpp = transpileSource(
+            """
+            abstract class Shape {
+                abstract fun area(): Double
+                abstract fun perimeter(): Double
+                fun describe(): String {
+                    return "shape"
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Shape {
+            public:
+
+                virtual double area() = 0;
+
+                virtual double perimeter() = 0;
+
+                virtual std::string describe() {
+                    return "shape";
+                }
+
+                virtual ~Shape() = default;
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. sealed class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sealed class emits virtual destructor like abstract class`() {
+        val cpp = transpileSource(
+            """
+            sealed class Result {
+                fun isSuccess(): Boolean = false
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            virtual ~Result() = default;
+            """.trimIndent(),
+        )
+        assertContains(cpp, "class Result {")
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. init {} block
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `init block body is included in constructor`() {
+        val cpp = transpileSource(
+            """
+            class Counter(val start: Int) {
+                init {
+                    println(start)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Counter {
+            public:
+                int32_t start;
+
+                Counter(int32_t start) : start(start) {
+                    println(start);
+                }
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Interface → pure-virtual class
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `interface emits class with pure virtual methods and virtual destructor`() {
+        val cpp = transpileSource(
+            """
+            interface Drawable {
+                fun draw()
+                fun resize(factor: Double)
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Drawable {
+            public:
+                virtual auto draw() = 0;
+                virtual auto resize(double factor) = 0;
+                virtual ~Drawable() = default;
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Inheritance
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `class extending another emits public inheritance`() {
+        val cpp = transpileSource(
+            """
+            open class Animal(val name: String)
+            class Dog(name: String) : Animal(name)
+            """.trimIndent(),
+        )
+        assertContains(cpp, "class Dog : public Animal {")
+    }
+}

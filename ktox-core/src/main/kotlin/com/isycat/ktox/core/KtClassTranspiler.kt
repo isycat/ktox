@@ -2,6 +2,9 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 
 /**
  * Specialized interface for Kotlin-to-X class transpilers.
@@ -57,4 +60,25 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
         call: KtCallExpression,
         context: TranspilerContext,
     ): String
+
+    /**
+     * Traverse and transpile all eligible body declarations of [cls] using the registry.
+     *
+     * This is a core traversal utility: the decision that [KtNamedFunction], [KtProperty],
+     * [KtObjectDeclaration], and nested [KtClass] members *need* to be transpiled belongs to
+     * the core, not to individual language modules.  Language modules call this from
+     * [transpileClassDeclaration] instead of duplicating the member-type filter and the
+     * `context.transpileDefault(member)` loop.
+     */
+    fun transpileBodyDeclarations(cls: KtClass, context: TranspilerContext) {
+        cls.body?.declarations?.forEach { member ->
+            when (member) {
+                is KtNamedFunction,
+                is KtProperty,
+                is KtObjectDeclaration,
+                is KtClass,
+                -> context.transpileDefault(member)
+            }
+        }
+    }
 }
