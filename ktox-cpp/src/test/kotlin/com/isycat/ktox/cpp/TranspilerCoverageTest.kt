@@ -59,7 +59,7 @@ class TranspilerCoverageTest {
             """
             auto countDown() {
                 for (auto i = 5; i >= 1; i -= 1) {
-                    println(i);
+                    ktox::println(i);
                 }
             }
             """.trimIndent(),
@@ -83,7 +83,7 @@ class TranspilerCoverageTest {
             """
             auto evens() {
                 for (auto i = 0; i <= 10; i += 2) {
-                    println(i);
+                    ktox::println(i);
                 }
             }
             """.trimIndent(),
@@ -107,7 +107,7 @@ class TranspilerCoverageTest {
             """
             auto odds() {
                 for (auto i = 9; i >= 1; i -= 2) {
-                    println(i);
+                    ktox::println(i);
                 }
             }
             """.trimIndent(),
@@ -130,7 +130,7 @@ class TranspilerCoverageTest {
             """
             auto sum() {
                 for (auto i = 1; i <= 10; i += 1) {
-                    println(i);
+                    ktox::println(i);
                 }
             }
             """.trimIndent(),
@@ -153,7 +153,7 @@ class TranspilerCoverageTest {
             """
             auto loop() {
                 for (auto i = 0; i < 5; i += 1) {
-                    println(i);
+                    ktox::println(i);
                 }
             }
             """.trimIndent(),

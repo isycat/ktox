@@ -171,6 +171,7 @@ class CppFileTranspiler(
 
     private fun emitIncludes() {
         val included = mutableSetOf<String>()
+        val importedNamespaces = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (skipIncludePackages.any { fqn.startsWith(it) }) continue
@@ -185,8 +186,25 @@ class CppFileTranspiler(
             if (included.add(headerPath)) {
                 writer.line("#include \"$headerPath\"")
             }
+            // Derive the package namespace from the FQN (drop the last segment which is
+            // the symbol name) and record it for `using namespace` emission below.
+            // Use the two-arg overload so single-segment FQNs (no dot) yield "" not the whole name.
+            val pkg = fqn.substringBeforeLast('.', "")
+            if (pkg.isNotEmpty()) importedNamespaces.add(pkg)
         }
-        if (included.isNotEmpty()) writer.line()
+        if (included.isNotEmpty()) {
+            writer.line()
+            // Emit `using namespace X::Y::Z;` directives so callers in this file can
+            // refer to imported symbols by short name (mirrors Kotlin import semantics).
+            val currentPkg = file.packageFqName.asString()
+            for (ns in importedNamespaces.sorted()) {
+                if (ns != currentPkg) {
+                    val cppNs = ns.split('.').joinToString("::")
+                    writer.line("using namespace $cppNs;")
+                }
+            }
+            writer.line()
+        }
     }
 
     fun mapType(kotlinType: String): String = kotlinTypeToCpp(kotlinType)

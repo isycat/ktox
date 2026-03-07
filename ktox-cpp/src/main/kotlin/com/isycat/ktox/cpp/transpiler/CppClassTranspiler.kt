@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 
@@ -33,10 +34,13 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
         }
 
-        val superClass = cls.superTypeListEntries
+        val superTypeEntry = cls.superTypeListEntries
             .filterIsInstance<KtSuperTypeCallEntry>()
             .firstOrNull()
-            ?.typeReference?.text?.substringBefore("(")
+        val superClass = superTypeEntry?.typeReference?.text?.substringBefore("(")
+        // Extract the arguments passed to the superclass constructor (e.g. `Animal(name)`)
+        val superCtorArgs = superTypeEntry?.valueArgumentList?.arguments
+            ?.joinToString(", ") { it.getArgumentExpression()?.text ?: "" }
 
         val classHeader = if (superClass != null) "class $name : public $superClass" else "class $name"
         writer.beginBlock(classHeader)
@@ -44,9 +48,12 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line("public:")
         writer.indent()
 
-        // Constructor parameters as member fields
+        // Constructor parameters as member fields.
+        // Only emit fields for `val`/`var` annotated parameters; plain params are passed
+        // through to the superclass constructor and don't need backing fields.
         val ctorParams = cls.primaryConstructorParameters
         for (param in ctorParams) {
+            if (!param.hasValOrVar()) continue  // skip plain pass-through params
             val pName = param.name ?: continue
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             writer.line("$pType $pName;")
@@ -90,22 +97,25 @@ object CppClassTranspiler : KtClassTranspiler {
         // init blocks
         val initBlocks = body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
 
-        // Constructor initializer list
-        if (ctorParams.isNotEmpty() || initBlocks.isNotEmpty()) {
+        // Constructor initializer list — includes superclass call when present
+        // and field-init entries for `val`/`var` constructor params.
+        val valVarParams = ctorParams.filter { it.hasValOrVar() }
+        if (ctorParams.isNotEmpty() || initBlocks.isNotEmpty() || superClass != null) {
             val paramList = ctorParams.joinToString(", ") { param ->
                 val pName = param.name ?: "_"
                 val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                 "$pType $pName"
             }
-            val initList = ctorParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
+            // Build init-list: first the super constructor call (if any), then field inits
+            val superInit = if (superClass != null && !superCtorArgs.isNullOrEmpty()) {
+                "$superClass($superCtorArgs)"
+            } else null
+            val fieldInits = valVarParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
+            val initParts = listOfNotNull(superInit, fieldInits.ifEmpty { null })
+            val initSuffix = if (initParts.isNotEmpty()) " : ${initParts.joinToString(", ")}" else ""
             writer.line()
             if (initBlocks.isNotEmpty()) {
-                val ctorHeader = if (ctorParams.isNotEmpty()) {
-                    if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
-                } else {
-                    "$name()"
-                }
-                writer.beginBlock(ctorHeader)
+                writer.beginBlock("$name($paramList)$initSuffix")
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
                     if (expr != null) {
@@ -113,8 +123,8 @@ object CppClassTranspiler : KtClassTranspiler {
                     }
                 }
                 writer.endBlock()
-            } else {
-                writer.line("$name($paramList) : $initList {}")
+            } else if (paramList.isNotEmpty() || superInit != null) {
+                writer.line("$name($paramList)$initSuffix {}")
             }
         }
 
@@ -136,11 +146,18 @@ object CppClassTranspiler : KtClassTranspiler {
 
         writer.line()
 
-        // Member functions and property accessors
+        // Member functions, property accessors, and companion object static members
         if (body != null) {
             for (decl in body.declarations) {
                 when (decl) {
                     is KtNamedFunction -> context.transpileDefault(decl)
+                    is KtObjectDeclaration -> {
+                        if (decl.isCompanion()) {
+                            transpileCompanionObject(decl, name, expr, fileTranspiler, writer, context)
+                        }
+                        // Non-companion nested objects inside a class are not common;
+                        // skip them to avoid clutter.
+                    }
                     is KtProperty -> {
                         val pName = decl.name ?: continue
                         val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
@@ -225,6 +242,54 @@ object CppClassTranspiler : KtClassTranspiler {
         }
 
         writer.line()
+    }
+
+    /**
+     * Emits the members of a companion object as `static` methods and properties
+     * inside the enclosing C++ class.  This mirrors Kotlin's companion object
+     * semantics where `ClassName.memberName()` works as a static call.
+     */
+    private fun transpileCompanionObject(
+        companion: KtObjectDeclaration,
+        enclosingName: String,
+        expr: CppExpressionTranspiler?,
+        fileTranspiler: CppFileTranspiler,
+        writer: CppWriter,
+        context: TranspilerContext,
+    ) {
+        for (member in companion.body?.declarations ?: emptyList()) {
+            when (member) {
+                is KtNamedFunction -> {
+                    val funcName = member.name ?: continue
+                    val returnType = fileTranspiler.buildReturnType(member)
+                    val paramList = fileTranspiler.buildParamList(member)
+                    val template = fileTranspiler.buildTemplateParams(member.typeParameters)
+                    if (template != null) writer.line(template)
+                    writer.beginBlock("static $returnType $funcName($paramList)")
+                    val memberExpr = CppExpressionTranspiler(writer, null, fileTranspiler)
+                    val memberCtx = context.makeInner(writer, memberExpr)
+                    val funcBody = member.bodyExpression
+                    if (funcBody is KtBlockExpression) {
+                        memberExpr.transpileBlock(funcBody, memberCtx)
+                    } else if (funcBody != null) {
+                        writer.line("return ${memberExpr.asExpression(funcBody, memberCtx)};")
+                    }
+                    writer.endBlock()
+                    writer.line()
+                }
+                is KtProperty -> {
+                    val pName = member.name ?: continue
+                    val pType = member.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    val init = member.initializer
+                    val initStr = if (init != null && expr != null) {
+                        " = ${expr.asExpression(init, context)}"
+                    } else ""
+                    // Use `static constexpr` for val (non-var) properties of simple (non-class) types
+                    val qualifier = if (!member.isVar) "static constexpr" else "static inline"
+                    writer.line("$qualifier $pType $pName$initStr;")
+                }
+            }
+        }
     }
 
     /**

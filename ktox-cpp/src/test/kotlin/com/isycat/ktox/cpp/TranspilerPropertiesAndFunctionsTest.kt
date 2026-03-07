@@ -153,7 +153,7 @@ class TranspilerPropertiesAndFunctionsTest {
             cpp,
             """
             int32_t test(std::optional<int32_t> x) {
-                const auto y = x.value_or(0);
+                auto y = x.value_or(0);
                 return y;
             }
             """.trimIndent(),
@@ -174,7 +174,7 @@ class TranspilerPropertiesAndFunctionsTest {
             cpp,
             """
             std::string test(std::optional<std::string> s) {
-                const auto upper = ktox::safe_call(s, [&](auto& __it) { return __it.uppercase(); }).value_or("none");
+                auto upper = ktox::safe_call(s, [&](auto& __it) { return __it.uppercase(); }).value_or("none");
                 return upper;
             }
             """.trimIndent(),

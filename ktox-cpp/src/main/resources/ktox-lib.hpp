@@ -130,4 +130,16 @@ T& apply(T& obj, F block) {
     return obj;
 }
 
+// `obj.run { block }` — block receives obj, returns block result
+template<typename T, typename F>
+inline auto run(T& obj, F block) -> decltype(block(obj)) {
+    return block(obj);
+}
+
+// Standalone `run { block }` — like Kotlin's `run { }` with no receiver
+template<typename F>
+inline auto run(F block) -> decltype(block()) {
+    return block();
+}
+
 } // namespace ktox

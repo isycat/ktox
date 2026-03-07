@@ -139,7 +139,7 @@ class TranspilerImplicitReturnTest {
             """.trimIndent(),
         )
         // All-but-last statements are normal declarations
-        assertContains(cpp, "const auto doubled = n * 2;")
+        assertContains(cpp, "auto doubled = n * 2;")
         // Last expression must be returned
         assertContains(
             cpp,
@@ -163,7 +163,7 @@ class TranspilerImplicitReturnTest {
         )
         // A `val` declaration should NOT be wrapped in `return`
         assertFalse(
-            cpp.contains("return const auto"),
+            cpp.contains("return auto"),
             "val declaration must never be wrapped in `return`",
         )
     }
@@ -226,7 +226,7 @@ class TranspilerImplicitReturnTest {
             """.trimIndent(),
         )
         // The block branch must emit the declaration, then `return x + 5;`
-        assertContains(cpp, "const auto x = 10;")
+        assertContains(cpp, "auto x = 10;")
         assertContains(
             cpp,
             """
@@ -256,8 +256,8 @@ class TranspilerImplicitReturnTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "const auto msg =")
-        assertContains(cpp, "const auto suffix =")
+        assertContains(cpp, "auto msg =")
+        assertContains(cpp, "auto suffix =")
         assertContains(
             cpp,
             """
@@ -302,7 +302,7 @@ class TranspilerImplicitReturnTest {
             cpp,
             """
             int32_t test(int32_t x) {
-                const auto result = (x > 0 ? x : -x);
+                auto result = (x > 0 ? x : -x);
                 return result;
             }
             """.trimIndent(),
@@ -328,8 +328,8 @@ class TranspilerImplicitReturnTest {
             """.trimIndent(),
         )
         // The IIFE must contain the intermediate decls and then `return a + b;`
-        assertContains(cpp, "const auto a = 3;")
-        assertContains(cpp, "const auto b = 4;")
+        assertContains(cpp, "auto a = 3;")
+        assertContains(cpp, "auto b = 4;")
         assertContains(
             cpp,
             """

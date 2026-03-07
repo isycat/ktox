@@ -287,7 +287,7 @@ class TranspilerClassTest {
                 int32_t start;
 
                 Counter(int32_t start) : start(start) {
-                    println(start);
+                    ktox::println(start);
                 }
 
             };

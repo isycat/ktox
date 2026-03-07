@@ -165,12 +165,15 @@ class CppExpressionTranspiler(
         val name = property.name ?: return
         val typeRef = property.typeReference?.text
         val cppType = if (typeRef != null) fileTranspiler.mapType(typeRef) else "auto"
-        val keyword = if (property.isVar) "" else "const "
+        // In Kotlin, `val` means the binding is immutable (cannot be reassigned), but it
+        // does not mean the referenced object itself is const (in the C++ sense). Using
+        // `const auto` on a class object prevents calling non-const methods, which breaks
+        // many idiomatic Kotlin patterns.  Use `auto` for all local variable declarations.
         val init = property.initializer
         if (init != null) {
-            writer.line("$keyword$cppType $name = ${asExpression(init, context)};")
+            writer.line("$cppType $name = ${asExpression(init, context)};")
         } else {
-            writer.line("$keyword$cppType $name;")
+            writer.line("$cppType $name;")
         }
     }
 
@@ -287,12 +290,17 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileConstant(constantExpression: KtConstantExpression, context: TranspilerContext): String {
-        return when (constantExpression.elementType) {
-            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.trimEnd('L', 'l')
-            KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
-            KtTokens.NULL_KEYWORD -> "std::nullopt"
-            KtTokens.TRUE_KEYWORD -> "true"
-            KtTokens.FALSE_KEYWORD -> "false"
+        return when {
+            constantExpression.elementType == KtNodeTypes.INTEGER_CONSTANT ->
+                constantExpression.text.trimEnd('L', 'l')
+            constantExpression.elementType == KtNodeTypes.FLOAT_CONSTANT ->
+                constantExpression.text.trimEnd('f', 'F')
+            constantExpression.elementType == KtTokens.NULL_KEYWORD ||
+                constantExpression.text == "null" -> "std::nullopt"
+            constantExpression.elementType == KtTokens.TRUE_KEYWORD ||
+                constantExpression.text == "true" -> "true"
+            constantExpression.elementType == KtTokens.FALSE_KEYWORD ||
+                constantExpression.text == "false" -> "false"
             else -> constantExpression.text
         }
     }
@@ -375,7 +383,9 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileBlockExpression(e: KtBlockExpression, context: TranspilerContext): String {
-        val innerWriter = writer.createInnerWriter()
+        // Create an inner writer at one indent level deeper so the IIFE body is properly indented.
+        val innerWriter = writer.createInnerWriter() as CppWriter
+        innerWriter.indent()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         // All-but-last statements are normal; the last gets implicit-return treatment so
@@ -429,7 +439,10 @@ class CppExpressionTranspiler(
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             "$pType ${param.name ?: "_"}"
         }
-        val innerWriter = writer.createInnerWriter()
+        // Create an inner writer at one indent level deeper than the outer so that lambda
+        // body statements are correctly indented relative to the opening `{`.
+        val innerWriter = writer.createInnerWriter() as CppWriter
+        innerWriter.indent()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         // Transpile all statements except the last normally; give the last statement
@@ -448,7 +461,10 @@ class CppExpressionTranspiler(
 
     override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
         val receiverExpr = e.receiverExpression
-        val isThisReceiver = receiverExpr is KtThisExpression
+        // `this` is a pointer in C++ struct methods, so member access uses `->`.
+        // However, when `receiverAlias` is set (extension functions), the receiver is a
+        // value parameter (`self`), not a pointer — use `.` in that case.
+        val isThisReceiver = receiverExpr is KtThisExpression && receiverAlias == null
         val receiverName = (receiverExpr as? KtNameReferenceExpression)?.getReferencedName()
         val isEnumReceiver = receiverName != null && receiverName in fileTranspiler.enumClassNames
         val isObjectReceiver = receiverName != null && receiverName in fileTranspiler.objectDeclarationNames
@@ -502,14 +518,30 @@ class CppExpressionTranspiler(
                         val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
                         return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
                     }
+                    // Kotlin scope functions map to ktox:: free functions: recv.let { } → ktox::let(recv, lambda)
+                    if (funcName in KTOX_SCOPE_FUNCTIONS) {
+                        return if (args.isEmpty()) "ktox::$funcName($receiver)" else "ktox::$funcName($receiver, $args)"
+                    }
                     // `this` is a pointer in C++ structs: use -> for member calls
                     val dot = if (isThisReceiver) "->" else "."
                     "$receiver$dot$funcName($args)"
                 }
                 is KtNameReferenceExpression -> {
-                    // `this` is a pointer in C++ structs: use -> for field access
-                    val dot = if (isThisReceiver) "->" else "."
-                    "$receiver$dot${selector.getReferencedName()}"
+                    val memberName = selector.getReferencedName()
+                    // When accessing a property via `this` that has an explicit getter in the
+                    // ownerClass, we must call the generated getter method (e.g. getArea())
+                    // instead of accessing the non-existent backing field directly.
+                    if (isThisReceiver) {
+                        val getterProp = ownerClass?.body?.declarations
+                            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()
+                            ?.firstOrNull { p -> p.name == memberName && p.getter?.bodyExpression != null }
+                        if (getterProp != null) {
+                            val getterName = "get${memberName.replaceFirstChar { it.uppercaseChar() }}"
+                            return "this->$getterName()"
+                        }
+                        return "this->$memberName"
+                    }
+                    "$receiver.$memberName"
                 }
                 else -> {
                     val dot = if (isThisReceiver) "->" else "."
@@ -548,6 +580,17 @@ class CppExpressionTranspiler(
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)
             return "std::unordered_map${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
+        }
+
+        // Standalone `run { block }` → `ktox::run([&]() { ... })`
+        // This maps Kotlin's no-receiver run { } to the ktox::run helper in ktox-lib.hpp.
+        if (callee == "run" && e.lambdaArguments.isNotEmpty()) {
+            return "ktox::run($args)"
+        }
+
+        // Kotlin stdlib top-level I/O functions map to ktox:: helpers in ktox-lib.hpp.
+        if (callee == "println" || callee == "print") {
+            return "ktox::$callee($args)"
         }
 
         val typeArgsStr = buildTypeArgString(e)
@@ -611,4 +654,14 @@ class CppExpressionTranspiler(
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
         CppExpressionTranspiler(writer as? CppWriter ?: CppWriter(), ownerClass, fileTranspiler, receiverAlias)
+
+    companion object {
+        /**
+         * Kotlin scope functions that map to `ktox::funcName(receiver, lambda)` in C++.
+         *
+         * At call sites, `recv.let { ... }` → `ktox::let(recv, [&](...) { ... })`.
+         * All of these are defined as free-function templates in `ktox-lib.hpp`.
+         */
+        val KTOX_SCOPE_FUNCTIONS: Set<String> = setOf("let", "also", "apply", "run", "takeIf")
+    }
 }

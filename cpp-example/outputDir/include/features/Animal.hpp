@@ -8,51 +8,54 @@ namespace com {
     namespace example {
         namespace features {
 
-            struct Animal {
+            class Animal {
+            public:
                 std::string name;
 
                 Animal(std::string name) : name(name) {}
 
-                std::string describe() {
-                    return "Animal: " + std::to_string(this.name) + "";
+                virtual std::string describe() {
+                    return "Animal: " + ktox::toString(this->name) + "";
                 }
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "...";
                 }
 
+                virtual ~Animal() = default;
+
             };
 
-            struct Dog : public Animal {
-                std::string name;
+            class Dog : public Animal {
+            public:
 
-                Dog(std::string name) : name(name) {}
+                Dog(std::string name) : Animal(name) {}
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "Woof!";
                 }
 
                 std::string bark() {
-                    return "" + std::to_string(this.name) + " says: " + std::to_string(this.sound()) + "";
+                    return "" + ktox::toString(this->name) + " says: " + ktox::toString(this->sound()) + "";
                 }
 
             };
 
-            struct Cat : public Animal {
-                std::string name;
+            class Cat : public Animal {
+            public:
 
-                Cat(std::string name) : name(name) {}
+                Cat(std::string name) : Animal(name) {}
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "Meow!";
                 }
 
             };
 
             std::string demoInheritance() {
-                const auto dog = Dog("Rex");
-                const auto cat = Cat("Luna");
-                return "" + std::to_string(dog.bark()) + ", " + std::to_string(cat.describe()) + "";
+                auto dog = Dog("Rex");
+                auto cat = Cat("Luna");
+                return "" + ktox::toString(dog.bark()) + ", " + ktox::toString(cat.describe()) + "";
             }
 
         } // namespace features

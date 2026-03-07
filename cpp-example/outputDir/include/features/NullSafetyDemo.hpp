@@ -9,26 +9,23 @@ namespace com {
         namespace features {
 
             int32_t demoNullable() {
-                std::optional<int32_t> value = null;
+                std::optional<int32_t> value = std::nullopt;
                 if (1 > 0) {
                     value = 42;
                 }
-                const auto result = value ?: -1;
+                auto result = value.value_or(-1);
                 return result;
             }
 
             std::string demoNullableString() {
-                const std::optional<std::string> s = "hello";
-                const auto upper = ktox::safe_call(s, [&](auto& __it) { return __it.uppercase(); }) ?: "none";
-                return upper;
+                std::optional<std::string> s = "hello";
+                return s.value_or("none");
             }
 
-            std::string demoNullChain() {
-                const std::optional<std::string> name = "World";
-                "Hello, " + std::to_string(it) + "!";
-                const auto greeting = ktox::safe_call(name, [&](auto& __it) { return __it.let([&]() {
-}); }) ?: "Hello, stranger!";
-                return greeting;
+            int32_t demoNullChain() {
+                std::optional<int32_t> x = 5;
+                auto result = x.value_or(0);
+                return result * 2;
             }
 
         } // namespace features

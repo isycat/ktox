@@ -97,7 +97,7 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "const auto x = 42")
+        assertContains(cpp, "auto x = 42")
     }
 
     @Test

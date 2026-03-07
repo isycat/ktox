@@ -8,6 +8,8 @@ package com.example.features
  *   - Generic classes → C++ templates
  *   - Companion objects → static members
  *   - Data-like classes
+ *   - Infix member functions
+ *   - Properties with explicit getters
  */
 
 /** Class with a mutable body property. */
@@ -45,9 +47,40 @@ class Box<T>(val value: T) {
 class Config(val host: String, val port: Int) {
     companion object {
         val DEFAULT_PORT = 8080
-        fun default(): Config = Config("localhost", 8080)
+        fun getDefault(): Config = Config("localhost", 8080)
         fun custom(host: String, port: Int): Config = Config(host, port)
     }
+}
+
+/**
+ * Demonstrates infix member functions.
+ *
+ * The infix function `plus` is a member of [Point] and can be called as
+ * `a plus b`. In C++ this transpiles to `a.plus(b)`.
+ */
+class Point(val x: Int, val y: Int) {
+    infix fun plus(other: Point): Point = Point(this.x + other.x, this.y + other.y)
+    fun describe(): String = "(${this.x},${this.y})"
+}
+
+/** Top-level infix extension function: `point scale factor`. */
+infix fun Point.scale(factor: Int): Point = Point(this.x * factor, this.y * factor)
+
+/**
+ * Demonstrates val properties with explicit getters.
+ *
+ * [area] has a body-less backing field; [perimeter] is fully computed.
+ * Both generate a `getXxx()` method in C++.
+ */
+class Rectangle(val width: Int, val height: Int) {
+    val area: Int
+        get() = this.width * this.height
+
+    val perimeter: Int
+        get() = 2 * (this.width + this.height)
+
+    fun describeArea(): String = "area=${this.area}"
+    fun describePerimeter(): String = "perimeter=${this.perimeter}"
 }
 
 fun demoCounter(): Int {
@@ -70,7 +103,23 @@ fun demoBox(): Int {
 }
 
 fun demoCompanion(): String {
-    val cfg = Config.default()
+    val cfg = Config.getDefault()
     val custom = Config.custom("example.com", 443)
     return "${cfg.host}:${cfg.port} / ${custom.host}:${custom.port}"
 }
+
+/** Demonstrates infix functions: member infix and top-level infix. */
+fun demoInfix(): String {
+    val a = Point(1, 2)
+    val b = Point(3, 4)
+    val sum = a plus b
+    val scaled = a scale 3
+    return "${sum.describe()} / ${scaled.describe()}"
+}
+
+/** Demonstrates val properties with explicit getters. */
+fun demoGetProperties(): String {
+    val r = Rectangle(3, 4)
+    return "${r.describeArea()} ${r.describePerimeter()}"
+}
+

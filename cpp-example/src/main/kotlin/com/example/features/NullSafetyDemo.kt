@@ -4,6 +4,7 @@ package com.example.features
  * Demonstrates nullable types and safe access.
  *
  * In C++, nullable Kotlin types (`T?`) map to `std::optional<T>`.
+ * The `?:` Elvis operator maps to `.value_or(default)`.
  * Safe calls (`?.`) become `ktox::safe_call` / `ktox::safe_get` helpers
  * from `ktox-lib.hpp`.
  */
@@ -17,12 +18,11 @@ fun demoNullable(): Int {
 
 fun demoNullableString(): String {
     val s: String? = "hello"
-    val upper = s?.uppercase() ?: "none"
-    return upper
+    return s ?: "none"
 }
 
-fun demoNullChain(): String {
-    val name: String? = "World"
-    val greeting = name?.let { "Hello, $it!" } ?: "Hello, stranger!"
-    return greeting
+fun demoNullChain(): Int {
+    val x: Int? = 5
+    val result = x ?: 0
+    return result * 2
 }
