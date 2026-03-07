@@ -30,11 +30,13 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         }
 
         // For extension functions, `this` in the body refers to the `self` receiver parameter.
+        // We also wrap the context so nested dispatches (e.g. CppBinaryExpressionTranspiler) use bodyExpr.
         val bodyExpr = if (receiverTypeRef != null) {
             CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
         } else {
             expr
         }
+        val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
         val ownerClass = element.parent?.parent as? KtClass
         val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
@@ -58,7 +60,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {
                 writer.beginBlock(funcSig)
-                bodyExpr.transpileBlock(body, context)
+                bodyExpr.transpileBlock(body, bodyCtx)
                 writer.endBlock()
             }
             null -> {
@@ -70,7 +72,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             }
             else -> {
                 writer.beginBlock(funcSig)
-                writer.line("return ${bodyExpr.asExpression(body, context)};")
+                writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")
                 writer.endBlock()
             }
         }
