@@ -254,7 +254,7 @@ class TranspilerCoverageTest {
             cpp,
             """
             std::string greet(std::string name = "World") {
-                return "Hello, " + std::to_string(name) + "!";
+                return "Hello, " + ktox::toString(name) + "!";
             }
             """.trimIndent(),
         )

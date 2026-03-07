@@ -125,7 +125,7 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("bool operator==(const $name& other) const { return $equalsCond; }")
             val toStringParts = ctorParams.mapIndexed { i, p ->
                 val pName = p.name!!
-                if (i == 0) "\"$name($pName=\" + std::to_string($pName)" else " + \", $pName=\" + std::to_string($pName)"
+                if (i == 0) "\"$name($pName=\" + ktox::toString($pName)" else " + \", $pName=\" + ktox::toString($pName)"
             }.joinToString("") + " + \")\""
             writer.line("std::string toString() const { return $toStringParts; }")
             writer.line("$name copy() const { return *this; }")

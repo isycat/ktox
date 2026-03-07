@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
@@ -80,6 +81,7 @@ class CppExpressionTranspiler(
         // Statement-only constructs: write directly to the writer (Unit-returning methods).
         when (element) {
             is KtProperty -> { transpileLocalProperty(element, context); return }
+            is KtDestructuringDeclaration -> { transpileDestructuringDeclaration(element, context); return }
             is KtWhileExpression -> { transpileWhile(element, context); return }
             is KtDoWhileExpression -> { transpileDoWhile(element, context); return }
             is KtForExpression -> { transpileFor(element, context); return }
