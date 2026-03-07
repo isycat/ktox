@@ -287,6 +287,8 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileConstant(constantExpression: KtConstantExpression, context: TranspilerContext): String {
+        // Check text first: `null` may appear as NULL node type or as plain text
+        if (constantExpression.text == "null") return "std::nullopt"
         return when (constantExpression.elementType) {
             KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.trimEnd('L', 'l')
             KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
@@ -378,7 +380,7 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        transpileBlock(e, innerCtx)
+        innerExpr.transpileBlock(e, innerCtx)
         return "[&]() {\n${innerWriter}}()"
     }
 
@@ -421,14 +423,22 @@ class CppExpressionTranspiler(
         fileTranspiler.getTranspiler(KtWhenTranspiler::class)?.transpile(e, context, inline) ?: ""
 
     override fun transpileLambda(e: KtLambdaExpression, context: TranspilerContext): String {
-        val params = e.valueParameters.joinToString(", ") { param ->
-            val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-            "$pType ${param.name ?: "_"}"
+        val explicitParams = e.valueParameters
+        val params = if (explicitParams.isNotEmpty()) {
+            explicitParams.joinToString(", ") { param ->
+                val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                "$pType ${param.name ?: "_"}"
+            }
+        } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
+            // Implicit `it` single-parameter lambda
+            "auto& it"
+        } else {
+            ""
         }
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        e.bodyExpression?.let { transpileBlock(it, innerCtx) }
+        e.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
         return "[&]($params) {\n${innerWriter}}"
     }
 
@@ -444,20 +454,229 @@ class CppExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                val args = selector.valueArguments.joinToString(", ") {
-                    it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
-                }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
+                    val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
                 }
-                "$receiver.$funcName($args)"
+                transpileDotCall(receiver, funcName, selector, context)
             }
-            is KtNameReferenceExpression -> "$receiver.${selector.getReferencedName()}"
+            is KtNameReferenceExpression -> transpileDotProperty(receiver, selector.getReferencedName())
             else -> "$receiver.${selector?.text ?: ""}"
         }
     }
+
+    /**
+     * Handles method calls on a receiver, mapping Kotlin stdlib methods to their C++ equivalents.
+     * This covers scope functions (let, also, apply, run), collection operations, and string methods.
+     */
+    private fun transpileDotCall(
+        receiver: String,
+        funcName: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val regularArgs = call.valueArguments
+            .filter { it.getArgumentExpression() !is KtLambdaExpression }
+        val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: call.valueArguments.lastOrNull()
+                ?.takeIf { it.getArgumentExpression() is KtLambdaExpression }
+                ?.let { it.getArgumentExpression() as KtLambdaExpression }
+        val lambdaBody = trailingLambda?.bodyExpression
+
+        fun lambdaStr(paramOverride: String? = null, implicitReturn: Boolean = false): String {
+            if (trailingLambda == null) return ""
+            val params = trailingLambda.valueParameters
+            val cppParams = when {
+                params.isNotEmpty() -> params.joinToString(", ") { p ->
+                    val t = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    "$t ${p.name ?: "_"}"
+                }
+                paramOverride != null -> paramOverride
+                lambdaBody?.text?.contains(Regex("\\bit\\b")) == true -> "auto& it"
+                lambdaBody?.text?.contains(Regex("\\bself\\b")) == true -> "auto& self"
+                else -> ""
+            }
+            val innerWriter = writer.createInnerWriter()
+            val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+            val innerCtx = context.makeInner(innerWriter, innerExpr)
+            if (implicitReturn) {
+                val stmts = lambdaBody?.statements ?: emptyList()
+                stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+            } else {
+                lambdaBody?.let { innerExpr.transpileBlock(it, innerCtx) }
+            }
+            return "[&]($cppParams) {\n${innerWriter}}"
+        }
+
+        val args = regularArgs.joinToString(", ") {
+            it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+        }
+
+        return when (funcName) {
+            // ---- Scope functions ----
+            "let" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::let($receiver, $lambda)"
+            }
+            "also" -> {
+                val lambda = lambdaStr("auto& it")
+                "ktox::also($receiver, $lambda)"
+            }
+            "apply" -> {
+                val lambda = lambdaStr("auto& self")
+                "ktox::apply($receiver, $lambda)"
+            }
+            "run" -> {
+                val lambda = lambdaStr(implicitReturn = true)
+                "ktox::run($lambda)"
+            }
+            "takeIf" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::takeIf($receiver, $lambda)"
+            }
+            "takeUnless" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::takeIf($receiver, [&](auto& it) { return !(${lambdaBody?.text ?: ""}); })"
+            }
+            // ---- Collection operations ----
+            "forEach" -> {
+                val lambda = lambdaStr("auto& it")
+                "ktox::forEach($receiver, $lambda)"
+            }
+            "map" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::map($receiver, $lambda)"
+            }
+            "filter" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::filter($receiver, $lambda)"
+            }
+            "any" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::any($receiver, $lambda)"
+            }
+            "all" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::all($receiver, $lambda)"
+            }
+            "none" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::none($receiver, $lambda)"
+            }
+            "sorted", "sortedBy", "sortedWith" -> "ktox::sorted($receiver)"
+            "joinToString" -> {
+                val sep = if (args.isNotEmpty()) args else "\", \""
+                "ktox::joinToString($receiver, $sep)"
+            }
+            "count" -> if (trailingLambda != null) {
+                val lambda = lambdaStr("auto& it")
+                "std::count_if($receiver.begin(), $receiver.end(), $lambda)"
+            } else {
+                "$receiver.size()"
+            }
+            "isEmpty" -> "$receiver.empty()"
+            "isNotEmpty" -> "!$receiver.empty()"
+            "first" -> if (trailingLambda != null) {
+                val lambda = lambdaStr("auto& it")
+                "*std::find_if($receiver.begin(), $receiver.end(), $lambda)"
+            } else {
+                "$receiver.front()"
+            }
+            "last" -> if (trailingLambda != null) {
+                val lambda = lambdaStr("auto& it")
+                "*std::find_if($receiver.rbegin(), $receiver.rend(), $lambda)"
+            } else {
+                "$receiver.back()"
+            }
+            "firstOrNull" -> if (trailingLambda != null) {
+                val lambda = lambdaStr("auto& it")
+                "([&]() -> std::optional<std::decay_t<decltype($receiver.front())>> { auto __it = std::find_if($receiver.begin(), $receiver.end(), $lambda); return __it != $receiver.end() ? std::optional{*__it} : std::nullopt; })()"
+            } else {
+                "$receiver.empty() ? std::nullopt : std::optional{$receiver.front()}"
+            }
+            "lastOrNull" -> if (trailingLambda == null) {
+                "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
+            } else {
+                "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
+            }
+            "sumOf" -> {
+                val lambda = lambdaStr("auto& it")
+                "std::accumulate($receiver.begin(), $receiver.end(), 0, [&](auto acc, auto& it) { return acc + (${lambdaBody?.statements?.lastOrNull()?.text ?: "0"}); })"
+            }
+            "minOrNull" -> "$receiver.empty() ? std::nullopt : std::optional{*std::min_element($receiver.begin(), $receiver.end())}"
+            "maxOrNull" -> "$receiver.empty() ? std::nullopt : std::optional{*std::max_element($receiver.begin(), $receiver.end())}"
+            "contains" -> if (args.isNotEmpty()) "ktox::contains($receiver, $args)" else "$receiver.count($args)"
+            "indexOf" -> "$receiver.find($args)"
+            "toList", "toMutableList" -> "std::vector($receiver.begin(), $receiver.end())"
+            "toSet", "toMutableSet" -> "std::unordered_set($receiver.begin(), $receiver.end())"
+            "size" -> "$receiver.size()"
+            "add" -> "$receiver.push_back($args)"
+            "addAll" -> "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
+            "remove" -> "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
+            "removeAt" -> "$receiver.erase($receiver.begin() + $args)"
+            "get" -> "$receiver[$args]"
+            "set" -> "$receiver[$args]"
+            // ---- String methods ----
+            "uppercase", "toUpperCase" -> "ktox::to_upper($receiver)"
+            "lowercase", "toLowerCase" -> "ktox::to_lower($receiver)"
+            "trim" -> "ktox::trim($receiver)"
+            "trimStart", "trimIndent" -> "ktox::ltrim($receiver)"
+            "trimEnd" -> "ktox::rtrim($receiver)"
+            "startsWith" -> "ktox::starts_with($receiver, $args)"
+            "endsWith" -> "ktox::ends_with($receiver, $args)"
+            "replace" -> "ktox::replace_all($receiver, $args)"
+            "split" -> "ktox::split($receiver, $args)"
+            "substring" -> {
+                val argParts = args.split(",").map { it.trim() }
+                if (argParts.size == 2) "$receiver.substr(${argParts[0]}, ${argParts[1]} - ${argParts[0]})"
+                else "$receiver.substr(${argParts[0]})"
+            }
+            "toInt" -> "std::stoi($receiver)"
+            "toDouble" -> "std::stod($receiver)"
+            "toFloat" -> "std::stof($receiver)"
+            "toLong" -> "std::stol($receiver)"
+            "toString" -> "std::to_string($receiver)"
+            "reversed" -> if (receiver.contains("std::string") || receiver.contains("\"")) {
+                "std::string($receiver.rbegin(), $receiver.rend())"
+            } else {
+                "ktox::reversed($receiver)"
+            }
+            else -> {
+                val combinedArgs = if (args.isEmpty()) {
+                    if (trailingLambda != null) lambdaStr() else ""
+                } else {
+                    if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                }
+                "$receiver.$funcName($combinedArgs)"
+            }
+        }
+    }
+
+    /**
+     * Maps Kotlin property accesses on a receiver to their C++ equivalent,
+     * covering common stdlib properties.
+     */
+    private fun transpileDotProperty(receiver: String, propName: String): String = when (propName) {
+        "length", "size" -> "$receiver.size()"
+        "indices" -> "ktox::range(0, static_cast<int32_t>($receiver.size()) - 1)"
+        "lastIndex" -> "static_cast<int32_t>($receiver.size()) - 1"
+        "first" -> "$receiver.front()"
+        "last" -> "$receiver.back()"
+        "isEmpty" -> "$receiver.empty()"
+        "isNotEmpty" -> "!$receiver.empty()"
+        "reversed" -> "ktox::reversed($receiver)"
+        else -> "$receiver.$propName"
+    }
+
+    private fun buildCallArgList(call: KtCallExpression, context: TranspilerContext): String =
+        call.valueArguments
+            .filter { it.getArgumentExpression() !is KtLambdaExpression }
+            .joinToString(", ") {
+                it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+            }
 
     override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
@@ -481,6 +700,33 @@ class CppExpressionTranspiler(
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
 
+        // Standalone `run { ... }` → `ktox::run([&]() { return ...; })`
+        if (callee == "run") {
+            val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambdaArg != null) {
+                val innerWriter = writer.createInnerWriter()
+                val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
+                stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+                return "ktox::run([&]() {\n${innerWriter}})"
+            }
+        }
+
+        // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
+        if (callee == "repeat") {
+            val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambdaArg != null) {
+                val innerWriter = writer.createInnerWriter()
+                val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                lambdaArg.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
+                val lambdaStr = "[&](int32_t __i) {\n${innerWriter}}"
+                return "ktox::repeat($args, $lambdaStr)"
+            }
+        }
+
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)
             return "std::vector${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
@@ -496,9 +742,11 @@ class CppExpressionTranspiler(
     }
 
     private fun buildArgList(e: KtCallExpression, context: TranspilerContext): String =
-        e.valueArguments.joinToString(", ") {
-            it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
-        }
+        e.valueArguments
+            .filter { it.getArgumentExpression() !is KtLambdaExpression }
+            .joinToString(", ") {
+                it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+            }
 
     private fun buildTypeArgString(e: KtCallExpression): String =
         e.typeArguments.joinToString(", ") { ta ->
