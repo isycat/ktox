@@ -1,0 +1,79 @@
+#pragma once
+
+#include "ktox-lib.hpp"
+
+// package: com.example.features
+
+namespace com {
+    namespace example {
+        namespace features {
+
+            int32_t demoForEach() {
+                const auto numbers = std::vector{1, 2, 3, 4, 5};
+                auto total = 0;
+                ktox::forEach(numbers, [&](auto& it) {
+                total += it;
+});
+                return total;
+            }
+
+            int32_t demoMap() {
+                const auto numbers = std::vector{1, 2, 3, 4, 5};
+                const auto doubled = ktox::map(numbers, [&](auto& it) {
+                return it * 2;
+});
+                return doubled.size();
+            }
+
+            int32_t demoFilter() {
+                const auto numbers = std::vector{-2, -1, 0, 1, 2, 3};
+                const auto positives = ktox::filter(numbers, [&](auto& it) {
+                return it > 0;
+});
+                return positives.size();
+            }
+
+            bool demoAnyAll() {
+                const auto numbers = std::vector{1, 2, 3, 4, 5};
+                const auto hasEven = ktox::any(numbers, [&](auto& it) {
+                return it % 2 == 0;
+});
+                const auto allPositive = ktox::all(numbers, [&](auto& it) {
+                return it > 0;
+});
+                return hasEven && allPositive;
+            }
+
+            int32_t demoFirstLast() {
+                const auto numbers = std::vector{10, 20, 30, 40, 50};
+                const auto first = numbers.front();
+                const auto last = numbers.back();
+                return first + last;
+            }
+
+            bool demoIsEmpty() {
+                const auto empty = std::vector<int32_t>{};
+                const auto nonEmpty = std::vector{1, 2, 3};
+                return empty.empty() && !nonEmpty.empty();
+            }
+
+            int32_t demoSortedReversed() {
+                const auto numbers = std::vector{3, 1, 4, 1, 5, 9, 2, 6};
+                const auto sorted = ktox::sorted(numbers);
+                const auto reversed = ktox::reversed(numbers);
+                return sorted.front() + reversed.front();
+            }
+
+            std::string demoJoinToString() {
+                const auto words = std::vector{"alpha", "beta", "gamma"};
+                return ktox::joinToString(words, ", ");
+            }
+
+            int32_t demoCollectionSize() {
+                const auto items = std::vector{"a", "b", "c", "d"};
+                return items.size();
+            }
+
+        } // namespace features
+    } // namespace example
+} // namespace com

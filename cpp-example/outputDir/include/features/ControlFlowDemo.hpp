@@ -10,25 +10,25 @@ namespace com {
 
             int32_t demoControlFlow() {
                 auto sum = 0;
-                for (auto& i : ktox::range(1, 5)) {
+                for (auto i = 1; i <= 5; i += 1) {
                     sum += i;
                 }
                 auto x = 10;
                 while (x > 5) {
                     x = x - 1;
                 }
-                sum + x;
                 const auto result = (sum == 15 ? [&]() {
+                sum + x;
 }() : 0);
                 return result;
             }
 
             int32_t demoRanges() {
                 auto total = 0;
-                for (auto& i : 0 until 5) {
+                for (auto i = 0; i < 5; i += 1) {
                     total += i;
                 }
-                for (auto& i : 5 downTo 1) {
+                for (auto i = 5; i >= 1; i -= 1) {
                     total += i;
                 }
                 return total;

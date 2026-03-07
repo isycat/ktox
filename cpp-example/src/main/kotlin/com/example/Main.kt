@@ -1,19 +1,42 @@
 package com.example
 
+import com.example.features.demoAlso
+import com.example.features.demoAnyAll
+import com.example.features.demoApply
 import com.example.features.demoBox
+import com.example.features.demoCaseConversion
+import com.example.features.demoCollectionSize
 import com.example.features.demoCompanion
 import com.example.features.demoControlFlow
 import com.example.features.demoCounter
 import com.example.features.demoDoWhile
 import com.example.features.demoEnum
+import com.example.features.demoFilter
+import com.example.features.demoFirstLast
+import com.example.features.demoForEach
 import com.example.features.demoInheritance
+import com.example.features.demoIsEmpty
+import com.example.features.demoJoinToString
+import com.example.features.demoLetChain
+import com.example.features.demoLetTransform
+import com.example.features.demoMap
 import com.example.features.demoNullable
 import com.example.features.demoNullableString
 import com.example.features.demoNullChain
 import com.example.features.demoObject
 import com.example.features.demoProduct
 import com.example.features.demoRanges
+import com.example.features.demoRepeat
+import com.example.features.demoRun
+import com.example.features.demoSortedReversed
+import com.example.features.demoStringSplit
+import com.example.features.demoStringChecks
+import com.example.features.demoStringLength
+import com.example.features.demoStringParsing
+import com.example.features.demoStringReplace
 import com.example.features.demoStringTemplate
+import com.example.features.demoStringTrim
+import com.example.features.demoTakeIf
 import com.example.features.demoWhen
 import com.example.features.demoWhenExpression
 import com.example.math.Calculator
@@ -62,4 +85,33 @@ fun main() {
     println(demoNullable())
     println(demoNullableString())
     println(demoNullChain())
+
+    // ---------- scope functions ----------
+    println(demoLetTransform())
+    println(demoLetChain())
+    println(demoAlso())
+    println(demoApply())
+    println(demoRun())
+    println(demoTakeIf())
+    println(demoRepeat())
+
+    // ---------- string operations ----------
+    println(demoStringLength())
+    println(demoCaseConversion())
+    println(demoStringTrim())
+    println(demoStringChecks())
+    println(demoStringReplace())
+    println(demoStringSplit())
+    println(demoStringParsing())
+
+    // ---------- collection operations ----------
+    println(demoForEach())
+    println(demoMap())
+    println(demoFilter())
+    println(demoAnyAll())
+    println(demoFirstLast())
+    println(demoIsEmpty())
+    println(demoSortedReversed())
+    println(demoJoinToString())
+    println(demoCollectionSize())
 }

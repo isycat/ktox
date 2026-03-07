@@ -485,7 +485,11 @@ class CppExpressionTranspiler(
                 ?.let { it.getArgumentExpression() as KtLambdaExpression }
         val lambdaBody = trailingLambda?.bodyExpression
 
-        fun lambdaStr(paramOverride: String? = null, implicitReturn: Boolean = false): String {
+        fun lambdaStr(
+            paramOverride: String? = null,
+            implicitReturn: Boolean = false,
+            innerReceiverAlias: String? = null,
+        ): String {
             if (trailingLambda == null) return ""
             val params = trailingLambda.valueParameters
             val cppParams = when {
@@ -499,7 +503,10 @@ class CppExpressionTranspiler(
                 else -> ""
             }
             val innerWriter = writer.createInnerWriter()
-            val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+            val innerExpr = CppExpressionTranspiler(
+                innerWriter, ownerClass, fileTranspiler,
+                innerReceiverAlias ?: receiverAlias,
+            )
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             if (implicitReturn) {
                 val stmts = lambdaBody?.statements ?: emptyList()
@@ -526,7 +533,7 @@ class CppExpressionTranspiler(
                 "ktox::also($receiver, $lambda)"
             }
             "apply" -> {
-                val lambda = lambdaStr("auto& self")
+                val lambda = lambdaStr("auto& self", innerReceiverAlias = "self")
                 "ktox::apply($receiver, $lambda)"
             }
             "run" -> {
@@ -613,7 +620,16 @@ class CppExpressionTranspiler(
             "toList", "toMutableList" -> "std::vector($receiver.begin(), $receiver.end())"
             "toSet", "toMutableSet" -> "std::unordered_set($receiver.begin(), $receiver.end())"
             "size" -> "$receiver.size()"
-            "add" -> "$receiver.push_back($args)"
+            // Only map `add(element)` (1 arg) → push_back. Multi-arg add (user method or insert-at-index) is left as-is.
+            "add" -> if (regularArgs.size == 1) "$receiver.push_back($args)"
+                     else {
+                         val combinedArgs = if (args.isEmpty()) {
+                             if (trailingLambda != null) lambdaStr() else ""
+                         } else {
+                             if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                         }
+                         return "$receiver.add($combinedArgs)"
+                     }
             "addAll" -> "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
             "remove" -> "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
             "removeAt" -> "$receiver.erase($receiver.begin() + $args)"
