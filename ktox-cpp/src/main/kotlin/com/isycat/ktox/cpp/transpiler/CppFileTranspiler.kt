@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeParameter
 import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
@@ -72,6 +73,35 @@ class CppFileTranspiler(
             KtBinaryExpressionTranspiler::class to CppBinaryExpressionTranspiler(),
             KtWhenTranspiler::class to CppWhenTranspiler,
         )
+    }
+
+    /**
+     * Override to handle `typealias` declarations (not in the core dispatch table).
+     * All other elements are forwarded to the core [transpileElement].
+     */
+    override fun transpileElement(element: KtElement) {
+        if (element is KtTypeAlias) {
+            transpileTypeAlias(element)
+            return
+        }
+        super.transpileElement(element)
+    }
+
+    /**
+     * Emits a `typealias` as a C++ `using` declaration.
+     *
+     * Example: `typealias StringList = List<String>` → `using StringList = std::vector<std::string>;`
+     */
+    private fun transpileTypeAlias(alias: KtTypeAlias) {
+        val name = alias.name ?: return
+        val typeRef = alias.getTypeReference()?.text ?: return
+        val cppType = mapType(typeRef)
+        val typeParams = alias.typeParameters
+        if (typeParams.isNotEmpty()) {
+            writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
+        }
+        writer.line("using $name = $cppType;")
+        writer.line()
     }
 
     fun transpile(): String {
@@ -263,6 +293,20 @@ class CppFileTranspiler(
             if (t.endsWith("?")) {
                 val inner = kotlinTypeToCpp(t.dropLast(1))
                 return "std::optional<$inner>"
+            }
+            // Function type: (A, B) -> C → std::function<C(A, B)>
+            if (t.startsWith("(") && t.contains("->")) {
+                val arrowIdx = t.lastIndexOf("->")
+                val closeParen = t.indexOf(')')
+                val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
+                val returnStr = t.substring(arrowIdx + 2).trim()
+                val params = if (paramsStr.isBlank()) {
+                    ""
+                } else {
+                    splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
+                }
+                val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
+                return "std::function<$returnType($params)>"
             }
             // Generic type: Name<...>
             val angleBracket = t.indexOf('<')

@@ -32,13 +32,25 @@ class TranspilerBasicTest {
     @Test
     fun `pragma once is emitted`() {
         val cpp = transpileSource("fun foo() {}")
-        assertContains(cpp, "#pragma once")
+        assertContains(
+            cpp,
+            """
+            #pragma once
+
+            #include "ktox-lib.hpp"
+            """.trimIndent(),
+        )
     }
 
     @Test
     fun `ktox-lib include is emitted`() {
         val cpp = transpileSource("fun foo() {}")
-        assertContains(cpp, "#include \"ktox-lib.hpp\"")
+        assertContains(
+            cpp,
+            """
+            #include "ktox-lib.hpp"
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -49,9 +61,22 @@ class TranspilerBasicTest {
             fun foo() {}
             """.trimIndent(),
         )
-        assertContains(cpp, "namespace com")
-        assertContains(cpp, "namespace example")
-        assertContains(cpp, "// package: com.example")
+        assertContains(
+            cpp,
+            """
+            // package: com.example
+
+            namespace com {
+                namespace example {
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+                } // namespace example
+            } // namespace com
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -63,7 +88,14 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::string greet(std::string name)")
+        assertContains(
+            cpp,
+            """
+            std::string greet(std::string name) {
+                return "Hello";
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -73,7 +105,13 @@ class TranspilerBasicTest {
             fun doNothing(): Unit {}
             """.trimIndent(),
         )
-        assertContains(cpp, "void doNothing()")
+        assertContains(
+            cpp,
+            """
+            void doNothing() {
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -85,7 +123,14 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "int32_t add(int32_t a, int32_t b)")
+        assertContains(
+            cpp,
+            """
+            int32_t add(int32_t a, int32_t b) {
+                return a + b;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -97,7 +142,14 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "const auto x = 42")
+        assertContains(
+            cpp,
+            """
+            auto foo() {
+                const auto x = 42;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -109,7 +161,14 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "auto x = 0")
+        assertContains(
+            cpp,
+            """
+            auto foo() {
+                auto x = 0;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -159,7 +218,16 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "for (auto& item : items)")
+        assertContains(
+            cpp,
+            """
+            auto printItems(std::vector<std::string> items) {
+                for (auto& item : items) {
+                    println(item);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -174,7 +242,17 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "while (i > 0)")
+        assertContains(
+            cpp,
+            """
+            auto countdown(int32_t n) {
+                auto i = n;
+                while (i > 0) {
+                    i--;
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -186,8 +264,12 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::vector<int32_t>")
-        assertContains(cpp, "std::vector<std::string>")
+        assertContains(
+            cpp,
+            """
+            std::vector<std::string> foo(std::vector<int32_t> items) {
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -199,8 +281,12 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::optional<int32_t>")
-        assertContains(cpp, "std::optional<std::string>")
+        assertContains(
+            cpp,
+            """
+            std::optional<std::string> foo(std::optional<int32_t> x) {
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -230,10 +316,16 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "enum class Color")
-        assertContains(cpp, "RED")
-        assertContains(cpp, "GREEN")
-        assertContains(cpp, "BLUE")
+        assertContains(
+            cpp,
+            """
+            enum class Color {
+                RED,
+                GREEN,
+                BLUE
+            };
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -245,8 +337,13 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "struct Singleton")
-        assertContains(cpp, "static Singleton& instance()")
+        assertContains(
+            cpp,
+            """
+            struct Singleton {
+                static Singleton& instance()
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -258,7 +355,12 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "std::unordered_map<std::string, int32_t>")
+        assertContains(
+            cpp,
+            """
+            std::unordered_map<std::string, int32_t> foo() {
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -276,9 +378,22 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "if (x < 0)")
-        assertContains(cpp, "else if (x == 0)")
-        assertContains(cpp, "else")
+        assertContains(
+            cpp,
+            """
+            std::string classify(int32_t x) {
+                if (x < 0) {
+                    return "negative";
+                }
+                else if (x == 0) {
+                    return "zero";
+                }
+                else {
+                    return "positive";
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test

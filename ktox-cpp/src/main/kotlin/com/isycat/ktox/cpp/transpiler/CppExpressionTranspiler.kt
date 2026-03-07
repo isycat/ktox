@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
@@ -174,6 +175,25 @@ class CppExpressionTranspiler(
         }
     }
 
+    /**
+     * Transpiles a destructuring declaration to C++17 structured bindings.
+     *
+     * Example: `val (a, b) = pair` → `const auto [a, b] = pair;`
+     * Example: `var (x, _, z) = triple` → `auto [x, __ktox_u1, z] = triple;`
+     */
+    override fun transpileDestructuringDeclaration(
+        declaration: KtDestructuringDeclaration,
+        context: TranspilerContext,
+    ) {
+        val initializer = declaration.initializer ?: return
+        val initExpr = asExpression(initializer, context)
+        val keyword = if (declaration.isVar) "" else "const "
+        val names = declaration.entries.mapIndexed { i, entry ->
+            entry.name?.takeIf { it != "_" } ?: "__ktox_u$i"
+        }.joinToString(", ")
+        writer.line("${keyword}auto [$names] = $initExpr;")
+    }
+
     override fun transpileWhile(expression: KtWhileExpression, context: TranspilerContext) {
         val cond = asExpression(expression.condition ?: return, context)
         writer.beginBlock("while ($cond)")
@@ -309,9 +329,9 @@ class CppExpressionTranspiler(
                     .replace("\"", "\\\"")
                 is KtEscapeStringTemplateEntry -> entry.text
                 is KtSimpleNameStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.text ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.text ?: ""}) + \""
                 is KtBlockStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
                 else -> entry.text
             }
         }
@@ -444,6 +464,14 @@ class CppExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
+                // Scope functions: let, also, apply, run, takeIf
+                if (funcName in SCOPE_FUNCTION_NAMES) {
+                    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                        ?: selector.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+                    if (lambda != null) {
+                        return transpileScopeFunction(funcName, receiver, lambda, context)
+                    }
+                }
                 val args = selector.valueArguments.joinToString(", ") {
                     it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
                 }
@@ -457,6 +485,63 @@ class CppExpressionTranspiler(
             is KtNameReferenceExpression -> "$receiver.${selector.getReferencedName()}"
             else -> "$receiver.${selector?.text ?: ""}"
         }
+    }
+
+    /**
+     * Transpiles a Kotlin scope function call (`let`, `also`, `apply`, `run`, `takeIf`)
+     * to the corresponding `ktox::` free-function call.
+     *
+     * - `x.let { it.foo() }` → `ktox::let(x, [&](auto& it) { return it.foo(); })`
+     * - `x.also { println(it) }` → `ktox::also(x, [&](auto& it) { println(it); })`
+     * - `x.apply { doSomething() }` → `ktox::apply(x, [&](auto& self) { doSomething(); })`
+     * - `x.run { foo() }` → `ktox::run(x, [&](auto& self) { return foo(); })`
+     * - `x.takeIf { it > 0 }` → `ktox::takeIf(x, [&](auto& it) { return it > 0; })`
+     *
+     * For `apply`/`run`, `this` in the body is re-aliased to the lambda parameter (`self`).
+     * For `let`/`also`/`takeIf`, the implicit or explicit lambda parameter name is used as-is.
+     */
+    private fun transpileScopeFunction(
+        funcName: String,
+        receiver: String,
+        lambda: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String {
+        val paramName = lambda.valueParameters.firstOrNull()?.name
+            ?: if (funcName == "apply" || funcName == "run") "self" else "it"
+
+        val body = lambda.bodyExpression
+        // For apply/run, `this` in the body is replaced by the lambda parameter
+        val lambdaReceiverAlias = if (funcName == "apply" || funcName == "run") paramName else receiverAlias
+
+        // Functions that return the block result (need `return` on last expression)
+        val returnsBlockResult = funcName == "let" || funcName == "run" || funcName == "takeIf"
+
+        val innerWriter = writer.createInnerWriter() as CppWriter
+        innerWriter.indent()
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, lambdaReceiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+
+        if (body != null) {
+            if (returnsBlockResult) {
+                val stmts = body.statements
+                for (stmt in stmts.dropLast(1)) {
+                    innerExpr.transpile(stmt, innerCtx)
+                }
+                stmts.lastOrNull()?.let { last ->
+                    if (last is KtReturnExpression || last is KtThrowExpression) {
+                        innerExpr.transpile(last, innerCtx)
+                    } else {
+                        innerWriter.line("return ${innerExpr.asExpression(last, innerCtx)};")
+                    }
+                }
+            } else {
+                innerExpr.transpileBlock(body, innerCtx)
+            }
+        }
+
+        val outerIndent = writer.indentOf(writer.currentIndent)
+        val bodyStr = innerWriter.toString()
+        return "ktox::$funcName($receiver, [&](auto& $paramName) {\n${bodyStr}${outerIndent}})"
     }
 
     override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
@@ -480,6 +565,17 @@ class CppExpressionTranspiler(
     override fun transpileCall(e: KtCallExpression, context: TranspilerContext): String {
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
+
+        // Top-level `with(receiver) { block }` scope function
+        if (callee == "with") {
+            val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression
+            val receiverArg = e.valueArguments.firstOrNull()?.getArgumentExpression()
+            if (lambda != null && receiverArg != null) {
+                val receiverExpr = asExpression(receiverArg, context)
+                return transpileScopeFunction("run", receiverExpr, lambda, context)
+            }
+        }
 
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)
@@ -551,4 +647,12 @@ class CppExpressionTranspiler(
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
         CppExpressionTranspiler(writer as? CppWriter ?: CppWriter(), ownerClass, fileTranspiler, receiverAlias)
+
+    companion object {
+        /**
+         * Kotlin scope function names that are mapped to `ktox::` free-function calls in C++.
+         * Each of these is handled as a special case in [transpileDot].
+         */
+        val SCOPE_FUNCTION_NAMES: Set<String> = setOf("let", "also", "apply", "run", "takeIf")
+    }
 }

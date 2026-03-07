@@ -130,4 +130,9 @@ T& apply(T& obj, F block) {
     return obj;
 }
 
+template<typename T, typename F>
+auto run(T& obj, F block) -> decltype(block(obj)) {
+    return block(obj);
+}
+
 } // namespace ktox
