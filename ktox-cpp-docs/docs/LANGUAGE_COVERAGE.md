@@ -25,9 +25,10 @@ This page is the authoritative reference for what Kotlin language features are s
 15. [Coroutines](#15-coroutines)
 16. [Standard Library](#16-standard-library)
 17. [Annotations](#17-annotations)
-18. [Destructuring](#18-destructuring)
-19. [Type Checks & Casts](#19-type-checks--casts)
-20. [Multifile / Package](#20-multifile--package)
+18. [Type Aliases](#18-type-aliases)
+19. [Destructuring](#19-destructuring)
+20. [Type Checks & Casts](#20-type-checks--casts)
+21. [Multifile / Package](#21-multifile--package)
 
 ---
 
@@ -64,11 +65,11 @@ This page is the authoritative reference for what Kotlin language features are s
 | String literals `"foo"` | ✅ | `"foo"` | |
 | Escape sequences | ✅ | Passed through | |
 | `+` concatenation | ✅ | `+` operator | Requires `std::string` operands |
-| Simple template `"$x"` | ⚠️ | `"..." + std::to_string(x) + "..."` | Only works for numeric / streamable types; custom types need `operator<<` or explicit `.toString()` |
-| Block template `"${expr}"` | ⚠️ | `"..." + std::to_string(expr) + "..."` | Same limitation as above |
+| Simple template `"$x"` | ✅ | `"..." + ktox::toString(x) + "..."` | Works for any type with `operator<<` (including `std::string`, numerics, custom types) |
+| Block template `"${expr}"` | ✅ | `"..." + ktox::toString(expr) + "..."` | Same as above |
 | Raw strings `"""..."""` | ⚠️ | Treated as regular string; newlines preserved | Indentation trimming not applied |
 | String methods | ❌ | Not mapped | `uppercase()`, `trim()`, `split()`, etc. are emitted as unresolved method calls. Use `std::string` algorithms directly or provide a custom wrapper. |
-| String template with custom types | ❌ | `std::to_string(obj)` does not compile for custom types | Workaround: cast to `std::string` or call `ktox::toString(obj)` manually. |
+| String template with custom types | ✅ | `ktox::toString(obj)` | Works for any type implementing `operator<<` |
 
 **Example:**
 
@@ -80,9 +81,8 @@ fun greet(name: String): String {
 
 ```cpp
 std::string greet(std::string name) {
-    return "Hello, " + std::to_string(name) + "!";
-    // ⚠️ std::to_string(std::string) does not compile
-    // Fix: "Hello, " + name + "!"
+    return "Hello, " + ktox::toString(name) + "!";
+    // ✅ ktox::toString works for any streamable type, including std::string
 }
 ```
 
@@ -355,7 +355,8 @@ struct Config {
 | Lambda with typed params `{ x: Int -> expr }` | ✅ | `[&](int32_t x) { … }` | |
 | Lambda with implicit `it` | ⚠️ | `it` name preserved but not implicitly declared | The generated `[&]() { … }` lambda has no `it` parameter; `it` references will fail to compile. Declare the parameter explicitly: `{ it -> … }`. |
 | Capturing outer variables | ✅ | `[&](…)` — capture-all by reference | |
-| Function type `(A) -> B` | ⚠️ | Function-type parameters emitted as-is; not mapped to `std::function<B(A)>` | |
+| Function type `(A) -> B` | ✅ | `std::function<B(A)>` | Mapped to `std::function`; `Unit` return → `void` |
+| Function type `(A, B) -> C` | ✅ | `std::function<C(A, B)>` | Multi-parameter function types supported |
 | SAM conversion | ❌ | Not supported | |
 | Trailing lambda | ✅ | Lambda argument placed last | |
 | Block expression `run { }` | ✅ | `[&]() { … }()` IIFE | |
@@ -373,13 +374,13 @@ The `ktox-lib.hpp` header provides C++ equivalents for Kotlin's scope functions:
 | `obj.let { it -> … }` | `ktox::let(obj, [&](auto& it) { return …; })` | ✅ | Returns lambda result |
 | `obj.takeIf { it -> … }` | `ktox::takeIf(obj, [&](auto it) { return …; })` | ✅ | Returns `std::optional` |
 | `obj.apply { … }` | `ktox::apply(obj, [&](auto& self) { … })` | ✅ | Returns the object |
-| `with(obj) { … }` | ❌ | Not mapped | Rewrite as `ktox::let(obj, [&](auto& self) { … })`. |
-| `obj.run { … }` | ❌ | Not mapped | Rewrite as `[&]() { auto& self = obj; … }()`. |
+| `with(obj) { … }` | ✅ | `ktox::run(obj, [&](auto& self) { … })` | Mapped to `ktox::run` (added in ktox-lib.hpp) |
+| `obj.run { … }` | ✅ | `ktox::run(obj, [&](auto& self) { return …; })` | Returns lambda result |
 | `run { … }` | ⚠️ | Block expression IIFE: `[&]() { … }()` | Only works when the block has no explicit `run` call site. |
 | `takeUnless { }` | ❌ | Not mapped | Rewrite as `ktox::takeIf(obj, [&](auto& it) { return !pred(it); })`. |
 
 !!! note
-    Scope functions are **not** automatically inserted at call sites.  The transpiler emits the call exactly as written in Kotlin (`obj.also { … }`) which relies on the ktox headers providing the correct `ktox::also` template.
+    Scope functions are automatically transpiled: `obj.let { … }`, `obj.also { … }`, `obj.apply { … }`, `obj.run { … }`, `obj.takeIf { … }`, and `with(obj) { … }` are each mapped to the corresponding `ktox::` free function. The implicit `it` parameter in `let`/`also`/`takeIf` is emitted as `auto& it`; `apply`/`run` use `auto& self` (bound to `this` in the body).
 
 ---
 
@@ -464,18 +465,31 @@ auto test() {
 
 ---
 
-## 18. Destructuring
+## 18. Type Aliases
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
-| `val (a, b) = pair` | ❌ | Emitted as `/* unsupported: KtDestructuringDeclaration */` | **Will not compile.** Workaround: `auto [a, b] = pair;` (C++17 structured bindings) and rewrite the Kotlin with `@NativeName` or a helper. |
-| `for ((k, v) in map)` | ⚠️ | `for (auto& (k, v) : map)` — not valid C++ | Use `for (auto& [k, v] : map)` (C++17). This requires a manual rewrite. |
-| `val (a, b) = listOf(1, 2)` | ❌ | Unsupported | |
+| `typealias Alias = SomeType` | ✅ | `using Alias = CppType;` | Type is fully mapped through the standard type table |
+| `typealias StringList = List<String>` | ✅ | `using StringList = std::vector<std::string>;` | Generic types fully mapped |
+| `typealias Fn = (Int) -> String` | ✅ | `using Fn = std::function<std::string(int32_t)>;` | Function types mapped to `std::function` |
+| Generic typealias `typealias Pair2<A, B> = Pair<A, B>` | ✅ | `template <typename A, typename B> using Pair2 = std::pair<A, B>;` | Type parameters emitted as `template <typename …>` |
+
+---
+
+## 19. Destructuring
+
+| Feature | Status | C++ output | Notes |
+|---------|--------|-----------|-------|
+| `val (a, b) = pair` | ✅ | `const auto [a, b] = pair;` | C++17 structured bindings; requires C++17 or later |
+| `var (a, b) = pair` | ✅ | `auto [a, b] = pair;` | Mutable structured binding |
+| `val (a, _) = pair` | ✅ | `const auto [a, __ktox_u1] = pair;` | Discarded entries replaced with `__ktox_uN` placeholder |
+| `for ((k, v) in map)` | ⚠️ | `for (auto& (k, v) : map)` — not valid C++ | Destructuring in `for` loop headers is not yet supported |
+| `val (a, b) = listOf(1, 2)` | ✅ | `const auto [a, b] = listOf(1, 2);` | Works if the type supports C++17 structured bindings |
 | `componentN()` on data class | ✅ | Auto-generated `auto componentN() const { return fieldN; }` methods | |
 
 ---
 
-## 19. Type Checks & Casts
+## 20. Type Checks & Casts
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
@@ -487,7 +501,7 @@ auto test() {
 
 ---
 
-## 20. Multifile / Package
+## 21. Multifile / Package
 
 | Feature | Status | Notes |
 |---------|--------|-------|
@@ -506,10 +520,10 @@ auto test() {
 The following issues will cause the generated C++ code to **fail to compile** without manual fixes:
 
 1. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
-2. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
+2. **String templates with non-`operator<<` types** — `ktox::toString(obj)` is used for all string template expansions. Works for any type with `operator<<` (numerics, `std::string`, custom structs that implement it).
 3. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
-4. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
-5. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
+4. **Destructuring in `for` loop headers** — `for ((k, v) in map)` is not yet transpiled to C++17 `for (auto& [k, v] : map)`. Destructuring in local `val`/`var` declarations is fully supported.
+5. **Scope function implicit `it`** — Scope functions (`let`, `also`, `takeIf`) automatically use `it` as the default lambda parameter name. If you declare an explicit parameter name, that name is used instead. For `apply`/`run`, `this` in the body is re-aliased to `self`.
 6. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table. Ensure at least one `virtual` method exists.
 7. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
 8. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.

@@ -296,17 +296,19 @@ class CppFileTranspiler(
             }
             // Function type: (A, B) -> C → std::function<C(A, B)>
             if (t.startsWith("(") && t.contains("->")) {
-                val arrowIdx = t.lastIndexOf("->")
                 val closeParen = t.indexOf(')')
-                val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
-                val returnStr = t.substring(arrowIdx + 2).trim()
-                val params = if (paramsStr.isBlank()) {
-                    ""
-                } else {
-                    splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
+                val arrowIdx = t.lastIndexOf("->")
+                if (closeParen in 0 until arrowIdx) {
+                    val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
+                    val returnStr = t.substring(arrowIdx + 2).trim()
+                    val params = if (paramsStr.isBlank()) {
+                        ""
+                    } else {
+                        splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
+                    }
+                    val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
+                    return "std::function<$returnType($params)>"
                 }
-                val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
-                return "std::function<$returnType($params)>"
             }
             // Generic type: Name<...>
             val angleBracket = t.indexOf('<')

@@ -16,6 +16,14 @@ import com.example.features.demoRanges
 import com.example.features.demoStringTemplate
 import com.example.features.demoWhen
 import com.example.features.demoWhenExpression
+import com.example.features.demoLet
+import com.example.features.demoAlso
+import com.example.features.demoRun
+import com.example.features.demoTakeIf
+import com.example.features.demoDestructuring
+import com.example.features.demoTypealias
+import com.example.features.demoFunctionType
+import com.example.features.demoStringInterpolation
 import com.example.math.Calculator
 
 /**
@@ -62,4 +70,18 @@ fun main() {
     println(demoNullable())
     println(demoNullableString())
     println(demoNullChain())
+
+    // ---------- scope functions ----------
+    println(demoLet())
+    println(demoAlso())
+    println(demoRun())
+    println(demoTakeIf())
+
+    // ---------- destructuring + typealias ----------
+    println(demoDestructuring())
+    println(demoTypealias())
+    println(demoFunctionType())
+
+    // ---------- string interpolation ----------
+    println(demoStringInterpolation())
 }

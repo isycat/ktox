@@ -81,6 +81,7 @@ class CppExpressionTranspiler(
         // Statement-only constructs: write directly to the writer (Unit-returning methods).
         when (element) {
             is KtProperty -> { transpileLocalProperty(element, context); return }
+            is KtDestructuringDeclaration -> { transpileDestructuringDeclaration(element, context); return }
             is KtWhileExpression -> { transpileWhile(element, context); return }
             is KtDoWhileExpression -> { transpileDoWhile(element, context); return }
             is KtForExpression -> { transpileFor(element, context); return }
@@ -189,6 +190,8 @@ class CppExpressionTranspiler(
         val initExpr = asExpression(initializer, context)
         val keyword = if (declaration.isVar) "" else "const "
         val names = declaration.entries.mapIndexed { i, entry ->
+            // Underscores are replaced with generated placeholders (zero-based index matches
+            // the component position, e.g. `__ktox_u0` for the first discarded entry).
             entry.name?.takeIf { it != "_" } ?: "__ktox_u$i"
         }.joinToString(", ")
         writer.line("${keyword}auto [$names] = $initExpr;")
@@ -510,15 +513,17 @@ class CppExpressionTranspiler(
             ?: if (funcName == "apply" || funcName == "run") "self" else "it"
 
         val body = lambda.bodyExpression
-        // For apply/run, `this` in the body is replaced by the lambda parameter
-        val lambdaReceiverAlias = if (funcName == "apply" || funcName == "run") paramName else receiverAlias
+        // For apply/run, `this` references in the body are re-aliased to the lambda parameter name
+        // (e.g., `self`), so that `this.field` becomes `self.field` in the C++ lambda.
+        // For let/also/takeIf, the outer `this` alias (if any) is preserved unchanged.
+        val thisAlias = if (funcName == "apply" || funcName == "run") paramName else receiverAlias
 
         // Functions that return the block result (need `return` on last expression)
         val returnsBlockResult = funcName == "let" || funcName == "run" || funcName == "takeIf"
 
         val innerWriter = writer.createInnerWriter() as CppWriter
         innerWriter.indent()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, lambdaReceiverAlias)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, thisAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
 
         if (body != null) {
