@@ -53,7 +53,7 @@ object CppWhenTranspiler : KtWhenTranspiler {
                 val keyword = if (first) "if (true)" else "else"
                 writer.beginBlock(keyword)
                 if (body != null) {
-                    if (asReturn) writer.line("return ${expr.asExpression(body, context)};")
+                    if (asReturn) emitBranchBodyAsReturn(body, expr, context)
                     else expr.transpile(body, context)
                 }
                 writer.endBlock()
@@ -87,11 +87,35 @@ object CppWhenTranspiler : KtWhenTranspiler {
             val keyword = if (first) "if ($condStr)" else "else if ($condStr)"
             writer.beginBlock(keyword)
             if (body != null) {
-                if (asReturn) writer.line("return ${expr.asExpression(body, context)};")
+                if (asReturn) emitBranchBodyAsReturn(body, expr, context)
                 else expr.transpile(body, context)
             }
             writer.endBlock()
             first = false
+        }
+    }
+
+    /**
+     * Emits a `when`-expression branch body with implicit-return semantics inside an IIFE.
+     *
+     * - If [body] is a single expression (the common case), it emits `return <expr>;`.
+     * - If [body] is a block, it emits all statements normally and then emits the last
+     *   statement as an implicit return, exactly like Kotlin's own lambda/block rules.
+     *   This avoids wrapping the block in a nested IIFE, which would omit the return.
+     */
+    private fun emitBranchBodyAsReturn(
+        body: org.jetbrains.kotlin.psi.KtExpression,
+        expr: CppExpressionTranspiler,
+        context: TranspilerContext,
+    ) {
+        if (body is org.jetbrains.kotlin.psi.KtBlockExpression) {
+            // Block branch: all-but-last statements are normal; last gets implicit-return treatment.
+            val stmts = body.statements
+            stmts.dropLast(1).forEach { expr.transpile(it, context) }
+            stmts.lastOrNull()?.let { expr.transpileStatementAsImplicitReturn(it, context) }
+        } else {
+            val writer = context.writer as CppWriter
+            writer.line("return ${expr.asExpression(body, context)};")
         }
     }
 }

@@ -378,7 +378,11 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        transpileBlock(e, innerCtx)
+        // All-but-last statements are normal; the last gets implicit-return treatment so
+        // the IIFE yields the value of the final expression, matching Kotlin block semantics.
+        val stmts = e.statements
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         return "[&]() {\n${innerWriter}}()"
     }
 
@@ -428,7 +432,11 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        e.bodyExpression?.let { transpileBlock(it, innerCtx) }
+        // Transpile all statements except the last normally; give the last statement
+        // implicit-return treatment so Kotlin lambda semantics (last expr = result) are preserved.
+        val stmts = e.bodyExpression?.statements ?: emptyList()
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         return "[&]($params) {\n${innerWriter}}"
     }
 
