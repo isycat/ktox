@@ -8,6 +8,8 @@ namespace com {
     namespace example {
         namespace math {
 
+            using namespace ktox;
+
             class Calculator {
             public:
 

@@ -24,7 +24,8 @@ fun demoLetChain(): String {
 
 fun demoAlso(): Int {
     var sideEffect = 0
-    val value = 42.also { sideEffect = it + 1 }
+    var value = 42
+    value.also { sideEffect = it + 1 }
     return value + sideEffect
 }
 

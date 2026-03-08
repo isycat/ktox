@@ -14,10 +14,11 @@ object ShapeRegistry {
         Color.RED -> "red"
         Color.GREEN -> "green"
         Color.BLUE -> "blue"
+        else -> "unknown"
     }
 }
 
-fun demoEnum(): Color = Color.RED
+fun demoEnum(): String = ShapeRegistry.colorName(Color.RED)
 
 fun demoObject(): String = ShapeRegistry.getDefaultColor()
 

@@ -59,8 +59,13 @@ class TranspilerBasicTest {
                 namespace example {
             """.trimIndent(),
         )
-        assertContains(cpp, "} // namespace example")
-        assertContains(cpp, "} // namespace com")
+        assertContains(
+            cpp,
+            """
+            } // namespace example
+            } // namespace com
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -338,10 +343,17 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "struct Singleton {")
-        assertContains(cpp, "static Singleton& instance()")
-        assertContains(cpp, "static Singleton inst;")
-        assertContains(cpp, "return inst;")
+        assertContains(
+            cpp,
+            """
+            struct Singleton {
+                static Singleton& instance()
+                {
+                    static Singleton inst;
+                    return inst;
+                }
+            """.trimIndent(),
+        )
     }
 
     @Test

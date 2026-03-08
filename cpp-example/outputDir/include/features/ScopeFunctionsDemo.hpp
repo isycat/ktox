@@ -8,8 +8,10 @@ namespace com {
     namespace example {
         namespace features {
 
+            using namespace ktox;
+
             int32_t demoLetTransform() {
-                const auto message = "hello world";
+                const std::string message = "hello world";
                 const auto wordCount = ktox::let(message, [&](auto& it) {
                 return it.size();
 });
@@ -28,7 +30,8 @@ namespace com {
 
             int32_t demoAlso() {
                 auto sideEffect = 0;
-                const auto value = ktox::also(42, [&](auto& it) {
+                auto value = 42;
+                ktox::also(value, [&](auto& it) {
                 sideEffect = it + 1;
 });
                 return value + sideEffect;
