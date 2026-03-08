@@ -42,6 +42,8 @@ import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtSuperExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
@@ -113,6 +115,7 @@ class CppExpressionTranspiler(
             is KtStringTemplateExpression -> transpileStringTemplate(e, context)
             is KtNameReferenceExpression -> transpileName(e, context)
             is KtThisExpression -> transpileThis(e, context)
+            is KtSuperExpression -> transpileSuper(e, context)
             is KtDotQualifiedExpression -> transpileDot(e, context)
             is KtSafeQualifiedExpression -> transpileSafeDot(e, context)
             is KtCallExpression -> transpileCall(e, context)
@@ -358,6 +361,21 @@ class CppExpressionTranspiler(
     override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String =
         receiverAlias ?: "this"
 
+    /**
+     * Emits `super` as the C++ qualified base-class name (e.g. `Animal`).
+     * This lets `super.method()` be transpiled as `Animal::method()`.
+     * Falls back to `__super` (an obvious placeholder) if no base class is found.
+     */
+    fun transpileSuper(e: KtSuperExpression, context: TranspilerContext): String {
+        val baseClass = ownerClass?.superTypeListEntries
+            ?.filterIsInstance<KtSuperTypeCallEntry>()
+            ?.firstOrNull()
+            ?.typeReference?.text
+            ?.substringBefore("(")
+            ?.trim()
+        return baseClass ?: "__super"
+    }
+
     override fun transpileParenthesized(e: KtParenthesizedExpression, context: TranspilerContext): String {
         val inner = e.expression ?: return "()"
         return "(${asExpression(inner, context)})"
@@ -472,7 +490,12 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        e.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
+        val body = e.bodyExpression
+        if (body != null) {
+            val stmts = body.statements
+            stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+            stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+        }
         return "[&]($params) {\n${innerWriter}}"
     }
 
@@ -483,13 +506,26 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
-        val receiver = asExpression(e.receiverExpression, context)
+        val receiverExpr = e.receiverExpression
+        val isSuper = receiverExpr is KtSuperExpression
+        val receiver = asExpression(receiverExpr, context)
         val selector = e.selectorExpression
         // In C++, `this` is a pointer → use `->` for member access.
-        val sep = if (receiver == "this") "->" else "."
+        // For `super`, use `::` scope resolution (Base::method()).
+        val sep = when {
+            isSuper -> "::"
+            receiver == "this" -> "->"
+            else -> "."
+        }
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
+                // super.method(args) → Base::method(args)
+                if (isSuper) {
+                    val cppArgs = buildCallArgList(selector, context)
+                    return if (cppArgs.isEmpty()) "$receiver::$funcName()"
+                           else "$receiver::$funcName($cppArgs)"
+                }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
@@ -512,6 +548,8 @@ class CppExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 when {
+                    // super.prop → Base::prop
+                    isSuper -> "$receiver::$propName"
                     // Enum class access: Color.RED → Color::RED
                     receiver in fileTranspiler.enumClassNames -> "$receiver::$propName"
                     // Object singleton property: Obj.PROP → Obj::instance().PROP
@@ -605,7 +643,7 @@ class CppExpressionTranspiler(
             }
             "takeUnless" -> {
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
-                "ktox::takeIf($receiver, [&](auto& it) { return !(${lambdaBody?.text ?: ""}); })"
+                "ktox::takeUnless($receiver, $lambda)"
             }
             // ---- Collection operations ----
             "forEach" -> {
@@ -632,7 +670,11 @@ class CppExpressionTranspiler(
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::none($receiver, $lambda)"
             }
-            "sorted", "sortedWith" -> "ktox::sorted($receiver)"
+            "sorted" -> "ktox::sorted($receiver)"
+            "sortedWith" -> {
+                val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
+                "ktox::sortedWith($receiver, $lambda)"
+            }
             "sortedBy" -> {
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::sortedBy($receiver, $lambda)"
@@ -674,7 +716,8 @@ class CppExpressionTranspiler(
             "lastOrNull" -> if (trailingLambda == null) {
                 "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
             } else {
-                "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "([&]() -> std::optional<std::decay_t<decltype($receiver.back())>> { auto __it = std::find_if($receiver.rbegin(), $receiver.rend(), $lambda); return __it != $receiver.rend() ? std::optional{*__it} : std::nullopt; })()"
             }
             "sumOf" -> {
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
@@ -823,11 +866,7 @@ class CppExpressionTranspiler(
             "toFloat" -> "std::stof($receiver)"
             "toLong" -> "std::stol($receiver)"
             "toString" -> "ktox::toString($receiver)"
-            "reversed" -> if (receiver.contains("std::string") || receiver.contains("\"")) {
-                "std::string($receiver.rbegin(), $receiver.rend())"
-            } else {
-                "ktox::reversed($receiver)"
-            }
+            "reversed" -> "ktox::reversed($receiver)"
             else -> {
                 val combinedArgs = if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
@@ -966,15 +1005,35 @@ class CppExpressionTranspiler(
 
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
-        return "$callee$typeArgsPart($args)"
+        // Include any trailing lambda as the last argument (for user-defined HOFs
+        // called with trailing lambda syntax, e.g. `transform(x) { it + 1 }`).
+        val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        val allArgs = if (trailingLambda != null) {
+            val lambdaStr = transpileLambda(trailingLambda, context)
+            if (args.isEmpty()) lambdaStr else "$args, $lambdaStr"
+        } else {
+            args
+        }
+        return "$callee$typeArgsPart($allArgs)"
     }
 
-    private fun buildArgList(e: KtCallExpression, context: TranspilerContext): String =
-        e.valueArguments
-            .filter { it.getArgumentExpression() !is KtLambdaExpression }
+    private fun buildArgList(e: KtCallExpression, context: TranspilerContext): String {
+        // Trailing lambdas (outside parentheses) appear in BOTH lambdaArguments AND
+        // valueArguments due to a PSI quirk.  We exclude them from valueArguments here
+        // to avoid double-counting; they are handled separately at each call site.
+        // Lambdas passed inside parentheses (non-trailing) appear only in valueArguments
+        // and must be transpiled normally.
+        val trailingLambdaExprs: Set<KtLambdaExpression> =
+            e.lambdaArguments.mapNotNull { it.getLambdaExpression() }.toSet()
+        return e.valueArguments
+            .filter { va ->
+                val argExpr = va.getArgumentExpression()
+                argExpr !is KtLambdaExpression || argExpr !in trailingLambdaExprs
+            }
             .joinToString(", ") {
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
+    }
 
     private fun buildTypeArgString(e: KtCallExpression): String =
         e.typeArguments.joinToString(", ") { ta ->

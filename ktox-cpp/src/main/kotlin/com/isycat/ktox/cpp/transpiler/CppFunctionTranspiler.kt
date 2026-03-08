@@ -16,7 +16,10 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
-        val name = fileTranspiler.resolveMethodName(element)
+        val rawName = fileTranspiler.resolveMethodName(element)
+        // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
+        val name = if (rawName == "invoke" && element.hasModifier(KtTokens.OPERATOR_KEYWORD)) "operator()"
+                   else rawName
         val receiverTypeRef = element.receiverTypeReference
         val params = if (receiverTypeRef != null) {
             fileTranspiler.buildExtensionParamList(element)
@@ -54,12 +57,15 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
 
         // Build function qualifier prefix: static, inline, virtual, etc.
+        // `[[noreturn]]` is emitted as a leading attribute for functions returning Nothing.
+        val isNoReturn = element.typeReference?.text?.trim() == "Nothing"
         val modifiers = buildList {
             if (isInCompanion) add("static")
             if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
             if (needsVirtual) add("virtual")
         }.joinToString(" ")
-        val funcSig = if (modifiers.isNotEmpty()) "$modifiers $returnType $name($params)" else "$returnType $name($params)"
+        val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
+        val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $name($params)" else "$noReturnAttr$returnType $name($params)"
 
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {

@@ -35,7 +35,7 @@ namespace com {
                 virtual ~Describable() = default;
             };
 
-            class Product {
+            class Product : public Describable {
             public:
                 std::string name;
                 int32_t price;
