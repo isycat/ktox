@@ -2,6 +2,7 @@
 
 #include "ktox-lib.hpp"
 
+#include "features/ScopeFunctionsDemo.hpp"
 #include "features/ClassFeaturesDemo.hpp"
 #include "features/ControlFlowDemo.hpp"
 #include "features/Shapes.hpp"
@@ -44,6 +45,9 @@ namespace com {
             ktox::println(demoInfix());
             ktox::println(demoGetProperties());
             ktox::println(demoImplicitReturn());
+            ktox::println(demoAlso());
+            ktox::println(demoRun());
+            ktox::println(demoTakeIf());
             ktox::println(demoNullable());
             ktox::println(demoNullableString());
             ktox::println(demoNullChain());

@@ -53,7 +53,7 @@ namespace com {
             }
 
             std::string demoWhen(int32_t n) {
-                auto result = "other";
+                std::string result = "other";
                 if (n == 1) {
                     result = "one";
                 }
@@ -90,11 +90,11 @@ namespace com {
                         return "negative: " + ktox::toString(abs) + "";
                     }
                     else if (n == 0) {
-                        auto tag = "zero";
+                        std::string tag = "zero";
                         return "is " + ktox::toString(tag) + "";
                     }
                     else {
-                        auto msg = "positive";
+                        std::string msg = "positive";
                         return "" + ktox::toString(msg) + ": " + ktox::toString(n) + "";
                     }
                 }();

@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.features.demoAlso
 import com.example.features.demoBox
 import com.example.features.demoCompanion
 import com.example.features.demoControlFlow
@@ -16,7 +17,9 @@ import com.example.features.demoNullChain
 import com.example.features.demoObject
 import com.example.features.demoProduct
 import com.example.features.demoRanges
+import com.example.features.demoRun
 import com.example.features.demoStringTemplate
+import com.example.features.demoTakeIf
 import com.example.features.demoWhen
 import com.example.features.demoWhenBlock
 import com.example.features.demoWhenExpression
@@ -75,6 +78,11 @@ fun main() {
 
     // ---------- implicit returns ----------
     println(demoImplicitReturn())
+
+    // ---------- scope functions ----------
+    println(demoAlso())
+    println(demoRun())
+    println(demoTakeIf())
 
     // ---------- nullable types ----------
     println(demoNullable())

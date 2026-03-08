@@ -164,12 +164,21 @@ class CppExpressionTranspiler(
     override fun transpileLocalProperty(property: KtProperty, context: TranspilerContext) {
         val name = property.name ?: return
         val typeRef = property.typeReference?.text
-        val cppType = if (typeRef != null) fileTranspiler.mapType(typeRef) else "auto"
+        val init = property.initializer
         // In Kotlin, `val` means the binding is immutable (cannot be reassigned), but it
         // does not mean the referenced object itself is const (in the C++ sense). Using
         // `const auto` on a class object prevents calling non-const methods, which breaks
         // many idiomatic Kotlin patterns.  Use `auto` for all local variable declarations.
-        val init = property.initializer
+        //
+        // Special case: when no explicit type annotation is given and the initializer is a
+        // string literal, `auto` would deduce `const char*` in C++.  Kotlin always infers
+        // `String` for string literals, so we use `std::string` explicitly so that later
+        // assignments of `std::string` values to this variable are valid.
+        val cppType = when {
+            typeRef != null -> fileTranspiler.mapType(typeRef)
+            init is KtStringTemplateExpression -> "std::string"
+            else -> "auto"
+        }
         if (init != null) {
             writer.line("$cppType $name = ${asExpression(init, context)};")
         } else {

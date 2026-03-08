@@ -256,8 +256,8 @@ class TranspilerImplicitReturnTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "auto msg =")
-        assertContains(cpp, "auto suffix =")
+        assertContains(cpp, "std::string msg =")
+        assertContains(cpp, "std::string suffix =")
         assertContains(
             cpp,
             """

@@ -33,7 +33,7 @@ namespace com {
             }
 
             std::string demoStringTemplate() {
-                auto lang = "C++";
+                std::string lang = "C++";
                 auto version = 17;
                 return "Running on " + ktox::toString(lang) + " " + ktox::toString(version + 3) + "";
             }
