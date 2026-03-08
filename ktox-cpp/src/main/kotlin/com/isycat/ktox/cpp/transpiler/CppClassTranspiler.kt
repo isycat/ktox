@@ -38,15 +38,25 @@ object CppClassTranspiler : KtClassTranspiler {
             .firstOrNull()
             ?.typeReference?.text?.substringBefore("(")
 
+        // The arguments passed to the super class constructor (e.g. `Animal(name)` → "name").
+        val superCtorArgs = cls.superTypeListEntries
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.valueArgumentList?.arguments
+            ?.joinToString(", ") { it.text }
+            ?: ""
+
         val classHeader = if (superClass != null) "class $name : public $superClass" else "class $name"
         writer.beginBlock(classHeader)
         writer.dedent()
         writer.line("public:")
         writer.indent()
 
-        // Constructor parameters as member fields
+        // Only val/var constructor parameters become member fields.
+        // Plain constructor parameters (no val/var) are only used in the initializer list.
         val ctorParams = cls.primaryConstructorParameters
-        for (param in ctorParams) {
+        val fieldParams = ctorParams.filter { it.hasValOrVar() }
+        for (param in fieldParams) {
             val pName = param.name ?: continue
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             writer.line("$pType $pName;")
@@ -90,14 +100,19 @@ object CppClassTranspiler : KtClassTranspiler {
         // init blocks
         val initBlocks = body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
 
-        // Constructor initializer list
-        if (ctorParams.isNotEmpty() || initBlocks.isNotEmpty()) {
+        // Constructor initializer list.
+        // All ctor params appear in the C++ parameter list; only val/var ones appear in the init list.
+        // If there is a super-class, its constructor call is prepended to the init list.
+        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
             val paramList = ctorParams.joinToString(", ") { param ->
                 val pName = param.name ?: "_"
                 val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                 "$pType $pName"
             }
-            val initList = ctorParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
+            val fieldInitList = fieldParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
+            val superInit = if (superClass != null && superCtorArgs.isNotEmpty()) "$superClass($superCtorArgs)" else ""
+            val initParts = listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
+            val initList = initParts.joinToString(", ")
             writer.line()
             if (initBlocks.isNotEmpty()) {
                 val ctorHeader = if (ctorParams.isNotEmpty()) {
@@ -114,7 +129,8 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
                 writer.endBlock()
             } else {
-                writer.line("$name($paramList) : $initList {}")
+                val ctorSig = if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
+                writer.line("$ctorSig {}")
             }
         }
 
@@ -136,11 +152,13 @@ object CppClassTranspiler : KtClassTranspiler {
 
         writer.line()
 
-        // Member functions and property accessors
+        // Member functions, property accessors, and companion object members
         if (body != null) {
             for (decl in body.declarations) {
                 when (decl) {
                     is KtNamedFunction -> context.transpileDefault(decl)
+                    // Companion object: expand its members as static class members
+                    is org.jetbrains.kotlin.psi.KtObjectDeclaration -> context.transpileDefault(decl)
                     is KtProperty -> {
                         val pName = decl.name ?: continue
                         val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"

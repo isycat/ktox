@@ -288,10 +288,16 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            virtual ~Result() = default;
+            class Result {
+            public:
+
+                virtual bool isSuccess() {
+                    return false;
+                }
+
+                virtual ~Result() = default;
             """.trimIndent(),
         )
-        assertContains(cpp, "class Result {")
     }
 
     // -------------------------------------------------------------------------

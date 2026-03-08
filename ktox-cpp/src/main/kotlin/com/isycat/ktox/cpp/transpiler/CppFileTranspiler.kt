@@ -46,6 +46,42 @@ class CppFileTranspiler(
      */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
 
+    /**
+     * All property names (across all classes in the file) that have explicit getters or `by lazy`
+     * delegates.  At call sites `receiver.prop` is emitted as `receiver.getProp()`.
+     */
+    internal val computedPropertyNames: Set<String> by lazy { collectComputedPropertyNames() }
+
+    /**
+     * All `var` property names in classes that have an explicit setter body.
+     * At assignment sites `receiver.prop = value` is emitted as `receiver.setProp(value)`.
+     */
+    internal val settablePropertyNames: Set<String> by lazy { collectSettablePropertyNames() }
+
+    /** Names of `enum class` declarations in this file. */
+    internal val enumClassNames: Set<String> by lazy {
+        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+            .filter { it.isEnum() }
+            .mapNotNull { it.name }
+            .toSet()
+    }
+
+    /** Names of `object` declarations that are singleton (non-companion) in this file. */
+    internal val objectSingletonNames: Set<String> by lazy {
+        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+            .filter { !it.isCompanion() }
+            .mapNotNull { it.name }
+            .toSet()
+    }
+
+    /** Names of classes in this file that have a companion object (static member access via `::`). */
+    internal val companionClasses: Set<String> by lazy {
+        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+            .filter { it.companionObjects.isNotEmpty() }
+            .mapNotNull { it.name }
+            .toSet()
+    }
+
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
@@ -53,6 +89,41 @@ class CppFileTranspiler(
             val kotlinName = func.name ?: continue
             val cppName = func.nativeName() ?: kotlinName
             result[kotlinName] = cppName
+        }
+        return result
+    }
+
+    private fun collectComputedPropertyNames(): Set<String> {
+        val result = mutableSetOf<String>()
+        for (decl in file.declarations) {
+            if (decl is org.jetbrains.kotlin.psi.KtClass) {
+                for (member in decl.body?.declarations ?: continue) {
+                    if (member is org.jetbrains.kotlin.psi.KtProperty) {
+                        val hasGetter = member.getter?.bodyExpression != null
+                        val isLazy = member.delegate?.expression?.let {
+                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                ?.calleeExpression?.text == "lazy"
+                        } == true
+                        if (hasGetter || isLazy) member.name?.let { result.add(it) }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun collectSettablePropertyNames(): Set<String> {
+        val result = mutableSetOf<String>()
+        for (decl in file.declarations) {
+            if (decl is org.jetbrains.kotlin.psi.KtClass) {
+                for (member in decl.body?.declarations ?: continue) {
+                    if (member is org.jetbrains.kotlin.psi.KtProperty &&
+                        member.isVar && member.setter?.bodyExpression != null
+                    ) {
+                        member.name?.let { result.add(it) }
+                    }
+                }
+            }
         }
         return result
     }
@@ -133,7 +204,7 @@ class CppFileTranspiler(
         writer.line("#include \"ktox-lib.hpp\"")
         writer.line()
 
-        emitIncludes()
+        val importNamespaces = emitIncludes()
 
         if (pkg.isNotEmpty()) {
             writer.line("// package: $pkg")
@@ -143,6 +214,13 @@ class CppFileTranspiler(
                 writer.indent()
             }
             writer.line()
+            // Emit using-namespace directives for imported packages and the ktox runtime.
+            val ownCppPkg = pkg.replace(".", "::")
+            val usings = (importNamespaces + setOf("ktox")).filter { it != ownCppPkg }.sorted()
+            for (using in usings) {
+                writer.line("using namespace $using;")
+            }
+            if (usings.isNotEmpty()) writer.line()
         }
 
         for (declaration in file.declarations) {
@@ -157,8 +235,14 @@ class CppFileTranspiler(
         }
     }
 
-    private fun emitIncludes() {
+    /**
+     * Emits `#include` directives for each imported symbol and collects the corresponding
+     * C++ namespace names.  Returns the set of C++ namespace strings to add as
+     * `using namespace` directives.
+     */
+    private fun emitIncludes(): Set<String> {
         val included = mutableSetOf<String>()
+        val namespaces = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (skipIncludePackages.any { fqn.startsWith(it) }) continue
@@ -173,8 +257,19 @@ class CppFileTranspiler(
             if (included.add(headerPath)) {
                 writer.line("#include \"$headerPath\"")
             }
+            // Collect the package portion of the FQN as a C++ namespace string.
+            val importPkg = fqn.substringBeforeLast('.', "")
+            if (importPkg.isNotEmpty()) {
+                val adjustedPkg = if (rootNamespace.isNotEmpty() && importPkg.startsWith(rootNamespace)) {
+                    importPkg.removePrefix("$rootNamespace.").replace(".", "::")
+                } else {
+                    importPkg.replace(".", "::")
+                }
+                if (adjustedPkg.isNotEmpty()) namespaces.add(adjustedPkg)
+            }
         }
         if (included.isNotEmpty()) writer.line()
+        return namespaces
     }
 
     fun mapType(kotlinType: String): String = kotlinTypeToCpp(kotlinType)

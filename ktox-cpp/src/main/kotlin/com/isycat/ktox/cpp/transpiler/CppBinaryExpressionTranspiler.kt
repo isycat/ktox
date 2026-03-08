@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
@@ -15,9 +16,27 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
     override fun asExpression(e: KtBinaryExpression, context: TranspilerContext): String {
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return e.text
-        val left = e.left?.let { expr.asExpression(it, context) } ?: ""
-        val right = e.right?.let { expr.asExpression(it, context) } ?: ""
         val op = e.operationReference.text
+        val right = e.right?.let { expr.asExpression(it, context) } ?: ""
+
+        // Handle assignment to a property that has an explicit setter.
+        // `receiver.prop = value` → `receiver.setProp(value)`
+        if (op == "=") {
+            val lhsExpr = e.left
+            if (lhsExpr is KtDotQualifiedExpression) {
+                val selector = lhsExpr.selectorExpression
+                if (selector is KtNameReferenceExpression) {
+                    val propName = selector.getReferencedName()
+                    if (propName in expr.fileTranspilerRef.settablePropertyNames) {
+                        val receiverStr = expr.asExpression(lhsExpr.receiverExpression, context)
+                        val setterName = "set${propName.replaceFirstChar { it.uppercaseChar() }}"
+                        return "$receiverStr.$setterName($right)"
+                    }
+                }
+            }
+        }
+
+        val left = e.left?.let { expr.asExpression(it, context) } ?: ""
         return when (op) {
             "==", "!=" -> "$left $op $right"
             "===", "!==" -> "$left ${if (op == "===") "==" else "!="} $right"

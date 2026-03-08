@@ -8,6 +8,8 @@ namespace com {
     namespace example {
         namespace features {
 
+            using namespace ktox;
+
             int32_t demoControlFlow() {
                 auto sum = 0;
                 for (auto i = 1; i <= 5; i += 1) {
@@ -18,7 +20,7 @@ namespace com {
                     x = x - 1;
                 }
                 const auto result = (sum == 15 ? [&]() {
-                sum + x;
+                return sum + x;
 }() : 0);
                 return result;
             }
@@ -35,9 +37,9 @@ namespace com {
             }
 
             std::string demoStringTemplate() {
-                const auto lang = "C++";
+                const std::string lang = "C++";
                 const auto version = 17;
-                return "Running on " + std::to_string(lang) + " " + std::to_string(version + 3) + "";
+                return "Running on " + ktox::toString(lang) + " " + ktox::toString(version + 3) + "";
             }
 
             int32_t demoDoWhile() {

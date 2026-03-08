@@ -174,7 +174,7 @@ class TranspilerPropertiesAndFunctionsTest {
             cpp,
             """
             std::string test(std::optional<std::string> s) {
-                const auto upper = ktox::safe_call(s, [&](auto& __it) { return __it.uppercase(); }).value_or("none");
+                const auto upper = ktox::safe_call(s, [&](auto& __it) { return ktox::to_upper(__it); }).value_or("none");
                 return upper;
             }
             """.trimIndent(),

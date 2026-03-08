@@ -8,6 +8,7 @@
 #include "features/StringOperationsDemo.hpp"
 #include "features/ControlFlowDemo.hpp"
 #include "features/Shapes.hpp"
+#include "features/InfixAndPropertiesDemo.hpp"
 #include "features/Animal.hpp"
 #include "features/NullSafetyDemo.hpp"
 #include "math/Calculator.hpp"
@@ -17,8 +18,12 @@
 namespace com {
     namespace example {
 
+        using namespace features;
+        using namespace ktox;
+        using namespace math;
+
         auto main() {
-            const auto calc = Calculator();
+            auto calc = Calculator();
             println(calc.add(2, 3));
             println(calc.multiply(4, 5));
             println(calc.divide(10.0, 4.0));
@@ -30,6 +35,10 @@ namespace com {
             println(demoWhenExpression(-5));
             println(demoWhenExpression(7));
             println(demoWhenExpression(42));
+            println(demoWhenBlock(1));
+            println(demoWhenBlock(3));
+            println(demoWhenBlockStatement(0));
+            println(demoWhenBlockStatement(5));
             println(demoControlFlow());
             println(demoRanges());
             println(demoDoWhile());
@@ -64,6 +73,11 @@ namespace com {
             println(demoSortedReversed());
             println(demoJoinToString());
             println(demoCollectionSize());
+            println(demoInfix());
+            println(demoPropertyGetters());
+            println(demoPropertySetter());
+            println(demoImplicitReturn());
+            println(demoImplicitReturnLambda());
         }
 
     } // namespace example

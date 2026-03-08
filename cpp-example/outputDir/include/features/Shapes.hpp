@@ -8,6 +8,8 @@ namespace com {
     namespace example {
         namespace features {
 
+            using namespace ktox;
+
             enum class Color {
                 RED,
                 GREEN,
@@ -27,30 +29,33 @@ namespace com {
 
                 std::string colorName(Color c) {
                     return [&]() {
-                        if (c == Color.RED) {
+                        if (c == Color::RED) {
                             return "red";
                         }
-                        else if (c == Color.GREEN) {
+                        else if (c == Color::GREEN) {
                             return "green";
                         }
-                        else if (c == Color.BLUE) {
+                        else if (c == Color::BLUE) {
                             return "blue";
+                        }
+                        else {
+                            return "unknown";
                         }
                     }();
                 }
 
             };
 
-            Color demoEnum() {
-                return Color.RED;
+            std::string demoEnum() {
+                return ShapeRegistry::instance().colorName(Color::RED);
             }
 
             std::string demoObject() {
-                return ShapeRegistry.getDefaultColor();
+                return ShapeRegistry::instance().getDefaultColor();
             }
 
             std::string demoWhen(int32_t n) {
-                auto result = "other";
+                std::string result = "other";
                 if (n == 1) {
                     result = "one";
                 }

@@ -55,9 +55,10 @@ class TranspilerScopeFunctionsTest {
             """
             int32_t test(std::string s) {
                 return ktox::let(s, [&](auto& it) {
+                return it.size();
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it.size();")
     }
 
     @Test
@@ -69,8 +70,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::let(n, [&](auto x) {")
-        assertContains(cpp, "return x * 2;")
+        assertContains(
+            cpp,
+            """
+            int32_t test(int32_t n) {
+                return ktox::let(n, [&](auto x) {
+                return x * 2;
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -91,9 +99,10 @@ class TranspilerScopeFunctionsTest {
             """
             int32_t test(int32_t n) {
                 return ktox::also(n, [&](auto& it) {
+                println(it);
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "println(it);")
     }
 
     // ------------------------------------------------------------------
@@ -114,7 +123,14 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::apply(c, [&](auto& self) {")
+        assertContains(
+            cpp,
+            """
+            ktox::apply(c, [&](auto& self) {
+                self.count = 5;
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -130,8 +146,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::run([&]() {")
-        assertContains(cpp, "return 42;")
+        assertContains(
+            cpp,
+            """
+            int32_t test() {
+                return ktox::run([&]() {
+                return 42;
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -147,8 +170,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::takeIf(n, [&](auto& it) {")
-        assertContains(cpp, "return it > 0;")
+        assertContains(
+            cpp,
+            """
+            auto test(int32_t n) {
+                const auto result = ktox::takeIf(n, [&](auto& it) {
+                return it > 0;
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -171,9 +201,10 @@ class TranspilerScopeFunctionsTest {
             """
             auto test(int32_t n) {
                 ktox::repeat(n, [&](int32_t __i) {
+                println("hello");
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "println(\"hello\");")
     }
 
     @Test
@@ -187,8 +218,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::repeat(3, [&](int32_t __i) {")
-        assertContains(cpp, "println(\"tick\");")
+        assertContains(
+            cpp,
+            """
+            auto test() {
+                ktox::repeat(3, [&](int32_t __i) {
+                println("tick");
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -204,8 +242,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "[&](auto item) {")
-        assertContains(cpp, "println(item);")
+        assertContains(
+            cpp,
+            """
+            auto test(std::vector<int32_t> items) {
+                ktox::forEach(items, [&](auto item) {
+                println(item);
+            });
+            """.trimIndent(),
+        )
     }
 
     @Test

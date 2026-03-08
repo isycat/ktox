@@ -8,6 +8,8 @@ namespace com {
     namespace example {
         namespace features {
 
+            using namespace ktox;
+
             class Animal {
             public:
                 std::string name;
@@ -15,7 +17,7 @@ namespace com {
                 Animal(std::string name) : name(name) {}
 
                 virtual std::string describe() {
-                    return "Animal: " + std::to_string(this.name) + "";
+                    return "Animal: " + ktox::toString(name) + "";
                 }
 
                 virtual std::string sound() {
@@ -28,25 +30,23 @@ namespace com {
 
             class Dog : public Animal {
             public:
-                std::string name;
 
-                Dog(std::string name) : name(name) {}
+                Dog(std::string name) : Animal(name) {}
 
                 virtual std::string sound() {
                     return "Woof!";
                 }
 
                 std::string bark() {
-                    return "" + std::to_string(this.name) + " says: " + std::to_string(this.sound()) + "";
+                    return "" + ktox::toString(name) + " says: " + ktox::toString(sound()) + "";
                 }
 
             };
 
             class Cat : public Animal {
             public:
-                std::string name;
 
-                Cat(std::string name) : name(name) {}
+                Cat(std::string name) : Animal(name) {}
 
                 virtual std::string sound() {
                     return "Meow!";
@@ -55,9 +55,9 @@ namespace com {
             };
 
             std::string demoInheritance() {
-                const auto dog = Dog("Rex");
-                const auto cat = Cat("Luna");
-                return "" + std::to_string(dog.bark()) + ", " + std::to_string(cat.describe()) + "";
+                auto dog = Dog("Rex");
+                auto cat = Cat("Luna");
+                return "" + ktox::toString(dog.bark()) + ", " + ktox::toString(cat.describe()) + "";
             }
 
         } // namespace features

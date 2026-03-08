@@ -14,6 +14,9 @@ import com.example.features.demoEnum
 import com.example.features.demoFilter
 import com.example.features.demoFirstLast
 import com.example.features.demoForEach
+import com.example.features.demoImplicitReturn
+import com.example.features.demoImplicitReturnLambda
+import com.example.features.demoInfix
 import com.example.features.demoInheritance
 import com.example.features.demoIsEmpty
 import com.example.features.demoJoinToString
@@ -25,6 +28,8 @@ import com.example.features.demoNullableString
 import com.example.features.demoNullChain
 import com.example.features.demoObject
 import com.example.features.demoProduct
+import com.example.features.demoPropertyGetters
+import com.example.features.demoPropertySetter
 import com.example.features.demoRanges
 import com.example.features.demoRepeat
 import com.example.features.demoRun
@@ -38,6 +43,8 @@ import com.example.features.demoStringTemplate
 import com.example.features.demoStringTrim
 import com.example.features.demoTakeIf
 import com.example.features.demoWhen
+import com.example.features.demoWhenBlock
+import com.example.features.demoWhenBlockStatement
 import com.example.features.demoWhenExpression
 import com.example.math.Calculator
 
@@ -50,7 +57,7 @@ import com.example.math.Calculator
  */
 fun main() {
     // ---------- classes + methods ----------
-    val calc = Calculator()
+    var calc = Calculator()
     println(calc.add(2, 3))
     println(calc.multiply(4, 5))
     println(calc.divide(10.0, 4.0))
@@ -68,6 +75,12 @@ fun main() {
     println(demoWhenExpression(-5))
     println(demoWhenExpression(7))
     println(demoWhenExpression(42))
+
+    // ---------- when with block bodies ----------
+    println(demoWhenBlock(1))
+    println(demoWhenBlock(3))
+    println(demoWhenBlockStatement(0))
+    println(demoWhenBlockStatement(5))
 
     // ---------- control flow ----------
     println(demoControlFlow())
@@ -114,4 +127,15 @@ fun main() {
     println(demoSortedReversed())
     println(demoJoinToString())
     println(demoCollectionSize())
+
+    // ---------- infix functions ----------
+    println(demoInfix())
+
+    // ---------- properties with getters ----------
+    println(demoPropertyGetters())
+    println(demoPropertySetter())
+
+    // ---------- implicit returns ----------
+    println(demoImplicitReturn())
+    println(demoImplicitReturnLambda())
 }

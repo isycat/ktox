@@ -166,14 +166,35 @@ class CppExpressionTranspiler(
     override fun transpileLocalProperty(property: KtProperty, context: TranspilerContext) {
         val name = property.name ?: return
         val typeRef = property.typeReference?.text
-        val cppType = if (typeRef != null) fileTranspiler.mapType(typeRef) else "auto"
-        val keyword = if (property.isVar) "" else "const "
         val init = property.initializer
+        // A `var` or `val` initialized with a bare string literal deduces as `const char*` under
+        // `auto`, which prevents later std::string assignments.  Use the explicit `std::string`
+        // type whenever the initializer is a string template (including plain string literals).
+        val cppType = when {
+            typeRef != null -> fileTranspiler.mapType(typeRef)
+            init is KtStringTemplateExpression -> "std::string"
+            else -> "auto"
+        }
+        val keyword = if (property.isVar) "" else "const "
         if (init != null) {
             writer.line("$keyword$cppType $name = ${asExpression(init, context)};")
         } else {
             writer.line("$keyword$cppType $name;")
         }
+    }
+
+    override fun transpileDestructuringDeclaration(
+        declaration: KtDestructuringDeclaration,
+        context: TranspilerContext,
+    ) {
+        val keyword = if (declaration.isVar) "" else "const "
+        var underscoreIdx = 0
+        val names = declaration.entries.joinToString(", ") { entry ->
+            val name = entry.name
+            if (name == null || name == "_") "__ktox_u${++underscoreIdx}" else name
+        }
+        val rhs = declaration.initializer?.let { asExpression(it, context) } ?: ""
+        writer.line("${keyword}auto [$names] = $rhs;")
     }
 
     override fun transpileWhile(expression: KtWhileExpression, context: TranspilerContext) {
@@ -313,9 +334,9 @@ class CppExpressionTranspiler(
                     .replace("\"", "\\\"")
                 is KtEscapeStringTemplateEntry -> entry.text
                 is KtSimpleNameStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.text ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.text ?: ""}) + \""
                 is KtBlockStringTemplateEntry ->
-                    "\" + std::to_string(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
+                    "\" + ktox::toString(${entry.expression?.let { asExpression(it, context) } ?: ""}) + \""
                 else -> entry.text
             }
         }
@@ -382,7 +403,9 @@ class CppExpressionTranspiler(
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
-        innerExpr.transpileBlock(e, innerCtx)
+        val stmts = e.statements
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         return "[&]() {\n${innerWriter}}()"
     }
 
@@ -453,6 +476,8 @@ class CppExpressionTranspiler(
     override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
+        // In C++, `this` is a pointer → use `->` for member access.
+        val sep = if (receiver == "this") "->" else "."
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
@@ -462,10 +487,33 @@ class CppExpressionTranspiler(
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$cppName($receiver)" else "$cppName($receiver, $args)"
                 }
+                // Object singleton: Obj.func() → Obj::instance().func()
+                if (receiver in fileTranspiler.objectSingletonNames) {
+                    val inner = transpileDotCall(receiver, funcName, selector, context)
+                    return inner.replaceFirst("$receiver.", "$receiver::instance().")
+                }
+                // Companion class static method: Config.foo() → Config::foo()
+                if (receiver in fileTranspiler.companionClasses) {
+                    val cppArgs = buildCallArgList(selector, context)
+                    return if (cppArgs.isEmpty()) "$receiver::$funcName()"
+                           else "$receiver::$funcName($cppArgs)"
+                }
                 transpileDotCall(receiver, funcName, selector, context)
             }
-            is KtNameReferenceExpression -> transpileDotProperty(receiver, selector.getReferencedName())
-            else -> "$receiver.${selector?.text ?: ""}"
+            is KtNameReferenceExpression -> {
+                val propName = selector.getReferencedName()
+                when {
+                    // Enum class access: Color.RED → Color::RED
+                    receiver in fileTranspiler.enumClassNames -> "$receiver::$propName"
+                    // Object singleton property: Obj.PROP → Obj::instance().PROP
+                    receiver in fileTranspiler.objectSingletonNames ->
+                        "$receiver::instance().$propName"
+                    // Companion class property: Config.DEFAULT_PORT → Config::DEFAULT_PORT
+                    receiver in fileTranspiler.companionClasses -> "$receiver::$propName"
+                    else -> transpileDotProperty(receiver, propName, sep)
+                }
+            }
+            else -> "$receiver$sep${selector?.text ?: ""}"
         }
     }
 
@@ -635,7 +683,7 @@ class CppExpressionTranspiler(
             "addAll" -> "$receiver.insert($receiver.end(), $args.begin(), $args.end())"
             "remove" -> "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
             "removeAt" -> "$receiver.erase($receiver.begin() + $args)"
-            "get" -> "$receiver[$args]"
+            "get" -> if (regularArgs.isNotEmpty()) "$receiver[$args]" else "$receiver.get()"
             "set" -> "$receiver[$args]"
             // ---- String methods ----
             "uppercase", "toUpperCase" -> "ktox::to_upper($receiver)"
@@ -677,7 +725,7 @@ class CppExpressionTranspiler(
      * Maps Kotlin property accesses on a receiver to their C++ equivalent,
      * covering common stdlib properties.
      */
-    private fun transpileDotProperty(receiver: String, propName: String): String = when (propName) {
+    private fun transpileDotProperty(receiver: String, propName: String, sep: String = "."): String = when (propName) {
         "length", "size" -> "$receiver.size()"
         "indices" -> "ktox::range(0, static_cast<int32_t>($receiver.size()) - 1)"
         "lastIndex" -> "static_cast<int32_t>($receiver.size()) - 1"
@@ -686,7 +734,11 @@ class CppExpressionTranspiler(
         "isEmpty" -> "$receiver.empty()"
         "isNotEmpty" -> "!$receiver.empty()"
         "reversed" -> "ktox::reversed($receiver)"
-        else -> "$receiver.$propName"
+        else -> if (propName in fileTranspiler.computedPropertyNames) {
+            "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
+        } else {
+            "$receiver${sep}$propName"
+        }
     }
 
     private fun buildCallArgList(call: KtCallExpression, context: TranspilerContext): String =
@@ -702,10 +754,10 @@ class CppExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                val args = selector.valueArguments.joinToString(", ") {
-                    it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
-                }
-                "ktox::safe_call($receiver, [&](auto& __it) { return __it.$funcName($args); })"
+                // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
+                // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
+                val innerResult = transpileDotCall("__it", funcName, selector, context)
+                "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
             is KtNameReferenceExpression ->
                 "ktox::safe_get($receiver, [&](auto& __it) { return __it.${selector.getReferencedName()}; })"
