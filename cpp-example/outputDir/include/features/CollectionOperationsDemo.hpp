@@ -8,6 +8,8 @@ namespace com {
     namespace example {
         namespace features {
 
+            using namespace ktox;
+
             int32_t demoForEach() {
                 const auto numbers = std::vector{1, 2, 3, 4, 5};
                 auto total = 0;

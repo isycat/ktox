@@ -21,23 +21,27 @@ fun applyTwice(x: Int, op: Transformer): Int {
     return op(op(x))
 }
 
-fun demoLet(): Int {
+fun demoNewLet(): Int {
     val x = 5
     return x.let { it * 2 }
 }
 
-fun demoAlso(): String {
+fun demoNewAlso(): String {
     var log = ""
     val result = 42.also { log = "value=$it" }
     return "$result:$log"
 }
 
-fun demoRun(): String {
-    val prefix = "Hello"
-    return prefix.run { this + ", World!" }
+fun demoNewRun(): String {
+    val greeting = run {
+        val prefix = "Hello"
+        val world = "World"
+        "$prefix, $world!"
+    }
+    return greeting
 }
 
-fun demoTakeIf(): Int {
+fun demoNewTakeIf(): Int {
     val n = 7
     val result = n.takeIf { it > 5 } ?: -1
     return result

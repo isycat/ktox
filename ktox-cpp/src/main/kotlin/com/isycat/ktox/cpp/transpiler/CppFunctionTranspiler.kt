@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
 
@@ -39,6 +40,8 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
         val ownerClass = element.parent?.parent as? KtClass
+        // Check if the function is declared inside a companion object (yields static C++ method).
+        val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
         val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
             ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
         val ownerIsOpen = ownerClass?.hasModifier(KtTokens.OPEN_KEYWORD) == true
@@ -50,8 +53,9 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val isAbstractMethod = ownerClass != null &&
             (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
 
-        // Build function qualifier prefix: inline, virtual, etc.
+        // Build function qualifier prefix: static, inline, virtual, etc.
         val modifiers = buildList {
+            if (isInCompanion) add("static")
             if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
             if (needsVirtual) add("virtual")
         }.joinToString(" ")

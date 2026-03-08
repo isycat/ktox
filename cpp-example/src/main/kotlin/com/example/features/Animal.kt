@@ -8,13 +8,13 @@ package com.example.features
  * `#include "features/Animal.hpp"`.
  */
 open class Animal(val name: String) {
-    fun describe(): String = "Animal: ${this.name}"
+    fun describe(): String = "Animal: ${name}"
     open fun sound(): String = "..."
 }
 
 class Dog(name: String) : Animal(name) {
     override fun sound(): String = "Woof!"
-    fun bark(): String = "${this.name} says: ${this.sound()}"
+    fun bark(): String = "${name} says: ${sound()}"
 }
 
 class Cat(name: String) : Animal(name) {
@@ -22,7 +22,7 @@ class Cat(name: String) : Animal(name) {
 }
 
 fun demoInheritance(): String {
-    val dog = Dog("Rex")
-    val cat = Cat("Luna")
+    var dog = Dog("Rex")
+    var cat = Cat("Luna")
     return "${dog.bark()}, ${cat.describe()}"
 }

@@ -25,12 +25,14 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
 
         if (owner != null) {
             // Member properties are declared as fields in CppClassTranspiler.
-            // Only emit static initializers for object declarations.
+            // Only emit static initializers for object/companion declarations.
             val isStatic = element.parent?.parent is KtObjectDeclaration
             if (isStatic && element.initializer != null) {
                 val name = element.name ?: return
                 val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                writer.line("static $type $name = ${expr.asExpression(element.initializer!!, context)};")
+                // C++17: val → `static constexpr`, var → `static inline`
+                val staticKw = if (element.isVar) "static inline" else "static constexpr"
+                writer.line("$staticKw $type $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
             // Member accessor methods (explicit getter/setter/lazy) are emitted in CppClassTranspiler.
