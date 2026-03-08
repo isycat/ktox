@@ -121,8 +121,12 @@ class TranspilerClassTest {
             data class Point(val x: Int, val y: Int)
             """.trimIndent(),
         )
-        assertContains(cpp, "std::string toString() const")
-        assertContains(cpp, "\"Point(x=\"")
+        assertContains(
+            cpp,
+            """
+            std::string toString() const { return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")"; }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -143,7 +147,7 @@ class TranspilerClassTest {
                 Point(int32_t x, int32_t y) : x(x), y(y) {}
 
                 bool operator==(const Point& other) const { return x == other.x && y == other.y; }
-                std::string toString() const { return "Point(x=" + std::to_string(x) + ", y=" + std::to_string(y) + ")"; }
+                std::string toString() const { return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")"; }
                 Point copy() const { return *this; }
                 auto component1() const { return x; }
                 auto component2() const { return y; }
@@ -198,10 +202,36 @@ class TranspilerClassTest {
             }
             """.trimIndent(),
         )
-        // Base open method
-        assertContains(cpp, "virtual int32_t compute()")
+        // Base open method is virtual
+        assertContains(
+            cpp,
+            """
+            class Base {
+            public:
+
+                virtual int32_t compute() {
+                    return 0;
+                }
+
+                virtual ~Base() = default;
+
+            };
+            """.trimIndent(),
+        )
         // Derived override is also virtual
-        assertContains(cpp, "virtual int32_t compute()")
+        assertContains(
+            cpp,
+            """
+            class Derived : public Base {
+            public:
+
+                virtual int32_t compute() {
+                    return 42;
+                }
+
+            };
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -334,6 +364,11 @@ class TranspilerClassTest {
             class Dog(name: String) : Animal(name)
             """.trimIndent(),
         )
-        assertContains(cpp, "class Dog : public Animal {")
+        assertContains(
+            cpp,
+            """
+            class Dog : public Animal {
+            """.trimIndent(),
+        )
     }
 }

@@ -67,7 +67,25 @@ This page is the authoritative reference for what Kotlin language features are s
 | Simple template `"$x"` | ⚠️ | `"..." + std::to_string(x) + "..."` | Only works for numeric / streamable types; custom types need `operator<<` or explicit `.toString()` |
 | Block template `"${expr}"` | ⚠️ | `"..." + std::to_string(expr) + "..."` | Same limitation as above |
 | Raw strings `"""..."""` | ⚠️ | Treated as regular string; newlines preserved | Indentation trimming not applied |
-| String methods | ❌ | Not mapped | `uppercase()`, `trim()`, `split()`, etc. are emitted as unresolved method calls. Use `std::string` algorithms directly or provide a custom wrapper. |
+| `.length` property | ✅ | `.size()` | Mapped to `std::string::size()` |
+| `.uppercase()` / `.toUpperCase()` | ✅ | `ktox::to_upper(s)` | |
+| `.lowercase()` / `.toLowerCase()` | ✅ | `ktox::to_lower(s)` | |
+| `.trim()` | ✅ | `ktox::trim(s)` | |
+| `.trimStart()` | ✅ | `ktox::ltrim(s)` | |
+| `.trimEnd()` | ✅ | `ktox::rtrim(s)` | |
+| `.startsWith(prefix)` | ✅ | `ktox::starts_with(s, prefix)` | |
+| `.endsWith(suffix)` | ✅ | `ktox::ends_with(s, suffix)` | |
+| `.replace(old, new)` | ✅ | `ktox::replace_all(s, old, new)` | Replaces all occurrences |
+| `.split(delimiter)` | ✅ | `ktox::split(s, delimiter)` → `std::vector<std::string>` | |
+| `.substring(start)` | ✅ | `s.substr(start)` | |
+| `.substring(start, end)` | ✅ | `s.substr(start, end - start)` | |
+| `.indexOf(sub)` | ✅ | `s.find(sub)` | Returns `size_t` (not `Int`) |
+| `.contains(sub)` | ✅ | `s.find(sub) != std::string::npos` | |
+| `.toInt()` | ✅ | `std::stoi(s)` | Throws on invalid input |
+| `.toDouble()` | ✅ | `std::stod(s)` | |
+| `.toFloat()` | ✅ | `std::stof(s)` | |
+| `.toLong()` | ✅ | `std::stol(s)` | |
+| `.reversed()` (String) | ✅ | `std::string(s.rbegin(), s.rend())` | |
 | String template with custom types | ❌ | `std::to_string(obj)` does not compile for custom types | Workaround: cast to `std::string` or call `ktox::toString(obj)` manually. |
 
 **Example:**
@@ -253,8 +271,35 @@ std::string describe(int32_t x) {
 | `Triple(a, b, c)` | ✅ | `std::tuple<A,B,C>{a,b,c}` | |
 | `list[i]` | ✅ | `list[i]` | C++ `std::vector` is 0-indexed — same as Kotlin |
 | `map[key]` | ✅ | `map[key]` | |
-| `list.size` | ⚠️ | Emitted as method call `list.size()` | Kotlin `size` is a property; C++ `size()` is a method — call site compiles correctly |
-| Kotlin collection methods (`forEach`, `map`, `filter`, …) | ❌ | Not mapped | Emitted as unresolved method calls. Use `std::for_each`, `std::transform`, `std::copy_if`, etc., or provide a header. |
+| `.size` | ✅ | `.size()` method call | Kotlin `size` is a property; C++ `size()` is a method — call site compiles correctly |
+| `.isEmpty()` | ✅ | `.empty()` | |
+| `.isNotEmpty()` | ✅ | `!c.empty()` | |
+| `.first()` | ✅ | `.front()` | |
+| `.last()` | ✅ | `.back()` | |
+| `.first { pred }` | ✅ | `*std::find_if(c.begin(), c.end(), pred)` | UB if not found |
+| `.firstOrNull()` | ✅ | `c.empty() ? std::nullopt : std::optional{c.front()}` | |
+| `.firstOrNull { pred }` | ✅ | `std::find_if` + `std::optional` wrapper | |
+| `.lastOrNull()` | ✅ | `c.empty() ? std::nullopt : std::optional{c.back()}` | |
+| `.forEach { }` | ✅ | `ktox::forEach(c, [&](auto& it) { … })` | |
+| `.map { }` | ✅ | `ktox::map(c, [&](auto& it) { return …; })` | Returns `std::vector` |
+| `.filter { }` | ✅ | `ktox::filter(c, [&](auto& it) { return …; })` | Returns same container type |
+| `.any { }` | ✅ | `ktox::any(c, pred)` → `std::any_of` | |
+| `.all { }` | ✅ | `ktox::all(c, pred)` → `std::all_of` | |
+| `.none { }` | ✅ | `ktox::none(c, pred)` → `std::none_of` | |
+| `.count()` | ✅ | `.size()` | |
+| `.count { }` | ✅ | `std::count_if(c.begin(), c.end(), pred)` | |
+| `.sorted()` | ✅ | `ktox::sorted(c)` | Returns sorted copy |
+| `.reversed()` | ✅ | `ktox::reversed(c)` | Returns reversed copy |
+| `.joinToString(sep)` | ✅ | `ktox::joinToString(c, sep)` | |
+| `.contains(x)` | ✅ | `ktox::contains(c, x)` | |
+| `.toList()` / `.toMutableList()` | ✅ | `std::vector(c.begin(), c.end())` | |
+| `.toSet()` / `.toMutableSet()` | ✅ | `std::unordered_set(c.begin(), c.end())` | |
+| `.add(x)` | ✅ | `.push_back(x)` | |
+| `.remove(x)` | ✅ | `erase`+`remove` idiom | |
+| `.removeAt(i)` | ✅ | `.erase(begin() + i)` | |
+| `.minOrNull()` | ✅ | `std::optional{*std::min_element(...)}` | |
+| `.maxOrNull()` | ✅ | `std::optional{*std::max_element(...)}` | |
+| `.sumOf { }` | ✅ | `std::accumulate` | |
 | `Array` / `IntArray` etc. | ✅ | `std::vector<T>` | |
 
 ---
@@ -353,7 +398,7 @@ struct Config {
 |---------|--------|-----------|-------|
 | Lambda `{ x -> expr }` | ✅ | `[&](auto x) { … }` | |
 | Lambda with typed params `{ x: Int -> expr }` | ✅ | `[&](int32_t x) { … }` | |
-| Lambda with implicit `it` | ⚠️ | `it` name preserved but not implicitly declared | The generated `[&]() { … }` lambda has no `it` parameter; `it` references will fail to compile. Declare the parameter explicitly: `{ it -> … }`. |
+| Lambda with implicit `it` | ✅ | `[&](auto& it) { … }` | Detected by body text scan; declare parameter explicitly when ambiguous: `{ it -> … }` |
 | Capturing outer variables | ✅ | `[&](…)` — capture-all by reference | |
 | Function type `(A) -> B` | ⚠️ | Function-type parameters emitted as-is; not mapped to `std::function<B(A)>` | |
 | SAM conversion | ❌ | Not supported | |
@@ -369,14 +414,15 @@ The `ktox-lib.hpp` header provides C++ equivalents for Kotlin's scope functions:
 
 | Kotlin | C++ (ktox-lib.hpp) | Status | Notes |
 |--------|-------------------|--------|-------|
-| `obj.also { it -> … }` | `ktox::also(obj, [&](auto& it) { … })` | ✅ | Returns the object |
 | `obj.let { it -> … }` | `ktox::let(obj, [&](auto& it) { return …; })` | ✅ | Returns lambda result |
-| `obj.takeIf { it -> … }` | `ktox::takeIf(obj, [&](auto it) { return …; })` | ✅ | Returns `std::optional` |
-| `obj.apply { … }` | `ktox::apply(obj, [&](auto& self) { … })` | ✅ | Returns the object |
-| `with(obj) { … }` | ❌ | Not mapped | Rewrite as `ktox::let(obj, [&](auto& self) { … })`. |
-| `obj.run { … }` | ❌ | Not mapped | Rewrite as `[&]() { auto& self = obj; … }()`. |
-| `run { … }` | ⚠️ | Block expression IIFE: `[&]() { … }()` | Only works when the block has no explicit `run` call site. |
-| `takeUnless { }` | ❌ | Not mapped | Rewrite as `ktox::takeIf(obj, [&](auto& it) { return !pred(it); })`. |
+| `obj.also { it -> … }` | `ktox::also(obj, [&](auto& it) { … })` | ✅ | Returns the object |
+| `obj.apply { … }` | `ktox::apply(obj, [&](auto& self) { … })` | ✅ | Returns the object; `this` → `self` |
+| `obj.run { … }` | `ktox::run([&]() { return …; })` | ✅ | |
+| `run { … }` (standalone) | `ktox::run([&]() { return …; })` | ✅ | |
+| `obj.takeIf { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return …; })` | ✅ | Returns `std::optional` |
+| `obj.takeUnless { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return !pred; })` | ✅ | Inverts predicate |
+| `with(obj) { … }` | ❌ | Not mapped | Rewrite as `obj.let { it -> … }` or `obj.apply { … }` |
+| `repeat(n) { … }` | `ktox::repeat(n, [&](int32_t __i) { … })` | ✅ | Index variable named `__i` |
 
 !!! note
     Scope functions are **not** automatically inserted at call sites.  The transpiler emits the call exactly as written in Kotlin (`obj.also { … }`) which relies on the ktox headers providing the correct `ktox::also` template.
