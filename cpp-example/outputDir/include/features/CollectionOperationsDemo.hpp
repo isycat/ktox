@@ -67,12 +67,12 @@ namespace com {
             }
 
             std::string demoJoinToString() {
-                const auto words = std::vector{"alpha", "beta", "gamma"};
+                const auto words = std::vector<std::string>{"alpha", "beta", "gamma"};
                 return ktox::joinToString(words, ", ");
             }
 
             int32_t demoCollectionSize() {
-                const auto items = std::vector{"a", "b", "c", "d"};
+                const auto items = std::vector<std::string>{"a", "b", "c", "d"};
                 return items.size();
             }
 
