@@ -217,8 +217,17 @@ class CppExpressionTranspiler(
 
     override fun transpileFor(expression: KtForExpression, context: TranspilerContext) {
         val loopParam = expression.loopParameter
-        val param = loopParam?.text ?: "_"
+        val destructuring = expression.destructuringDeclaration
         val range = expression.loopRange ?: return
+
+        // Build the loop variable string, handling destructuring patterns
+        val loopVar = when {
+            destructuring != null -> {
+                val names = destructuring.entries.joinToString(", ") { it.name ?: "_" }
+                "[$names]"
+            }
+            else -> loopParam?.name ?: loopParam?.text ?: "_"
+        }
 
         // Detect `step` wrapping: (coreRange) step n
         val (coreRange, stepExpression) =
@@ -237,28 +246,28 @@ class CppExpressionTranspiler(
                     val start = asExpression(coreRange.left, context)
                     val end = asExpression(coreRange.right, context)
                     val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $param = $start; $param <= $end; $param += $step)")
+                    writer.beginBlock("for (auto $loopVar = $start; $loopVar <= $end; $loopVar += $step)")
                 }
                 opRef == KotlinInfix.UNTIL -> {
                     val start = asExpression(coreRange.left, context)
                     val end = asExpression(coreRange.right, context)
                     val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $param = $start; $param < $end; $param += $step)")
+                    writer.beginBlock("for (auto $loopVar = $start; $loopVar < $end; $loopVar += $step)")
                 }
                 opRef == KotlinInfix.DOWN_TO -> {
                     val start = asExpression(coreRange.left, context)
                     val end = asExpression(coreRange.right, context)
                     val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $param = $start; $param >= $end; $param -= $step)")
+                    writer.beginBlock("for (auto $loopVar = $start; $loopVar >= $end; $loopVar -= $step)")
                 }
                 else -> {
                     val rangeExpr = asExpression(range, context)
-                    writer.beginBlock("for (auto& $param : $rangeExpr)")
+                    writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
                 }
             }
         } else {
             val rangeExpr = asExpression(range, context)
-            writer.beginBlock("for (auto& $param : $rangeExpr)")
+            writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
         }
 
         val body = expression.body
@@ -623,7 +632,15 @@ class CppExpressionTranspiler(
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::none($receiver, $lambda)"
             }
-            "sorted", "sortedBy", "sortedWith" -> "ktox::sorted($receiver)"
+            "sorted", "sortedWith" -> "ktox::sorted($receiver)"
+            "sortedBy" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::sortedBy($receiver, $lambda)"
+            }
+            "sortedByDescending" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::sortedByDescending($receiver, $lambda)"
+            }
             "joinToString" -> {
                 val sep = if (args.isNotEmpty()) args else "\", \""
                 "ktox::joinToString($receiver, $sep)"
@@ -660,8 +677,8 @@ class CppExpressionTranspiler(
                 "$receiver.empty() ? std::nullopt : std::optional{$receiver.back()}"
             }
             "sumOf" -> {
-                val lambda = lambdaStr("auto& it")
-                "std::accumulate($receiver.begin(), $receiver.end(), 0, [&](auto acc, auto& it) { return acc + (${lambdaBody?.statements?.lastOrNull()?.text ?: "0"}); })"
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::sumOf($receiver, $lambda)"
             }
             "minOrNull" -> "$receiver.empty() ? std::nullopt : std::optional{*std::min_element($receiver.begin(), $receiver.end())}"
             "maxOrNull" -> "$receiver.empty() ? std::nullopt : std::optional{*std::max_element($receiver.begin(), $receiver.end())}"
@@ -669,6 +686,7 @@ class CppExpressionTranspiler(
             "indexOf" -> "$receiver.find($args)"
             "toList", "toMutableList" -> "std::vector($receiver.begin(), $receiver.end())"
             "toSet", "toMutableSet" -> "std::unordered_set($receiver.begin(), $receiver.end())"
+            "toMap" -> "ktox::toMap($receiver)"
             "size" -> "$receiver.size()"
             // Only map `add(element)` (1 arg) → push_back. Multi-arg add (user method or insert-at-index) is left as-is.
             "add" -> if (regularArgs.size == 1) "$receiver.push_back($args)"
@@ -685,12 +703,102 @@ class CppExpressionTranspiler(
             "removeAt" -> "$receiver.erase($receiver.begin() + $args)"
             "get" -> if (regularArgs.isNotEmpty()) "$receiver[$args]" else "$receiver.get()"
             "set" -> "$receiver[$args]"
+            "plus" -> "ktox::concat($receiver, $args)"
+            // ---- Collection operations with lambdas ----
+            "flatMap" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::flatMap($receiver, $lambda)"
+            }
+            "zip" -> "ktox::zip($receiver, $args)"
+            "take" -> "ktox::take($receiver, $args)"
+            "drop" -> "ktox::drop($receiver, $args)"
+            "takeWhile" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::take_while($receiver, $lambda)"
+            }
+            "dropWhile" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::drop_while($receiver, $lambda)"
+            }
+            "sum" -> "ktox::sum($receiver)"
+            "fold" -> {
+                val seed = args
+                val lambda = lambdaStr("auto acc, auto& it", implicitReturn = true)
+                "ktox::fold($receiver, $seed, $lambda)"
+            }
+            "reduce" -> {
+                val lambda = lambdaStr("auto acc, auto& it", implicitReturn = true)
+                "ktox::reduce($receiver, $lambda)"
+            }
+            "distinct" -> "ktox::distinct($receiver)"
+            "flatten" -> "ktox::flatten($receiver)"
+            "forEachIndexed" -> {
+                val lambda = lambdaStr("int32_t index, auto& it")
+                "ktox::forEachIndexed($receiver, $lambda)"
+            }
+            "mapIndexed" -> {
+                val lambda = lambdaStr("int32_t index, auto& it", implicitReturn = true)
+                "ktox::mapIndexed($receiver, $lambda)"
+            }
+            "filterIndexed" -> {
+                val lambda = lambdaStr("int32_t index, auto& it", implicitReturn = true)
+                "ktox::filterIndexed($receiver, $lambda)"
+            }
+            "groupBy" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::groupBy($receiver, $lambda)"
+            }
+            "associateBy" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::associateBy($receiver, $lambda)"
+            }
+            "minByOrNull" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::minByOrNull($receiver, $lambda)"
+            }
+            "maxByOrNull" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::maxByOrNull($receiver, $lambda)"
+            }
+            // ---- Map operations ----
+            "containsKey" -> "$receiver.count($args) > 0"
+            "containsValue" -> "ktox::containsValue($receiver, $args)"
+            "getOrDefault" -> "ktox::getOrDefault($receiver, $args)"
+            "getOrElse" -> {
+                val lambda = lambdaStr(implicitReturn = true)
+                "ktox::getOrElse($receiver, $args, $lambda)"
+            }
+            "mapValues" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::mapValues($receiver, $lambda)"
+            }
+            "mapKeys" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::mapKeys($receiver, $lambda)"
+            }
+            "filterKeys" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::filterKeys($receiver, $lambda)"
+            }
+            "filterValues" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::filterValues($receiver, $lambda)"
+            }
+            "put" -> {
+                val argExprs = regularArgs.map {
+                    it.getArgumentExpression()?.let { e -> asExpression(e, context) } ?: ""
+                }
+                if (argExprs.size >= 2) "($receiver[${argExprs[0]}] = ${argExprs[1]})"
+                else "$receiver.put($args)"
+            }
+            "putAll" -> "$receiver.insert($args.begin(), $args.end())"
             // ---- String methods ----
             "uppercase", "toUpperCase" -> "ktox::to_upper($receiver)"
             "lowercase", "toLowerCase" -> "ktox::to_lower($receiver)"
             "trim" -> "ktox::trim($receiver)"
-            "trimStart", "trimIndent" -> "ktox::ltrim($receiver)"
+            "trimStart" -> "ktox::ltrim($receiver)"
             "trimEnd" -> "ktox::rtrim($receiver)"
+            "trimIndent", "trimMargin" -> "ktox::trim($receiver)"
             "startsWith" -> "ktox::starts_with($receiver, $args)"
             "endsWith" -> "ktox::ends_with($receiver, $args)"
             "replace" -> "ktox::replace_all($receiver, $args)"
@@ -700,11 +808,21 @@ class CppExpressionTranspiler(
                 if (argParts.size == 2) "$receiver.substr(${argParts[0]}, ${argParts[1]} - ${argParts[0]})"
                 else "$receiver.substr(${argParts[0]})"
             }
+            "isBlank" -> "ktox::is_blank($receiver)"
+            "isNotBlank" -> "!ktox::is_blank($receiver)"
+            "isNullOrBlank" -> "(!$receiver.has_value() || ktox::is_blank($receiver.value()))"
+            "isNullOrEmpty" -> "(!$receiver.has_value() || $receiver.value().empty())"
+            "padStart" -> "ktox::pad_start($receiver, $args)"
+            "padEnd" -> "ktox::pad_end($receiver, $args)"
+            "removePrefix" -> "ktox::remove_prefix($receiver, $args)"
+            "removeSuffix" -> "ktox::remove_suffix($receiver, $args)"
+            "lines" -> "ktox::split($receiver, \"\\n\")"
+            "repeat" -> "ktox::str_repeat($receiver, $args)"
             "toInt" -> "std::stoi($receiver)"
             "toDouble" -> "std::stod($receiver)"
             "toFloat" -> "std::stof($receiver)"
             "toLong" -> "std::stol($receiver)"
-            "toString" -> "std::to_string($receiver)"
+            "toString" -> "ktox::toString($receiver)"
             "reversed" -> if (receiver.contains("std::string") || receiver.contains("\"")) {
                 "std::string($receiver.rbegin(), $receiver.rend())"
             } else {
@@ -729,11 +847,12 @@ class CppExpressionTranspiler(
         "length", "size" -> "$receiver.size()"
         "indices" -> "ktox::range(0, static_cast<int32_t>($receiver.size()) - 1)"
         "lastIndex" -> "static_cast<int32_t>($receiver.size()) - 1"
-        "first" -> "$receiver.front()"
-        "last" -> "$receiver.back()"
         "isEmpty" -> "$receiver.empty()"
         "isNotEmpty" -> "!$receiver.empty()"
         "reversed" -> "ktox::reversed($receiver)"
+        "keys" -> "ktox::keys($receiver)"
+        "values" -> "ktox::values($receiver)"
+        "entries" -> "$receiver"
         else -> if (propName in fileTranspiler.computedPropertyNames) {
             "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
         } else {
@@ -784,6 +903,22 @@ class CppExpressionTranspiler(
             }
         }
 
+        // `with(obj) { ... }` → `ktox::with(obj, [&](auto& self) { return ...; })`
+        if (callee == "with") {
+            val objArg = e.valueArguments.firstOrNull()?.getArgumentExpression()
+            val objExpr = objArg?.let { asExpression(it, context) } ?: ""
+            val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambdaArg != null) {
+                val innerWriter = writer.createInnerWriter()
+                val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, "self")
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
+                stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+                return "ktox::with($objExpr, [&](auto& self) {\n${innerWriter}})"
+            }
+        }
+
         // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
         if (callee == "repeat") {
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -797,9 +932,32 @@ class CppExpressionTranspiler(
             }
         }
 
+        // `Pair(a, b)` → `std::make_pair(a, b)`
+        if (callee == "Pair") return "std::make_pair($args)"
+        // `Triple(a, b, c)` → `std::make_tuple(a, b, c)`
+        if (callee == "Triple") return "std::make_tuple($args)"
+
+        // Map Kotlin exception constructors to C++ exception types
+        CppFileTranspiler.KOTLIN_TYPE_TO_CPP[callee]?.let { cppType ->
+            if (cppType.startsWith("std::") && !cppType.contains("<")) {
+                return "$cppType($args)"
+            }
+        }
+
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)
-            return "std::vector${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
+            if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
+            // If no explicit type args, check if all args are string templates to avoid
+            // const char* deduction (e.g., listOf("a", "b") → std::vector<std::string>{...})
+            val nonLambdaArgExprs = e.valueArguments
+                .filter { it.getArgumentExpression() !is KtLambdaExpression }
+                .mapNotNull { it.getArgumentExpression() }
+            val inferredType = when {
+                nonLambdaArgExprs.isEmpty() -> ""
+                nonLambdaArgExprs.all { it is KtStringTemplateExpression } -> "<std::string>"
+                else -> ""
+            }
+            return "std::vector$inferredType{$args}"
         }
         if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)

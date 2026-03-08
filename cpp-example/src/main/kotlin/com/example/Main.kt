@@ -46,6 +46,57 @@ import com.example.features.demoWhen
 import com.example.features.demoWhenBlock
 import com.example.features.demoWhenBlockStatement
 import com.example.features.demoWhenExpression
+import com.example.features.demoFlatMap
+import com.example.features.demoZip
+import com.example.features.demoTakeDrop
+import com.example.features.demoTakeDropWhile
+import com.example.features.demoDistinct
+import com.example.features.demoSum
+import com.example.features.demoSumOf
+import com.example.features.demoFold
+import com.example.features.demoReduce
+import com.example.features.demoForEachIndexed
+import com.example.features.demoMapIndexed
+import com.example.features.demoFilterIndexed
+import com.example.features.demoGroupBy
+import com.example.features.demoAssociateBy
+import com.example.features.demoSortedBy
+import com.example.features.demoSortedByDescending
+import com.example.features.demoMinMaxByOrNull
+import com.example.features.demoFlatten
+import com.example.features.demoConcat
+import com.example.features.demoBuildMap
+import com.example.features.demoMapLiteral
+import com.example.features.demoMapAccess
+import com.example.features.demoContainsKey
+import com.example.features.demoGetOrDefault
+import com.example.features.demoMapIsEmpty
+import com.example.features.demoMapSize
+import com.example.features.demoMapKeys
+import com.example.features.demoMapValues
+import com.example.features.demoMapValuesTransform
+import com.example.features.demoFilterKeys
+import com.example.features.demoFilterValues
+import com.example.features.demoForEachMap
+import com.example.features.demoPairsToMap
+import com.example.features.demoThrowAndCatch
+import com.example.features.demoCatchWithMessage
+import com.example.features.demoNestedTryCatch
+import com.example.features.demoSafeDivide
+import com.example.features.demoMultipleCatches
+import com.example.features.demoIsBlank
+import com.example.features.demoPadStart
+import com.example.features.demoPadEnd
+import com.example.features.demoRemovePrefixSuffix
+import com.example.features.demoRepeatString
+import com.example.features.demoLines
+import com.example.features.demoContains
+import com.example.features.demoSubstring
+import com.example.features.demoIndexOf
+import com.example.features.demoReversedString
+import com.example.features.demoTrimStartEnd
+import com.example.features.demoPair
+import com.example.features.demoWith
 import com.example.math.Calculator
 
 /**
@@ -117,7 +168,7 @@ fun main() {
     println(demoStringSplit())
     println(demoStringParsing())
 
-    // ---------- collection operations ----------
+    // ---------- basic collection operations ----------
     println(demoForEach())
     println(demoMap())
     println(demoFilter())
@@ -138,4 +189,63 @@ fun main() {
     // ---------- implicit returns ----------
     println(demoImplicitReturn())
     println(demoImplicitReturnLambda())
+
+    // ---------- advanced collection operations ----------
+    println(demoFlatMap())
+    println(demoZip())
+    println(demoTakeDrop())
+    println(demoTakeDropWhile())
+    println(demoDistinct())
+    println(demoSum())
+    println(demoSumOf())
+    println(demoFold())
+    println(demoReduce())
+    println(demoForEachIndexed())
+    println(demoMapIndexed())
+    println(demoFilterIndexed())
+    println(demoGroupBy())
+    println(demoAssociateBy())
+    println(demoSortedBy())
+    println(demoSortedByDescending())
+    println(demoMinMaxByOrNull())
+    println(demoFlatten())
+    println(demoConcat())
+
+    // ---------- map operations ----------
+    println(demoBuildMap())
+    println(demoMapLiteral())
+    println(demoMapAccess())
+    println(demoContainsKey())
+    println(demoGetOrDefault())
+    println(demoMapIsEmpty())
+    println(demoMapSize())
+    println(demoMapKeys())
+    println(demoMapValues())
+    println(demoMapValuesTransform())
+    println(demoFilterKeys())
+    println(demoFilterValues())
+    println(demoForEachMap())
+    println(demoPairsToMap())
+
+    // ---------- exception handling ----------
+    println(demoThrowAndCatch())
+    println(demoCatchWithMessage())
+    println(demoNestedTryCatch())
+    println(demoSafeDivide(10, 2))
+    println(demoMultipleCatches())
+
+    // ---------- additional string operations ----------
+    println(demoIsBlank())
+    println(demoPadStart())
+    println(demoPadEnd())
+    println(demoRemovePrefixSuffix())
+    println(demoRepeatString())
+    println(demoLines())
+    println(demoContains())
+    println(demoSubstring())
+    println(demoIndexOf())
+    println(demoReversedString())
+    println(demoTrimStartEnd())
+    println(demoPair())
+    println(demoWith())
 }

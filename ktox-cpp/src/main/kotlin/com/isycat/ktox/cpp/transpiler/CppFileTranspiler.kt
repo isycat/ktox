@@ -363,6 +363,18 @@ class CppFileTranspiler(
             "Any" to "ktox::Any",
             "Nothing" to "void",
             "Number" to "double",
+            // Kotlin exception hierarchy → C++ standard exceptions
+            "Throwable" to "std::exception",
+            "Exception" to "std::exception",
+            "RuntimeException" to "std::runtime_error",
+            "IllegalArgumentException" to "std::invalid_argument",
+            "IllegalStateException" to "std::logic_error",
+            "UnsupportedOperationException" to "std::logic_error",
+            "IndexOutOfBoundsException" to "std::out_of_range",
+            "NullPointerException" to "std::runtime_error",
+            "ArithmeticException" to "std::runtime_error",
+            "NumberFormatException" to "std::invalid_argument",
+            "Error" to "std::runtime_error",
         )
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> = mapOf(

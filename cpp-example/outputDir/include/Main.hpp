@@ -11,6 +11,10 @@
 #include "features/InfixAndPropertiesDemo.hpp"
 #include "features/Animal.hpp"
 #include "features/NullSafetyDemo.hpp"
+#include "features/AdvancedCollectionsDemo.hpp"
+#include "features/MapOperationsDemo.hpp"
+#include "features/ExceptionHandlingDemo.hpp"
+#include "features/AdditionalStringAndMiscDemo.hpp"
 #include "math/Calculator.hpp"
 
 // package: com.example
@@ -78,6 +82,57 @@ namespace com {
             println(demoPropertySetter());
             println(demoImplicitReturn());
             println(demoImplicitReturnLambda());
+            println(demoFlatMap());
+            println(demoZip());
+            println(demoTakeDrop());
+            println(demoTakeDropWhile());
+            println(demoDistinct());
+            println(demoSum());
+            println(demoSumOf());
+            println(demoFold());
+            println(demoReduce());
+            println(demoForEachIndexed());
+            println(demoMapIndexed());
+            println(demoFilterIndexed());
+            println(demoGroupBy());
+            println(demoAssociateBy());
+            println(demoSortedBy());
+            println(demoSortedByDescending());
+            println(demoMinMaxByOrNull());
+            println(demoFlatten());
+            println(demoConcat());
+            println(demoBuildMap());
+            println(demoMapLiteral());
+            println(demoMapAccess());
+            println(demoContainsKey());
+            println(demoGetOrDefault());
+            println(demoMapIsEmpty());
+            println(demoMapSize());
+            println(demoMapKeys());
+            println(demoMapValues());
+            println(demoMapValuesTransform());
+            println(demoFilterKeys());
+            println(demoFilterValues());
+            println(demoForEachMap());
+            println(demoPairsToMap());
+            println(demoThrowAndCatch());
+            println(demoCatchWithMessage());
+            println(demoNestedTryCatch());
+            println(demoSafeDivide(10, 2));
+            println(demoMultipleCatches());
+            println(demoIsBlank());
+            println(demoPadStart());
+            println(demoPadEnd());
+            println(demoRemovePrefixSuffix());
+            println(demoRepeatString());
+            println(demoLines());
+            println(demoContains());
+            println(demoSubstring());
+            println(demoIndexOf());
+            println(demoReversedString());
+            println(demoTrimStartEnd());
+            println(demoPair());
+            println(demoWith());
         }
 
     } // namespace example
