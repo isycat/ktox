@@ -91,9 +91,15 @@ class TranspilerDestructuringAndTypeAliasTest {
             }
             """.trimIndent(),
         )
-        // The _ entry should be replaced by a generated placeholder
-        assertContains(cpp, "const auto [first,")
-        assertContains(cpp, "__ktox_u1")
+        assertContains(
+            cpp,
+            """
+            auto test(std::pair<int32_t, std::string> p) {
+                const auto [first, __ktox_u1] = p;
+                println(first);
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("val (first"), "Raw Kotlin destructuring syntax must not appear in output")
     }
 

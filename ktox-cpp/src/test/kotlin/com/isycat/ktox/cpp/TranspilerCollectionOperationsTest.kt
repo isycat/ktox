@@ -65,9 +65,10 @@ class TranspilerCollectionOperationsTest {
             """
             auto printAll(std::vector<int32_t> items) {
                 ktox::forEach(items, [&](auto& it) {
+                println(it);
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "println(it);")
     }
 
     @Test
@@ -79,8 +80,15 @@ class TranspilerCollectionOperationsTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::forEach(items, [&](auto s) {")
-        assertContains(cpp, "println(s);")
+        assertContains(
+            cpp,
+            """
+            auto printAll(std::vector<std::string> items) {
+                ktox::forEach(items, [&](auto s) {
+                println(s);
+            });
+            """.trimIndent(),
+        )
     }
 
     // ------------------------------------------------------------------
@@ -101,9 +109,10 @@ class TranspilerCollectionOperationsTest {
             """
             std::vector<int32_t> doubled(std::vector<int32_t> items) {
                 return ktox::map(items, [&](auto& it) {
+                return it * 2;
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it * 2;")
     }
 
     // ------------------------------------------------------------------
@@ -124,9 +133,10 @@ class TranspilerCollectionOperationsTest {
             """
             std::vector<int32_t> positives(std::vector<int32_t> items) {
                 return ktox::filter(items, [&](auto& it) {
+                return it > 0;
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it > 0;")
     }
 
     // ------------------------------------------------------------------
@@ -147,9 +157,10 @@ class TranspilerCollectionOperationsTest {
             """
             bool hasPositive(std::vector<int32_t> items) {
                 return ktox::any(items, [&](auto& it) {
+                return it > 0;
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it > 0;")
     }
 
     @Test
@@ -166,9 +177,10 @@ class TranspilerCollectionOperationsTest {
             """
             bool allPositive(std::vector<int32_t> items) {
                 return ktox::all(items, [&](auto& it) {
+                return it > 0;
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it > 0;")
     }
 
     @Test
@@ -185,9 +197,10 @@ class TranspilerCollectionOperationsTest {
             """
             bool noneNegative(std::vector<int32_t> items) {
                 return ktox::none(items, [&](auto& it) {
+                return it < 0;
+            });
             """.trimIndent(),
         )
-        assertContains(cpp, "return it < 0;")
     }
 
     // ------------------------------------------------------------------
