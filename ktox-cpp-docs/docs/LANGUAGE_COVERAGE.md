@@ -46,7 +46,7 @@ This page is the authoritative reference for what Kotlin language features are s
 | `String` | `std::string` | ✅ | |
 | `Unit` | `void` | ✅ | |
 | `Any` | `ktox::Any` | ✅ | Base struct with virtual destructor |
-| `Nothing` | `void` | ⚠️ | No `[[noreturn]]` attribute emitted |
+| `Nothing` | `void` | ✅ | `[[noreturn]]` attribute emitted on the function |
 | `Number` | `double` | ✅ | |
 | Integer literal `42L` | `42` | ✅ | `L` suffix stripped |
 | Float literal `3.14f` | `3.14` | ✅ | `f`/`F` suffix stripped |
@@ -95,7 +95,7 @@ This page is the authoritative reference for what Kotlin language features are s
 | `.repeat(n)` | ✅ | `ktox::str_repeat(s, n)` | |
 | `.lines()` | ✅ | `ktox::split(s, "\n")` | |
 | `.trimMargin()` / `.trimIndent()` | ✅ | `ktox::trim(s)` | Approximation: trims all whitespace |
-| `.reversed()` (String) | ✅ | `std::string(s.rbegin(), s.rend())` | |
+| `.reversed()` (String) | ✅ | `ktox::reversed(s)` | Uses `std::string` overload in ktox-lib.hpp |
 | `.toString()` | ✅ | `ktox::toString(x)` | Works for any streamable type including `std::string` |
 
 **Example:**
@@ -171,8 +171,8 @@ std::string greet(std::string name) {
 |---------|--------|-------|
 | `operator fun plus/minus/times/div/rem` | ✅ | Method body transpiled + free `operator+/-/*//%` emitted | Unary variants also supported. |
 | `operator fun compareTo` | ✅ | All four relational operators (`<`, `<=`, `>`, `>=`) emitted as free functions | |
-| `operator fun get/set` | ✅ | `operator[]` emitted as free functions | |
-| `operator fun invoke` | ⚠️ | Method emitted; not wired to `operator()`. |
+| `operator fun get/set` | ⚠️ | `operator fun get` → `operator[]` free function; `operator fun set` is **not** emitted as `operator[]` (C++ subscript operator cannot take two arguments — the `set` method remains callable as `a.set(k, v)`) | |
+| `operator fun invoke` | ✅ | Method renamed to `operator()` inside the class body; object is callable via `obj(args)` syntax | No free-function overload — `operator()` must be a member function in C++ |
 | User-defined infix functions | ✅ | Top-level infix: `infixFn(a, b)`. Member infix: `a.infixFn(b)`. | |
 
 ---
@@ -289,6 +289,7 @@ std::string describe(int32_t x) {
 | `.firstOrNull()` | ✅ | `c.empty() ? std::nullopt : std::optional{c.front()}` | |
 | `.firstOrNull { pred }` | ✅ | `std::find_if` + `std::optional` wrapper | |
 | `.lastOrNull()` | ✅ | `c.empty() ? std::nullopt : std::optional{c.back()}` | |
+| `.lastOrNull { pred }` | ✅ | `std::find_if` with reverse iterators + `std::optional` wrapper | |
 | `.forEach { }` | ✅ | `ktox::forEach(c, [&](auto& it) { … })` | |
 | `.map { }` | ✅ | `ktox::map(c, [&](auto& it) { return …; })` | Returns `std::vector` |
 | `.filter { }` | ✅ | `ktox::filter(c, [&](auto& it) { return …; })` | Returns same container type |
@@ -298,7 +299,8 @@ std::string describe(int32_t x) {
 | `.count()` | ✅ | `.size()` | |
 | `.count { }` | ✅ | `std::count_if(c.begin(), c.end(), pred)` | |
 | `.sorted()` | ✅ | `ktox::sorted(c)` | Returns sorted copy |
-| `.reversed()` | ✅ | `ktox::reversed(c)` | Returns reversed copy |
+| `.sortedWith { cmp }` | ✅ | `ktox::sortedWith(c, comparator)` | Returns sorted copy with custom comparator |
+| `.reversed()` | ✅ | `ktox::reversed(c)` | Returns reversed copy; also works for `std::string` |
 | `.joinToString(sep)` | ✅ | `ktox::joinToString(c, sep)` | |
 | `.contains(x)` | ✅ | `ktox::contains(c, x)` | |
 | `.toList()` / `.toMutableList()` | ✅ | `std::vector(c.begin(), c.end())` | |
@@ -412,11 +414,11 @@ struct Config {
 
 | Feature | Status | C++ output | Notes |
 |---------|--------|-----------|-------|
-| Single inheritance `class B : A(args)` | ✅ | `class B : public A` | Arguments to super constructor are dropped — the super constructor is not called in C++. Provide it explicitly in the initializer list. |
+| Single inheritance `class B : A(args)` | ✅ | `class B : public A` | Super constructor arguments are forwarded via the C++ initializer list. |
 | Interface | ✅ | `class` with pure virtual (`= 0`) methods and virtual destructor | |
-| Multiple interface implementation | ⚠️ | Only the first `KtSuperTypeCallEntry` super type is used; additional interfaces are dropped | Provide them manually with multiple inheritance. |
+| Multiple interface implementation `class C : A(args), B, C` | ✅ | `class C : public A, public B, public C` | All listed supertypes appear in the C++ inheritance list. |
 | `override fun` | ✅ | Method emitted with `virtual` keyword | Methods with `override` are marked `virtual` in C++. |
-| `super.method()` | ⚠️ | Emitted as `super.method()` — not valid C++ | Use `Base::method(this_args)` syntax. |
+| `super.method()` | ✅ | `Base::method()` | Uses C++ scope-resolution syntax to call the base class implementation. |
 | `is` / `!is` check | ⚠️ | `dynamic_cast<T*>(&expr) != nullptr` | Requires the type to have at least one virtual function. Does not work for value types. |
 | `as` cast | ✅ | `static_cast<T>(expr)` | Unsafe; no runtime check. |
 | `as?` safe cast | ⚠️ | `dynamic_cast<T*>(&expr)` | Returns a pointer; nullable semantics differ from Kotlin. |
@@ -464,7 +466,7 @@ The `ktox-lib.hpp` header provides C++ equivalents for Kotlin's scope functions:
 | `obj.run { … }` | `ktox::run([&]() { return …; })` | ✅ | |
 | `run { … }` (standalone) | `ktox::run([&]() { return …; })` | ✅ | |
 | `obj.takeIf { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return …; })` | ✅ | Returns `std::optional` |
-| `obj.takeUnless { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return !pred; })` | ✅ | Inverts predicate |
+| `obj.takeUnless { it -> … }` | `ktox::takeUnless(obj, [&](auto& it) { return …; })` | ✅ | Returns `std::optional`; `ktox::takeUnless` defined in ktox-lib.hpp |
 | `with(obj) { … }` | ✅ | `ktox::with(obj, [&](auto& self) { return …; })` | `this` → `self` |
 | `repeat(n) { … }` | `ktox::repeat(n, [&](int32_t __i) { … })` | ✅ | Index variable named `__i` |
 
@@ -615,11 +617,12 @@ The following issues will cause the generated C++ code to **fail to compile** wi
 
 1. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
 2. **`object` / `companion object` static fields without explicit type** — `static auto name = value;` is not valid C++. Workaround: annotate with `@NativeName` or explicitly specify the type.
-3. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
+3. **Lambda implicit `it`** — `it` is implicitly declared as the parameter name (`auto& it`) when no explicit parameter is given. If a parameter other than `it` is used, declare it explicitly: `{ x -> x + 1 }`.
 4. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table. Ensure at least one `virtual` method exists.
-5. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
-6. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
-7. **`sealed class` subclass enforcement** — sealed classes are emitted as abstract classes; the compiler does not enforce that all subclasses are declared in the same file.
-8. **`try` as an expression** (e.g. `val x = try { … } catch { … }`) — not yet supported; emits `/* unsupported */`. Restructure to a `var` + `try` block statement.
-9. **Integer division by zero** — `1 / 0` is undefined behavior in C++ and triggers SIGFPE (not a catchable exception). Use explicit bounds checks.
-10. **`val` with mutable collections** — `val m = mutableMapOf<K,V>()` emits `const auto m = std::unordered_map<K,V>{}` which prevents inserting elements. Use `var` for mutable collections.
+5. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
+6. **`sealed class` subclass enforcement** — sealed classes are emitted as abstract classes; the compiler does not enforce that all subclasses are declared in the same file.
+7. **`try` as an expression** (e.g. `val x = try { … } catch { … }`) — not yet supported; emits `/* unsupported */`. Restructure to a `var` + `try` block statement.
+8. **Integer division by zero** — `1 / 0` is undefined behavior in C++ and triggers SIGFPE (not a catchable exception). Use explicit bounds checks.
+9. **`val` with mutable collections** — `val m = mutableMapOf<K,V>()` emits `const auto m = std::unordered_map<K,V>{}` which prevents inserting elements. Use `var` for mutable collections.
+10. **`operator fun set`** — `operator fun set(k, v)` cannot be emitted as `operator[]` in C++ (subscript operator only takes one argument). The method is still callable as `obj.set(k, v)` and `obj[k] = v` subscript assignment is not supported.
+11. **Generic lambdas as `std::function` arguments** — lambdas with implicit `auto&` parameters cannot always be converted to explicit `std::function<R(Args...)>` types. Use explicit parameter types (`{ x: Int -> x + 1 }`) when passing lambdas to higher-order functions typed as `std::function`.

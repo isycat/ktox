@@ -107,7 +107,7 @@ namespace com {
             }
 
             std::string demoSortedWith() {
-                auto nums = std::vector{3, 1, 4, 1, 5, 9, 2, 6};
+                const auto nums = std::vector{3, 1, 4, 1, 5, 9, 2, 6};
                 const auto desc = ktox::sortedWith(nums, [&](auto a, auto b) {
                 return b - a;
 });

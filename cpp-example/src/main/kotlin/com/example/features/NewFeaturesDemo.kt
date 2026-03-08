@@ -35,6 +35,7 @@ fun demoNewLet(): Int {
 
 fun demoNewAlso(): String {
     var log = ""
+    // var (not val) here because ktox::also takes T& (non-const ref) — const auto would fail
     var x = 42
     val result = x.also { log = "value=$it" }
     return "$result:$log"
@@ -103,7 +104,7 @@ fun demoReversed(): String {
 // ---- sortedWith with custom comparator ----
 
 fun demoSortedWith(): String {
-    var nums = mutableListOf(3, 1, 4, 1, 5, 9, 2, 6)
+    val nums = mutableListOf(3, 1, 4, 1, 5, 9, 2, 6)
     val desc = nums.sortedWith { a, b -> b - a }
     return "first=${desc.first()}"
 }
@@ -124,6 +125,7 @@ class Document(val content: String) : Printable, Serializable {
 }
 
 fun demoMultiInterface(): String {
+    // var (not val) to avoid const auto — Document's methods are not const in C++
     var d = Document("hello")
     return "${d.print()},${d.serialize()}"
 }
@@ -139,6 +141,7 @@ class Car(brand: String, val model: String) : Vehicle(brand) {
 }
 
 fun demoCar(): String {
+    // var (not val) to avoid const auto — Car's methods are not const in C++
     var c = Car("Toyota", "Corolla")
     return c.describe()
 }
@@ -150,6 +153,7 @@ class Multiplier(val factor: Int) {
 }
 
 fun demoInvoke(): Int {
+    // var (not val) to avoid const auto — operator() is not const in C++
     var triple = Multiplier(3)
     return triple(5)
 }
