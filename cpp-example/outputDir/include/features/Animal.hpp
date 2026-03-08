@@ -8,27 +8,31 @@ namespace com {
     namespace example {
         namespace features {
 
-            struct Animal {
+            class Animal {
+            public:
                 std::string name;
 
                 Animal(std::string name) : name(name) {}
 
-                std::string describe() {
+                virtual std::string describe() {
                     return "Animal: " + std::to_string(this.name) + "";
                 }
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "...";
                 }
 
+                virtual ~Animal() = default;
+
             };
 
-            struct Dog : public Animal {
+            class Dog : public Animal {
+            public:
                 std::string name;
 
                 Dog(std::string name) : name(name) {}
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "Woof!";
                 }
 
@@ -38,12 +42,13 @@ namespace com {
 
             };
 
-            struct Cat : public Animal {
+            class Cat : public Animal {
+            public:
                 std::string name;
 
                 Cat(std::string name) : name(name) {}
 
-                std::string sound() {
+                virtual std::string sound() {
                     return "Meow!";
                 }
 

@@ -2,7 +2,10 @@
 
 #include "ktox-lib.hpp"
 
+#include "features/ScopeFunctionsDemo.hpp"
+#include "features/CollectionOperationsDemo.hpp"
 #include "features/ClassFeaturesDemo.hpp"
+#include "features/StringOperationsDemo.hpp"
 #include "features/ControlFlowDemo.hpp"
 #include "features/Shapes.hpp"
 #include "features/Animal.hpp"
@@ -38,6 +41,29 @@ namespace com {
             println(demoNullable());
             println(demoNullableString());
             println(demoNullChain());
+            println(demoLetTransform());
+            println(demoLetChain());
+            println(demoAlso());
+            println(demoApply());
+            println(demoRun());
+            println(demoTakeIf());
+            println(demoRepeat());
+            println(demoStringLength());
+            println(demoCaseConversion());
+            println(demoStringTrim());
+            println(demoStringChecks());
+            println(demoStringReplace());
+            println(demoStringSplit());
+            println(demoStringParsing());
+            println(demoForEach());
+            println(demoMap());
+            println(demoFilter());
+            println(demoAnyAll());
+            println(demoFirstLast());
+            println(demoIsEmpty());
+            println(demoSortedReversed());
+            println(demoJoinToString());
+            println(demoCollectionSize());
         }
 
     } // namespace example

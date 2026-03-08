@@ -8,7 +8,8 @@ namespace com {
     namespace example {
         namespace features {
 
-            struct Counter {
+            class Counter {
+            public:
                 int32_t count;
 
                 int32_t increment() {
@@ -26,25 +27,28 @@ namespace com {
 
             };
 
-            struct Describable {
+            class Describable {
+            public:
                 virtual std::string describe() = 0;
                 virtual ~Describable() = default;
             };
 
-            struct Product {
+            class Product {
+            public:
                 std::string name;
                 int32_t price;
 
                 Product(std::string name, int32_t price) : name(name), price(price) {}
 
-                std::string describe() {
+                virtual std::string describe() {
                     return "" + std::to_string(this.name) + ": " + std::to_string(this.price) + "";
                 }
 
             };
 
             template <typename T>
-            struct Box {
+            class Box {
+            public:
                 T value;
 
                 Box(T value) : value(value) {}
@@ -55,7 +59,8 @@ namespace com {
 
             };
 
-            struct Config {
+            class Config {
+            public:
                 std::string host;
                 int32_t port;
 
@@ -79,7 +84,7 @@ namespace com {
             int32_t demoBox() {
                 const auto intBox = Box(99);
                 const auto strBox = Box("hello");
-                return intBox.get();
+                return intBox[];
             }
 
             std::string demoCompanion() {
