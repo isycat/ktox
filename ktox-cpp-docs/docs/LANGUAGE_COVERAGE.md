@@ -64,8 +64,8 @@ This page is the authoritative reference for what Kotlin language features are s
 | String literals `"foo"` | ✅ | `"foo"` | |
 | Escape sequences | ✅ | Passed through | |
 | `+` concatenation | ✅ | `+` operator | Requires `std::string` operands |
-| Simple template `"$x"` | ⚠️ | `"..." + std::to_string(x) + "..."` | Only works for numeric / streamable types; custom types need `operator<<` or explicit `.toString()` |
-| Block template `"${expr}"` | ⚠️ | `"..." + std::to_string(expr) + "..."` | Same limitation as above |
+| Simple template `"$x"` | ✅ | `"..." + ktox::toString(x) + "..."` | Works for any type with `operator<<` including `std::string`, numerics, and custom structs |
+| Block template `"${expr}"` | ✅ | `"..." + ktox::toString(expr) + "..."` | Same coverage as simple template |
 | Raw strings `"""..."""` | ⚠️ | Treated as regular string; newlines preserved | Indentation trimming not applied |
 | `.length` property | ✅ | `.size()` | Mapped to `std::string::size()` |
 | `.uppercase()` / `.toUpperCase()` | ✅ | `ktox::to_upper(s)` | |
@@ -85,8 +85,18 @@ This page is the authoritative reference for what Kotlin language features are s
 | `.toDouble()` | ✅ | `std::stod(s)` | |
 | `.toFloat()` | ✅ | `std::stof(s)` | |
 | `.toLong()` | ✅ | `std::stol(s)` | |
+| `.isBlank()` | ✅ | `ktox::is_blank(s)` | |
+| `.isNotBlank()` | ✅ | `!ktox::is_blank(s)` | |
+| `.isNullOrBlank()` | ✅ | `!opt.has_value() \|\| ktox::is_blank(opt.value())` | For nullable strings |
+| `.padStart(n)` / `.padStart(n, c)` | ✅ | `ktox::pad_start(s, n)` / `ktox::pad_start(s, n, c)` | |
+| `.padEnd(n)` / `.padEnd(n, c)` | ✅ | `ktox::pad_end(s, n)` / `ktox::pad_end(s, n, c)` | |
+| `.removePrefix(p)` | ✅ | `ktox::remove_prefix(s, p)` | |
+| `.removeSuffix(p)` | ✅ | `ktox::remove_suffix(s, p)` | |
+| `.repeat(n)` | ✅ | `ktox::str_repeat(s, n)` | |
+| `.lines()` | ✅ | `ktox::split(s, "\n")` | |
+| `.trimMargin()` / `.trimIndent()` | ✅ | `ktox::trim(s)` | Approximation: trims all whitespace |
 | `.reversed()` (String) | ✅ | `std::string(s.rbegin(), s.rend())` | |
-| String template with custom types | ❌ | `std::to_string(obj)` does not compile for custom types | Workaround: cast to `std::string` or call `ktox::toString(obj)` manually. |
+| `.toString()` | ✅ | `ktox::toString(x)` | Works for any streamable type including `std::string` |
 
 **Example:**
 
@@ -98,9 +108,7 @@ fun greet(name: String): String {
 
 ```cpp
 std::string greet(std::string name) {
-    return "Hello, " + std::to_string(name) + "!";
-    // ⚠️ std::to_string(std::string) does not compile
-    // Fix: "Hello, " + name + "!"
+    return std::string("Hello, ") + ktox::toString(name) + "!";
 }
 ```
 
@@ -113,7 +121,7 @@ std::string greet(std::string name) {
 | `val x = 42` | ✅ | `const auto x = 42;` | |
 | `var x = 0` | ✅ | `auto x = 0;` | |
 | `val x: Int = 42` | ✅ | `const int32_t x = 42;` | |
-| `var x: Int` (no init) | ✅ | `int32_t x;` | Uninitialized — undefined behaviour in C++ if read before write |
+| `var x: Int` (no init) | ✅ | `int32_t x;` | Uninitialized — undefined behavior in C++ if read before write |
 | Top-level `val` / `var` | ✅ | File-scope constant / variable | |
 | `lateinit var` | ⚠️ | Emitted as uninitialized field | No lazy-init semantics; must be assigned before use |
 | Computed property `get()` | ✅ | Getter emitted as `RetType getPropName() const` member function | |
@@ -181,6 +189,7 @@ std::string greet(std::string name) {
 | `when` with range `in` | ✅ | `ktox::contains(range, subject)` | |
 | `when` without subject | ✅ | Each condition as standalone expression | |
 | `for (x in collection)` | ✅ | `for (auto& x : collection)` | |
+| `for ((k, v) in map)` | ✅ | `for (auto& [k, v] : map)` | C++17 structured bindings |
 | `for (i in a..b)` | ✅ | `for (auto i = a; i <= b; i += 1)` | C-style loop |
 | `for (i in a until b)` | ✅ | `for (auto i = a; i < b; i += 1)` | C-style loop |
 | `for (i in a downTo b)` | ✅ | `for (auto i = a; i >= b; i -= 1)` | C-style decrementing loop |
@@ -268,7 +277,7 @@ std::string describe(int32_t x) {
 | `setOf(...)` / `mutableSetOf(...)` | ✅ | `std::unordered_set<T>{...}` | |
 | `emptyList()` / `emptyMap()` | ✅ | `std::vector<T>{}` / `std::unordered_map<K,V>{}` | |
 | `Pair(a, b)` / `a to b` | ✅ | `std::make_pair(a, b)` | |
-| `Triple(a, b, c)` | ✅ | `std::tuple<A,B,C>{a,b,c}` | |
+| `Triple(a, b, c)` | ✅ | `std::make_tuple(a, b, c)` | |
 | `list[i]` | ✅ | `list[i]` | C++ `std::vector` is 0-indexed — same as Kotlin |
 | `map[key]` | ✅ | `map[key]` | |
 | `.size` | ✅ | `.size()` method call | Kotlin `size` is a property; C++ `size()` is a method — call site compiles correctly |
@@ -294,12 +303,47 @@ std::string describe(int32_t x) {
 | `.contains(x)` | ✅ | `ktox::contains(c, x)` | |
 | `.toList()` / `.toMutableList()` | ✅ | `std::vector(c.begin(), c.end())` | |
 | `.toSet()` / `.toMutableSet()` | ✅ | `std::unordered_set(c.begin(), c.end())` | |
+| `.flatMap { }` | ✅ | `ktox::flatMap(c, lambda)` | Returns flattened `std::vector` |
+| `.zip(other)` | ✅ | `ktox::zip(c, other)` | Returns `std::vector<std::pair<A,B>>` |
+| `.take(n)` | ✅ | `ktox::take(c, n)` | |
+| `.drop(n)` | ✅ | `ktox::drop(c, n)` | |
+| `.takeWhile { }` | ✅ | `ktox::take_while(c, lambda)` | |
+| `.dropWhile { }` | ✅ | `ktox::drop_while(c, lambda)` | |
+| `.distinct()` | ✅ | `ktox::distinct(c)` | Preserves first occurrence |
+| `.sum()` | ✅ | `ktox::sum(c)` | Sums numeric elements |
+| `.fold(seed) { acc, it -> }` | ✅ | `ktox::fold(c, seed, lambda)` | |
+| `.reduce { acc, it -> }` | ✅ | `ktox::reduce(c, lambda)` | |
+| `.forEachIndexed { index, it -> }` | ✅ | `ktox::forEachIndexed(c, lambda)` | |
+| `.mapIndexed { index, it -> }` | ✅ | `ktox::mapIndexed(c, lambda)` | |
+| `.filterIndexed { index, it -> }` | ✅ | `ktox::filterIndexed(c, lambda)` | |
+| `.groupBy { }` | ✅ | `ktox::groupBy(c, lambda)` | Returns `std::unordered_map<K, vector<V>>` |
+| `.associateBy { }` | ✅ | `ktox::associateBy(c, lambda)` | Returns `std::unordered_map<K, V>` |
+| `.sortedBy { }` | ✅ | `ktox::sortedBy(c, lambda)` | Returns sorted copy by key selector |
+| `.sortedByDescending { }` | ✅ | `ktox::sortedByDescending(c, lambda)` | |
+| `.minByOrNull { }` | ✅ | `ktox::minByOrNull(c, lambda)` | Returns `std::optional<T>` |
+| `.maxByOrNull { }` | ✅ | `ktox::maxByOrNull(c, lambda)` | Returns `std::optional<T>` |
+| `.flatten()` | ✅ | `ktox::flatten(c)` | For `vector<vector<T>>` |
+| `.toMap()` | ✅ | `ktox::toMap(c)` | For `vector<pair<K,V>>` |
+| `.plus(other)` | ✅ | `ktox::concat(c, other)` | Concatenates two collections |
+| Map `.containsKey(k)` | ✅ | `map.count(k) > 0` | |
+| Map `.containsValue(v)` | ✅ | `ktox::containsValue(map, v)` | |
+| Map `.getOrDefault(k, d)` | ✅ | `ktox::getOrDefault(map, k, d)` | |
+| Map `.getOrElse(k) { default }` | ✅ | `ktox::getOrElse(map, k, lambda)` | |
+| Map `.mapValues { }` | ✅ | `ktox::mapValues(map, lambda)` | Lambda receives value type |
+| Map `.mapKeys { }` | ✅ | `ktox::mapKeys(map, lambda)` | Lambda receives key type |
+| Map `.filterKeys { }` | ✅ | `ktox::filterKeys(map, lambda)` | Lambda receives key type |
+| Map `.filterValues { }` | ✅ | `ktox::filterValues(map, lambda)` | Lambda receives value type |
+| Map `.put(k, v)` | ✅ | `(map[k] = v)` | |
+| Map `.putAll(other)` | ✅ | `map.insert(other.begin(), other.end())` | |
+| Map `.keys` | ✅ | `ktox::keys(map)` | Returns `std::vector<K>` |
+| Map `.values` | ✅ | `ktox::values(map)` | Returns `std::vector<V>` |
+| `for ((k, v) in map)` | ✅ | `for (auto& [k, v] : map)` | C++17 structured bindings |
 | `.add(x)` | ✅ | `.push_back(x)` | |
 | `.remove(x)` | ✅ | `erase`+`remove` idiom | |
 | `.removeAt(i)` | ✅ | `.erase(begin() + i)` | |
 | `.minOrNull()` | ✅ | `std::optional{*std::min_element(...)}` | |
 | `.maxOrNull()` | ✅ | `std::optional{*std::max_element(...)}` | |
-| `.sumOf { }` | ✅ | `std::accumulate` | |
+| `.sumOf { }` | ✅ | `ktox::sumOf(c, lambda)` | |
 | `Array` / `IntArray` etc. | ✅ | `std::vector<T>` | |
 
 ---
@@ -421,7 +465,7 @@ The `ktox-lib.hpp` header provides C++ equivalents for Kotlin's scope functions:
 | `run { … }` (standalone) | `ktox::run([&]() { return …; })` | ✅ | |
 | `obj.takeIf { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return …; })` | ✅ | Returns `std::optional` |
 | `obj.takeUnless { it -> … }` | `ktox::takeIf(obj, [&](auto& it) { return !pred; })` | ✅ | Inverts predicate |
-| `with(obj) { … }` | ❌ | Not mapped | Rewrite as `obj.let { it -> … }` or `obj.apply { … }` |
+| `with(obj) { … }` | ✅ | `ktox::with(obj, [&](auto& self) { return …; })` | `this` → `self` |
 | `repeat(n) { … }` | `ktox::repeat(n, [&](int32_t __i) { … })` | ✅ | Index variable named `__i` |
 
 !!! note
@@ -435,8 +479,26 @@ The `ktox-lib.hpp` header provides C++ equivalents for Kotlin's scope functions:
 |---------|--------|-----------|-------|
 | `try { }` | ✅ | `try { }` | |
 | `catch (e: ExceptionType)` | ✅ | `catch (ExceptionType& e)` | Type mapped via the standard type-mapping table |
-| `catch (e: Exception)` | ✅ | `catch (Exception& e)` | If `Exception` is not in scope, include the appropriate header. |
+| `catch (e: Exception)` | ✅ | `catch (std::exception& e)` | All Kotlin exception types mapped to C++ stdlib equivalents |
 | Multiple `catch` blocks | ✅ | Sequential `catch` clauses | |
+
+**Kotlin → C++ exception type mapping:**
+
+| Kotlin Exception | C++ Exception |
+|-----------------|---------------|
+| `Exception` / `Throwable` | `std::exception` |
+| `RuntimeException` | `std::runtime_error` |
+| `IllegalArgumentException` | `std::invalid_argument` |
+| `IllegalStateException` | `std::logic_error` |
+| `UnsupportedOperationException` | `std::logic_error` |
+| `IndexOutOfBoundsException` | `std::out_of_range` |
+| `NullPointerException` | `std::runtime_error` |
+| `ArithmeticException` | `std::runtime_error` |
+| `NumberFormatException` | `std::invalid_argument` |
+| `Error` | `std::runtime_error` |
+
+> ⚠️ Integer division by zero is **not** a catchable C++ exception (it is undefined behavior / SIGFPE). Use explicit checks or `std::invalid_argument`.
+
 | `finally { }` | ⚠️ | Emitted as a **comment + trailing block**, not guaranteed to execute | C++ has no `finally`; use RAII destructors. The emitted code runs unconditionally after the `catch` block **only when no exception is thrown**. |
 | `throw expr` | ✅ | `throw expr;` | |
 | `throw` (bare rethrow) | ✅ | `throw std::runtime_error("exception");` | |
@@ -460,8 +522,8 @@ auto test() {
     try {
         const auto x = 1;
     }
-    catch (Exception& e) {
-        ktox::println(e);
+    catch (std::exception& e) {
+        ktox::println(e.what());
     }
     // finally:   ⚠️ Not truly guaranteed to execute
     ktox::println("done");
@@ -552,11 +614,12 @@ auto test() {
 The following issues will cause the generated C++ code to **fail to compile** without manual fixes:
 
 1. **`finally` block** — emitted as a comment + trailing code, not as a guaranteed-execution block. Use RAII destructors.
-2. **String templates with non-numeric types** — `std::to_string(myObject)` does not compile unless a matching overload is provided. Use `ktox::toString(obj)` (requires `operator<<`) or explicit conversion.
-3. **`object` companion static fields** — emitted as `static auto name = value;` which is not valid C++. Specify the type explicitly.
-4. **Destructuring declarations** — emitted as a `/* unsupported */` comment. Rewrite as C++17 structured bindings: `auto [a, b] = expr;`.
-5. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
-6. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table. Ensure at least one `virtual` method exists.
-7. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
-8. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
-9. **`sealed class` subclass enforcement** — sealed classes are emitted as abstract classes; the compiler does not enforce that all subclasses are declared in the same file.
+2. **`object` / `companion object` static fields without explicit type** — `static auto name = value;` is not valid C++. Workaround: annotate with `@NativeName` or explicitly specify the type.
+3. **Lambda implicit `it`** — `it` is not implicitly declared in the C++ lambda; declare the parameter name explicitly.
+4. **`is` type check on non-polymorphic types** — `dynamic_cast` requires a virtual function table. Ensure at least one `virtual` method exists.
+5. **`super.method()`** — emitted verbatim; invalid C++. Use `Base::method(args)`.
+6. **Named arguments** — argument names are ignored; all arguments are passed positionally. Reorder arguments to match the C++ parameter order if you used named arguments out of order in Kotlin.
+7. **`sealed class` subclass enforcement** — sealed classes are emitted as abstract classes; the compiler does not enforce that all subclasses are declared in the same file.
+8. **`try` as an expression** (e.g. `val x = try { … } catch { … }`) — not yet supported; emits `/* unsupported */`. Restructure to a `var` + `try` block statement.
+9. **Integer division by zero** — `1 / 0` is undefined behavior in C++ and triggers SIGFPE (not a catchable exception). Use explicit bounds checks.
+10. **`val` with mutable collections** — `val m = mutableMapOf<K,V>()` emits `const auto m = std::unordered_map<K,V>{}` which prevents inserting elements. Use `var` for mutable collections.

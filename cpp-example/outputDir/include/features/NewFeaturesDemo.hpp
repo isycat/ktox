@@ -57,7 +57,7 @@ namespace com {
             }
 
             std::string demoDestructuring() {
-                const auto pair = Pair(10, "hello");
+                const auto pair = std::make_pair(10, "hello");
                 const auto [num, str] = pair;
                 return "" + ktox::toString(str) + ":" + ktox::toString(num) + "";
             }
