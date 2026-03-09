@@ -89,6 +89,10 @@
     .md-nav__icon.md-icon {
         display: none !important;
     }
+
+    .md-sidebar.md-sidebar--primary {
+        width: 10rem !important;
+    }
 }
 
 .md-typeset h1 {
@@ -104,7 +108,7 @@
 }
 
 .md-header__source {
-    width: 112px;
+    width: 11.2em;
     margin-left: 0 !important;
 }
 
