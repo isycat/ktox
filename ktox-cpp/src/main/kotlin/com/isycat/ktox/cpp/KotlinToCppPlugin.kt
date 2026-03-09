@@ -1,5 +1,7 @@
 package com.isycat.ktox.cpp
 
+import com.isycat.ktox.cpp.gradle.CompileCppTask
+import com.isycat.ktox.cpp.gradle.RunCppTask
 import com.isycat.ktox.cpp.gradle.TranspileKotlinToCppTask
 import com.isycat.ktox.cpp.transpiler.CppFileTranspiler
 import org.gradle.api.Plugin
@@ -15,6 +17,7 @@ class KotlinToCppPlugin : Plugin<Project> {
         val extension = project.extensions.create("kotlinToCpp", KotlinToCppExtension::class.java)
 
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/cpp"))
+        val cppBinaryDir = project.layout.buildDirectory.dir("generated/cpp-binary")
 
         project.tasks.register("transpileKotlinToCpp", TranspileKotlinToCppTask::class.java) { task ->
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
@@ -30,6 +33,25 @@ class KotlinToCppPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.description = "Transpiles Kotlin source files to C++."
+            task.group = "build"
+        }
+
+        project.tasks.register("compileCpp", CompileCppTask::class.java) { task ->
+            task.inputDirectory.convention(extension.outputDirectory)
+            task.outputDirectory.convention(cppBinaryDir)
+            task.mainFunction.convention(extension.mainFunction)
+            task.mainHeader.convention(extension.mainHeader)
+            task.cppStandard.convention(extension.cppStandard)
+            task.failOnCppErrors.convention(extension.failOnCppErrors)
+            task.dependsOn("transpileKotlinToCpp")
+            task.description = "Compiles the transpiled C++ output."
+            task.group = "build"
+        }
+
+        project.tasks.register("runCpp", RunCppTask::class.java) { task ->
+            task.binaryDirectory.convention(cppBinaryDir)
+            task.dependsOn("compileCpp")
+            task.description = "Runs the compiled C++ binary."
             task.group = "build"
         }
 
@@ -55,7 +77,11 @@ abstract class KotlinToCppExtension {
     abstract val rootNamespace: Property<String>
     abstract val copyKtoxLib: Property<Boolean>
     abstract val failOnKotlinErrors: Property<Boolean>
+    abstract val failOnCppErrors: Property<Boolean>
     abstract val outputDirectory: DirectoryProperty
+    abstract val mainFunction: Property<String>
+    abstract val mainHeader: Property<String>
+    abstract val cppStandard: Property<String>
 
     init {
         includePackages.convention(emptyList())
@@ -63,5 +89,9 @@ abstract class KotlinToCppExtension {
         rootNamespace.convention("")
         copyKtoxLib.convention(true)
         failOnKotlinErrors.convention(true)
+        failOnCppErrors.convention(true)
+        mainFunction.convention("")
+        mainHeader.convention("Main.hpp")
+        cppStandard.convention("c++17")
     }
 }
