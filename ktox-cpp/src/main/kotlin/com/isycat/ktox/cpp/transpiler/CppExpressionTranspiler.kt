@@ -288,20 +288,39 @@ class CppExpressionTranspiler(
     }
 
     override fun transpileTry(expression: KtTryExpression, context: TranspilerContext) {
-        writer.beginBlock("try")
-        transpileBlock(expression.tryBlock, context)
-        writer.endBlock()
-        for (catch in expression.catchClauses) {
-            val param = catch.catchParameter
-            val paramType = param?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "std::exception"
-            val paramName = param?.name ?: "e"
-            writer.beginBlock("catch ($paramType& $paramName)")
-            catch.catchBody?.let { transpile(it, context) }
-            writer.endBlock()
+        val finallyBlock = expression.finallyBlock
+        val hasCatches = expression.catchClauses.isNotEmpty()
+
+        if (finallyBlock != null) {
+            // Wrap in an anonymous scope so the RAII ScopeGuard is destroyed on scope exit,
+            // guaranteeing the finally body runs whether the try block exits normally or via
+            // an exception (including uncaught ones that propagate past the catch clauses).
+            writer.beginBlock("")
+            writer.beginBlock("auto __finally = ktox::ScopeGuard([&]")
+            transpile(finallyBlock.finalExpression, context)
+            writer.endBlock(");")
         }
-        expression.finallyBlock?.let { finally ->
-            writer.line("// finally:")
-            transpile(finally.finalExpression, context)
+
+        if (hasCatches) {
+            writer.beginBlock("try")
+            transpileBlock(expression.tryBlock, context)
+            writer.endBlock()
+            for (catch in expression.catchClauses) {
+                val param = catch.catchParameter
+                val paramType = param?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "std::exception"
+                val paramName = param?.name ?: "e"
+                writer.beginBlock("catch ($paramType& $paramName)")
+                catch.catchBody?.let { transpile(it, context) }
+                writer.endBlock()
+            }
+        } else {
+            // No catch clauses: emit the try body directly.
+            // The ScopeGuard (if any) handles finally semantics via RAII.
+            transpileBlock(expression.tryBlock, context)
+        }
+
+        if (finallyBlock != null) {
+            writer.endBlock()
         }
     }
 
@@ -892,6 +911,8 @@ class CppExpressionTranspiler(
         "keys" -> "ktox::keys($receiver)"
         "values" -> "ktox::values($receiver)"
         "entries" -> "$receiver"
+        // Kotlin exception.message → C++ std::exception::what()
+        "message" -> "$receiver.what()"
         else -> if (propName in fileTranspiler.computedPropertyNames) {
             "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
         } else {

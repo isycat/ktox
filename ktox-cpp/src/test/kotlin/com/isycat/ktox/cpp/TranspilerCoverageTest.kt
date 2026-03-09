@@ -475,7 +475,7 @@ class TranspilerCoverageTest {
     }
 
     @Test
-    fun `operator times emits free operator* function`() {
+    fun `operator times emits free operator asterisk function`() {
         val cpp = transpileSource(
             """
             class Vec(val x: Int, val y: Int) {

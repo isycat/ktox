@@ -30,6 +30,17 @@ namespace com {
                 return "no exception";
             }
 
+            std::string demoExceptionMessage() {
+                try {
+                    throw std::invalid_argument("bad input");
+                }
+                catch (std::invalid_argument& e) {
+                    const auto msg = e.what();
+                    return "caught: " + ktox::toString(msg) + "";
+                }
+                return "no exception";
+            }
+
             int32_t demoNestedTryCatch() {
                 auto result = 0;
                 try {
@@ -66,6 +77,34 @@ namespace com {
                     return "other";
                 }
                 return "none";
+            }
+
+            int32_t demoTryFinally() {
+                auto result = 0;
+                {
+                    auto __finally = ktox::ScopeGuard([&] {
+                        result += 10;
+                    });
+                    result = 1;
+                }
+                return result;
+            }
+
+            std::string demoTryCatchFinally() {
+                std::string status = "start";
+                {
+                    auto __finally = ktox::ScopeGuard([&] {
+                        status += "-done";
+                    });
+                    try {
+                        status = "try";
+                        throw std::runtime_error("oops");
+                    }
+                    catch (std::runtime_error& e) {
+                        status = "caught";
+                    }
+                }
+                return status;
             }
 
         } // namespace features
