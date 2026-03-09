@@ -53,6 +53,9 @@
 
     .md-typeset code {
         filter: brightness(1.3);
+        border-radius: 0.5em;
+        border: 0.1em solid #222;
+        box-shadow: 0 0 0.4em #000000;
     }
 }
 
