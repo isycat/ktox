@@ -9,18 +9,19 @@ docs_dir: docs
 theme:
   name: material
   logo: assets/ktox.png
+  favicon: assets/favicon.png
   icon:
     logo: assets/ktox.png
   palette:
     - scheme: default
       primary: indigo
-      accent: blue
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - scheme: slate
       primary: indigo
-      accent: blue
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to light mode
@@ -29,6 +30,9 @@ theme:
     - navigation.top
     - search.highlight
     - content.code.copy
+
+extra_css:
+  - assets/extra.css
 
 markdown_extensions:
   - admonition
