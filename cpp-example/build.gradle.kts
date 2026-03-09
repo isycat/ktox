@@ -12,4 +12,6 @@ kotlinToCpp {
     rootNamespace = "com.example"
     // Output directory for generated C++ headers (committed to source control)
     outputDirectory = layout.projectDirectory.dir("outputDir/include")
+    // C++ entry point: calls com::example::main() in the generated Main.hpp
+    mainFunction = "com::example::main"
 }
