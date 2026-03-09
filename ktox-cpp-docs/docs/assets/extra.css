@@ -4,6 +4,10 @@
     --md-accent-fg-color--transparent: #c987f11a;
 }
 
+.md-footer {
+    display: none !important;
+}
+
 .md-header__title--active .md-header__ellipsis {
     display: flex;
     align-items: center;
