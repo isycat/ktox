@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtSuperTypeEntry
 
 object CppClassTranspiler : KtClassTranspiler {
 
@@ -46,7 +47,18 @@ object CppClassTranspiler : KtClassTranspiler {
             ?.joinToString(", ") { it.text }
             ?: ""
 
-        val classHeader = if (superClass != null) "class $name : public $superClass" else "class $name"
+        // Additional interfaces (KtSuperTypeEntry, no constructor args) appear as
+        // additional public bases in C++ multiple inheritance.
+        val extraBases = cls.superTypeListEntries
+            .filterIsInstance<KtSuperTypeEntry>()
+            .mapNotNull { it.typeReference?.text?.substringBefore("<")?.trim() }
+
+        val allBases = listOfNotNull(superClass) + extraBases
+        val classHeader = if (allBases.isNotEmpty()) {
+            "class $name : ${allBases.joinToString(", ") { "public $it" }}"
+        } else {
+            "class $name"
+        }
         writer.beginBlock(classHeader)
         writer.dedent()
         writer.line("public:")
@@ -307,9 +319,14 @@ object CppClassTranspiler : KtClassTranspiler {
                     writer.line("inline $returnType operator[]($className& a, $idxType k) { return a.get(k); }")
                 }
                 funcName == "set" -> {
-                    val idxType = params.getOrNull(0)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    val valType = params.getOrNull(1)?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    writer.line("inline void operator[]($className& a, $idxType k, $valType v) { a.set(k, v); }")
+                    // C++ subscript operator can only take exactly one argument in addition to the
+                    // implicit object parameter.  A two-argument set(k, v) cannot be represented as
+                    // operator[]  — skip the overload and leave the named method callable as a.set(k, v).
+                }
+                funcName == "invoke" -> {
+                    // operator() is emitted as a member function by CppFunctionTranspiler
+                    // (renaming `invoke` → `operator()`).  A free-function overload is not
+                    // valid in C++ for operator() — no additional emission needed here.
                 }
                 BINARY_OPERATOR_MAP.containsKey(funcName) -> {
                     val op = BINARY_OPERATOR_MAP[funcName]!!

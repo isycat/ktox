@@ -125,6 +125,12 @@ std::optional<T> takeIf(T obj, F predicate) {
 }
 
 template<typename T, typename F>
+std::optional<T> takeUnless(T obj, F predicate) {
+    if (!predicate(obj)) return obj;
+    return std::nullopt;
+}
+
+template<typename T, typename F>
 T& apply(T& obj, F block) {
     block(obj);
     return obj;
@@ -182,10 +188,23 @@ C sorted(C container) {
     return container;
 }
 
+// sortedWith: sort with a custom comparator (Kotlin's sortedWith equivalent)
+template<typename C, typename F>
+C sortedWith(C container, F comparator) {
+    std::sort(container.begin(), container.end(), comparator);
+    return container;
+}
+
 template<typename C>
 C reversed(C container) {
     std::reverse(container.begin(), container.end());
     return container;
+}
+
+// reversed specialization for std::string (needed because std::string isn't sequence-copyable via template above)
+inline std::string reversed(std::string s) {
+    std::reverse(s.begin(), s.end());
+    return s;
 }
 
 // joinToString

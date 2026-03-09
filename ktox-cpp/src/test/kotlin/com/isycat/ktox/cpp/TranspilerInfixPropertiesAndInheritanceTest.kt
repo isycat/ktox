@@ -253,8 +253,14 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             }
             """.trimIndent(),
         )
-        // Static const should also be accessible via Config::DEFAULT_PORT
-        assertContains(cpp, "static constexpr auto DEFAULT_PORT = 8080;")
+        // The same static constexpr member is also verified in the full class block above;
+        // this additional check confirms the member appears (redundant but explicit).
+        assertContains(
+            cpp,
+            """
+                static constexpr auto DEFAULT_PORT = 8080;
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------

@@ -97,6 +97,13 @@ import com.example.features.demoReversedString
 import com.example.features.demoTrimStartEnd
 import com.example.features.demoPair
 import com.example.features.demoWith
+import com.example.features.demoNewTakeUnless
+import com.example.features.demoLastOrNull
+import com.example.features.demoReversed
+import com.example.features.demoSortedWith
+import com.example.features.demoMultiInterface
+import com.example.features.demoCar
+import com.example.features.demoInvoke
 import com.example.math.Calculator
 
 /**
@@ -248,4 +255,13 @@ fun main() {
     println(demoTrimStartEnd())
     println(demoPair())
     println(demoWith())
+
+    // ---------- new features: takeUnless, lastOrNull{}, reversed, sortedWith, multi-interface, super, invoke ----------
+    println(demoNewTakeUnless())
+    println(demoLastOrNull())
+    println(demoReversed())
+    println(demoSortedWith())
+    println(demoMultiInterface())
+    println(demoCar())
+    println(demoInvoke())
 }
