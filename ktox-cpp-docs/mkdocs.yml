@@ -13,20 +13,15 @@ theme:
   icon:
     logo: assets/ktox.png
   palette:
-    - scheme: default
-      primary: indigo
-      accent: custom
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
     - scheme: slate
-      primary: indigo
+      primary: black
       accent: custom
-      toggle:
-        icon: material/brightness-4
-        name: Switch to light mode
   features:
     - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - toc.integrate
+    - toc.follow
     - navigation.top
     - search.highlight
     - content.code.copy
