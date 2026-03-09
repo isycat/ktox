@@ -6,6 +6,8 @@ package com.example.features
  *   `try { } catch (e: Exception) { }` → `try { } catch (std::exception& e) { }`
  *   `try { } catch (e: RuntimeException) { }` → `try { } catch (std::runtime_error& e) { }`
  *   `e.message` → `e.what()`  (via normal dot access)
+ *   `try { } finally { }` → RAII ktox::ScopeGuard wrapping the body
+ *   `try { } catch { } finally { }` → RAII ktox::ScopeGuard wrapping the try/catch
  */
 
 fun demoThrowAndCatch(): String {
@@ -22,6 +24,16 @@ fun demoCatchWithMessage(): String {
         throw RuntimeException("test error")
     } catch (e: Exception) {
         return "error"
+    }
+    return "no exception"
+}
+
+fun demoExceptionMessage(): String {
+    try {
+        throw IllegalArgumentException("bad input")
+    } catch (e: IllegalArgumentException) {
+        val msg = e.message
+        return "caught: $msg"
     }
     return "no exception"
 }
@@ -57,3 +69,27 @@ fun demoMultipleCatches(): String {
     }
     return "none"
 }
+
+fun demoTryFinally(): Int {
+    var result = 0
+    try {
+        result = 1
+    } finally {
+        result += 10
+    }
+    return result
+}
+
+fun demoTryCatchFinally(): String {
+    var status = "start"
+    try {
+        status = "try"
+        throw RuntimeException("oops")
+    } catch (e: RuntimeException) {
+        status = "caught"
+    } finally {
+        status += "-done"
+    }
+    return status
+}
+

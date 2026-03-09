@@ -23,6 +23,16 @@ struct Any {
     virtual std::string toString() const { return "Any"; }
 };
 
+// RAII scope guard for Kotlin finally blocks.
+// Runs the cleanup function when the guard goes out of scope (normal exit or exception).
+struct ScopeGuard {
+    std::function<void()> cleanup;
+    ScopeGuard(std::function<void()> fn) : cleanup(std::move(fn)) {}
+    ~ScopeGuard() { if (cleanup) cleanup(); }
+    ScopeGuard(const ScopeGuard&) = delete;
+    ScopeGuard& operator=(const ScopeGuard&) = delete;
+};
+
 // Range support for Kotlin's .. operator
 template<typename T>
 struct Range {
