@@ -61,7 +61,7 @@
 
 .md-tabs,
 [data-md-color-primary=black] .md-header {
-    background-color: #1a181f;
+    background-color: #1a181f !important;
 }
 
 [dir=ltr] .md-nav--integrated>.md-nav__list>.md-nav__item--active .md-nav--secondary {
