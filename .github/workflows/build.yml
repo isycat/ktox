@@ -32,5 +32,5 @@ jobs:
       - name: Build and test example
         run: ./gradlew --project-dir example build
 
-      - name: Build and test cpp-example
-        run: ./gradlew --project-dir cpp-example build
+      - name: Build and run cpp-example
+        run: ./gradlew --project-dir cpp-example build runCpp
