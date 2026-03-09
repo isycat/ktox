@@ -33,7 +33,8 @@ namespace com {
 
             std::string demoNewAlso() {
                 std::string log = "";
-                const auto result = ktox::also(42, [&](auto& it) {
+                auto x = 42;
+                const auto result = ktox::also(x, [&](auto& it) {
                 log = "value=" + ktox::toString(it) + "";
 });
                 return "" + ktox::toString(result) + ":" + ktox::toString(log) + "";
@@ -56,6 +57,14 @@ namespace com {
                 return result;
             }
 
+            int32_t demoNewTakeUnless() {
+                const auto n = 7;
+                const auto result = ktox::takeUnless(n, [&](auto& it) {
+                return it > 100;
+}).value_or(-1);
+                return result;
+            }
+
             std::string demoDestructuring() {
                 const auto pair = std::make_pair(10, "hello");
                 const auto [num, str] = pair;
@@ -64,12 +73,14 @@ namespace com {
 
             int32_t demoTypealias() {
                 const Score score = 100;
-                return transform(score);
+                return transform(score, [&](int32_t n) {
+                return n + 50;
+});
             }
 
             int32_t demoFunctionType() {
-                const Transformer doubled = [&](auto& it) {
-                it * 2;
+                const Transformer doubled = [&](int32_t x) {
+                return x * 2;
 };
                 return applyTwice(3, doubled);
             }
@@ -78,6 +89,114 @@ namespace com {
                 const std::string name = "World";
                 const auto count = 42;
                 return "Hello, " + ktox::toString(name) + "! Count: " + ktox::toString(count) + "";
+            }
+
+            std::string demoLastOrNull() {
+                const auto nums = std::vector{1, 2, 3, 4, 5, 6};
+                const auto lastEven = ([&]() -> std::optional<std::decay_t<decltype(nums.back())>> { auto __it = std::find_if(nums.rbegin(), nums.rend(), [&](auto& it) {
+                return it % 2 == 0;
+}); return __it != nums.rend() ? std::optional{*__it} : std::nullopt; })();
+                return "lastEven=" + ktox::toString(lastEven.value_or(-1)) + "";
+            }
+
+            std::string demoReversed() {
+                const std::string s = "hello";
+                const auto nums = std::vector{1, 2, 3};
+                const auto rev = ktox::reversed(nums);
+                return "" + ktox::toString(ktox::reversed(s)) + ":" + ktox::toString(rev.size()) + "";
+            }
+
+            std::string demoSortedWith() {
+                const auto nums = std::vector{3, 1, 4, 1, 5, 9, 2, 6};
+                const auto desc = ktox::sortedWith(nums, [&](auto a, auto b) {
+                return b - a;
+});
+                return "first=" + ktox::toString(desc.front()) + "";
+            }
+
+            class Printable {
+            public:
+                virtual std::string print() = 0;
+                virtual ~Printable() = default;
+            };
+
+            class Serializable {
+            public:
+                virtual std::string serialize() = 0;
+                virtual ~Serializable() = default;
+            };
+
+            class Document : public Printable, public Serializable {
+            public:
+                std::string content;
+
+                Document(std::string content) : content(content) {}
+
+                virtual std::string print() {
+                    return content;
+                }
+
+                virtual std::string serialize() {
+                    return "doc:" + ktox::toString(content) + "";
+                }
+
+            };
+
+            std::string demoMultiInterface() {
+                auto d = Document("hello");
+                return "" + ktox::toString(d.print()) + "," + ktox::toString(d.serialize()) + "";
+            }
+
+            class Vehicle {
+            public:
+                std::string brand;
+
+                Vehicle(std::string brand) : brand(brand) {}
+
+                virtual std::string describe() {
+                    return "Vehicle:" + ktox::toString(brand) + "";
+                }
+
+                virtual ~Vehicle() = default;
+
+            };
+
+            class Car : public Vehicle {
+            public:
+                std::string model;
+
+                Car(std::string brand, std::string model) : Vehicle(brand), model(model) {}
+
+                virtual std::string describe() {
+                    return Vehicle::describe() + ":" + ktox::toString(model) + "";
+                }
+
+            };
+
+            std::string demoCar() {
+                auto c = Car("Toyota", "Corolla");
+                return c.describe();
+            }
+
+            class Multiplier {
+            public:
+                int32_t factor;
+
+                Multiplier(int32_t factor) : factor(factor) {}
+
+                int32_t operator()(int32_t x) {
+                    return x * factor;
+                }
+
+            };
+
+            int32_t demoInvoke() {
+                auto triple = Multiplier(3);
+                return triple(5);
+            }
+
+            [[noreturn]] void panic(std::string msg) {
+                throw std::runtime_error(msg);
             }
 
         } // namespace features

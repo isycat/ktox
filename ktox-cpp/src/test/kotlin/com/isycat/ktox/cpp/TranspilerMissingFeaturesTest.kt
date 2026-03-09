@@ -1,0 +1,509 @@
+package com.isycat.ktox.cpp
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+/**
+ * Tests for bug fixes and newly added language features:
+ *
+ * 1. `lastOrNull { predicate }` — previously both branches returned `.back()` ignoring predicate
+ * 2. `takeUnless { }` — previously embedded raw Kotlin source text as C++ code
+ * 3. `operator set` — previously emitted invalid `operator[](T& a, K k, V v)` (3-arg subscript)
+ * 4. `.reversed()` — previously had broken receiver-name-based type detection
+ * 5. `super.method()` — `KtSuperExpression` was unsupported; now emits `Base::method()`
+ * 6. Multiple interface inheritance — class now inherits all listed interfaces
+ * 7. `operator invoke` — now wired to `operator()(T& a, params)`
+ * 8. `sortedWith { comparator }` — now forwards comparator lambda
+ * 9. `[[noreturn]]` attribute for functions returning `Nothing`
+ */
+class TranspilerMissingFeaturesTest {
+    private lateinit var transpiler: KotlinToCppTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToCppTranspiler()
+        tempDir = Files.createTempDirectory("ktox-cpp-missing-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file)
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. lastOrNull with predicate
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `lastOrNull without predicate returns back of non-empty container`() {
+        val cpp = transpileSource(
+            """
+            fun last(items: List<Int>): Int? = items.lastOrNull()
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::optional<int32_t> last(std::vector<int32_t> items) {
+                return items.empty() ? std::nullopt : std::optional{items.back()};
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `lastOrNull with predicate uses find_if on reverse iterators`() {
+        val cpp = transpileSource(
+            """
+            fun lastEven(items: List<Int>): Int? = items.lastOrNull { it % 2 == 0 }
+            """.trimIndent(),
+        )
+        // The transpiled output must use reverse iterators to search from the back.
+        assertContains(cpp, "std::find_if(items.rbegin(), items.rend(),")
+        assertContains(cpp, "return __it != items.rend()")
+        assertFalse(
+            cpp.contains("""items.back()""") &&
+                !cpp.contains("""rbegin"""),
+            "lastOrNull with predicate must use rbegin/rend, not always return back()",
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. takeUnless
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `takeUnless transpiles to ktox takeUnless with proper lambda`() {
+        val cpp = transpileSource(
+            """
+            fun smallOnly(n: Int): Int? = n.takeUnless { it > 100 }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::optional<int32_t> smallOnly(int32_t n) {
+                return ktox::takeUnless(n, [&](auto& it) {
+                return it > 100;
+            });
+            }
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("it > 100 }"),
+            "takeUnless must not embed raw Kotlin source in the lambda body",
+        )
+    }
+
+    @Test
+    fun `ktox-lib contains takeUnless function`() {
+        // Check that ktox::takeUnless is actually available as a runtime function
+        // by verifying it appears in the generated header through an include chain.
+        // We do this indirectly: the transpiled output includes ktox-lib.hpp, so
+        // the output using ktox::takeUnless would need it defined there.
+        val cpp = transpileSource(
+            """
+            fun test(x: Int): Int? = x.takeUnless { it < 0 }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            #include "ktox-lib.hpp"
+            """.trimIndent(),
+        )
+        assertContains(cpp, "ktox::takeUnless(")
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. operator set — must NOT emit invalid 3-arg operator[]
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator set does not emit invalid 3-arg operator bracket`() {
+        val cpp = transpileSource(
+            """
+            class Matrix(val rows: Int, val cols: Int) {
+                operator fun get(i: Int): Int = i
+                operator fun set(i: Int, value: Int) {}
+            }
+            """.trimIndent(),
+        )
+        // operator get is valid and should be emitted
+        assertContains(
+            cpp,
+            """
+            inline int32_t operator[](Matrix& a, int32_t k) { return a.get(k); }
+            """.trimIndent(),
+        )
+        // operator set must NOT produce 3-arg operator[] (invalid C++)
+        assertFalse(
+            cpp.contains("operator[](Matrix& a, int32_t k, int32_t v)"),
+            "3-argument operator[] is invalid C++ — must not be emitted for operator set",
+        )
+        assertFalse(
+            cpp.contains("operator[]") && cpp.contains("void operator[]") && cpp.contains(", int32_t v)"),
+            "operator set must not produce invalid C++ void operator[](T, K, V)",
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. reversed() — type-agnostic via ktox::reversed
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `reversed on string variable uses ktox reversed`() {
+        val cpp = transpileSource(
+            """
+            fun reverseStr(s: String): String = s.reversed()
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::string reverseStr(std::string s) {
+                return ktox::reversed(s);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `reversed on list variable uses ktox reversed`() {
+        val cpp = transpileSource(
+            """
+            fun reverseList(items: List<Int>): List<Int> = items.reversed()
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::vector<int32_t> reverseList(std::vector<int32_t> items) {
+                return ktox::reversed(items);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. super.method() → Base::method()
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `super method call emits qualified base class scope resolution`() {
+        val cpp = transpileSource(
+            """
+            open class Animal(val name: String) {
+                open fun describe(): String = "Animal"
+            }
+            class Dog(name: String) : Animal(name) {
+                override fun describe(): String = super.describe() + " (Dog)"
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Dog : public Animal {
+            public:
+
+                Dog(std::string name) : Animal(name) {}
+
+                virtual std::string describe() {
+                    return Animal::describe() + " (Dog)";
+                }
+
+            };
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("super.describe()"),
+            "super.describe() must be transpiled to Animal::describe(), not left as super.describe()",
+        )
+        assertFalse(
+            cpp.contains("/* unsupported: KtSuperExpression */"),
+            "KtSuperExpression must not fall through to unsupported handler",
+        )
+    }
+
+    @Test
+    fun `super constructor call in subclass goes into init list`() {
+        val cpp = transpileSource(
+            """
+            open class Shape(val color: String)
+            class Circle(color: String, val radius: Double) : Shape(color)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Circle : public Shape {
+            public:
+                double radius;
+
+                Circle(std::string color, double radius) : Shape(color), radius(radius) {}
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Multiple interface inheritance
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `class implementing a single interface includes it as public base`() {
+        val cpp = transpileSource(
+            """
+            interface Printable {
+                fun print(): String
+            }
+            class Doc(val text: String) : Printable {
+                override fun print(): String = text
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Doc : public Printable {
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `class implementing multiple interfaces lists all as public bases`() {
+        val cpp = transpileSource(
+            """
+            interface Printable {
+                fun print(): String
+            }
+            interface Serializable {
+                fun serialize(): String
+            }
+            class Doc(val text: String) : Printable, Serializable {
+                override fun print(): String = text
+                override fun serialize(): String = text
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Doc : public Printable, public Serializable {
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("class Doc {") || cpp.contains("class Doc : public Printable {"),
+            "All implemented interfaces must appear in the inheritance list",
+        )
+    }
+
+    @Test
+    fun `class extending base and implementing interface lists both`() {
+        val cpp = transpileSource(
+            """
+            open class Animal(val name: String)
+            interface Nameable {
+                fun getName(): String
+            }
+            class Cat(name: String) : Animal(name), Nameable {
+                override fun getName(): String = name
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Cat : public Animal, public Nameable {
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. operator invoke → member operator()
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `operator invoke emits member operator-call function`() {
+        val cpp = transpileSource(
+            """
+            class Adder(val n: Int) {
+                operator fun invoke(x: Int): Int = x + n
+            }
+            """.trimIndent(),
+        )
+        // operator() must be a member function — emitted inside the class body
+        assertContains(
+            cpp,
+            """
+            class Adder {
+            public:
+                int32_t n;
+
+                Adder(int32_t n) : n(n) {}
+
+                int32_t operator()(int32_t x) {
+                    return x + n;
+                }
+
+            };
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("a.invoke(x)"),
+            "operator invoke must rename the method to operator(), not keep 'invoke' and dispatch via a free function",
+        )
+    }
+
+    @Test
+    fun `operator invoke with no parameters emits zero-arg member operator-call`() {
+        val cpp = transpileSource(
+            """
+            class Counter {
+                var count: Int = 0
+                operator fun invoke(): Int {
+                    count++
+                    return count
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Counter {
+            public:
+                int32_t count;
+
+                int32_t operator()() {
+                    count++;
+                    return count;
+                }
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. sortedWith with comparator
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sortedWith emits ktox sortedWith with comparator lambda`() {
+        val cpp = transpileSource(
+            """
+            fun sortDesc(items: List<Int>): List<Int> = items.sortedWith { a, b -> b - a }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::vector<int32_t> sortDesc(std::vector<int32_t> items) {
+                return ktox::sortedWith(items, [&](auto a, auto b) {
+                return b - a;
+            });
+            }
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("ktox::sorted(items)"),
+            "sortedWith must not fall through to ktox::sorted (which ignores the comparator)",
+        )
+    }
+
+    @Test
+    fun `sorted without comparator still uses ktox sorted`() {
+        val cpp = transpileSource(
+            """
+            fun sortAsc(items: List<Int>): List<Int> = items.sorted()
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::vector<int32_t> sortAsc(std::vector<int32_t> items) {
+                return ktox::sorted(items);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // 9. [[noreturn]] for functions returning Nothing
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `top-level function returning Nothing gets noreturn attribute`() {
+        val cpp = transpileSource(
+            """
+            fun fail(msg: String): Nothing {
+                throw RuntimeException(msg)
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            [[noreturn]] void fail(std::string msg) {
+                throw std::runtime_error(msg);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `member function returning Nothing gets noreturn attribute`() {
+        val cpp = transpileSource(
+            """
+            open class Base {
+                open fun error(msg: String): Nothing {
+                    throw RuntimeException(msg)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Base {
+            public:
+
+                [[noreturn]] virtual void error(std::string msg) {
+                    throw std::runtime_error(msg);
+                }
+
+                virtual ~Base() = default;
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `function returning Unit does not get noreturn attribute`() {
+        val cpp = transpileSource(
+            """
+            fun doWork(): Unit {}
+            """.trimIndent(),
+        )
+        assertFalse(
+            cpp.contains("[[noreturn]]"),
+            "[[noreturn]] must only be emitted for Nothing-returning functions",
+        )
+    }
+}

@@ -15,6 +15,7 @@
 #include "features/MapOperationsDemo.hpp"
 #include "features/ExceptionHandlingDemo.hpp"
 #include "features/AdditionalStringAndMiscDemo.hpp"
+#include "features/NewFeaturesDemo.hpp"
 #include "math/Calculator.hpp"
 
 // package: com.example
@@ -133,6 +134,13 @@ namespace com {
             println(demoTrimStartEnd());
             println(demoPair());
             println(demoWith());
+            println(demoNewTakeUnless());
+            println(demoLastOrNull());
+            println(demoReversed());
+            println(demoSortedWith());
+            println(demoMultiInterface());
+            println(demoCar());
+            println(demoInvoke());
         }
 
     } // namespace example
