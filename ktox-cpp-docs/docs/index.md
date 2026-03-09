@@ -1,7 +1,7 @@
 # ktox-cpp
 
 <p align="center">
-  <img src="assets/ktox.png" alt="ktox logo" width="256">
+  <img src="assets/ktox.png" alt="ktox logo" width="192">
 </p>
 
 **ktox-cpp** is the Kotlin-to-C++ transpiler module of the [KotlinToLua](https://github.com/isycat/KotlinToLua) project.  It converts Kotlin source files into idiomatic C++ header files (`#pragma once` / `.hpp`), leveraging modern C++ features such as `std::optional`, `std::vector`, `std::unordered_map`, structured bindings, and lambda expressions.
