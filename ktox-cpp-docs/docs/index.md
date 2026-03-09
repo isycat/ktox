@@ -1,3 +1,8 @@
+---
+hide:
+  - navigation
+---
+
 # ktox-cpp
 
 <p align="center">
