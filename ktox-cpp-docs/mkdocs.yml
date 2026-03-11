@@ -4,18 +4,12 @@ site_url: https://isycat.github.io/ktox-cpp-docs/
 repo_url: https://github.com/isycat/KotlinToLua
 #repo_name: GitHub
 
-docs_dir: docs
-
 theme:
   name: material
   logo: assets/ktox.png
-  favicon: assets/favicon.png
   icon:
     logo: assets/ktox.png
-  palette:
-    - scheme: slate
-      primary: black
-      accent: custom
+  favicon: assets/favicon.png
   features:
     - navigation.tabs
     - navigation.sections
@@ -25,24 +19,34 @@ theme:
     - navigation.top
     - search.highlight
     - content.code.copy
+  palette:
+    - scheme: slate
+      primary: black
+      accent: custom
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - admonition
+  - pymdownx.details
+  - tables
+  - toc:
+      permalink: true
 
 extra_css:
   - assets/extra.css
 
 extra_javascript:
-    - assets/extra.js
-
-markdown_extensions:
-  - admonition
-  - pymdownx.details
-  - pymdownx.superfences
-  - pymdownx.highlight:
-      anchor_linenums: true
-  - pymdownx.inlinehilite
-  - tables
-  - toc:
-      permalink: true
+  - assets/extra.js
 
 nav:
   - Home: index.md
-  - Language Coverage: LANGUAGE_COVERAGE.md
+  - Usage: usage.md
+  - Language Guide:
+      - Basics: basics.md
+      - Classes: classes.md
+      - Advanced: advanced.md
