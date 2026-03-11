@@ -49,7 +49,7 @@
 [data-md-color-scheme="default"][data-md-color-primary="black"],
 [data-md-color-scheme="slate"][data-md-color-primary="black"] {
     /*--md-typeset-a-color: #c987f1;*/
-    --md-typeset-a-color: #ffffff;
+    --md-typeset-a-color: #cc98e8;
     --md-default-bg-color: hsl(252, 14%, 7%);
     --md-code-bg-color: #16161c;
 
@@ -68,15 +68,16 @@
     background-color: #1a181f !important;
 }
 
+.md-tabs,
+.md-header--shadow {
+    border-bottom: 0.06rem solid #292929 !important;
+    box-shadow: 0 0 2.4rem #000;
+}
+
 [dir=ltr] .md-nav--integrated>.md-nav__list>.md-nav__item--active .md-nav--secondary {
     /*border-color: #282A34FF;*/
     border-color: #241f2c;
     border-width: 0.2rem;
-}
-
-.md-tabs,
-.md-header--shadow {
-    box-shadow: 0 0 24px #000;
 }
 
 @media screen and (max-width: 76.234375em) {
