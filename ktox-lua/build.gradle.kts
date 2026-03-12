@@ -1,7 +1,20 @@
 plugins {
     kotlin("jvm")
     `java-gradle-plugin`
-    `maven-publish`
+    id("com.isycat.publishing")
+}
+
+mavenCentralPublishing {
+    groupId = "com.isycat.ktox"
+    artifactId = "ktox-lua"
+    name = "ktox Lua"
+    description = "Kotlin-to-Lua transpiler Gradle plugin"
+    url = "https://github.com/isycat/KotlinToLua"
+    developerId = "isycat"
+    license {
+        name = "Apache-2.0"
+        url = "https://github.com/isycat/KotlinToLua"
+    }
 }
 
 repositories {
@@ -40,14 +53,6 @@ gradlePlugin {
         create("kotlinToLua") {
             id = "com.isycat.ktox.lua"
             implementationClass = "com.isycat.ktox.lua.KotlinToLuaPlugin"
-        }
-    }
-}
-
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
         }
     }
 }

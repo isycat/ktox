@@ -4,5 +4,5 @@ plugins {
 
 allprojects {
     group = "com.isycat.ktox"
-    version = "1.0.0"
+    version = properties["version"] ?: "0.0.1"
 }

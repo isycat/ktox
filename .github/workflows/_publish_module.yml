@@ -1,0 +1,71 @@
+name: Reusable Publish Workflow
+
+on:
+  workflow_call:
+    inputs:
+      module:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      ref:
+        required: true
+        type: string
+    secrets:
+        CENTRAL_USERNAME:
+            required: true
+        CENTRAL_PASSWORD:
+            required: true
+        GPG_PRIVATE_KEY:
+            required: true
+        GPG_PASSPHRASE:
+            required: true
+
+jobs:
+  # Check if the tag push is on the main branch
+  check_branch:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      is_on_main: ${{ steps.check.outputs.is_on_main }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: check
+        run: |
+          if git branch -r --contains ${{ github.sha }} | grep -q "origin/main"; then
+            echo "is_on_main=true" >> $GITHUB_OUTPUT
+          else
+            echo "is_on_main=false" >> $GITHUB_OUTPUT
+          fi
+
+  publish:
+    needs: [check_branch]
+    if: |
+      always() &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'push' && needs.check_branch.outputs.is_on_main == 'true'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      - name: Publish to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_version: ${{ inputs.version }}
+          ORG_GRADLE_PROJECT_centralUsername: ${{ secrets.CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_centralPassword: ${{ secrets.CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_gpgKey: ${{ secrets.GPG_PRIVATE_KEY }}
+          ORG_GRADLE_PROJECT_gpgPassphrase: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          ./gradlew :${{ inputs.module }}:publishMavenPublicationToSonatypeCentralRepository
