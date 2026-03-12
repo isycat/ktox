@@ -1,3 +1,6 @@
+group = "com.isycat"
+version = properties["version"] ?: "0.0.1"
+
 plugins {
     `java-library`
     kotlin("jvm")
@@ -5,7 +8,7 @@ plugins {
 }
 
 mavenCentralPublishing {
-    groupId = "com.isycat.ktox"
+    groupId = "com.isycat"
     artifactId = "ktox-core"
     name = "ktox Core"
     description = "Core library for Kotlin-to-X transpilers"
