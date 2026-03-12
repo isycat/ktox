@@ -1,4 +1,4 @@
-name: Reusable Publish Workflow
+name: Reusable Maven Central Publish Workflow
 
 on:
   workflow_call:
@@ -13,14 +13,14 @@ on:
         required: true
         type: string
     secrets:
-        CENTRAL_USERNAME:
-            required: true
-        CENTRAL_PASSWORD:
-            required: true
-        GPG_PRIVATE_KEY:
-            required: true
-        GPG_PASSPHRASE:
-            required: true
+      CENTRAL_USERNAME:
+        required: true
+      CENTRAL_PASSWORD:
+        required: true
+      GPG_PRIVATE_KEY:
+        required: true
+      GPG_PASSPHRASE:
+        required: true
 
 jobs:
   # Check if the tag push is on the main branch
