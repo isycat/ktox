@@ -1,7 +1,20 @@
 plugins {
     kotlin("jvm")
     `java-gradle-plugin`
-    `maven-publish`
+    id("com.isycat.publishing")
+}
+
+mavenCentralPublishing {
+    groupId = "com.isycat.ktox"
+    artifactId = "ktox-cpp"
+    name = "ktox C++"
+    description = "Kotlin-to-C++ transpiler Gradle plugin"
+    url = "https://github.com/isycat/KotlinToLua"
+    developerId = "isycat"
+    license {
+        name = "Apache-2.0"
+        url = "https://github.com/isycat/KotlinToLua"
+    }
 }
 
 repositories {
@@ -30,14 +43,6 @@ gradlePlugin {
         create("kotlinToCpp") {
             id = "com.isycat.ktox.cpp"
             implementationClass = "com.isycat.ktox.cpp.KotlinToCppPlugin"
-        }
-    }
-}
-
-publishing {
-    publications {
-        create<MavenPublication>("maven") {
-            from(components["java"])
         }
     }
 }
