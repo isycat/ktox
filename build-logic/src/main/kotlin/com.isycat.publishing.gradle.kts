@@ -134,10 +134,7 @@ configure<PublishingExtension> {
     repositories {
         maven {
             name = "SonatypeCentral"
-            val releasesRepoUrl = uri(
-                "https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/",
-            )
-            url = releasesRepoUrl
+            url = (uri("https://ossrh-staging-api.central.sonatype.com/service/local/"))
             credentials {
                 username = project.findProperty("centralUsername")?.toString()
                 password = project.findProperty("centralPassword")?.toString()

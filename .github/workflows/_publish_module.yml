@@ -76,3 +76,29 @@ jobs:
           # Strip 'release-' prefix if present
           CLEAN_VERSION="${RAW_VERSION#release-}"
           ORG_GRADLE_PROJECT_version="$CLEAN_VERSION" ./gradlew :${{ inputs.module }}:publishAllPublicationsToSonatypeCentralRepository
+
+      - name: Finalize deployment on Sonatype Central
+        if: success()
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+          CENTRAL_USERNAME: ${{ secrets.CENTRAL_USERNAME }}
+          CENTRAL_PASSWORD: ${{ secrets.CENTRAL_PASSWORD }}
+        run: |
+          # Strip 'release-' prefix if present
+          CLEAN_VERSION="${RAW_VERSION#release-}"
+          
+          # Extract the namespace (groupId) from the project properties
+          # We pass the version to ensure successful configuration
+          NAMESPACE=$(ORG_GRADLE_PROJECT_version="$CLEAN_VERSION" ./gradlew :${{ inputs.module }}:properties -q | grep "^group:" | awk '{print $2}')
+          
+          if [ -z "$NAMESPACE" ]; then
+            echo "Error: Could not extract namespace (groupId) from project."
+            exit 1
+          fi
+          
+          echo "Finalizing deployment for namespace: $NAMESPACE"
+          
+          # Use the Portal API to signal that the upload is complete
+          # This must be done from the same IP as the upload
+          curl -v -X POST "https://central.sonatype.com/api/v1/manual/upload/defaultRepository/$NAMESPACE" \
+            -u "$CENTRAL_USERNAME:$CENTRAL_PASSWORD"
