@@ -50,33 +50,6 @@ configure<PublishingExtension> {
     publications {
         create<MavenPublication>("maven") {
             from(components["java"])
-
-            // Use project.version, falling back to what's provided via ORG_GRADLE_PROJECT_version or -Pversion
-            version = project.version.toString()
-
-            pom {
-                name.set(project.provider { extension.name })
-                description.set(project.provider { extension.description })
-                url.set(project.provider { extension.url })
-                licenses {
-                    license {
-                        val metadata = extension.licenseMetadata
-                        name.set(project.provider { metadata.name })
-                        url.set(project.provider { metadata.url })
-                    }
-                }
-                developers {
-                    developer {
-                        id.set(project.provider { extension.developerId })
-                        name.set(extension.developerName)
-                    }
-                }
-                scm {
-                    connection.set(extension.scmUrl)
-                    developerConnection.set(extension.scmDevUrl)
-                    url.set(project.provider { extension.url })
-                }
-            }
         }
     }
 
@@ -102,16 +75,58 @@ configure<PublishingExtension> {
             )
         }
 
-        val mavenPublication = publications.named<MavenPublication>("maven").get()
-        mavenPublication.artifactId = extension.artifactId
-        mavenPublication.groupId = extension.groupId
+        // Set project identity for correctly mapped project dependencies in other modules' POMs
+        project.group = extension.groupId
+        configure<org.gradle.api.plugins.BasePluginExtension> {
+            archivesName.set(extension.artifactId)
+        }
 
+        publications.withType<MavenPublication>().configureEach {
+            // Set standard GAV for the main "maven" publication
+            if (name == "maven") {
+                artifactId = extension.artifactId
+                groupId = extension.groupId
+            }
+            version = project.version.toString()
+
+            pom {
+                name.set(project.provider { extension.name })
+                description.set(project.provider { extension.description })
+                url.set(project.provider { extension.url })
+                licenses {
+                    license {
+                        val licenseMetadata = extension.licenseMetadata
+                        name.set(project.provider { licenseMetadata.name })
+                        url.set(project.provider { licenseMetadata.url })
+                    }
+                }
+                developers {
+                    developer {
+                        id.set(project.provider { extension.developerId })
+                        name.set(extension.developerName)
+                    }
+                }
+                scm {
+                    connection.set(extension.scmUrl)
+                    developerConnection.set(extension.scmDevUrl)
+                    url.set(project.provider { extension.url })
+                }
+            }
+        }
+
+        val mavenPublication = publications.named<MavenPublication>("maven").get()
         configure<SigningExtension> {
             val gpgKey = project.findProperty("gpgKey")?.toString()
             val gpgPassphrase = project.findProperty("gpgPassphrase")?.toString()
             if (!gpgKey.isNullOrEmpty()) {
                 useInMemoryPgpKeys(gpgKey, gpgPassphrase)
                 sign(mavenPublication)
+                // Also sign plugin markers if they exist
+                publications.withType<MavenPublication>().configureEach {
+                    if (name != "maven") {
+                        sign(this)
+                    }
+                }
             }
         }
     }
@@ -120,8 +135,7 @@ configure<PublishingExtension> {
         maven {
             name = "SonatypeCentral"
             val releasesRepoUrl = uri("https://central.sonatype.com/api/v1/publish/deployments/maven2/")
-            val snapshotsRepoUrl = uri("https://s01.oss.sonatype.org/content/repositories/snapshots/")
-            url = if (version.toString().endsWith("SNAPSHOT")) snapshotsRepoUrl else releasesRepoUrl
+            url = releasesRepoUrl
             credentials {
                 username = project.findProperty("centralUsername")?.toString()
                 password = project.findProperty("centralPassword")?.toString()

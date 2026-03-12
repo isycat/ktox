@@ -1,3 +1,6 @@
+group = "com.isycat"
+version = properties["version"] ?: "0.0.1"
+
 plugins {
     kotlin("jvm")
     `java-gradle-plugin`
@@ -5,7 +8,7 @@ plugins {
 }
 
 mavenCentralPublishing {
-    groupId = "com.isycat.ktox"
+    groupId = "com.isycat"
     artifactId = "ktox-cpp"
     name = "ktox C++"
     description = "Kotlin-to-C++ transpiler Gradle plugin"
