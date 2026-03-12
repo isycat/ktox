@@ -38,3 +38,7 @@ build/
 .idea/
 *.iml
 .DS_Store
+
+# Include important files
+!.github/
+!.editorconfig
