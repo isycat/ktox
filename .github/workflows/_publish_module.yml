@@ -100,5 +100,5 @@ jobs:
           
           # Use the Portal API to signal that the upload is complete
           # This must be done from the same IP as the upload
-          curl -v -X POST "https://central.sonatype.com/api/v1/manual/upload/defaultRepository/$NAMESPACE" \
+          curl -v -X POST https://ossrh-staging-api.central.sonatype.com/manual/upload/defaultRepository/$NAMESPACE" \
             -u "$CENTRAL_USERNAME:$CENTRAL_PASSWORD"
