@@ -63,10 +63,12 @@ jobs:
 
       - name: Publish to Maven Central
         env:
-          ORG_GRADLE_PROJECT_version: ${{ inputs.version }}
+          RAW_VERSION: ${{ inputs.version }}
           ORG_GRADLE_PROJECT_centralUsername: ${{ secrets.CENTRAL_USERNAME }}
           ORG_GRADLE_PROJECT_centralPassword: ${{ secrets.CENTRAL_PASSWORD }}
           ORG_GRADLE_PROJECT_gpgKey: ${{ secrets.GPG_PRIVATE_KEY }}
           ORG_GRADLE_PROJECT_gpgPassphrase: ${{ secrets.GPG_PASSPHRASE }}
         run: |
-          ./gradlew :${{ inputs.module }}:publishAllPublicationsToSonatypeCentralRepository
+          # Strip 'release-' prefix if present
+          CLEAN_VERSION="${RAW_VERSION#release-}"
+          ORG_GRADLE_PROJECT_version="$CLEAN_VERSION" ./gradlew :${{ inputs.module }}:publishAllPublicationsToSonatypeCentralRepository
