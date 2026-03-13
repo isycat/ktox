@@ -182,7 +182,7 @@ end
 function demoWith()
     local v = Vec2:new(10, 20)
     return (function(self)
-    return self.x + self.y
+        return self.x + self.y
     end)(v)
 end
 
