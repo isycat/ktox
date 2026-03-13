@@ -1,18 +1,7 @@
-# KotlinToLua (ktox)
+# `ktox 0.1.0`
 
 A modular Kotlin source-to-source transpiler framework. Feed it a `.kt` file, get valid target-language source back.
 
-## Modules
-
-| Module | Purpose |
-|--------|---------|
-| `ktox-annotations` | Shared Kotlin annotations (`@NativeName`, `@ReplaceReferencesWithLiteral`, …) |
-| `ktox` | PSI bootstrapping (`KotlinParser`), annotation utilities, element extensions |
-| `ktox-core` | **Language-agnostic** AST traversal, dispatch, and transpiler interfaces |
-| `ktox-lua` | Kotlin → Lua transpiler (implements ktox-core interfaces) |
-| `ktox-cpp` | Kotlin → C++ transpiler (implements ktox-core interfaces) |
-| `ktox-lua-docs` | MkDocs documentation site for the Lua transpiler |
-| `ktox-cpp-docs` | MkDocs documentation site for the C++ transpiler |
 
 ## The Core Tenet
 
@@ -35,6 +24,19 @@ Examples of decisions that belong in the **language module**:
 - How to represent `null` (`nil` vs `std::nullopt` vs `None`)
 - Whether `class` becomes a `struct`, a `class`, a table, etc.
 
+
+## Modules
+
+| Module | Purpose                                                                                                                                                    |
+|--------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ktox-annotations` | Shared Kotlin annotations for API definitions that need/want more complex mapping (`@NativeName`, `@ReplaceReferencesWithLiteral`, …)                      |
+| `ktox-core` | PSI bootstrapping (`KotlinParser`), annotation utilities, element extensions, and **language-agnostic** AST traversal, dispatch, and transpiler interfaces |
+| `ktox-lua` | Kotlin → Lua transpiler (implements ktox-core interfaces)                                                                                                  |
+| `ktox-cpp` | Kotlin → C++ transpiler (implements ktox-core interfaces)                                                                                                  |
+| `ktox-lua-docs` | MkDocs documentation site for the Lua transpiler                                                                                                           |
+| `ktox-cpp-docs` | MkDocs documentation site for the C++ transpiler                
+
+
 ## Building
 
 ```sh
@@ -42,17 +44,18 @@ Examples of decisions that belong in the **language module**:
 git submodule update --init --recursive
 
 # Build everything
-JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64 ./gradlew build
+./gradlew build
 
 # Run tests
-JAVA_HOME=/usr/lib/jvm/temurin-21-jdk-amd64 ./gradlew test
+./gradlew test
 ```
+
 
 ## Adding a new target language
 
 1. Create a new Gradle module (e.g. `ktox-python`).
 2. Depend on `ktox-core`.
-3. Implement the transpiler interfaces (`KtFileTranspiler`, `KtClassTranspiler`, `KtFunctionTranspiler`, `KtPropertyTranspiler`, `KtExpressionTranspiler`, etc.).
-4. Register your transpilers in a `KtFileTranspiler` subclass and wire up a task/entry point.
+3. Implement the transpiler interfaces (e.g., `KtFileTranspiler`, `KtClassTranspiler`, `KtFunctionTranspiler`, `KtPropertyTranspiler`, `KtExpressionTranspiler`).
+4. Register your transpilers in a `KtFileTranspiler` subclass and wire up a `KotlinParser` subclass (see `KotlinToLuaTranspiler` for an example).
 
-You should **never** need to modify `ktox-core` to add a new language.
+**Our ideal**: you should **never** need `ktox-core` changes to add a new language.
