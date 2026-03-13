@@ -1,9 +1,9 @@
 package com.isycat.ktox.core
 
-import kotlin.reflect.KClass
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import kotlin.reflect.KClass
 
 private const val NATIVE_NAME = "NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
@@ -15,14 +15,12 @@ private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLitera
  * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
  *   `"set"` matches property accessor targets.
  */
-fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
-    return annotationEntries
+fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? =
+    annotationEntries
         .firstOrNull { entry ->
             entry.shortName?.asString() == NATIVE_NAME &&
                 useSiteMatches(entry, useSiteTarget)
-        }
-        ?.let { stringArgument(it, 0) }
-}
+        }?.let { stringArgument(it, 0) }
 
 /**
  * Read the `@ReplaceReferencesWithLiteral` value from a PSI element,
@@ -33,17 +31,24 @@ fun KtAnnotated.replaceReferencesWithLiteral(): String? =
         .firstOrNull { it.shortName?.asString() == REPLACE_REFERENCES_WITH_LITERAL }
         ?.let { stringArgument(it, 0) }
 
-private fun useSiteMatches(entry: KtAnnotationEntry, expected: String?): Boolean {
-    val actual = entry.useSiteTarget
-        ?.getAnnotationUseSiteTarget()
-        ?.renderName
+private fun useSiteMatches(
+    entry: KtAnnotationEntry,
+    expected: String?,
+): Boolean {
+    val actual =
+        entry.useSiteTarget
+            ?.getAnnotationUseSiteTarget()
+            ?.renderName
     return actual == expected
 }
 
 /**
  * Returns the value of a string argument from the annotation entry at the given index.
  */
-fun stringArgument(entry: KtAnnotationEntry, index: Int): String? {
+fun stringArgument(
+    entry: KtAnnotationEntry,
+    index: Int,
+): String? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
     val expression = arg.getArgumentExpression()
     if (expression is KtStringTemplateExpression) {
@@ -56,15 +61,18 @@ fun stringArgument(entry: KtAnnotationEntry, index: Int): String? {
  * Returns the value of a class argument (e.g., `SomeClass::class`) from the
  * annotation entry at the given index.
  */
-fun <T : Any> classArgument(entry: KtAnnotationEntry, index: Int): KClass<out T>? {
+fun <T : Any> classArgument(
+    entry: KtAnnotationEntry,
+    index: Int,
+): KClass<out T>? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
     val expression = arg.getArgumentExpression() ?: return null
     val shortName = expression.text.removeSuffix("::class")
-    
+
     // We try to resolve the FQN of the class using the imports in the file.
     val file = entry.containingKtFile
     val fqn = resolveFqn(shortName, file) ?: shortName
-    
+
     return try {
         @Suppress("UNCHECKED_CAST")
         val cls = Class.forName(fqn)
@@ -74,7 +82,10 @@ fun <T : Any> classArgument(entry: KtAnnotationEntry, index: Int): KClass<out T>
     }
 }
 
-private fun resolveFqn(shortName: String, file: org.jetbrains.kotlin.psi.KtFile): String? {
+private fun resolveFqn(
+    shortName: String,
+    file: org.jetbrains.kotlin.psi.KtFile,
+): String? {
     for (import in file.importDirectives) {
         val fqn = import.importedFqName?.asString() ?: continue
         if (fqn.endsWith(".$shortName") || fqn == shortName) {
@@ -89,7 +100,10 @@ private fun resolveFqn(shortName: String, file: org.jetbrains.kotlin.psi.KtFile)
  * Returns the value of an enum argument (e.g., `AnnotationTarget.CLASS`)
  * from the annotation entry at the given index.
  */
-fun enumArgument(entry: KtAnnotationEntry, index: Int): String? {
+fun enumArgument(
+    entry: KtAnnotationEntry,
+    index: Int,
+): String? {
     val arg = entry.valueArguments.getOrNull(index) ?: return null
     val expression = arg.getArgumentExpression() ?: return null
     return expression.text.substringAfterLast('.')

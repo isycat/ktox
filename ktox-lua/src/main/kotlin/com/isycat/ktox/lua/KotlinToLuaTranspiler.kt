@@ -33,12 +33,10 @@ class KotlinToLuaTranspiler : KotlinParser() {
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File> = listOf(sourceFile),
     ): String {
-        // Parse all files once so the same KtFile instances are used for both the
-        // BindingContext analysis and the transpilation pass.
+        // Parse all files once so the same KtFile instances are used
         val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
         val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
         val allFiles = parsedByPath.values.toList()
-        val bindingContext = buildBindingContext(allFiles)
         return LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
@@ -46,7 +44,6 @@ class KotlinToLuaTranspiler : KotlinParser() {
             symbolIndex,
             kotlinRelativePath,
             allFiles,
-            bindingContext,
         ).transpile()
     }
 
@@ -66,7 +63,6 @@ class KotlinToLuaTranspiler : KotlinParser() {
         val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
         val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
         val allFiles = parsedByPath.values.toList()
-        val bindingContext = buildBindingContext(allFiles)
         return LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
@@ -74,7 +70,6 @@ class KotlinToLuaTranspiler : KotlinParser() {
             symbolIndex,
             kotlinRelativePath,
             allFiles,
-            bindingContext,
         ).transpileWithMapping()
     }
 

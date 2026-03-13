@@ -83,7 +83,7 @@ abstract class TranspileKotlinToCppTask : DefaultTask() {
                     }
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                     val result = transpiler.transpileWithMapping(
-                        ktFile, skipPackages, rootPkg, symbolIndex, relativePath, allKtFiles,
+                        ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles,
                     )
                     if (result.content.isNotBlank()) {
                         val hppRelative = relativePath.removeSuffix(".kt") + ".hpp"

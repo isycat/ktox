@@ -1,19 +1,14 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.cli.common.CLIConfigurationKeys
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
-import org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.cli.jvm.compiler.TopDownAnalyzerFacadeForJVM
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
-import org.jetbrains.kotlin.load.kotlin.PackagePartProvider
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
-import org.jetbrains.kotlin.resolve.BindingContext
 import java.io.File
 
 /**
@@ -46,6 +41,7 @@ open class KotlinParser : AutoCloseable {
             disposable,
             CompilerConfiguration().apply {
                 put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
+                put(CommonConfigurationKeys.MODULE_NAME, "ktox-module")
             },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         )
@@ -129,29 +125,5 @@ open class KotlinParser : AutoCloseable {
 
     override fun close() {
         Disposer.dispose(disposable)
-    }
-
-    /**
-     * Run the Kotlin type-inference analyser over [files] and return the resulting
-     * [BindingContext].  The context can be used to accurately determine whether any
-     * [org.jetbrains.kotlin.psi.KtCallExpression] is a constructor call (via
-     * [com.isycat.ktox.core.isConstructorCall]).
-     *
-     * All [files] must have been created with the same [project] (i.e. via [psiFactory]
-     * or [parseFile]).
-     */
-    fun buildBindingContext(files: List<KtFile>): BindingContext {
-        val configuration =
-            CompilerConfiguration().apply {
-                put(CLIConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
-                put(CommonConfigurationKeys.MODULE_NAME, "ktox-module")
-            }
-        return TopDownAnalyzerFacadeForJVM.analyzeFilesWithJavaIntegration(
-            project,
-            files,
-            CliBindingTrace(project),
-            configuration,
-            { _ -> PackagePartProvider.Empty },
-        ).bindingContext
     }
 }

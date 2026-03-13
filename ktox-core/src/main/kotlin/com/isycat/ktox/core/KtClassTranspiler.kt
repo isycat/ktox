@@ -70,7 +70,10 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
      * [transpileClassDeclaration] instead of duplicating the member-type filter and the
      * `context.transpileDefault(member)` loop.
      */
-    fun transpileBodyDeclarations(cls: KtClass, context: TranspilerContext) {
+    fun transpileBodyDeclarations(
+        cls: KtClass,
+        context: TranspilerContext,
+    ) {
         cls.body?.declarations?.forEach { member ->
             when (member) {
                 is KtNamedFunction,
