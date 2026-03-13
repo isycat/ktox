@@ -5,8 +5,6 @@ pluginManagement {
     }
 }
 
-includeBuild("build-logic")
-
 rootProject.name = "ktox"
 
 include("ktox-core")
