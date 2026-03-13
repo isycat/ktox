@@ -20,9 +20,11 @@ on:
 
 jobs:
     publish:
-        uses: isycat/maven-central-publisher/.github/workflows/publish.yml@v1
+        uses: isycat/maven-central-publisher/.github/workflows/publish.yml@v1.1
         with:
             module: ktox-lua
             version: ${{ github.event_name == 'workflow_dispatch' && inputs.version || github.ref_name }}
             ref: ${{ github.event_name == 'workflow_dispatch' && (inputs.commit || 'main') || github.ref_name }}
+            submodules: |
+                ktox-annotations
         secrets: inherit
