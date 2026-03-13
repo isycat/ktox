@@ -28,9 +28,9 @@ dependencies {
     implementation(project(":ktox-core"))
     implementation(project(":ktox-annotations"))
     implementation(gradleApi())
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
-    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
 kotlin {

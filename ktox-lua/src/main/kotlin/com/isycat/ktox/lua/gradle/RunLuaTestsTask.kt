@@ -5,6 +5,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
 import org.luaj.vm2.lib.DebugLib
@@ -32,6 +33,7 @@ import java.io.File
  * ```
  * Then run: `./gradlew runLuaTests`
  */
+@DisableCachingByDefault
 abstract class RunLuaTestsTask : DefaultTask() {
     /**
      * Root directory containing the generated `.lua` files produced by

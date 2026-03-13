@@ -10,7 +10,10 @@ import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 import java.io.File
 
 /**
@@ -53,10 +56,12 @@ internal fun resolveRelativePath(
  * mirroring the original package structure so that `foo/Bar.kt` becomes
  * `foo/Bar.lua`.
  */
+@DisableCachingByDefault
 abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
     /** Source directories containing Kotlin files to transpile. */
     @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectories: ConfigurableFileCollection
 
     /** Root directory where generated `.lua` files are written. */
