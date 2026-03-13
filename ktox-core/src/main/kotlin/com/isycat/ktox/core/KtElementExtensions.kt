@@ -1,5 +1,6 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -7,7 +8,7 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtConstructorCalleeExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -102,10 +103,18 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
  * if its callee name starts with an uppercase letter.
  */
 fun KtCallExpression.isConstructorCall(): Boolean {
+    if (isKnownConstructorCall()) return true
     val callee = calleeExpression as? KtNameReferenceExpression ?: return false
     val name = callee.getReferencedName()
     return name.isNotEmpty() && name[0].isUpperCase()
 }
+
+fun KtCallExpression.isKnownConstructorCall(): Boolean =
+    when (val callee = calleeExpression ?: return false) {
+        is KtNameReferenceExpression -> callee
+        is KtDotQualifiedExpression -> callee.selectorExpression as? KtNameReferenceExpression
+        else -> return false
+    }?.mainReference?.resolve() is KtClassOrObject
 
 /**
  * Returns `true` when [this] is a direct call to a list/array/set constructor
