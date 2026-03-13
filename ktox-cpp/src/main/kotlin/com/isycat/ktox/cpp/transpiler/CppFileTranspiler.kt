@@ -15,14 +15,12 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtTypeAlias
 import org.jetbrains.kotlin.psi.KtTypeParameter
-import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
 
 class CppFileTranspiler(
@@ -30,11 +28,8 @@ class CppFileTranspiler(
     private val skipIncludePackages: Set<String> = DEFAULT_SKIP_INCLUDE_PACKAGES,
     private val rootNamespace: String = "",
     private val symbolIndex: Map<String, String> = emptyMap(),
-    private val kotlinRelativePath: String = file.name,
     allFiles: List<KtFile> = listOf(file),
-    val bindingContext: BindingContext = BindingContext.EMPTY,
 ) : KtFileTranspiler(file, allFiles) {
-
     internal val writer = CppWriter()
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
@@ -60,7 +55,8 @@ class CppFileTranspiler(
 
     /** Names of `enum class` declarations in this file. */
     internal val enumClassNames: Set<String> by lazy {
-        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+        file.declarations
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
             .filter { it.isEnum() }
             .mapNotNull { it.name }
             .toSet()
@@ -68,7 +64,8 @@ class CppFileTranspiler(
 
     /** Names of `object` declarations that are singleton (non-companion) in this file. */
     internal val objectSingletonNames: Set<String> by lazy {
-        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+        file.declarations
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
             .filter { !it.isCompanion() }
             .mapNotNull { it.name }
             .toSet()
@@ -76,7 +73,8 @@ class CppFileTranspiler(
 
     /** Names of classes in this file that have a companion object (static member access via `::`). */
     internal val companionClasses: Set<String> by lazy {
-        file.declarations.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+        file.declarations
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
             .filter { it.companionObjects.isNotEmpty() }
             .mapNotNull { it.name }
             .toSet()
@@ -100,10 +98,12 @@ class CppFileTranspiler(
                 for (member in decl.body?.declarations ?: continue) {
                     if (member is org.jetbrains.kotlin.psi.KtProperty) {
                         val hasGetter = member.getter?.bodyExpression != null
-                        val isLazy = member.delegate?.expression?.let {
-                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                ?.calleeExpression?.text == "lazy"
-                        } == true
+                        val isLazy =
+                            member.delegate?.expression?.let {
+                                (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                    ?.calleeExpression
+                                    ?.text == "lazy"
+                            } == true
                         if (hasGetter || isLazy) member.name?.let { result.add(it) }
                     }
                 }
@@ -246,13 +246,16 @@ class CppFileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
             if (skipIncludePackages.any { fqn.startsWith(it) }) continue
-            val rawPath = symbolIndex[fqn] ?: run {
-                val p = fqn.replace('.', '/')
-                if (rootNamespace.isNotEmpty()) {
-                    val prefix = rootNamespace.replace('.', '/') + "/"
-                    if (p.startsWith(prefix)) p.removePrefix(prefix) else p
-                } else p
-            }
+            val rawPath =
+                symbolIndex[fqn] ?: run {
+                    val p = fqn.replace('.', '/')
+                    if (rootNamespace.isNotEmpty()) {
+                        val prefix = rootNamespace.replace('.', '/') + "/"
+                        if (p.startsWith(prefix)) p.removePrefix(prefix) else p
+                    } else {
+                        p
+                    }
+                }
             val headerPath = if (rawPath.contains('.')) rawPath else "$rawPath.hpp"
             if (included.add(headerPath)) {
                 writer.line("#include \"$headerPath\"")
@@ -260,11 +263,12 @@ class CppFileTranspiler(
             // Collect the package portion of the FQN as a C++ namespace string.
             val importPkg = fqn.substringBeforeLast('.', "")
             if (importPkg.isNotEmpty()) {
-                val adjustedPkg = if (rootNamespace.isNotEmpty() && importPkg.startsWith(rootNamespace)) {
-                    importPkg.removePrefix("$rootNamespace.").replace(".", "::")
-                } else {
-                    importPkg.replace(".", "::")
-                }
+                val adjustedPkg =
+                    if (rootNamespace.isNotEmpty() && importPkg.startsWith(rootNamespace)) {
+                        importPkg.removePrefix("$rootNamespace.").replace(".", "::")
+                    } else {
+                        importPkg.replace(".", "::")
+                    }
                 if (adjustedPkg.isNotEmpty()) namespaces.add(adjustedPkg)
             }
         }
@@ -278,12 +282,13 @@ class CppFileTranspiler(
         func.valueParameters.joinToString(", ") { param ->
             val name = param.name ?: "_"
             val rawType = param.typeReference?.text ?: "auto"
-            val type = if (param.isVarArg) {
-                val inner = mapType(rawType)
-                "std::initializer_list<$inner>"
-            } else {
-                mapType(rawType)
-            }
+            val type =
+                if (param.isVarArg) {
+                    val inner = mapType(rawType)
+                    "std::initializer_list<$inner>"
+                } else {
+                    mapType(rawType)
+                }
             val default = param.defaultValue?.text?.let { " = $it" } ?: ""
             "$type $name$default"
         }
@@ -313,7 +318,6 @@ class CppFileTranspiler(
         override val expressionTranspiler: CppExpressionTranspiler,
         val fileTranspiler: CppFileTranspiler,
     ) : TranspilerContext {
-        override val bindingContext: BindingContext get() = fileTranspiler.bindingContext
         override val hasMain: Boolean get() = fileTranspiler.hasMain
 
         override fun expression(element: KtElement?): String {
@@ -333,66 +337,70 @@ class CppFileTranspiler(
         override fun makeInner(
             writer: TranspilerWriter,
             expressionTranspiler: KtExpressionTranspiler,
-        ): TranspilerContext = CppTranspilerContext(
-            writer,
-            expressionTranspiler as? CppExpressionTranspiler ?: this.expressionTranspiler,
-            fileTranspiler,
-        )
+        ): TranspilerContext =
+            CppTranspilerContext(
+                writer,
+                expressionTranspiler as? CppExpressionTranspiler ?: this.expressionTranspiler,
+                fileTranspiler,
+            )
     }
 
     companion object {
-        val DEFAULT_SKIP_INCLUDE_PACKAGES: Set<String> = setOf(
-            "kotlin.",
-            "kotlinx.",
-            "java.",
-            "javax.",
-            "com.isycat.ktox.annotations",
-        )
+        val DEFAULT_SKIP_INCLUDE_PACKAGES: Set<String> =
+            setOf(
+                "kotlin.",
+                "kotlinx.",
+                "java.",
+                "javax.",
+                "com.isycat.ktox.annotations",
+            )
 
-        val KOTLIN_TYPE_TO_CPP: Map<String, String> = mapOf(
-            "Int" to "int32_t",
-            "Long" to "int64_t",
-            "Short" to "int16_t",
-            "Byte" to "int8_t",
-            "Float" to "float",
-            "Double" to "double",
-            "Boolean" to "bool",
-            "Char" to "char",
-            "String" to "std::string",
-            "Unit" to "void",
-            "Any" to "ktox::Any",
-            "Nothing" to "void",
-            "Number" to "double",
-            // Kotlin exception hierarchy → C++ standard exceptions
-            "Throwable" to "std::exception",
-            "Exception" to "std::exception",
-            "RuntimeException" to "std::runtime_error",
-            "IllegalArgumentException" to "std::invalid_argument",
-            "IllegalStateException" to "std::logic_error",
-            "UnsupportedOperationException" to "std::logic_error",
-            "IndexOutOfBoundsException" to "std::out_of_range",
-            "NullPointerException" to "std::runtime_error",
-            "ArithmeticException" to "std::runtime_error",
-            "NumberFormatException" to "std::invalid_argument",
-            "Error" to "std::runtime_error",
-        )
+        val KOTLIN_TYPE_TO_CPP: Map<String, String> =
+            mapOf(
+                "Int" to "int32_t",
+                "Long" to "int64_t",
+                "Short" to "int16_t",
+                "Byte" to "int8_t",
+                "Float" to "float",
+                "Double" to "double",
+                "Boolean" to "bool",
+                "Char" to "char",
+                "String" to "std::string",
+                "Unit" to "void",
+                "Any" to "ktox::Any",
+                "Nothing" to "void",
+                "Number" to "double",
+                // Kotlin exception hierarchy → C++ standard exceptions
+                "Throwable" to "std::exception",
+                "Exception" to "std::exception",
+                "RuntimeException" to "std::runtime_error",
+                "IllegalArgumentException" to "std::invalid_argument",
+                "IllegalStateException" to "std::logic_error",
+                "UnsupportedOperationException" to "std::logic_error",
+                "IndexOutOfBoundsException" to "std::out_of_range",
+                "NullPointerException" to "std::runtime_error",
+                "ArithmeticException" to "std::runtime_error",
+                "NumberFormatException" to "std::invalid_argument",
+                "Error" to "std::runtime_error",
+            )
 
-        val KOTLIN_COLLECTION_TO_CPP: Map<String, String> = mapOf(
-            "List" to "std::vector",
-            "MutableList" to "std::vector",
-            "ArrayList" to "std::vector",
-            "Set" to "std::unordered_set",
-            "MutableSet" to "std::unordered_set",
-            "HashSet" to "std::unordered_set",
-            "LinkedHashSet" to "std::unordered_set",
-            "Map" to "std::unordered_map",
-            "MutableMap" to "std::unordered_map",
-            "HashMap" to "std::unordered_map",
-            "LinkedHashMap" to "std::unordered_map",
-            "Array" to "std::vector",
-            "Pair" to "std::pair",
-            "Triple" to "std::tuple",
-        )
+        val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =
+            mapOf(
+                "List" to "std::vector",
+                "MutableList" to "std::vector",
+                "ArrayList" to "std::vector",
+                "Set" to "std::unordered_set",
+                "MutableSet" to "std::unordered_set",
+                "HashSet" to "std::unordered_set",
+                "LinkedHashSet" to "std::unordered_set",
+                "Map" to "std::unordered_map",
+                "MutableMap" to "std::unordered_map",
+                "HashMap" to "std::unordered_map",
+                "LinkedHashMap" to "std::unordered_map",
+                "Array" to "std::vector",
+                "Pair" to "std::pair",
+                "Triple" to "std::tuple",
+            )
 
         fun kotlinTypeToCpp(kotlinType: String): String {
             val t = kotlinType.trim()
@@ -408,11 +416,12 @@ class CppFileTranspiler(
                 if (closeParen in 0 until arrowIdx) {
                     val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
                     val returnStr = t.substring(arrowIdx + 2).trim()
-                    val params = if (paramsStr.isBlank()) {
-                        ""
-                    } else {
-                        splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
-                    }
+                    val params =
+                        if (paramsStr.isBlank()) {
+                            ""
+                        } else {
+                            splitTypeArgs(paramsStr).joinToString(", ") { kotlinTypeToCpp(it) }
+                        }
                     val returnType = if (returnStr == "Unit") "void" else kotlinTypeToCpp(returnStr)
                     return "std::function<$returnType($params)>"
                 }
@@ -435,11 +444,19 @@ class CppFileTranspiler(
             var start = 0
             for (i in args.indices) {
                 when (args[i]) {
-                    '<' -> depth++
-                    '>' -> depth--
-                    ',' -> if (depth == 0) {
-                        result.add(args.substring(start, i).trim())
-                        start = i + 1
+                    '<' -> {
+                        depth++
+                    }
+
+                    '>' -> {
+                        depth--
+                    }
+
+                    ',' -> {
+                        if (depth == 0) {
+                            result.add(args.substring(start, i).trim())
+                            start = i + 1
+                        }
                     }
                 }
             }

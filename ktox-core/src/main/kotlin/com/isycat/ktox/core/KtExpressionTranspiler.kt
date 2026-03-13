@@ -45,7 +45,9 @@ import org.jetbrains.kotlin.psi.KtWhileExpression
  *   non-null string for use in a surrounding expression).
  */
 @JvmInline
-value class Inline(val value: Boolean) {
+value class Inline(
+    val value: Boolean,
+) {
     companion object {
         /** The expression is being transpiled as a statement written to the output writer. */
         val AS_STATEMENT = Inline(true)
@@ -65,7 +67,9 @@ value class Inline(val value: Boolean) {
  *   semantics.
  */
 @JvmInline
-value class AsImplicitReturn(val value: Boolean) {
+value class AsImplicitReturn(
+    val value: Boolean,
+) {
     companion object {
         /** This expression should produce the implicit return value of its enclosing block. */
         val YES = AsImplicitReturn(true)
@@ -358,7 +362,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
         if (isKnownNonConstructorCall(callee)) return transpileFunctionCall(e, context)
         val isConstructor =
-            e.isConstructorCall(context.bindingContext) ||
+            e.isConstructorCall() ||
                 // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
                 // third-party classes). BindingContext returns false when it cannot resolve the
                 // call; a simple unqualified uppercase name with no type args is treated as a
@@ -633,7 +637,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return
             }
 
-            else -> Unit
+            else -> {
+                Unit
+            }
         }
         transpileImplicitReturnValueExpression(expression, context)
     }

@@ -1,6 +1,5 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.descriptors.ConstructorDescriptor
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -19,8 +18,6 @@ import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
-import org.jetbrains.kotlin.resolve.BindingContext
-import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
 
 /**
  * Returns the 1-based Kotlin source line number of this PSI element by
@@ -99,17 +96,15 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
 /**
  * Returns `true` when [this] is a call to a class constructor.
  *
- * Uses the [BindingContext] to resolve the call to a
- * [org.jetbrains.kotlin.descriptors.ConstructorDescriptor].
- * Returns `false` when the context cannot resolve the call (e.g. [BindingContext.EMPTY]
- * or a type not on the analysis classpath).
- *
- * Callers that need to handle unresolved types (e.g. third-party classes not on the
- * analysis classpath) should apply their own heuristic on top of this.
+ * NOTE: Since the Kotlin K1 analysis API is deprecated in 2.3 and the modern
+ * Analysis API is not yet available in this project's build environment,
+ * we use a naming-based heuristic: a call is considered a constructor call
+ * if its callee name starts with an uppercase letter.
  */
-fun KtCallExpression.isConstructorCall(ctx: BindingContext): Boolean {
-    val rc = getResolvedCall(ctx) ?: return false
-    return rc.resultingDescriptor is ConstructorDescriptor
+fun KtCallExpression.isConstructorCall(): Boolean {
+    val callee = calleeExpression as? KtNameReferenceExpression ?: return false
+    val name = callee.getReferencedName()
+    return name.isNotEmpty() && name[0].isUpperCase()
 }
 
 /**

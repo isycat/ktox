@@ -1,7 +1,6 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtElement
-import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
 
 /**
@@ -10,13 +9,6 @@ import kotlin.reflect.KClass
 interface TranspilerContext {
     val writer: TranspilerWriter
     val expressionTranspiler: KtExpressionTranspiler
-
-    /**
-     * The [BindingContext] for the file(s) being transpiled.
-     * Used to accurately resolve call expressions to their descriptors
-     * (e.g. to detect constructor calls via [isConstructorCall]).
-     */
-    val bindingContext: BindingContext
 
     /**
      * Whether a `fun main()` was encountered during transpilation.

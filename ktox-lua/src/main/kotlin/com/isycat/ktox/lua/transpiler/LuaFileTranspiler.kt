@@ -29,7 +29,6 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.resolve.BindingContext
 import kotlin.reflect.KClass
 
 /**
@@ -51,7 +50,6 @@ class LuaFileTranspiler(
     private val symbolIndex: Map<String, String> = emptyMap(),
     private val kotlinRelativePath: String = file.name,
     allFiles: List<KtFile> = listOf(file),
-    val bindingContext: BindingContext = BindingContext.EMPTY,
 ) : KtFileTranspiler(file, allFiles) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
@@ -370,9 +368,10 @@ class LuaFileTranspiler(
      * prepending `self` to represent the extension receiver.
      */
     internal fun buildExtensionParamList(func: KtNamedFunction): String {
-        val valueParams = func.valueParameters.joinToString(", ") { param ->
-            if (param.isVarArg) "..." else param.name ?: "_"
-        }
+        val valueParams =
+            func.valueParameters.joinToString(", ") { param ->
+                if (param.isVarArg) "..." else param.name ?: "_"
+            }
         return if (valueParams.isEmpty()) "self" else "self, $valueParams"
     }
 
@@ -386,7 +385,10 @@ class LuaFileTranspiler(
      * For a vararg parameter `fun foo(vararg items: Int)`, emits:
      *   `local items = {...}`
      */
-    internal fun buildParamDefaults(func: KtNamedFunction, context: TranspilerContext): String {
+    internal fun buildParamDefaults(
+        func: KtNamedFunction,
+        context: TranspilerContext,
+    ): String {
         val lines = mutableListOf<String>()
         for (param in func.valueParameters) {
             if (param.isVarArg) {
@@ -428,9 +430,6 @@ class LuaFileTranspiler(
     ) : TranspilerContext {
         override val hasMain: Boolean
             get() = fileTranspiler.hasMain
-
-        override val bindingContext: BindingContext
-            get() = fileTranspiler.bindingContext
 
         override fun expression(element: KtElement?): String =
             if (element is KtExpression) expressionTranspiler.asExpression(element, this) else ""

@@ -40,7 +40,10 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
      * (pure Kotlin semantics — identical for every target language); non-companion
      * objects are forwarded to [transpileObjectDeclaration].
      */
-    override fun transpile(element: KtObjectDeclaration, context: TranspilerContext) {
+    override fun transpile(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
         if (element.isCompanion()) {
             // Kotlin semantics: companion object members belong to the enclosing class scope.
             transpileObjectMembers(element, context)
@@ -54,7 +57,10 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
      * Language modules provide the target-specific rendering here (e.g. Lua table,
      * C++ singleton struct).  Use [transpileObjectMembers] to traverse the body.
      */
-    fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext)
+    fun transpileObjectDeclaration(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    )
 
     /**
      * Traverse and transpile all body declarations of [element] using the registry.
@@ -64,7 +70,10 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
      * modules call this within [transpileObjectDeclaration] rather than duplicating the
      * `body.declarations.forEach { context.transpileDefault(it) }` loop.
      */
-    fun transpileObjectMembers(element: KtObjectDeclaration, context: TranspilerContext) {
+    fun transpileObjectMembers(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
         element.body?.declarations?.forEach { context.transpileDefault(it) }
     }
 }
@@ -86,7 +95,10 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
      * (Kotlin semantics — the same in every target language) then delegate to
      * [transpileNamedFunction] for target-specific rendering.
      */
-    override fun transpile(element: KtNamedFunction, context: TranspilerContext) {
+    override fun transpile(
+        element: KtNamedFunction,
+        context: TranspilerContext,
+    ) {
         if (element.replaceReferencesWithLiteral() != null) return
         transpileNamedFunction(element, context)
     }
@@ -97,7 +109,10 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
      * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
      * core [transpile]; implement only the target-specific rendering here.
      */
-    fun transpileNamedFunction(element: KtNamedFunction, context: TranspilerContext)
+    fun transpileNamedFunction(
+        element: KtNamedFunction,
+        context: TranspilerContext,
+    )
 }
 
 /**
@@ -117,7 +132,10 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
      * (Kotlin semantics — the same in every target language) then delegate to
      * [transpileProperty] for target-specific rendering.
      */
-    override fun transpile(element: KtProperty, context: TranspilerContext) {
+    override fun transpile(
+        element: KtProperty,
+        context: TranspilerContext,
+    ) {
         if (element.replaceReferencesWithLiteral() != null) return
         transpileProperty(element, context)
     }
@@ -128,7 +146,10 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
      * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
      * core [transpile]; implement only the target-specific rendering here.
      */
-    fun transpileProperty(element: KtProperty, context: TranspilerContext)
+    fun transpileProperty(
+        element: KtProperty,
+        context: TranspilerContext,
+    )
 }
 
 /**
