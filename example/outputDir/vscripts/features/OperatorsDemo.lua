@@ -105,8 +105,8 @@ end
 function demoElvisStandalone()
     local a = nil
     local b = 42
-    local ra = (a ~= nil and a or -1)
-    local rb = (b ~= nil and b or -1)
+    local ra = ktox_elvis(a, -1)
+    local rb = ktox_elvis(b, -1)
     return ra + rb
 end
 

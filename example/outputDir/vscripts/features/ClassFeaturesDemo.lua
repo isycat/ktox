@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-59"]=22,["60-117"]=40,["118"]=76,["119"]=77,["120"]=78,["121"]=79,["122-124"]=80})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-115"]=22,["116"]=76,["117"]=77,["118"]=78,["119"]=79,["120-122"]=80})
 
 Counter = {}
 Counter.__index = Counter
@@ -33,8 +33,6 @@ function Rectangle:new(w, h)
     local self = setmetatable({}, Rectangle)
     self.w = w
     self.h = h
-    self.area = nil
-    self.perimeter = nil
     return self
 end
 

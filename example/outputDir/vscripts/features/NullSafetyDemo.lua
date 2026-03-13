@@ -86,6 +86,6 @@ function demoScopeFunctions()
         end) or nil
         safe = __t1
     end
-    return ((positive ~= nil and positive or 0)) + ((negative ~= nil and negative or -1)) + ((safe == nil and 0 or 1))
+    return (ktox_elvis(positive, 0)) + (ktox_elvis(negative, -1)) + ((safe == nil and 0 or 1))
 end
 
