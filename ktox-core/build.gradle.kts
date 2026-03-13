@@ -4,7 +4,7 @@ version = properties["version"] ?: "0.0.1"
 plugins {
     `java-library`
     kotlin("jvm")
-    id("com.isycat.publishing")
+    id("com.isycat.maven-central-publisher")
 }
 
 mavenCentralPublishing {

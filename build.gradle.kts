@@ -1,5 +1,6 @@
 plugins {
     kotlin("jvm") version "2.1.21" apply false
+    id("com.isycat.maven-central-publisher") version "1.0.0" apply false
 }
 
 allprojects {
