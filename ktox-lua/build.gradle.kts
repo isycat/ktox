@@ -37,10 +37,10 @@ dependencies {
     // The "artifact present in build classpath" warning from the Kotlin Gradle
     // Plugin is expected — this plugin intentionally uses internal compiler APIs
     // for PSI-based source parsing.
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation("org.luaj:luaj-jse:3.0.1")
     testImplementation(kotlin("test"))
-    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
 kotlin {

@@ -3,7 +3,7 @@ version = properties["version"] ?: "0.0.1"
 
 plugins {
     `java-library`
-    kotlin("jvm") version "2.1.21"
+    kotlin("jvm") version "2.3.10"
     id("com.isycat.maven-central-publisher") version "1.0.0"
 }
 
@@ -31,7 +31,7 @@ dependencies {
     // scoped as `implementation` rather than `compileOnly` so that it is present
     // when ktox is consumed inside a Gradle composite build via an isolated
     // classloader (identical reasoning to the note in ktox-lua/build.gradle.kts).
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.1.21")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
 }
 

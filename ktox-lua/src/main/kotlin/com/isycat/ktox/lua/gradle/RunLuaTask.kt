@@ -7,6 +7,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
 import org.luaj.vm2.lib.DebugLib
@@ -30,6 +31,7 @@ import java.io.File
  * ```
  * Then run: `./gradlew runLua`
  */
+@DisableCachingByDefault
 abstract class RunLuaTask : DefaultTask() {
     /**
      * The Lua file to execute, relative to [luaDirectory].
