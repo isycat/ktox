@@ -42,9 +42,9 @@ end
 -- sourceMap:   range-keyed table {["N"]=K, ["N-M"]=K, ...} where N/M are Lua
 --              line numbers and K is the corresponding Kotlin line number.
 -- Called once per module, at module load time.
-function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap)
+function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
     _G.ktox_sourcemap = _G.ktox_sourcemap or {}
-    _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap}
+    _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap, ktPkg = kotlinPkg}
     if _G.ktox_originalTraceback == nil then
         if not (debug and debug.traceback) then
             print("WARNING: debug.traceback is not defined in this environment. Source traceback will not function.")
@@ -54,6 +54,16 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap)
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
+            
+            -- Rewrite error message: @FileName.lua:Line ... -> @ktox.lua(FileName.lua:Line) ...
+            -- The goal is to keep @FileName.lua at the start so that the IDE can link to it.
+            tb = tb:gsub("^(@%S+%.lua):(%d+)", function(fileAt, line)
+                local fileNameWithAt = tostring(fileAt)
+                local file = fileNameWithAt:sub(2)
+                return "@ktox.lua(" .. file .. ":" .. line .. ")"
+            end)
+
+            -- Rewrite stack trace lines: FileName.lua:Line: in ... -> pkg(FileName.kt:Line): in ...
             return (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
                 local entry = _G.ktox_sourcemap[tostring(file) .. ".lua"]
                 if entry then
@@ -62,11 +72,23 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap)
                         local rangeStart, rangeEnd = key:match("^(%d+)-(%d+)$")
                         if rangeStart then
                             if n >= tonumber(rangeStart) and n <= tonumber(rangeEnd) then
-                                return entry.ktFile .. ":" .. tostring(val)
+                                local ktFileName = entry.ktFile:match("([^/%\\]+)$") or entry.ktFile
+                                local prefix = entry.ktPkg or ktFileName
+                                if entry.ktPkg and entry.ktPkg ~= "" then
+                                    return prefix .. "(" .. ktFileName .. ":" .. tostring(val) .. ")"
+                                else
+                                    return ktFileName .. ":" .. tostring(val)
+                                end
                             end
                         else
                             if tonumber(key) == n then
-                                return entry.ktFile .. ":" .. tostring(val)
+                                local ktFileName = entry.ktFile:match("([^/%\\]+)$") or entry.ktFile
+                                local prefix = entry.ktPkg or ktFileName
+                                if entry.ktPkg and entry.ktPkg ~= "" then
+                                    return prefix .. "(" .. ktFileName .. ":" .. tostring(val) .. ")"
+                                else
+                                    return ktFileName .. ":" .. tostring(val)
+                                end
                             end
                         end
                     end

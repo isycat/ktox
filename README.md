@@ -1,3 +1,8 @@
+<div align="center">
+
+![ktox logo](assets/ktox.png)
+</div>
+
 # `ktox 0.1.2`
 
 A modular Kotlin source-to-source transpiler framework. Feed it a `.kt` file, get valid target-language source back.
