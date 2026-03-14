@@ -28,12 +28,12 @@ class TranspilerRequireTest {
 
     private fun transpileSource(source: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file)
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
     private fun transpileSource(source: String, rootNamespace: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, rootNamespace = rootNamespace)
+        return transpiler.transpile(file, rootNamespace = rootNamespace, allSourceFiles = listOf(file))
     }
 
     @Test
@@ -233,7 +233,7 @@ class TranspilerRequireTest {
 
     private fun transpileSourceWithIndex(source: String, symbolIndex: Map<String, String>): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, symbolIndex = symbolIndex)
+        return transpiler.transpile(file, symbolIndex = symbolIndex, allSourceFiles = listOf(file))
     }
 
     @Test
@@ -301,8 +301,9 @@ class TranspilerRequireTest {
 
     @Test
     fun `import from skipped package does not emit ktox_require`() {
+        val testFile = File(tempDir, "Test.kt")
         val lua = transpiler.transpile(
-            File(tempDir, "Test.kt").apply {
+            testFile.apply {
                 writeText(
                     """
                     package com.isycat.dota
@@ -311,7 +312,8 @@ class TranspilerRequireTest {
                     """.trimIndent()
                 )
             },
-            skipRequirePackages = setOf("com.isycat.ktox.")
+            skipRequirePackages = setOf("com.isycat.ktox."),
+            allSourceFiles = listOf(testFile)
         )
         assertFalse(lua.contains("""ktox_require("com/isycat/ktox/annotations/NativeName")"""))
     }
@@ -328,7 +330,8 @@ class TranspilerRequireTest {
                     """.trimIndent()
                 )
             },
-            skipRequirePackages = setOf("com.isycat.dota.lua")
+            skipRequirePackages = setOf("com.isycat.dota.lua"),
+            allSourceFiles = listOf(File(tempDir, "Test.kt"))
         )
         assertFalse(lua.contains("""ktox_require("com/isycat/dota/lua")"""))
     }
@@ -509,5 +512,138 @@ class TranspilerRequireTest {
 
         assertContains(lua, "HeroList:GetHero(0)")
         assertFalse(lua.contains("HeroList:getHero(0)"))
+    }
+
+    @Test
+    fun `NativeName on classpath dependency class property uses native name`() {
+        // lua.Base is a compiled class on the test classpath (not a source file).
+        // This test verifies that @get:NativeName / @set:NativeName are resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Base
+                
+                fun test(b: Base) {
+                    val h = b.health
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, "b:GetHealth()")
+        assertFalse(lua.contains("b.health"))
+        assertContains(lua, "b:SetHealth(200)")
+    }
+
+    @Test
+    fun `NativeName on classpath dependency interface method uses native name`() {
+        // game.CScriptHeroList is a compiled interface on the test classpath (not a source file).
+        // This test verifies that @NativeName on interface methods is resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun useHeroList(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                    val p1 = hero.potato
+                    val p2 = hero.potato2
+                    hero.potato2 = "potato2"
+                    val p3 = hero.potato3
+                    hero.potato3 = "potato3"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, """
+            ktox_require("game/CScriptHeroList")
+
+            function useHeroList(heroList)
+                local hero = heroList:GetHero(0)
+                local p1 = hero:GetPotato()
+                local p2 = hero:GetPotato2()
+                hero:SetPotato2("potato2")
+                local p3 = hero.potato3
+                hero.potato3 = "potato3"
+            end
+        """.trimIndent())
+
+        assertContains(lua, "heroList:GetHero(0)")
+        assertFalse(lua.contains("heroList:getHero(0)"))
+    }
+
+    @Test
+    fun `NativeName on interface declaration uses native name`() {
+        // A source file declares @NativeName("PoTayToe") interface Potato.
+        // The transpiled Lua output must use PoTayToe (not Potato) as the interface name.
+        val interfaceFile = File(tempDir, "Potato.kt").apply {
+            writeText(
+                """
+                package food
+                import com.isycat.ktox.annotations.NativeName
+
+                @NativeName("PoTayToe")
+                interface Potato {
+                    fun eat(): String
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            interfaceFile,
+            allSourceFiles = listOf(interfaceFile),
+        )
+
+        assertContains(lua, "-- Interface: PoTayToe")
+        assertContains(lua, "local PoTayToe = {}")
+        assertContains(lua, "PoTayToe.__index = PoTayToe")
+        assertContains(lua, "function PoTayToe:eat() end")
+        assertFalse(lua.contains("local Potato"))
+        assertFalse(lua.contains("-- Interface: Potato"))
+    }
+
+    @Test
+    fun `NativeName on class declaration uses native name`() {
+        // A source file declares @NativeName("PoTayToe") class Potato.
+        // The transpiled Lua output must use PoTayToe (not Potato) as the class name.
+        val classFile = File(tempDir, "Potato.kt").apply {
+            writeText(
+                """
+                package food
+                import com.isycat.ktox.annotations.NativeName
+
+                @NativeName("PoTayToe")
+                class Potato {
+                    fun eat(): String = "yum"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            classFile,
+            allSourceFiles = listOf(classFile),
+        )
+
+        assertContains(lua, "PoTayToe = {}")
+        assertContains(lua, "PoTayToe.__index = PoTayToe")
+        assertContains(lua, "function PoTayToe:new()")
+        assertContains(lua, "function PoTayToe:eat()")
+        assertFalse(lua.contains("Potato = {}"))
+        assertFalse(lua.contains("Potato.__index"))
     }
 }

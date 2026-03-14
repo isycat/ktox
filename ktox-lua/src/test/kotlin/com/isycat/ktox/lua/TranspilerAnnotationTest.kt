@@ -28,12 +28,12 @@ class TranspilerAnnotationTest {
 
     private fun transpileSource(source: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file)
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
     private fun transpileSource(source: String, rootNamespace: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, rootNamespace = rootNamespace)
+        return transpiler.transpile(file, rootNamespace = rootNamespace, allSourceFiles = listOf(file))
     }
 
     @Test

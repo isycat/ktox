@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua
 
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
-import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import com.isycat.ktox.lua.transpiler.LuaWriter
 import org.junit.After
 import org.junit.Before
@@ -19,7 +18,6 @@ import kotlin.test.assertTrue
  *  3. [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask.writeMappingsYaml] output format
  */
 class TranspilerLineMappingTest {
-
     private lateinit var transpiler: KotlinToLuaTranspiler
     private lateinit var tempDir: File
 
@@ -36,7 +34,10 @@ class TranspilerLineMappingTest {
     }
 
     private fun transpileSource(source: String) =
-        transpiler.transpileWithMapping(File(tempDir, "Test.kt").apply { writeText(source) })
+        transpiler.transpileWithMapping(
+            File(tempDir, "Test.kt").apply { writeText(source) },
+            allSourceFiles = listOf(File(tempDir, "Test.kt")),
+        )
 
     // -------------------------------------------------------------------------
     // LuaWriter – sparse mapping
@@ -53,10 +54,10 @@ class TranspilerLineMappingTest {
     @Test
     fun `LuaWriter records entries for lines emitted under a hint`() {
         val w = LuaWriter()
-        w.line("preamble")          // no hint – not recorded
+        w.line("preamble") // no hint – not recorded
         w.sourceLineHint = 5
-        w.line("tagged line")       // lua line 2 → kotlin line 5
-        w.line("another line")      // lua line 3 → kotlin line 5
+        w.line("tagged line") // lua line 2 → kotlin line 5
+        w.line("another line") // lua line 3 → kotlin line 5
         assertEquals(listOf(2 to 5, 3 to 5), w.sparseMapping)
     }
 
@@ -64,9 +65,9 @@ class TranspilerLineMappingTest {
     fun `LuaWriter hint change is reflected in subsequent entries`() {
         val w = LuaWriter()
         w.sourceLineHint = 1
-        w.line("a")                 // lua line 1 → kotlin 1
+        w.line("a") // lua line 1 → kotlin 1
         w.sourceLineHint = 10
-        w.line("b")                 // lua line 2 → kotlin 10
+        w.line("b") // lua line 2 → kotlin 10
         assertEquals(listOf(1 to 1, 2 to 10), w.sparseMapping)
     }
 
@@ -74,7 +75,7 @@ class TranspilerLineMappingTest {
     fun `LuaWriter counts embedded newlines correctly`() {
         val w = LuaWriter()
         w.sourceLineHint = 3
-        w.line("function(it)\n    return it\nend")  // 3 Lua lines
+        w.line("function(it)\n    return it\nend") // 3 Lua lines
         assertEquals(
             listOf(1 to 3, 2 to 3, 3 to 3),
             w.sparseMapping,
@@ -88,11 +89,18 @@ class TranspilerLineMappingTest {
         val w = LuaWriter()
         w.line("a")
         w.line("b")
-        w.line()          // blank line
+        w.line() // blank line
         w.line("c")
         assertEquals(4, w.lineCount)
         // toString() has 4 lines followed by a trailing newline; split gives 5 tokens.
-        assertEquals(4, w.toString().trimEnd().lines().size)
+        assertEquals(
+            4,
+            w
+                .toString()
+                .trimEnd()
+                .lines()
+                .size,
+        )
     }
 
     @Test
@@ -113,14 +121,15 @@ class TranspilerLineMappingTest {
 
     @Test
     fun `transpileWithMapping produces full coverage for simple function`() {
-        val result = transpileSource(
-            """
-            fun hello() {
-                println("hi")
-            }
-            """.trimIndent()
-        )
-        val outputLines = result.content.lines().size - 1  // trailing newline makes an extra empty entry
+        val result =
+            transpileSource(
+                """
+                fun hello() {
+                    println("hi")
+                }
+                """.trimIndent(),
+            )
+        val outputLines = result.content.lines().size - 1 // trailing newline makes an extra empty entry
         val mappedLines = result.mapping.map { it.first }
 
         // Every output line from 1 to result.mapping.last().first must be present
@@ -131,14 +140,15 @@ class TranspilerLineMappingTest {
 
     @Test
     fun `transpileWithMapping mapping is dense (no gaps)`() {
-        val result = transpileSource(
-            """
-            fun add(a: Int, b: Int): Int {
-                return a + b
-            }
-            fun subtract(a: Int, b: Int): Int = a - b
-            """.trimIndent()
-        )
+        val result =
+            transpileSource(
+                """
+                fun add(a: Int, b: Int): Int {
+                    return a + b
+                }
+                fun subtract(a: Int, b: Int): Int = a - b
+                """.trimIndent(),
+            )
         val luaLines = result.mapping.map { it.first }
         for (i in luaLines.indices) {
             assertEquals(i + 1, luaLines[i], "Line numbers must be consecutive starting from 1")
@@ -147,15 +157,16 @@ class TranspilerLineMappingTest {
 
     @Test
     fun `transpileWithMapping associates function body lines with source lines`() {
-        val result = transpileSource(
-            """
-            fun test(): Int {
-                val x = 1
-                val y = 2
-                return x + y
-            }
-            """.trimIndent()
-        )
+        val result =
+            transpileSource(
+                """
+                fun test(): Int {
+                    val x = 1
+                    val y = 2
+                    return x + y
+                }
+                """.trimIndent(),
+            )
         val map = result.mapping.toMap()
         // The Lua output is non-trivial; just verify that different Lua lines
         // can map to different Kotlin lines (coverage is variable).
@@ -171,7 +182,10 @@ class TranspilerLineMappingTest {
         for ((luaLine, kotlinLine) in result.mapping) {
             assertTrue(luaLine >= 1, "Lua line must be >= 1")
             assertTrue(kotlinLine >= 1, "Kotlin line must be >= 1")
-            assertTrue(kotlinLine <= sourceLineCount, "Kotlin line $kotlinLine > source lines $sourceLineCount")
+            assertTrue(
+                kotlinLine <= sourceLineCount,
+                "Kotlin line $kotlinLine > source lines $sourceLineCount",
+            )
         }
     }
 
@@ -194,7 +208,10 @@ class TranspilerLineMappingTest {
         assertTrue(text.contains("Main.lua:"), "should contain Main.lua section")
         assertTrue(text.contains("features/Foo.lua:"), "should contain features/Foo.lua section")
         assertTrue(text.contains("  source: Main.kt"), "should include Kotlin source file for Main.lua")
-        assertTrue(text.contains("  source: features/Foo.kt"), "should include Kotlin source file for Foo.lua")
+        assertTrue(
+            text.contains("  source: features/Foo.kt"),
+            "should include Kotlin source file for Foo.lua",
+        )
         assertTrue(text.contains("  1-2: 5"), "lines 1-2 both map to kotlin 5, should be collapsed to range")
         assertTrue(text.contains("  3: 10"), "single line 3 → kotlin 10 should remain as-is")
         assertTrue(text.contains("  1: 1"), "single line 1 → kotlin 1 in Foo.lua")
@@ -230,21 +247,29 @@ class TranspilerLineMappingTest {
         TranspileKotlinToLuaTask.writeMappingsYaml(
             dest,
             mapOf(
-                "Test.lua" to ("Test.kt" to listOf(
-                    1 to 1, 2 to 1, 3 to 1, 4 to 1, 5 to 1,  // 5-line run → 1-5: 1
-                    6 to 7,                                      // single → 6: 7
-                    7 to 9, 8 to 9,                              // 2-line run → 7-8: 9
-                )),
+                "Test.lua" to (
+                    "Test.kt" to
+                        listOf(
+                            1 to 1,
+                            2 to 1,
+                            3 to 1,
+                            4 to 1,
+                            5 to 1, // 5-line run → 1-5: 1
+                            6 to 7, // single → 6: 7
+                            7 to 9,
+                            8 to 9, // 2-line run → 7-8: 9
+                        )
+                ),
             ),
         )
         val text = dest.readText()
         assertTrue(text.contains("  1-5: 1"), "five-line run should be collapsed to 1-5: 1")
-        assertTrue(text.contains("  6: 7"),   "single entry should be emitted as 6: 7")
+        assertTrue(text.contains("  6: 7"), "single entry should be emitted as 6: 7")
         assertTrue(text.contains("  7-8: 9"), "two-line run should be collapsed to 7-8: 9")
         // Must not emit per-line spam
-        assertFalse(text.contains("  2: 1"),  "individual line 2: 1 must not appear when collapsed")
-        assertFalse(text.contains("  3: 1"),  "individual line 3: 1 must not appear when collapsed")
-        assertFalse(text.contains("  8: 9"),  "individual line 8: 9 must not appear when collapsed")
+        assertFalse(text.contains("  2: 1"), "individual line 2: 1 must not appear when collapsed")
+        assertFalse(text.contains("  3: 1"), "individual line 3: 1 must not appear when collapsed")
+        assertFalse(text.contains("  8: 9"), "individual line 8: 9 must not appear when collapsed")
     }
 
     @Test
@@ -274,8 +299,14 @@ class TranspilerLineMappingTest {
         )
         val text = dest.readText()
         assertFalse(text.contains("features\\Windows"), "backslashes must be normalised to forward slashes")
-        assertTrue(text.contains("features/Windows.lua:"), "forward-slash path must be present in section header")
-        assertTrue(text.contains("source: features/Windows.kt"), "forward-slash path must be present in source:")
+        assertTrue(
+            text.contains("features/Windows.lua:"),
+            "forward-slash path must be present in section header",
+        )
+        assertTrue(
+            text.contains("source: features/Windows.kt"),
+            "forward-slash path must be present in source:",
+        )
     }
 
     @Test
@@ -292,13 +323,14 @@ class TranspilerLineMappingTest {
 
     @Test
     fun `end-to-end mapping file covers all transpiled lua lines`() {
-        val result = transpileSource(
-            """
-            fun greet(name: String): String {
-                return "Hello, " + name
-            }
-            """.trimIndent()
-        )
+        val result =
+            transpileSource(
+                """
+                fun greet(name: String): String {
+                    return "Hello, " + name
+                }
+                """.trimIndent(),
+            )
         val dest = File(tempDir, "mappings.yaml")
         TranspileKotlinToLuaTask.writeMappingsYaml(dest, mapOf("Test.lua" to ("Test.kt" to result.mapping)))
         val text = dest.readText()

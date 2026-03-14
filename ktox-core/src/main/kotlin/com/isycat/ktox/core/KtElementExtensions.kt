@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -151,6 +152,10 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 if (prop.name != varName) continue
                 val type = resolveTypeFromProperty(prop)
                 if (type != null) return type
+                // Infer type from the return type of a dot-qualified method call, e.g.
+                // `val x = receiver.method(args)` → look up method return type via classpath.
+                val inferredType = inferReturnTypeFromMethodCall(prop, this)
+                if (inferredType != null) return inferredType
             }
         } else if (current is KtNamedFunction) {
             for (param in current.valueParameters) {
@@ -197,6 +202,36 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
         }
     }
     return null
+}
+
+/**
+ * If [prop] has a dot-qualified call initializer (e.g. `val x = receiver.method(args)`),
+ * infers [x]'s type by:
+ * 1. Resolving the receiver's type via [context]'s [resolveLocalVariableType].
+ * 2. Resolving the receiver type's FQN from the containing file's imports.
+ * 3. Querying classpath reflection for the method's return type.
+ *
+ * Returns the simple class name of the return type, or `null` when it cannot be resolved.
+ */
+private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpression): String? {
+    val dotExpr = prop.initializer as? KtDotQualifiedExpression ?: return null
+    val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
+    val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    val receiverName = (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+
+    val receiverType = context.resolveLocalVariableType(receiverName) ?: return null
+
+    val file = context.containingKtFile
+    val receiverFqn = run {
+        for (import in file.importDirectives) {
+            val importFqn = import.importedFqName?.asString() ?: continue
+            if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return@run importFqn
+        }
+        val pkg = file.packageFqName.asString()
+        if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
+    }
+
+    return resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
 }
 
 /**

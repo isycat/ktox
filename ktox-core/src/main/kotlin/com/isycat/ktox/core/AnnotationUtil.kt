@@ -126,6 +126,53 @@ fun resolveNativeNameFromClasspath(
 }
 
 /**
+ * Looks up the `@NativeName` for a class or interface that is referred to by its
+ * simple name in [file], resolving the FQN via the file's import directives and
+ * then querying the classpath.
+ *
+ * This is the language-agnostic core mechanism for renaming class-type references
+ * (e.g. parameter types, return types) when the class is a compiled dependency
+ * carrying a class-level `@NativeName`.  Language-specific transpilers call this
+ * after their PSI-based lookup has returned `null`.
+ *
+ * Returns `null` when:
+ * - [simpleName] is not found in the file's imports and cannot be inferred from the
+ *   file's own package.
+ * - The resolved class is not on the classpath.
+ * - The class has no `@NativeName` annotation.
+ */
+fun resolveImportedClassNativeName(simpleName: String, file: KtFile): String? {
+    val fqn = file.importDirectives
+        .find { it.importedFqName?.shortName()?.asString() == simpleName }
+        ?.importedFqName?.asString()
+        ?: run {
+            val pkg = file.packageFqName.asString()
+            if (pkg.isNotEmpty()) "$pkg.$simpleName" else null
+        }
+        ?: return null
+    return resolveNativeNameFromClasspath(fqn, null, null)
+}
+
+/**
+ * Resolves the simple class name of the return type for method [methodName] on
+ * the compiled class [className] via classpath reflection.
+ *
+ * Returns `null` when the class or method cannot be found, or when the return
+ * type is `void` or `Object` (too generic to be useful for type inference).
+ */
+fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String): String? {
+    return try {
+        val clazz = Class.forName(className)
+        val method = clazz.methods.firstOrNull { it.name == methodName } ?: return null
+        val returnType = method.returnType
+        if (returnType == Void.TYPE || returnType == Any::class.java) return null
+        returnType.simpleName
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
  * Resolves a native name for a symbol, either from PSI or classpath.
  */
 fun resolveNativeName(

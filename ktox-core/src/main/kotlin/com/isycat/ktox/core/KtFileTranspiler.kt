@@ -28,7 +28,7 @@ import kotlin.reflect.KClass
  */
 abstract class KtFileTranspiler(
     val file: KtFile,
-    val allFiles: List<KtFile> = listOf(file),
+    val allFiles: List<KtFile>,
 ) {
     /**
      * Whether a `fun main()` was encountered during transpilation.
