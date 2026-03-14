@@ -163,7 +163,7 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
             transpileNativeSetter(element, nativeSetName, context)
         }
 
-        transpileProperty(element, context)
+        transpileProperty(element, nativeGetName, nativeSetName, context)
     }
 
     /**
@@ -198,11 +198,20 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
      * Transpile a property declaration to the target language.
      *
      * The `@ReplaceReferencesWithLiteral` skip and `@get:NativeName` / `@set:NativeName`
-     * hooks have already been handled by the core [transpile]; implement only the
-     * target-specific rendering here.
+     * hooks have already been handled by the core [transpile].  [nativeGetName] and
+     * [nativeSetName] are passed through so language modules can avoid generating duplicate
+     * default accessors for properties whose native accessors were already emitted by
+     * [transpileNativeGetter] / [transpileNativeSetter].
+     *
+     * @param nativeGetName Non-null when `@get:NativeName` was present and [transpileNativeGetter]
+     *   was already called; language modules should suppress any default getter stub in this case.
+     * @param nativeSetName Non-null when `@set:NativeName` was present and [transpileNativeSetter]
+     *   was already called; language modules should suppress any default setter stub in this case.
      */
     fun transpileProperty(
         element: KtProperty,
+        nativeGetName: String?,
+        nativeSetName: String?,
         context: TranspilerContext,
     )
 }
@@ -215,11 +224,18 @@ interface KtAnonymousInitializerTranspiler : KtElementTranspiler<KtAnonymousInit
 /**
  * Default core implementation of [KtAnonymousInitializerTranspiler].
  *
- * Expands the `init {}` block's body inline by delegating each statement back to the
- * registry via [TranspilerContext.transpileDefault]. This is pure Kotlin semantics:
- * the statements in an `init {}` block are executed as part of construction.
- * Language-specific modules may register their own override via [KtFileTranspiler.transpilerDefaults]
- * if they need different behaviour, but in most cases this default is sufficient.
+ * Expands the `init {}` block's body inline by transpiling each statement through
+ * [TranspilerContext.expressionTranspiler] so the current context — including
+ * [KtExpressionTranspiler.getOwnerClass] — is preserved for every statement.
+ * This is essential for bare member-property assignments such as `name = "Potato"`
+ * inside an init block to be correctly dispatched by language modules
+ * (e.g. via [KtExpressionTranspiler.transpileMemberPropertyAssignment]).
+ *
+ * Using [TranspilerContext.transpileDefault] would create a fresh context per
+ * statement, losing the `ownerClass` information that language modules rely on.
+ *
+ * Language-specific modules may register their own override via
+ * [KtFileTranspiler.transpilerDefaults] if they need different behaviour.
  */
 object KtDefaultAnonymousInitializerTranspiler : KtAnonymousInitializerTranspiler {
     override fun transpile(
@@ -228,6 +244,6 @@ object KtDefaultAnonymousInitializerTranspiler : KtAnonymousInitializerTranspile
     ) {
         (element.body as? KtBlockExpression)
             ?.statements
-            ?.forEach { context.transpileDefault(it) }
+            ?.forEach { context.expressionTranspiler.transpile(it, context) }
     }
 }
