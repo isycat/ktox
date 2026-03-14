@@ -55,7 +55,7 @@ ktox_test("traceback rewrite maps single-line entry to kotlin file and line", fu
     local entry = _G.ktox_sourcemap["mymodule.lua"]
     ktox_assert_not_nil(entry, "entry must be registered")
     local tb = "mymodule.lua:7: in function 'foo'"
-    local rewritten = debug.traceback(tb)
+    local rewritten = debug.traceback(tb):match("([^\n]+)")
     -- Should strip path from mymodule.kt
     ktox_assert_eq(rewritten, "com.feat(mymodule.kt:42): in function 'foo'",
         "traceback should show kotlin package, file (no path) and line 42")
@@ -65,7 +65,7 @@ ktox_test("traceback rewrite maps range entry to kotlin line", function()
     -- Register: lua lines 3-8 → kotlin line 15
     ktox_sourcemap_traceback("ranged.lua", "sub/ranged.kt", {["3-8"] = 15}, "com.pkg")
     local tb = "ranged.lua:5: in function 'bar'"
-    local rewritten = debug.traceback(tb)
+    local rewritten = debug.traceback(tb):match("([^\n]+)")
     -- Should strip path from ranged.kt
     ktox_assert_eq(rewritten, "com.pkg(ranged.kt:15): in function 'bar'",
         "lua line 5 falls in range 3-8 → kotlin line 15 (no path)")
