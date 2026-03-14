@@ -37,7 +37,7 @@ function ktox_assert_eq(actual, expected, msg)
             (msg or "assertion failed") ..
             ": expected " .. tostring(expected) ..
             " but got " .. tostring(actual),
-            2
+            0
         )
     end
 end
@@ -45,27 +45,27 @@ end
 -- Assert that val is truthy.
 function ktox_assert_true(val, msg)
     if not val then
-        error((msg or "expected true") .. " but got " .. tostring(val), 2)
+        error((msg or "expected true") .. " but got " .. tostring(val), 0)
     end
 end
 
 -- Assert that val is falsy.
 function ktox_assert_false(val, msg)
     if val then
-        error((msg or "expected false") .. " but got " .. tostring(val), 2)
+        error((msg or "expected false") .. " but got " .. tostring(val), 0)
     end
 end
 
 -- Assert that val is nil.
 function ktox_assert_nil(val, msg)
     if val ~= nil then
-        error((msg or "expected nil") .. " but got " .. tostring(val), 2)
+        error((msg or "expected nil") .. " but got " .. tostring(val), 0)
     end
 end
 
 -- Assert that val is not nil.
 function ktox_assert_not_nil(val, msg)
     if val == nil then
-        error(msg or "expected a non-nil value", 2)
+        error(msg or "expected a non-nil value", 0)
     end
 end
