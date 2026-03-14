@@ -164,4 +164,129 @@ class TranspilerNativeNameTest {
         assertContains(cpp, "HeroList.GetHero(0)")
         assertFalse(cpp.contains("HeroList.getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on classpath dependency class property uses native name`() {
+        // cpp.Base is a compiled class on the test classpath (not a source file).
+        // This test verifies that @get:NativeName / @set:NativeName are resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                
+                fun test(b: Base) {
+                    val h = b.health
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, "b.GetHealth()")
+        assertFalse(cpp.contains("b.health"))
+        assertContains(cpp, "b.SetHealth(200)")
+    }
+
+    @Test
+    fun `NativeName on classpath dependency interface method uses native name`() {
+        // game.CScriptHeroList is a compiled interface on the test classpath (not a source file).
+        // This test verifies that @NativeName on interface methods is resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun useHeroList(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                    val p1 = hero.potato
+                    val p2 = hero.potato2
+                    hero.potato2 = "potato2"
+                    val p3 = hero.potato3
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, """
+            #include "game/CScriptHeroList.hpp"
+
+            auto useHeroList(CScriptHeroList heroList) {
+                const auto hero = heroList.GetHero(0);
+                const auto p1 = hero.GetPotato();
+                const auto p2 = hero.GetPotato2();
+                hero.SetPotato2("potato2");
+                const auto p3 = hero.potato3;
+            }
+        """.trimIndent())
+
+        assertContains(cpp, "heroList.GetHero(0)")
+        assertFalse(cpp.contains("heroList.getHero(0)"))
+    }
+
+    @Test
+    fun `NativeName on classpath dependency interface itself uses native name`() {
+        // food.Potato is a compiled interface on the test classpath (not a source file).
+        // This test verifies that a class-level @NativeName("PoTayToe") on an interface
+        // is resolved via classpath reflection and applied to type references such as
+        // function parameter types.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import food.Potato
+                fun usePotato(p: Potato) {
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, """
+            auto usePotato(PoTayToe p) {
+            }
+        """.trimIndent())
+        assertFalse(cpp.contains("Potato p"))
+    }
+
+    @Test
+    fun `NativeName on classpath dependency class itself uses native name`() {
+        // food.PotatoVendor is a compiled class on the test classpath (not a source file).
+        // This test verifies that a class-level @NativeName("PoTayToeVendor") on a class
+        // is resolved via classpath reflection and applied to type references such as
+        // function parameter types.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import food.PotatoVendor
+                fun useVendor(v: PotatoVendor) {
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, """
+            auto useVendor(PoTayToeVendor v) {
+            }
+        """.trimIndent())
+        assertFalse(cpp.contains("PotatoVendor v"))
+    }
 }

@@ -28,7 +28,7 @@ class TranspilerScopeFunctionsTest {
 
     private fun transpileSource(source: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file)
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
     // -------------------------------------------------------------------------
