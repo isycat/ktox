@@ -456,6 +456,16 @@ class CppExpressionTranspiler(
         return resolveNativeName(name) ?: name
     }
 
+    /**
+     * C++ member property assignment: bare `name = rhs` in class body (e.g. init block)
+     * becomes `this->name = rhs` for explicit member access.
+     */
+    override fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "this->$nativePropName = $rhs"
+
     override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String =
         receiverAlias ?: "this"
 

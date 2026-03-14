@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinMetadata.BITWISE_AND_OR_TYPES
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
@@ -264,6 +265,12 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                 }
                             }
                         }
+                    }
+                    // Core utility: bare member property assignment (e.g. `name = "Potato"` in init block
+                    // or method body where `name` is a non-local member property of the owning class).
+                    e.asMemberPropertyAssignment(expressionTranspiler.getOwnerClass())?.let { memberProp ->
+                        val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
+                        return expressionTranspiler.transpileMemberPropertyAssignment(nativePropName, right, context)
                     }
                     return "$left = $right"
                 }

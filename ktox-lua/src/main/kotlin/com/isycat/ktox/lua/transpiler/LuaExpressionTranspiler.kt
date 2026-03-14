@@ -884,6 +884,17 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * Qualifies a bare member property assignment on the implicit `self` receiver.
+     * Called by the binary-expression transpiler when the core utility detects that the
+     * left side of `=` is a non-local class member property (e.g. in an init block).
+     */
+    override fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "self.$nativePropName = $rhs"
+
+    /**
      * Transpiles a dot-qualified expression.
      * Example: `obj.method()` -> `obj:method()`
      */
