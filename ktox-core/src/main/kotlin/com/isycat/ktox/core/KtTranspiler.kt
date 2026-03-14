@@ -118,33 +118,83 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
 /**
  * Specialized interface for Kotlin-to-X property transpilers.
  *
- * Provides a core default [transpile] that handles the Kotlin-semantic decision:
- * if a property is annotated with `@ReplaceReferencesWithLiteral` it should NOT be
- * emitted as a declaration (references to it are inlined at every call site).
- * This check is identical for every target language and therefore lives here in core.
+ * Provides a core default [transpile] that handles Kotlin-semantic decisions:
+ * - if a property is annotated with `@ReplaceReferencesWithLiteral` it should NOT be
+ *   emitted as a declaration (references to it are inlined at every call site).
+ * - if a property has `@get:NativeName`, core calls [transpileNativeGetter] so the
+ *   language module emits the appropriate getter without needing to inspect the annotation.
+ * - if a property has `@set:NativeName`, core calls [transpileNativeSetter] so the
+ *   language module emits the appropriate setter without needing to inspect the annotation.
+ *
+ * All of these checks are identical for every target language and therefore live here in core.
  *
  * Language modules implement [transpileProperty] and receive only properties that
  * genuinely need to be emitted.
  */
 interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
     /**
-     * Core dispatch: skip `@ReplaceReferencesWithLiteral`-annotated properties
-     * (Kotlin semantics — the same in every target language) then delegate to
-     * [transpileProperty] for target-specific rendering.
+     * Core dispatch:
+     * 1. Skip `@ReplaceReferencesWithLiteral`-annotated properties.
+     * 2. Resolve `@get:NativeName` / `@set:NativeName` and call [transpileNativeGetter] /
+     *    [transpileNativeSetter] **before** the main [transpileProperty] call, so language
+     *    modules never need to inspect `@NativeName` themselves.
+     * 3. Delegate to [transpileProperty] for target-specific rendering.
      */
     override fun transpile(
         element: KtProperty,
         context: TranspilerContext,
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
+
+        // Core is responsible for converting @get/@set:NativeName into method calls.
+        // Language modules implement the hooks below and never need to query @NativeName.
+        val nativeGetName = element.nativeName("get")
+        val nativeSetName = element.nativeName("set")
+
+        if (nativeGetName != null) {
+            transpileNativeGetter(element, nativeGetName, context)
+        }
+        if (nativeSetName != null && element.isVar) {
+            transpileNativeSetter(element, nativeSetName, context)
+        }
+
         transpileProperty(element, context)
     }
 
     /**
+     * Called by core when a property carries `@get:NativeName("name")`.
+     *
+     * [name] is the already-resolved native getter name (the annotation value).
+     * Language modules override this to emit the appropriate getter method or accessor.
+     * The default implementation is a no-op; language modules that do not need to emit
+     * a dedicated getter for `@get:NativeName` can leave it unimplemented.
+     */
+    fun transpileNativeGetter(
+        element: KtProperty,
+        name: String,
+        context: TranspilerContext,
+    ) {}
+
+    /**
+     * Called by core when a `var` property carries `@set:NativeName("name")`.
+     *
+     * [name] is the already-resolved native setter name (the annotation value).
+     * Language modules override this to emit the appropriate setter method or accessor.
+     * The default implementation is a no-op; language modules that do not need to emit
+     * a dedicated setter for `@set:NativeName` can leave it unimplemented.
+     */
+    fun transpileNativeSetter(
+        element: KtProperty,
+        name: String,
+        context: TranspilerContext,
+    ) {}
+
+    /**
      * Transpile a property declaration to the target language.
      *
-     * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
-     * core [transpile]; implement only the target-specific rendering here.
+     * The `@ReplaceReferencesWithLiteral` skip and `@get:NativeName` / `@set:NativeName`
+     * hooks have already been handled by the core [transpile]; implement only the
+     * target-specific rendering here.
      */
     fun transpileProperty(
         element: KtProperty,
