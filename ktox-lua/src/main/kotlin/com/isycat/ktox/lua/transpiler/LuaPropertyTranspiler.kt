@@ -3,7 +3,6 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -18,8 +17,9 @@ import org.jetbrains.kotlin.psi.KtProperty
  */
 object LuaPropertyTranspiler : KtPropertyTranspiler {
     /**
-     * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile];
-     * only properties that genuinely need a declaration reach this method.
+     * The `@ReplaceReferencesWithLiteral` skip and the `@get:NativeName`/`@set:NativeName`
+     * hooks are handled by the core [KtPropertyTranspiler.transpile]; only properties that
+     * genuinely need a declaration reach this method.
      */
     override fun transpileProperty(
         element: KtProperty,
@@ -109,6 +109,95 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         }
     }
 
+    /**
+     * Called by core when a property carries `@get:NativeName("name")`.
+     *
+     * Emits a Lua getter method named [name].  If the property has an explicit
+     * getter body the body is used; otherwise a simple backing-field accessor is
+     * generated.  When the property has a custom getter body the emission is
+     * deferred here so that [transpilePropertyAccessors] does not produce a
+     * duplicate — it only emits the custom getter when `@get:NativeName` is absent.
+     */
+    override fun transpileNativeGetter(
+        element: KtProperty,
+        name: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
+        val owner = expr.getOwnerClass() ?: return
+        val className = owner.name ?: return
+        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val separator = if (isStatic) "." else ":"
+        val kotlinName = element.name ?: return
+        val nativePropName = element.nativeName()
+        val backingFieldRef = "self.${nativePropName ?: kotlinName}"
+        val getter = element.getter
+
+        if (getter?.bodyExpression != null) {
+            val body = getter.bodyExpression!!
+            if (body is KtBlockExpression) {
+                writer.beginBlock("function $className$separator$name()")
+                transpileBodyWithField(body, kotlinName, backingFieldRef, expr, context)
+                writer.endBlock()
+            } else {
+                writer.beginBlock("function $className$separator$name()")
+                writer.line("return ${asExpressionWithField(body, kotlinName, backingFieldRef, expr, context)}")
+                writer.endBlock()
+            }
+        } else {
+            writer.beginBlock("function $className$separator$name()")
+            writer.line("return $backingFieldRef")
+            writer.endBlock()
+        }
+        writer.line()
+    }
+
+    /**
+     * Called by core when a `var` property carries `@set:NativeName("name")`.
+     *
+     * Emits a Lua setter method named [name].  If the property has an explicit
+     * setter body the body is used; otherwise a simple backing-field assignment
+     * is generated.  When the property has a custom setter body the emission is
+     * deferred here so that [transpilePropertyAccessors] does not produce a
+     * duplicate — it only emits the custom setter when `@set:NativeName` is absent.
+     */
+    override fun transpileNativeSetter(
+        element: KtProperty,
+        name: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
+        val owner = expr.getOwnerClass() ?: return
+        val className = owner.name ?: return
+        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val separator = if (isStatic) "." else ":"
+        val kotlinName = element.name ?: return
+        val nativePropName = element.nativeName()
+        val backingFieldRef = "self.${nativePropName ?: kotlinName}"
+        val setter = element.setter
+
+        if (setter?.bodyExpression != null) {
+            val paramName = setter.parameter?.name ?: "value"
+            val body = setter.bodyExpression!!
+            if (body is KtBlockExpression) {
+                writer.beginBlock("function $className$separator$name($paramName)")
+                transpileBodyWithField(body, kotlinName, backingFieldRef, expr, context)
+                writer.endBlock()
+            } else {
+                writer.beginBlock("function $className$separator$name($paramName)")
+                writer.line("${asExpressionWithField(body, kotlinName, backingFieldRef, expr, context)} = $paramName")
+                writer.endBlock()
+            }
+        } else {
+            writer.beginBlock("function $className$separator$name(value)")
+            writer.line("$backingFieldRef = value")
+            writer.endBlock()
+        }
+        writer.line()
+    }
+
     private fun transpilePropertyAccessors(
         prop: KtProperty,
         owner: org.jetbrains.kotlin.psi.KtClassOrObject?,
@@ -154,33 +243,43 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         }
 
         // ---- Getter ----
+        // Note: @get:NativeName is resolved by core (KtPropertyTranspiler.transpile) and handled
+        // via transpileNativeGetter before this method is called. This method handles all remaining
+        // getter cases: explicit getter bodies (when @get:NativeName is absent) and abstract/interface stubs.
         val nativeGetName = prop.nativeName("get")
         val nativePropName = prop.nativeName()
         val getter = prop.getter
         val backingFieldRef = "self.${nativePropName ?: kotlinName}"
 
         // Should we generate a getter?
-        // We do so if:
-        // 1. There is an explicit native name for the getter (@get:NativeName)
-        // 2. There is an explicit getter body in Kotlin
-        // 3. The property is abstract (no initializer and no delegate)
+        // - explicit getter body in Kotlin (when @get:NativeName is absent — when @get:NativeName
+        //   IS present, transpileNativeGetter already handled the getter including any custom body)
+        // - abstract property (no initializer and no delegate)
+        // - interface property stub
         val hasCustomGetter = getter != null && getter.bodyExpression != null
         val isAbstract = getter == null && prop.initializer == null && delegate == null
         val isInterface = (owner as? KtClass)?.isInterface() == true
-        val needsGetter = nativeGetName != null || hasCustomGetter || isAbstract || isInterface
+        // @get:NativeName case is intentionally excluded: it is handled by transpileNativeGetter.
+        // Also exclude hasCustomGetter when @get:NativeName is present — transpileNativeGetter
+        // handles the entire getter (including any custom body) in that case.
+        val needsGetter = (hasCustomGetter && nativeGetName == null) || isAbstract || isInterface
 
-        // Static (companion/object) property with initializer and no explicit getter:
+        // Static (companion/object) property with initializer and no getter of any kind:
         // emit as a plain table field `ClassName.prop = value`.
-        if (isStatic && !needsGetter && prop.initializer != null) {
+        // Guard: if @get:NativeName is present, transpileNativeGetter already handled the getter;
+        // don't emit the static field because the native getter reads from it directly.
+        if (isStatic && !needsGetter && nativeGetName == null && prop.initializer != null) {
             writer.line("$className.$kotlinName = ${expressionTranspiler.asExpression(prop.initializer!!, ctx)}")
             writer.line()
             // Fall through to check for an explicit var setter below.
         } else if (needsGetter) {
             when {
                 hasCustomGetter -> {
-                    // Explicit getter body
+                    // Explicit getter body (only reached when @get:NativeName is absent;
+                    // when present, needsGetter excludes hasCustomGetter so transpileNativeGetter
+                    // handles the getter including any custom body).
                     val getterName =
-                        nativeGetName ?: nativePropName
+                        nativePropName
                             ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
                     val body = getter!!.bodyExpression!!
                     if (body is KtBlockExpression) {
@@ -192,14 +291,6 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         writer.line("return ${asExpressionWithField(body, kotlinName, backingFieldRef, expressionTranspiler, ctx)}")
                         writer.endBlock()
                     }
-                    writer.line()
-                }
-
-                nativeGetName != null -> {
-                    // @get:NativeName without explicit getter body -> default accessor
-                    writer.beginBlock("function $className$separator$nativeGetName()")
-                    writer.line("return $backingFieldRef")
-                    writer.endBlock()
                     writer.line()
                 }
 
@@ -218,15 +309,21 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             val setter = prop.setter
 
             // Should we generate a setter?
+            // @set:NativeName case is intentionally excluded: it is handled by transpileNativeSetter.
+            // Also exclude hasCustomSetter when @set:NativeName is present — transpileNativeSetter
+            // handles the entire setter (including any custom body) in that case.
             val hasCustomSetter = setter != null && setter.bodyExpression != null
             val isAbstractSetter = setter == null && prop.initializer == null && delegate == null
-            val needsSetter = nativeSetName != null || hasCustomSetter || isAbstractSetter || isInterface
+            val needsSetter = (hasCustomSetter && nativeSetName == null) || isAbstractSetter || isInterface
 
             if (needsSetter) {
                 when {
                     hasCustomSetter -> {
+                        // Explicit setter body (only reached when @set:NativeName is absent;
+                        // when present, needsSetter excludes hasCustomSetter so transpileNativeSetter
+                        // handles the setter including any custom body).
                         val setterName =
-                            nativeSetName ?: nativePropName
+                            nativePropName
                                 ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
                         val paramName = setter!!.parameter?.name ?: "value"
                         val body = setter.bodyExpression!!
@@ -239,14 +336,6 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             writer.line("${asExpressionWithField(body, kotlinName, backingFieldRef, expressionTranspiler, ctx)} = $paramName")
                             writer.endBlock()
                         }
-                        writer.line()
-                    }
-
-                    nativeSetName != null -> {
-                        // @set:NativeName without explicit setter body -> default accessor
-                        writer.beginBlock("function $className$separator$nativeSetName(value)")
-                        writer.line("$backingFieldRef = value")
-                        writer.endBlock()
                         writer.line()
                     }
 

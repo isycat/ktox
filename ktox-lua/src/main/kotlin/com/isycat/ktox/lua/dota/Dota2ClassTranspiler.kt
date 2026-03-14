@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 class Dota2ClassTranspiler : KtClassTranspiler {
     override fun transpileClassDeclaration(
         cls: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         val writer = context.writer
@@ -44,20 +45,22 @@ class Dota2ClassTranspiler : KtClassTranspiler {
 
     override fun transpileInterfaceDeclaration(
         iface: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         // Fall back to default Lua interface lowering
         com.isycat.ktox.lua.transpiler.LuaClassTranspiler
-            .transpileInterfaceDeclaration(iface, context)
+            .transpileInterfaceDeclaration(iface, name, context)
     }
 
     override fun transpileEnumClassDeclaration(
         enum: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         // Fall back to default Lua enum lowering
         com.isycat.ktox.lua.transpiler.LuaClassTranspiler
-            .transpileEnumClassDeclaration(enum, context)
+            .transpileEnumClassDeclaration(enum, name, context)
     }
 
     override fun transpileConstructorCall(

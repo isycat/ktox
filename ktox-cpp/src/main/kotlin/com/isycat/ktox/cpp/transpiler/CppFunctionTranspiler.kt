@@ -10,16 +10,15 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
 
-    override fun transpileNamedFunction(element: KtNamedFunction, context: TranspilerContext) {
+    override fun transpileNamedFunction(element: KtNamedFunction, name: String, context: TranspilerContext) {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
-        val rawName = fileTranspiler.resolveMethodName(element)
+        // The function name is resolved by core (passed via the name parameter).
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
-        val name = if (rawName == "invoke" && element.hasModifier(KtTokens.OPERATOR_KEYWORD)) "operator()"
-                   else rawName
+        val resolvedName = if (name == "invoke" && element.hasModifier(KtTokens.OPERATOR_KEYWORD)) "operator()" else name
         val receiverTypeRef = element.receiverTypeReference
         val params = if (receiverTypeRef != null) {
             fileTranspiler.buildExtensionParamList(element)
@@ -65,7 +64,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
             if (needsVirtual) add("virtual")
         }.joinToString(" ")
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
-        val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $name($params)" else "$noReturnAttr$returnType $name($params)"
+        val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
 
         when (val body = element.bodyExpression) {
             is KtBlockExpression -> {

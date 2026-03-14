@@ -53,10 +53,10 @@ object LuaClassTranspiler : KtClassTranspiler {
 
     override fun transpileClassDeclaration(
         cls: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = cls.nativeName() ?: cls.name ?: return
         val superTypes = cls.superTypeListEntries
         val superClass =
             superTypes
@@ -274,10 +274,10 @@ object LuaClassTranspiler : KtClassTranspiler {
 
     override fun transpileInterfaceDeclaration(
         iface: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = iface.nativeName() ?: iface.name ?: return
         writer.line("-- Interface: $name")
         writer.line("local $name = {}")
         writer.line("$name.__index = $name")
@@ -309,10 +309,10 @@ object LuaClassTranspiler : KtClassTranspiler {
 
     override fun transpileEnumClassDeclaration(
         enum: KtClass,
+        name: String,
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = enum.nativeName() ?: enum.name ?: return
         writer.line("local $name = {}")
         writer.line()
 
