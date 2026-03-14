@@ -70,12 +70,34 @@ class TranspilerSourcemapTest {
     }
 
     @Test
-    fun `sourcemap call includes kotlin filename as second argument`() {
+    fun `sourcemap call includes kotlin filename as second argument and package as fourth`() {
         val file = File(tempDir, "MyModule.kt").apply {
-            writeText("fun hello(): String = \"hi\"")
+            writeText("package com.example\nfun hello(): String = \"hi\"")
         }
         val lua = transpiler.transpile(file, kotlinRelativePath = "features/MyModule.kt")
         assertContains(lua, "\"features/MyModule.kt\"")
+        assertContains(lua, "\"com.example\"")
+    }
+
+    @Test
+    fun `traceback formatting matches desired style`() {
+        val luaSource = """
+            package com.isycat.dota
+            fun main() {
+                val x: String? = null
+                println(x!!)
+            }
+        """.trimIndent()
+        
+        val file = File(tempDir, "Main.kt").apply {
+            writeText(luaSource)
+        }
+        
+        // This test only verifies that the generated Lua contains the correct ktox_sourcemap_traceback call
+        // and doesn't actually run it (as running requires a full Lua environment with ktox-lib.lua).
+        val lua = transpiler.transpile(file, kotlinRelativePath = "Main.kt")
+        assertContains(lua, "ktox_sourcemap_traceback(")
+        assertContains(lua, "\"com.isycat.dota\"")
     }
 
     @Test
