@@ -14,6 +14,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolveImportedClassNativeName
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
@@ -286,6 +287,9 @@ class CppFileTranspiler(
         if (!mapped.contains("<") && !mapped.contains("::") && !mapped.contains("std::")) {
             val exprTranspiler = makeExpression(null)
             exprTranspiler.resolveNativeName(mapped)?.let { return it }
+            // Fallback: look up class-level @NativeName from the classpath for imported types.
+            // This is the language-agnostic core lookup; the utility lives in ktox-core.
+            resolveImportedClassNativeName(mapped, file)?.let { return it }
         }
         return mapped
     }

@@ -584,4 +584,66 @@ class TranspilerRequireTest {
         assertContains(lua, "heroList:GetHero(0)")
         assertFalse(lua.contains("heroList:getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on interface declaration uses native name`() {
+        // A source file declares @NativeName("PoTayToe") interface Potato.
+        // The transpiled Lua output must use PoTayToe (not Potato) as the interface name.
+        val interfaceFile = File(tempDir, "Potato.kt").apply {
+            writeText(
+                """
+                package food
+                import com.isycat.ktox.annotations.NativeName
+
+                @NativeName("PoTayToe")
+                interface Potato {
+                    fun eat(): String
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            interfaceFile,
+            allSourceFiles = listOf(interfaceFile),
+        )
+
+        assertContains(lua, "-- Interface: PoTayToe")
+        assertContains(lua, "local PoTayToe = {}")
+        assertContains(lua, "PoTayToe.__index = PoTayToe")
+        assertContains(lua, "function PoTayToe:eat() end")
+        assertFalse(lua.contains("local Potato"))
+        assertFalse(lua.contains("-- Interface: Potato"))
+    }
+
+    @Test
+    fun `NativeName on class declaration uses native name`() {
+        // A source file declares @NativeName("PoTayToe") class Potato.
+        // The transpiled Lua output must use PoTayToe (not Potato) as the class name.
+        val classFile = File(tempDir, "Potato.kt").apply {
+            writeText(
+                """
+                package food
+                import com.isycat.ktox.annotations.NativeName
+
+                @NativeName("PoTayToe")
+                class Potato {
+                    fun eat(): String = "yum"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            classFile,
+            allSourceFiles = listOf(classFile),
+        )
+
+        assertContains(lua, "PoTayToe = {}")
+        assertContains(lua, "PoTayToe.__index = PoTayToe")
+        assertContains(lua, "function PoTayToe:new()")
+        assertContains(lua, "function PoTayToe:eat()")
+        assertFalse(lua.contains("Potato = {}"))
+        assertFalse(lua.contains("Potato.__index"))
+    }
 }

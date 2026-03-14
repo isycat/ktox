@@ -233,4 +233,60 @@ class TranspilerNativeNameTest {
         assertContains(cpp, "heroList.GetHero(0)")
         assertFalse(cpp.contains("heroList.getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on classpath dependency interface itself uses native name`() {
+        // food.Potato is a compiled interface on the test classpath (not a source file).
+        // This test verifies that a class-level @NativeName("PoTayToe") on an interface
+        // is resolved via classpath reflection and applied to type references such as
+        // function parameter types.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import food.Potato
+                fun usePotato(p: Potato) {
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, """
+            auto usePotato(PoTayToe p) {
+            }
+        """.trimIndent())
+        assertFalse(cpp.contains("Potato p"))
+    }
+
+    @Test
+    fun `NativeName on classpath dependency class itself uses native name`() {
+        // food.PotatoVendor is a compiled class on the test classpath (not a source file).
+        // This test verifies that a class-level @NativeName("PoTayToeVendor") on a class
+        // is resolved via classpath reflection and applied to type references such as
+        // function parameter types.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import food.PotatoVendor
+                fun useVendor(v: PotatoVendor) {
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, """
+            auto useVendor(PoTayToeVendor v) {
+            }
+        """.trimIndent())
+        assertFalse(cpp.contains("PotatoVendor v"))
+    }
 }
