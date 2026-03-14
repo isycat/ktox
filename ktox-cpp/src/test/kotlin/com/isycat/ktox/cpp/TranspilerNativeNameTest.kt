@@ -128,4 +128,40 @@ class TranspilerNativeNameTest {
         assertContains(cpp, "heroList.GetHero(0)")
         assertFalse(cpp.contains("heroList.getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on function call via imported top-level val uses native name`() {
+        val dependencyFile = File(tempDir, "HeroLib.kt").apply {
+            writeText(
+                """
+                package game
+                import com.isycat.ktox.annotations.NativeName
+                interface CScriptHeroList {
+                    @NativeName("GetHero")
+                    fun getHero(nth: Int): String?
+                }
+                val HeroList: CScriptHeroList = TODO()
+                """.trimIndent()
+            )
+        }
+
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.HeroList
+                fun main() {
+                    val hero = HeroList.getHero(0)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+
+        assertContains(cpp, "HeroList.GetHero(0)")
+        assertFalse(cpp.contains("HeroList.getHero(0)"))
+    }
 }
