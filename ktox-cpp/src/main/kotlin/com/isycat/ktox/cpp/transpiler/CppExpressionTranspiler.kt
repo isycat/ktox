@@ -632,7 +632,7 @@ class CppExpressionTranspiler(
                 }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context)
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr)
                     return inner.replaceFirst("$receiver.", "$receiver::instance().")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
@@ -641,7 +641,7 @@ class CppExpressionTranspiler(
                     return if (cppArgs.isEmpty()) "$receiver::$funcName()"
                            else "$receiver::$funcName($cppArgs)"
                 }
-                transpileDotCall(receiver, funcName, selector, context)
+                transpileDotCall(receiver, funcName, selector, context, receiverExpr)
             }
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
@@ -671,6 +671,7 @@ class CppExpressionTranspiler(
         funcName: String,
         call: KtCallExpression,
         context: TranspilerContext,
+        receiverExpr: KtExpression? = null,
     ): String {
         val regularArgs = call.valueArguments
             .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -966,7 +967,9 @@ class CppExpressionTranspiler(
             "toString" -> "ktox::toString($receiver)"
             "reversed" -> "ktox::reversed($receiver)"
             else -> {
-                val nativeName = resolveNativeName(funcName) ?: funcName
+                val receiverFqn = receiverExpr?.let { getReceiverFqn(it) }
+                val resolved = resolveSymbol(funcName)
+                val nativeName = resolveNativeName(resolved, funcName, receiverFqn, null) ?: funcName
                 val combinedArgs = if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
                 } else {

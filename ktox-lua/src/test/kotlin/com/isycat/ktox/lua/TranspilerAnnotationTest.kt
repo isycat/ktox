@@ -135,4 +135,87 @@ class TranspilerAnnotationTest {
         """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `NativeName on class renames it in Lua`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            @NativeName("PoTayToeHaver")
+            class PotatoHaver {
+                var potato: String = "potato"
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "PoTayToeHaver = {}")
+        assertFalse(lua.contains("PotatoHaver = {}"), "Original class name should not appear as table")
+    }
+
+    @Test
+    fun `get NativeName on property emits getter method via core`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            class Entity {
+                @get:NativeName("GetHealth")
+                var health: Int = 100
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Entity:GetHealth()
+                return self.health
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `set NativeName on property emits setter method via core`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            class Entity {
+                @set:NativeName("SetHealth")
+                var health: Int = 100
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Entity:SetHealth(value)
+                self.health = value
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `get and set NativeName emit both getter and setter methods via core`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            class Entity {
+                @get:NativeName("GetHealth")
+                @set:NativeName("SetHealth")
+                var health: Int = 100
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function Entity:GetHealth()
+                return self.health
+            end
+            """.trimIndent().trim()
+        )
+        assertContains(
+            lua, """
+            function Entity:SetHealth(value)
+                self.health = value
+            end
+            """.trimIndent().trim()
+        )
+    }
 }
