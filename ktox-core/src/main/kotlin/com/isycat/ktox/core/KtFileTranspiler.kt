@@ -27,8 +27,8 @@ import kotlin.reflect.KClass
  * @param allFiles All Kotlin files in the current source set, used for symbol resolution.
  */
 abstract class KtFileTranspiler(
-    protected val file: KtFile,
-    protected val allFiles: List<KtFile> = listOf(file),
+    val file: KtFile,
+    val allFiles: List<KtFile> = listOf(file),
 ) {
     /**
      * Whether a `fun main()` was encountered during transpilation.

@@ -4,6 +4,8 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.lexer.KtTokens
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -20,7 +22,7 @@ object CppClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
-        val name = cls.name ?: return
+        val name = resolveNativeName(cls, cls.name ?: "") ?: cls.name ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler
 
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
@@ -69,7 +71,7 @@ object CppClassTranspiler : KtClassTranspiler {
         val ctorParams = cls.primaryConstructorParameters
         val fieldParams = ctorParams.filter { it.hasValOrVar() }
         for (param in fieldParams) {
-            val pName = param.name ?: continue
+            val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             writer.line("$pType $pName;")
         }
@@ -84,7 +86,7 @@ object CppClassTranspiler : KtClassTranspiler {
         if (body != null) {
             for (decl in body.declarations) {
                 if (decl is KtProperty) {
-                    val pName = decl.name ?: continue
+                    val pName = resolveNativeName(decl, decl.name ?: "") ?: decl.name ?: continue
                     val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
                     val isLazyDelegate = decl.delegate?.expression?.let {
@@ -121,7 +123,10 @@ object CppClassTranspiler : KtClassTranspiler {
                 val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                 "$pType $pName"
             }
-            val fieldInitList = fieldParams.joinToString(", ") { "${it.name ?: "_"}(${it.name ?: "_"})" }
+            val fieldInitList = fieldParams.joinToString(", ") { 
+                val pName = it.nativeName() ?: it.name ?: "_"
+                "$pName(${it.name ?: "_"})" 
+            }
             val superInit = if (superClass != null && superCtorArgs.isNotEmpty()) "$superClass($superCtorArgs)" else ""
             val initParts = listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
@@ -367,7 +372,7 @@ object CppClassTranspiler : KtClassTranspiler {
     override fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
-        val name = iface.name ?: return
+        val name = iface.nativeName() ?: iface.name ?: return
         writer.beginBlock("class $name")
         writer.dedent()
         writer.line("public:")
@@ -376,7 +381,8 @@ object CppClassTranspiler : KtClassTranspiler {
             if (decl is KtNamedFunction) {
                 val returnType = ctx.fileTranspiler.buildReturnType(decl)
                 val params = ctx.fileTranspiler.buildParamList(decl)
-                writer.line("virtual $returnType ${decl.name ?: "unknown"}($params) = 0;")
+                val funcName = decl.nativeName() ?: decl.name ?: "unknown"
+                writer.line("virtual $returnType $funcName($params) = 0;")
             }
         }
         writer.line("virtual ~$name() = default;")
@@ -386,12 +392,13 @@ object CppClassTranspiler : KtClassTranspiler {
 
     override fun transpileEnumClassDeclaration(enum: KtClass, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
-        val name = enum.name ?: return
+        val name = enum.nativeName() ?: enum.name ?: return
         writer.beginBlock("enum class $name")
         val entries = enum.body?.enumEntries ?: emptyList()
         entries.forEachIndexed { i, entry ->
+            val entryName = entry.nativeName() ?: entry.name
             val comma = if (i < entries.lastIndex) "," else ""
-            writer.line("${entry.name}$comma")
+            writer.line("$entryName$comma")
         }
         writer.endBlock(";")
         writer.line()

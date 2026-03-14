@@ -9,8 +9,12 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
+import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolvePropertyAccess
+import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolveNativeNameFromClasspath
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -21,6 +25,7 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
@@ -99,8 +104,84 @@ class LuaExpressionTranspiler(
     private val stdlibCallMappings: Map<String, String> = emptyMap(),
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<KtFile> = emptyList(),
-    private val fileTranspiler: LuaFileTranspiler? = null,
+    internal val fileTranspiler: LuaFileTranspiler? = null,
 ) : KtExpressionTranspiler {
+
+    internal fun resolveSymbol(name: String): org.jetbrains.kotlin.psi.KtNamedDeclaration? {
+        // First pass: exact name match in all files (top-level or class members)
+        for (file in allFiles) {
+            for (decl in file.declarations) {
+                if (decl is org.jetbrains.kotlin.psi.KtNamedDeclaration && decl.name == name) return decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is org.jetbrains.kotlin.psi.KtNamedDeclaration && member.name == name) {
+                            return member
+                        }
+                    }
+                    // Primary constructor parameters (can be val/var properties)
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) {
+                            return param
+                        }
+                    }
+                }
+            }
+        }
+        
+        // Second pass: handle FQN match
+        for (file in allFiles) {
+            val pkg = file.packageFqName.asString()
+            for (decl in file.declarations) {
+                val declName = (decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
+                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
+                if (fqn == name) return decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration
+                
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        val memberName = (member as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
+                        val memberFqn = "$fqn.$memberName"
+                        if (memberFqn == name) return member as? org.jetbrains.kotlin.psi.KtNamedDeclaration
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        val paramName = param.name ?: continue
+                        val paramFqn = "$fqn.$paramName"
+                        if (paramFqn == name) return param
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun getReceiverFqn(receiver: KtExpression?): String? {
+        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
+            receiver.resolveLocalVariableType(it.getReferencedName())
+        } ?: (receiver as? KtThisExpression)?.let {
+            ownerClass?.name
+        } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
+
+        if (receiverType == null) return null
+
+        return fileTranspiler?.let { ft ->
+            val imports = ft.file.importDirectives
+            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+        } ?: receiverType
+    }
+
+    private fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
+        val resolved = resolveSymbol(name)
+        val receiverFqn = if (receiverType != null) {
+            fileTranspiler?.let { ft ->
+                val imports = ft.file.importDirectives
+                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+            } ?: receiverType
+        } else null
+
+        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
+    }
+
     val operatorOverloadClasses: Map<String, Set<String>>
         get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
 
@@ -761,6 +842,15 @@ class LuaExpressionTranspiler(
         // Route stdlib constants (e.g. PI → ktox_math.PI, E → ktox_math.E).
         val stdlibConst = stdlibCallMappings[name]
         if (stdlibConst != null) return stdlibConst
+
+        // If it's a property from another file with @NativeName, we might need it here.
+        // But transpileName is typically for local variables or top-level properties.
+        val resolved = resolveSymbol(name)
+        val nativeName = resolveNativeName(resolved, name)
+        if (nativeName != null && !nativeName.contains('(')) {
+            return nativeName
+        }
+
         return name
     }
 
@@ -787,8 +877,16 @@ class LuaExpressionTranspiler(
                 val funcName =
                     (selector.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: return "$receiver.${transpileExpression(selector, context)}"
+
+                val receiverType = (e.receiverExpression as? KtNameReferenceExpression)?.let { 
+                    e.resolveLocalVariableType(it.getReferencedName()) 
+                } ?: (e.receiverExpression as? KtThisExpression)?.let {
+                    ownerClass?.name
+                }
+                val nativeName = resolveNativeName(funcName, receiverType) ?: funcName
+
                 // Kotlin Pair constructor: a.to(b) → {a, b}
-                if (funcName == "to") {
+                if (nativeName == "to") {
                     val args = transpileArgs(selector, context)
                     return "{$receiver, $args}"
                 }
@@ -848,15 +946,27 @@ class LuaExpressionTranspiler(
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
                 if (receiver in staticReceivers || isStdlibReceiver) {
-                    "$receiver.$funcName($args)"
+                    "$receiver.$nativeName($args)"
                 } else {
-                    "$receiver:$funcName($args)"
+                    "$receiver:$nativeName($args)"
                 }
             }
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
+                val receiverFqn = getReceiverFqn(e.receiverExpression)
+                val resolved = resolveSymbol(propName)
+                val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+
                 when {
+                    access.isFunctionCall -> {
+                        "$receiver:${access.name}()"
+                    }
+
+                    access.name != propName -> {
+                        "$receiver.${access.name}"
+                    }
+
                     propName in KotlinMetadata.LENGTH_PROPERTIES -> {
                         "#$receiver"
                     }

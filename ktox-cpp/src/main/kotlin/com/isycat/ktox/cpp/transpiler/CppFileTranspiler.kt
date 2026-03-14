@@ -150,6 +150,10 @@ class CppFileTranspiler(
      * Override to handle `typealias` declarations (not in the core dispatch table).
      * All other elements are forwarded to the core [transpileElement].
      */
+    override fun resolveMethodName(element: KtNamedFunction): String {
+        return element.nativeName() ?: element.name ?: "unknown"
+    }
+
     override fun transpileElement(element: KtElement) {
         if (element is KtTypeAlias) {
             transpileTypeAlias(element)
@@ -276,7 +280,15 @@ class CppFileTranspiler(
         return namespaces
     }
 
-    fun mapType(kotlinType: String): String = kotlinTypeToCpp(kotlinType)
+    fun mapType(kotlinType: String): String {
+        val mapped = kotlinTypeToCpp(kotlinType)
+        // If the mapped type is still just a name, try to resolve its native name
+        if (!mapped.contains("<") && !mapped.contains("::") && !mapped.contains("std::")) {
+            val exprTranspiler = makeExpression(null)
+            exprTranspiler.resolveNativeName(mapped)?.let { return it }
+        }
+        return mapped
+    }
 
     fun buildParamList(func: KtNamedFunction): String =
         func.valueParameters.joinToString(", ") { param ->

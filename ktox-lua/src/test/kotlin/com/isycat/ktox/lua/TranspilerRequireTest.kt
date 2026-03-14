@@ -46,7 +46,13 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """ktox_require("com/example/util/Utils")""")
+        assertContains(lua, """
+            ktox_require("com/example/util/Utils")
+            
+            function doThing()
+                Utils:help()
+            end
+        """.trimIndent())
     }
 
     @Test
@@ -59,7 +65,13 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """ktox_require("com/example/util/Utils")""")
+        assertContains(lua, """
+            ktox_require("com/example/util/Utils")
+            
+            function doThing()
+                U:help()
+            end
+        """.trimIndent())
         assertFalse(lua.contains("local U ="), "alias should not produce a local binding")
     }
 
@@ -119,8 +131,15 @@ class TranspilerRequireTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """ktox_require("com/example/math/Calculator")""")
-        assertContains(lua, """ktox_require("com/example/io/Logger")""")
+        assertContains(lua, """
+            ktox_require("com/example/math/Calculator")
+            ktox_require("com/example/io/Logger")
+            
+            function run()
+                local c = Calculator:new()
+                local l = Logger:new()
+            end
+        """.trimIndent())
     }
 
     @Test
@@ -147,7 +166,12 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """ktox_require("math/Calculator")""")
+        assertContains(lua, """
+            ktox_require("math/Calculator")
+            
+            function run()
+            end
+        """.trimIndent())
     }
 
     @Test
@@ -160,8 +184,13 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """ktox_require("math/Calculator")""")
-        assertContains(lua, """ktox_require("com/other/Lib")""")
+        assertContains(lua, """
+            ktox_require("math/Calculator")
+            ktox_require("com/other/Lib")
+            
+            function run()
+            end
+        """.trimIndent())
     }
 
     @Test
@@ -173,7 +202,12 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "com.example",
         )
-        assertContains(lua, """ktox_require("Main")""")
+        assertContains(lua, """
+            ktox_require("Main")
+            
+            function run()
+            end
+        """.trimIndent())
     }
 
     @Test
@@ -185,7 +219,12 @@ class TranspilerRequireTest {
             """.trimIndent(),
             rootNamespace = "",
         )
-        assertContains(lua, """ktox_require("com/example/math/Calculator")""")
+        assertContains(lua, """
+            ktox_require("com/example/math/Calculator")
+            
+            function run()
+            end
+        """.trimIndent())
     }
 
     // -------------------------------------------------------------------------
@@ -211,7 +250,13 @@ class TranspilerRequireTest {
             """.trimIndent(),
             symbolIndex = index,
         )
-        assertContains(lua, """ktox_require("features/ControlFlowDemo")""")
+        assertContains(lua, """
+            ktox_require("features/ControlFlowDemo")
+            
+            function run()
+                demoControlFlow()
+            end
+        """.trimIndent())
         assertFalse(lua.contains("""require("features/demoControlFlow")"""),
             "should not require the function name as a file")
         assertFalse(lua.contains("""ktox_require("features/demoControlFlow")"""),
@@ -255,15 +300,143 @@ class TranspilerRequireTest {
     }
 
     @Test
-    fun `import not in symbol index falls back to fqn path`() {
-        // Empty symbol index -> falls back to FQN-based path (class name uppercase)
-        val lua = transpileSourceWithIndex(
-            """
-            import com.example.util.Utils
-            fun run() {}
-            """.trimIndent(),
-            symbolIndex = emptyMap(),
+    fun `import from skipped package does not emit ktox_require`() {
+        val lua = transpiler.transpile(
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    package com.isycat.dota
+                    import com.isycat.ktox.annotations.NativeName
+                    fun doThing() {}
+                    """.trimIndent()
+                )
+            },
+            skipRequirePackages = setOf("com.isycat.ktox.")
         )
-        assertContains(lua, """ktox_require("com/example/util/Utils")""")
+        assertFalse(lua.contains("""ktox_require("com/isycat/ktox/annotations/NativeName")"""))
+    }
+
+    @Test
+    fun `wildcard import from skipped package does not emit ktox_require`() {
+        val lua = transpiler.transpile(
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    package com.isycat.dota
+                    import com.isycat.dota.lua.*
+                    fun doThing() {}
+                    """.trimIndent()
+                )
+            },
+            skipRequirePackages = setOf("com.isycat.dota.lua")
+        )
+        assertFalse(lua.contains("""ktox_require("com/isycat/dota/lua")"""))
+    }
+
+    @Test
+    fun `import from dependency with NativeName uses native name`() {
+        val dependencyFile = File(tempDir, "Base.kt").apply {
+            writeText(
+                """
+                package lua
+                import com.isycat.ktox.annotations.NativeName
+                class Base {
+                    @get:NativeName("GetHealth")
+                    @set:NativeName("SetHealth")
+                    var health: Int = 100
+                }
+                """.trimIndent()
+            )
+        }
+
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Base
+                
+                @NativeName("PoTayToeHaver")
+                class PotatoHaver {
+                    @NativeName("poTayToe")
+                    var potato: String = "potato"
+                }
+                
+                fun test(b: Base, p: PotatoHaver) {
+                    val h = b.health
+                    b.health = 200
+                    val x = p.potato
+                    p.potato = "poTayToe"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+
+        assertContains(
+            lua,
+            """
+            ktox_require("lua/Base")
+            
+            PoTayToeHaver = {}
+            PoTayToeHaver.__index = PoTayToeHaver
+
+            function PoTayToeHaver:new()
+                local self = setmetatable({}, PoTayToeHaver)
+                self.poTayToe = "potato"
+                return self
+            end
+            
+            
+            function test(b, p)
+                local h = b:GetHealth()
+                b:SetHealth(200)
+                local x = p.poTayToe
+                p.poTayToe = "poTayToe"
+            end
+        """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `property assignment with NativeName setter uses native name`() {
+        val dependencyFile = File(tempDir, "Base.kt").apply {
+            writeText(
+                """
+                package lua
+                import com.isycat.ktox.annotations.NativeName
+                class Base {
+                    @set:NativeName("SetHealth")
+                    var health: Int = 100
+                }
+                """.trimIndent()
+            )
+        }
+        
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Base
+                fun test(b: Base) {
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+        
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+        
+        assertContains(lua, """
+            ktox_require("lua/Base")
+            
+            function test(b)
+                b:SetHealth(200)
+            end
+        """.trimIndent())
     }
 }

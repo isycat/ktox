@@ -41,6 +41,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
                 val mainSourceSet = sourceSets.findByName("main")
                 if (mainSourceSet != null) {
                     task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
+                    task.classpath.from(mainSourceSet.compileClasspath)
                 }
             }
             task.outputDirectory.convention(extension.outputDirectory)

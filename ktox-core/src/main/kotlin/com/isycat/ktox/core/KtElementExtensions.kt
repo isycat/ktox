@@ -1,6 +1,4 @@
 package com.isycat.ktox.core
-
-import org.jetbrains.kotlin.idea.references.mainReference
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -8,7 +6,6 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -109,12 +106,13 @@ fun KtCallExpression.isConstructorCall(): Boolean {
     return name.isNotEmpty() && name[0].isUpperCase()
 }
 
-fun KtCallExpression.isKnownConstructorCall(): Boolean =
-    when (val callee = calleeExpression ?: return false) {
-        is KtNameReferenceExpression -> callee
-        is KtDotQualifiedExpression -> callee.selectorExpression as? KtNameReferenceExpression
-        else -> return false
-    }?.mainReference?.resolve() is KtClassOrObject
+fun KtCallExpression.isKnownConstructorCall(): Boolean = false
+// FIXME: we need smarts:
+//    when (val callee = calleeExpression ?: return false) {
+//        is KtNameReferenceExpression -> callee
+//        is KtDotQualifiedExpression -> callee.selectorExpression as? KtNameReferenceExpression
+//        else -> return false
+//    }?.mainReference?.resolve() is KtClassOrObject
 
 /**
  * Returns `true` when [this] is a direct call to a list/array/set constructor
@@ -162,13 +160,7 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 }
             }
         } else if (current is KtClassOrObject) {
-            for (decl in current.declarations) {
-                val prop = decl as? KtProperty ?: continue
-                if (prop.name == varName) {
-                    val type = resolveTypeFromProperty(prop)
-                    if (type != null) return type
-                }
-            }
+            // Check primary constructor parameters if it's a class
             if (current is KtClass) {
                 for (param in current.primaryConstructorParameters) {
                     if (param.name == varName) {
@@ -177,15 +169,31 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                     }
                 }
             }
+            // Check declarations
+            for (decl in current.declarations) {
+                val prop = decl as? KtProperty ?: continue
+                if (prop.name == varName) {
+                    val type = resolveTypeFromProperty(prop)
+                    if (type != null) return type
+                }
+            }
         }
         current = current.parent
     }
-    // Fallback: search anywhere in the file for class declarations (too broad but might work for simple tests)
-    val file = this.containingFile as? KtFile ?: return null
-    for (decl in file.declarations) {
-        if (decl is KtProperty && decl.name == varName) {
-            val type = resolveTypeFromProperty(decl)
-            if (type != null) return type
+    // Fallback: search anywhere in the project files for declarations (symbol resolution)
+    val file = this.containingKtFile
+    val allFiles = (file as? KtFile)?.let { (it as? KtFileTranspiler)?.allFiles } ?: emptyList<KtFile>()
+    
+    // Check all files in the project context
+    for (f in (if (allFiles.isNotEmpty()) allFiles else listOf(file))) {
+        for (decl in (f as KtFile).declarations) {
+            if (decl is KtProperty && decl.name == varName) {
+                val type = resolveTypeFromProperty(decl)
+                if (type != null) return type
+            }
+            if (decl is KtClassOrObject && decl.name == varName) {
+                return decl.name
+            }
         }
     }
     return null
