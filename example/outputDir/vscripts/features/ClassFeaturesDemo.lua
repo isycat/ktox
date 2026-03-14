@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-115"]=22,["116"]=76,["117"]=77,["118"]=78,["119"]=79,["120-122"]=80})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-115"]=22,["116"]=76,["117"]=77,["118"]=78,["119"]=79,["120-122"]=80}, "com.example.features")
 
 Counter = {}
 Counter.__index = Counter
