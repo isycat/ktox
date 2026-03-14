@@ -510,4 +510,57 @@ class TranspilerRequireTest {
         assertContains(lua, "HeroList:GetHero(0)")
         assertFalse(lua.contains("HeroList:getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on classpath dependency class property uses native name`() {
+        // lua.Base is a compiled class on the test classpath (not a source file).
+        // This test verifies that @get:NativeName / @set:NativeName are resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Base
+                
+                fun test(b: Base) {
+                    val h = b.health
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, "b:GetHealth()")
+        assertFalse(lua.contains("b.health"))
+        assertContains(lua, "b:SetHealth(200)")
+    }
+
+    @Test
+    fun `NativeName on classpath dependency interface method uses native name`() {
+        // game.CScriptHeroList is a compiled interface on the test classpath (not a source file).
+        // This test verifies that @NativeName on interface methods is resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun useHeroList(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, "heroList:GetHero(0)")
+        assertFalse(lua.contains("heroList:getHero(0)"))
+    }
 }

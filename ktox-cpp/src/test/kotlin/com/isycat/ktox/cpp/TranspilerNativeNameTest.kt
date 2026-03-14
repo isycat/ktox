@@ -164,4 +164,57 @@ class TranspilerNativeNameTest {
         assertContains(cpp, "HeroList.GetHero(0)")
         assertFalse(cpp.contains("HeroList.getHero(0)"))
     }
+
+    @Test
+    fun `NativeName on classpath dependency class property uses native name`() {
+        // cpp.Base is a compiled class on the test classpath (not a source file).
+        // This test verifies that @get:NativeName / @set:NativeName are resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                
+                fun test(b: Base) {
+                    val h = b.health
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, "b.GetHealth()")
+        assertFalse(cpp.contains("b.health"))
+        assertContains(cpp, "b.SetHealth(200)")
+    }
+
+    @Test
+    fun `NativeName on classpath dependency interface method uses native name`() {
+        // game.CScriptHeroList is a compiled interface on the test classpath (not a source file).
+        // This test verifies that @NativeName on interface methods is resolved via
+        // classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun useHeroList(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(cpp, "heroList.GetHero(0)")
+        assertFalse(cpp.contains("heroList.getHero(0)"))
+    }
 }
