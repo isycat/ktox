@@ -243,12 +243,24 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             val resolved = resolveSymbol(propName, allFiles)
                             val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
 
-                            if (access.isFunctionCall) {
+                            // Custom setter body on a member property (no @set:NativeName, not an
+                            // extension): route through setXxx() to match the setter emitted by
+                            // LuaPropertyTranspiler.
+                            val isCustomSetter = !access.isFunctionCall &&
+                                resolved is KtProperty &&
+                                resolved.receiverTypeReference == null &&
+                                resolved.setter?.bodyExpression != null
+                            if (access.isFunctionCall || isCustomSetter) {
+                                val funcName = if (access.isFunctionCall) {
+                                    access.name
+                                } else {
+                                    "set${propName.replaceFirstChar { it.uppercaseChar() }}"
+                                }
                                 val receiver = expressionTranspiler.asExpression(qualified.receiverExpression, context)
                                 return if (leftExpr is KtSafeQualifiedExpression) {
-                                    "$receiver ~= nil and $receiver:${access.name}($right) or nil"
+                                    "$receiver ~= nil and $receiver:$funcName($right) or nil"
                                 } else {
-                                    "$receiver:${access.name}($right)"
+                                    "$receiver:$funcName($right)"
                                 }
                             }
                         }
