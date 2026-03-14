@@ -16,7 +16,16 @@ import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolvePropertyAccess
+import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolveNativeNameFromClasspath
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
@@ -374,8 +383,78 @@ class CppExpressionTranspiler(
         return "\"${parts.joinToString("")}\""
     }
 
-    override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String =
-        expression.getReferencedName()
+    internal fun resolveSymbol(name: String): KtNamedDeclaration? {
+        // First pass: exact name match in all files (top-level or class members)
+        for (file in fileTranspiler.allFiles) {
+            for (decl in file.declarations) {
+                if (decl is KtNamedDeclaration && decl.name == name) return decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is KtNamedDeclaration && member.name == name) return member
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) return param
+                    }
+                }
+            }
+        }
+
+        // Second pass: handle FQN match
+        for (file in fileTranspiler.allFiles) {
+            val pkg = file.packageFqName.asString()
+            for (decl in file.declarations) {
+                val declName = (decl as? KtNamedDeclaration)?.name ?: continue
+                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
+                if (fqn == name) return decl as? KtNamedDeclaration
+
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        val memberName = (member as? KtNamedDeclaration)?.name ?: continue
+                        val memberFqn = "$fqn.$memberName"
+                        if (memberFqn == name) return member as? KtNamedDeclaration
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        val paramName = param.name ?: continue
+                        val paramFqn = "$fqn.$paramName"
+                        if (paramFqn == name) return param
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun getReceiverFqn(receiver: KtExpression?): String? {
+        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
+            receiver.resolveLocalVariableType(it.getReferencedName())
+        } ?: (receiver as? KtThisExpression)?.let {
+            ownerClass?.name
+        } ?: return null
+
+        return fileTranspiler.let { ft ->
+            val imports = ft.file.importDirectives
+            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+        } ?: receiverType
+    }
+
+    internal fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
+        val resolved = resolveSymbol(name)
+        val receiverFqn = if (receiverType != null) {
+            fileTranspiler.let { ft ->
+                val imports = ft.file.importDirectives
+                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+            } ?: receiverType
+        } else null
+
+        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
+    }
+
+    override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String {
+        val name = expression.getReferencedName()
+        return resolveNativeName(name) ?: name
+    }
 
     override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String =
         receiverAlias ?: "this"
@@ -576,7 +655,7 @@ class CppExpressionTranspiler(
                         "$receiver::instance().$propName"
                     // Companion class property: Config.DEFAULT_PORT → Config::DEFAULT_PORT
                     receiver in fileTranspiler.companionClasses -> "$receiver::$propName"
-                    else -> transpileDotProperty(receiver, propName, sep)
+                    else -> transpileDotProperty(receiver, propName, sep, e.receiverExpression)
                 }
             }
             else -> "$receiver$sep${selector?.text ?: ""}"
@@ -887,12 +966,13 @@ class CppExpressionTranspiler(
             "toString" -> "ktox::toString($receiver)"
             "reversed" -> "ktox::reversed($receiver)"
             else -> {
+                val nativeName = resolveNativeName(funcName) ?: funcName
                 val combinedArgs = if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
                 } else {
                     if (trailingLambda != null) "$args, ${lambdaStr()}" else args
                 }
-                "$receiver.$funcName($combinedArgs)"
+                "$receiver.$nativeName($combinedArgs)"
             }
         }
     }
@@ -901,22 +981,39 @@ class CppExpressionTranspiler(
      * Maps Kotlin property accesses on a receiver to their C++ equivalent,
      * covering common stdlib properties.
      */
-    private fun transpileDotProperty(receiver: String, propName: String, sep: String = "."): String = when (propName) {
-        "length", "size" -> "$receiver.size()"
-        "indices" -> "ktox::range(0, static_cast<int32_t>($receiver.size()) - 1)"
-        "lastIndex" -> "static_cast<int32_t>($receiver.size()) - 1"
-        "isEmpty" -> "$receiver.empty()"
-        "isNotEmpty" -> "!$receiver.empty()"
-        "reversed" -> "ktox::reversed($receiver)"
-        "keys" -> "ktox::keys($receiver)"
-        "values" -> "ktox::values($receiver)"
-        "entries" -> "$receiver"
-        // Kotlin exception.message → C++ std::exception::what()
-        "message" -> "$receiver.what()"
-        else -> if (propName in fileTranspiler.computedPropertyNames) {
-            "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
-        } else {
-            "$receiver${sep}$propName"
+    fun transpileDotProperty(receiver: String, propName: String, sep: String = ".", receiverExpr: KtExpression? = null): String {
+        val receiverFqn = getReceiverFqn(receiverExpr)
+        val resolved = resolveSymbol(propName)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+
+        if (access.isFunctionCall) {
+            return "$receiver$sep${access.name}()"
+        }
+
+        if (access.name != propName) {
+            return "$receiver$sep${access.name}"
+        }
+
+        return when (propName) {
+            "length", "size" -> "$receiver$sep" + (if (sep == "->") "size()" else "size()") // both use .size() or ->size()
+            "indices" -> "ktox::range(0, static_cast<int32_t>($receiver$sep" + "size()) - 1)"
+            "lastIndex" -> "static_cast<int32_t>($receiver$sep" + "size()) - 1"
+            "isEmpty" -> "$receiver$sep" + "empty()"
+            "isNotEmpty" -> "!$receiver$sep" + "empty()"
+            "reversed" -> "ktox::reversed($receiver)"
+            "keys" -> "ktox::keys($receiver)"
+            "values" -> "ktox::values($receiver)"
+            "entries" -> "$receiver"
+            // Kotlin exception.message → C++ std::exception::what()
+            "message" -> "$receiver$sep" + "what()"
+            else -> {
+                val fieldName = resolveNativeName(propName) ?: propName
+                if (propName in fileTranspiler.computedPropertyNames) {
+                    "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
+                } else {
+                    "$receiver${sep}$fieldName"
+                }
+            }
         }
     }
 

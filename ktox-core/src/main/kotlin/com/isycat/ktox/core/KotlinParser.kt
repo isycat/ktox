@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
+import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
@@ -31,7 +32,7 @@ import java.io.File
  * }
  * ```
  */
-open class KotlinParser : AutoCloseable {
+open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable {
     private val disposable = Disposer.newDisposable("KotlinParser")
 
     val project get() = env.project
@@ -42,6 +43,7 @@ open class KotlinParser : AutoCloseable {
             CompilerConfiguration().apply {
                 put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
                 put(CommonConfigurationKeys.MODULE_NAME, "ktox-module")
+                addJvmClasspathRoots(classpath.toList())
             },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         )

@@ -2,11 +2,27 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import java.lang.reflect.AnnotatedElement
+import java.lang.reflect.Method
 import kotlin.reflect.KClass
 
 private const val NATIVE_NAME = "NativeName"
+private const val NATIVE_NAME_FQN = "com.isycat.ktox.annotations.NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
+
+/**
+ * Holds information about how a property should be accessed in the target language.
+ */
+data class PropertyAccessInfo(
+    val name: String,
+    val isFunctionCall: Boolean,
+)
 
 /**
  * Read the `@NativeName` (or `@get:NativeName` / `@set:NativeName`) value from
@@ -15,12 +31,174 @@ private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLitera
  * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
  *   `"set"` matches property accessor targets.
  */
-fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? =
-    annotationEntries
-        .firstOrNull { entry ->
-            entry.shortName?.asString() == NATIVE_NAME &&
-                useSiteMatches(entry, useSiteTarget)
-        }?.let { stringArgument(it, 0) }
+fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
+    val entries = annotationEntries
+    
+    val entry = entries.firstOrNull { entry ->
+        val shortName = entry.shortName?.asString()
+        if (shortName != NATIVE_NAME) return@firstOrNull false
+
+        val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
+        if (useSiteTarget == null) {
+            // If we want no target, it must match NO target.
+            // If it has a target, it's not the primary name of the property/field.
+            actual == null
+        } else {
+            // If we want a target (e.g. "get"), it matches that specific target.
+            actual == useSiteTarget
+        }
+    }
+    
+    if (entry != null) {
+        return stringArgument(entry, 0)
+    }
+    return null
+}
+
+/**
+ * Read the `@NativeName` value from a reflected JVM element, returning `null`
+ * when the annotation is absent.
+ */
+fun AnnotatedElement.nativeName(useSiteTarget: String? = null): String? {
+    // We use reflection to find the NativeName annotation to avoid a compile-time
+    // dependency on the annotations module here, and because we might be
+    // dealing with a different version of it at runtime.
+    val annotations = this.annotations
+    for (ann in annotations) {
+        val annClass = ann.annotationClass.java
+        if (annClass.name == NATIVE_NAME_FQN) {
+            return try {
+                val valueMethod = annClass.getMethod("value")
+                valueMethod.invoke(ann) as? String
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Attempts to resolve the native name for a symbol from the classpath.
+ * [className] is the FQN of the class, [memberName] is the name of the
+ * function or property.
+ */
+fun resolveNativeNameFromClasspath(
+    className: String,
+    memberName: String? = null,
+    useSiteTarget: String? = null,
+): String? {
+    return try {
+        val clazz = Class.forName(className)
+        if (memberName == null) {
+            return clazz.nativeName(useSiteTarget)
+        }
+        
+        // Try as a method
+        val methods = clazz.methods
+        for (method in methods) {
+            if (method.name == memberName) {
+                method.nativeName(useSiteTarget)?.let { return it }
+            }
+        }
+        
+        // Try as a property (getter/setter)
+        if (useSiteTarget == "get") {
+            val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
+            clazz.methods.find { it.name == getterName }?.nativeName(useSiteTarget)?.let { return it }
+        } else if (useSiteTarget == "set") {
+            val setterName = "set" + memberName.replaceFirstChar { it.uppercase() }
+            clazz.methods.find { it.name == setterName }?.nativeName(useSiteTarget)?.let { return it }
+        }
+        
+        // Fallback: check the field if it's a property
+        try {
+            val field = clazz.getDeclaredField(memberName)
+            field.nativeName(useSiteTarget)?.let { return it }
+        } catch (e: NoSuchFieldException) {
+            // ignore
+        }
+        
+        null
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
+ * Resolves a native name for a symbol, either from PSI or classpath.
+ */
+fun resolveNativeName(
+    resolved: KtNamedDeclaration?,
+    name: String,
+    receiverFqn: String? = null,
+    useSiteTarget: String? = null,
+): String? {
+    if (resolved != null) {
+        if (resolved is KtProperty || resolved is org.jetbrains.kotlin.psi.KtParameter) {
+            val annotated = resolved as KtAnnotated
+            if (useSiteTarget != null) {
+                annotated.nativeName(useSiteTarget)?.let { return it }
+            } else {
+                annotated.nativeName()?.let { return it }
+            }
+
+            // Inferred setter from getter with ()
+            if (useSiteTarget == "set" && resolved is KtProperty) {
+                val getterNativeName = resolved.nativeName("get")
+                if (getterNativeName != null && getterNativeName.contains('(')) {
+                    return getterNativeName.substringBefore('(')
+                }
+            }
+        } else if (resolved is KtNamedFunction || resolved is KtClass || resolved is org.jetbrains.kotlin.psi.KtParameter) {
+            (resolved as? KtAnnotated)?.nativeName()?.let { return it }
+        }
+    }
+
+    if (receiverFqn != null) {
+        resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget)?.let { return it }
+    }
+
+    return null
+}
+
+/**
+ * Resolves how to access a property (dot vs function call).
+ */
+fun resolvePropertyAccess(
+    resolved: KtNamedDeclaration?,
+    name: String,
+    receiverFqn: String? = null,
+    isSetter: Boolean = false,
+): PropertyAccessInfo {
+    val target = if (isSetter) "set" else "get"
+    val nativeName = resolveNativeName(resolved, name, receiverFqn, target)
+
+    if (nativeName != null) {
+        // If it's a @get:NativeName("Bla()") or similar, it's definitely a function call
+        if (nativeName.endsWith("()")) {
+            return PropertyAccessInfo(nativeName.removeSuffix("()"), true)
+        }
+        // If we have a @get:NativeName or @set:NativeName, it's a function call
+        // Unless it was just a general @NativeName
+        val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null)
+        if (nativeName != generalNativeName) {
+            return PropertyAccessInfo(nativeName, true)
+        }
+        
+        // Even if it's the same, if it came from target it might be intended as function call
+        // But for now follow the logic: if there's no general name, and there IS a targeted name, it's a function.
+        if (generalNativeName == null) {
+            return PropertyAccessInfo(nativeName, true)
+        }
+        
+        return PropertyAccessInfo(nativeName, false)
+    }
+
+    val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null)
+    // Default: use the native name (if any) or original name, and it's a field access
+    return PropertyAccessInfo(generalNativeName ?: name, false)
+}
 
 /**
  * Read the `@ReplaceReferencesWithLiteral` value from a PSI element,

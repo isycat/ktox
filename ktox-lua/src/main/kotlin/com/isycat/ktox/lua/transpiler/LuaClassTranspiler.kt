@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -55,7 +56,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = cls.name ?: return
+        val name = cls.nativeName() ?: cls.name ?: return
         val superTypes = cls.superTypeListEntries
         val superClass =
             superTypes
@@ -101,7 +102,8 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Property backing fields from constructor parameters
         for (param in ctorParams) {
             if (param.hasValOrVar()) {
-                writer.line("self.${param.name} = ${param.name}")
+                val nativeName = resolveNativeName(param, param.name ?: "") ?: param.name
+                writer.line("self.$nativeName = ${param.name}")
             }
         }
 
@@ -114,18 +116,19 @@ object LuaClassTranspiler : KtClassTranspiler {
                 }
 
                 is KtProperty -> {
+                    val nativeName = resolveNativeName(decl, decl.name ?: "") ?: decl.name
                     val isLazyDelegate = decl.delegate?.expression?.let {
                         (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
                     } == true
                     if (isLazyDelegate) {
                         // `by lazy` → emit hidden backing field for lazy caching
                         writer.line("self.__${decl.name}_lazy = nil")
-                    } else if (!decl.isLocal && decl.getter?.bodyExpression != null) {
+                    } else if (!decl.isLocal && (decl.getter?.bodyExpression != null || decl.nativeName("get") != null)) {
                         // Property with explicit getter has no backing field in the instance table
                     } else if (!decl.isLocal && decl.initializer != null) {
-                        writer.line("self.${decl.name} = ${context.expression(decl.initializer)}")
+                        writer.line("self.$nativeName = ${context.expression(decl.initializer)}")
                     } else if (!decl.isLocal) {
-                        writer.line("self.${decl.name} = nil")
+                        writer.line("self.$nativeName = nil")
                     }
                 }
             }
@@ -274,7 +277,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = iface.name ?: return
+        val name = iface.nativeName() ?: iface.name ?: return
         writer.line("-- Interface: $name")
         writer.line("local $name = {}")
         writer.line("$name.__index = $name")
@@ -309,7 +312,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val name = enum.name ?: return
+        val name = enum.nativeName() ?: enum.name ?: return
         writer.line("local $name = {}")
         writer.line()
 

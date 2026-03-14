@@ -299,10 +299,13 @@ class LuaFileTranspiler(
 
         val paths = linkedSetOf<String>()
         for (import in file.importDirectives) {
-            if (import.isAllUnder) continue
             val fqn = import.importedFqName ?: continue
             val fqnStr = fqn.asString()
+            // Skip if the FQN (or its package for wildcard imports) is in skipRequirePackages.
+            // For wildcard imports, fqnStr is the package name.
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
+            
+            if (import.isAllUnder) continue
             // Symbol index wins (handles function/property imports correctly).
             val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)
             if (path != "ktox-lib") paths.add(path)

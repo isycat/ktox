@@ -1,0 +1,97 @@
+package com.isycat.ktox.cpp
+
+import org.jetbrains.kotlin.backend.wasm.constEvaluationPhase
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class TranspilerNativeNameTest {
+    private lateinit var transpiler: KotlinToCppTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToCppTranspiler()
+        tempDir = Files.createTempDirectory("ktox-cpp-native-name-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    @Test
+    fun `import from dependency with NativeName uses native name`() {
+        val dependencyFile = File(tempDir, "Base.kt").apply {
+            writeText(
+                """
+                package cpp
+                import com.isycat.ktox.annotations.NativeName
+                class Base {
+                    @get:NativeName("GetHealth")
+                    @set:NativeName("SetHealth")
+                    var health: Int = 100
+                }
+                """.trimIndent()
+            )
+        }
+
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                import com.isycat.ktox.annotations.NativeName
+                
+                @NativeName("PoTayToeHaver")
+                class PotatoHaver {
+                    @NativeName("poTayToe")
+                    var potato: String = "potato"
+                }
+                
+                fun test(b: Base, p: PotatoHaver) {
+                    val h = b.health
+                    b.health = 200
+                    val x = p.potato
+                    p.potato = "poTayToe"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+
+        assertContains(cpp,  """#include "ktox-lib.hpp"""")
+        assertFalse { cpp.contains("""/PotatoHaver.hpp"""") }
+
+        assertContains(
+            cpp,
+            """
+            #include "cpp/Base.hpp"
+            
+            class PoTayToeHaver {
+            public:
+                std::string poTayToe;
+            """.trimIndent()
+        )
+
+        assertContains(
+            cpp,
+            """
+            auto test(Base b, PoTayToeHaver p) {
+                const auto h = b.GetHealth();
+                b.SetHealth(200);
+                const auto x = p.poTayToe;
+                p.poTayToe = "poTayToe";
+            }
+            """.trimIndent()
+        )
+    }
+}

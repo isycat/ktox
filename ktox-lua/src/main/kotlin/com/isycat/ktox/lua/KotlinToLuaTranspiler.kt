@@ -12,7 +12,7 @@ import java.io.File
  * infrastructure ([parseFile], [buildSymbolIndex], [packageOf], [close]) and
  * adds Lua-specific transpilation on top.
  */
-class KotlinToLuaTranspiler : KotlinParser() {
+class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
      *
@@ -34,16 +34,16 @@ class KotlinToLuaTranspiler : KotlinParser() {
         allSourceFiles: Iterable<File> = listOf(sourceFile),
     ): String {
         // Parse all files once so the same KtFile instances are used
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
+        val allParsedFiles = allSourceFiles.map { parseFile(it) }
+        val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)
+        
         return LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
             rootNamespace,
             symbolIndex,
             kotlinRelativePath,
-            allFiles,
+            allParsedFiles,
         ).transpile()
     }
 
@@ -60,17 +60,21 @@ class KotlinToLuaTranspiler : KotlinParser() {
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File> = listOf(sourceFile),
     ): TranspileResult {
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
+        val allParsedFiles = allSourceFiles.map { parseFile(it) }
+        val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)
+        
         return LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
             rootNamespace,
             symbolIndex,
             kotlinRelativePath,
-            allFiles,
+            allParsedFiles,
         ).transpileWithMapping()
+    }
+
+    companion object {
+        private val ORIGINAL_FILE_KEY = org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>("ORIGINAL_FILE")
     }
 
     /**

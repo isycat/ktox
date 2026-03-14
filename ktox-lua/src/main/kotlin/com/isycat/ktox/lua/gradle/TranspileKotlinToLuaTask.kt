@@ -68,6 +68,11 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
+    /** Classpath used for symbol resolution during transpilation. */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val classpath: ConfigurableFileCollection
+
     /**
      * Optional package prefix filter. When non-empty only files whose declared
      * package starts with one of the listed prefixes are transpiled.
@@ -133,7 +138,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             }
         }
 
-        val transpiler = KotlinToLuaTranspiler()
+        val transpiler = KotlinToLuaTranspiler(classpath.files)
         val packageFilter = includePackages.get()
         val skipPackages = skipRequirePackages.get()
         val rootPkg = rootNamespace.get()

@@ -2,6 +2,9 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.resolvePropertyAccess
+import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolveNativeNameFromClasspath
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
@@ -27,10 +30,34 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val selector = lhsExpr.selectorExpression
                 if (selector is KtNameReferenceExpression) {
                     val propName = selector.getReferencedName()
+                    val receiverExpr = lhsExpr.receiverExpression
+                    val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
+                        receiverExpr.resolveLocalVariableType(it.getReferencedName())
+                    } ?: (receiverExpr as? KtThisExpression)?.let {
+                        expr.getOwnerClass()?.name
+                    }
+                    val receiverFqn = if (receiverType != null) {
+                        expr.fileTranspilerRef.let { ft ->
+                            val imports = ft.file.importDirectives
+                            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+                        } ?: receiverType
+                    } else null
+
+                    val resolved = expr.resolveSymbol(propName)
+                    val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
+                    
+                    val sep = if (receiverExpr is KtThisExpression || receiverExpr.text == "this") "->" else "."
+                    
+                    if (access.isFunctionCall) {
+                        val receiverStr = expr.asExpression(receiverExpr, context)
+                        return "$receiverStr$sep${access.name}($right)"
+                    }
+                    
                     if (propName in expr.fileTranspilerRef.settablePropertyNames) {
-                        val receiverStr = expr.asExpression(lhsExpr.receiverExpression, context)
+                        val receiverStr = expr.asExpression(receiverExpr, context)
                         val setterName = "set${propName.replaceFirstChar { it.uppercaseChar() }}"
-                        return "$receiverStr.$setterName($right)"
+                        return "$receiverStr$sep$setterName($right)"
                     }
                 }
             }
