@@ -33,7 +33,7 @@ class TranspilerRequireTest {
 
     private fun transpileSource(source: String, rootNamespace: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, rootNamespace = rootNamespace)
+        return transpiler.transpile(file, rootNamespace = rootNamespace, allSourceFiles = listOf(file))
     }
 
     @Test
@@ -233,7 +233,7 @@ class TranspilerRequireTest {
 
     private fun transpileSourceWithIndex(source: String, symbolIndex: Map<String, String>): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, symbolIndex = symbolIndex)
+        return transpiler.transpile(file, symbolIndex = symbolIndex, allSourceFiles = listOf(file))
     }
 
     @Test
@@ -301,8 +301,9 @@ class TranspilerRequireTest {
 
     @Test
     fun `import from skipped package does not emit ktox_require`() {
+        val testFile = File(tempDir, "Test.kt")
         val lua = transpiler.transpile(
-            File(tempDir, "Test.kt").apply {
+            testFile.apply {
                 writeText(
                     """
                     package com.isycat.dota
@@ -311,7 +312,8 @@ class TranspilerRequireTest {
                     """.trimIndent()
                 )
             },
-            skipRequirePackages = setOf("com.isycat.ktox.")
+            skipRequirePackages = setOf("com.isycat.ktox."),
+            allSourceFiles = listOf(testFile)
         )
         assertFalse(lua.contains("""ktox_require("com/isycat/ktox/annotations/NativeName")"""))
     }
@@ -328,7 +330,8 @@ class TranspilerRequireTest {
                     """.trimIndent()
                 )
             },
-            skipRequirePackages = setOf("com.isycat.dota.lua")
+            skipRequirePackages = setOf("com.isycat.dota.lua"),
+            allSourceFiles = listOf(File(tempDir, "Test.kt"))
         )
         assertFalse(lua.contains("""ktox_require("com/isycat/dota/lua")"""))
     }
@@ -550,6 +553,11 @@ class TranspilerRequireTest {
                 import game.CScriptHeroList
                 fun useHeroList(heroList: CScriptHeroList) {
                     val hero = heroList.getHero(0)
+                    val p1 = hero.potato
+                    val p2 = hero.potato2
+                    hero.potato2 = "potato2"
+                    val p3 = hero.potato3
+                    hero.potato3 = "potato3"
                 }
                 """.trimIndent()
             )
@@ -559,6 +567,21 @@ class TranspilerRequireTest {
             sourceFile,
             allSourceFiles = listOf(sourceFile),
         )
+
+        println(lua)
+
+        assertContains(lua, """
+            ktox_require("game/CScriptHeroList")
+
+            function useHeroList(heroList)
+                local hero = heroList:GetHero(0)
+                local p1 = hero:GetPotato()
+                local p2 = hero:GetPotato2()
+                hero:SetPotato2("potato2")
+                local p3 = hero.potato3
+                hero.potato3 = "potato3"
+            end
+        """.trimIndent())
 
         assertContains(lua, "heroList:GetHero(0)")
         assertFalse(lua.contains("heroList:getHero(0)"))

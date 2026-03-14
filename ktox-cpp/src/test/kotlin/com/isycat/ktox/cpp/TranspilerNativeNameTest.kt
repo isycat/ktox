@@ -204,6 +204,10 @@ class TranspilerNativeNameTest {
                 import game.CScriptHeroList
                 fun useHeroList(heroList: CScriptHeroList) {
                     val hero = heroList.getHero(0)
+                    val p1 = hero.potato
+                    val p2 = hero.potato2
+                    hero.potato2 = "potato2"
+                    val p3 = hero.potato3
                 }
                 """.trimIndent()
             )
@@ -213,6 +217,18 @@ class TranspilerNativeNameTest {
             sourceFile,
             allSourceFiles = listOf(sourceFile),
         )
+
+        assertContains(cpp, """
+            #include "game/CScriptHeroList.hpp"
+
+            auto useHeroList(CScriptHeroList heroList) {
+                const auto hero = heroList.GetHero(0);
+                const auto p1 = hero.GetPotato();
+                const auto p2 = hero.GetPotato2();
+                hero.SetPotato2("potato2");
+                const auto p3 = hero.potato3;
+            }
+        """.trimIndent())
 
         assertContains(cpp, "heroList.GetHero(0)")
         assertFalse(cpp.contains("heroList.getHero(0)"))
