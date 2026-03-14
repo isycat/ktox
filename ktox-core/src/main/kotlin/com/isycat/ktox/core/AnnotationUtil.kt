@@ -126,6 +126,25 @@ fun resolveNativeNameFromClasspath(
 }
 
 /**
+ * Resolves the simple class name of the return type for method [methodName] on
+ * the compiled class [className] via classpath reflection.
+ *
+ * Returns `null` when the class or method cannot be found, or when the return
+ * type is `void` or `Object` (too generic to be useful for type inference).
+ */
+fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String): String? {
+    return try {
+        val clazz = Class.forName(className)
+        val method = clazz.methods.firstOrNull { it.name == methodName } ?: return null
+        val returnType = method.returnType
+        if (returnType == Void.TYPE || returnType == Any::class.java) return null
+        returnType.simpleName
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/**
  * Resolves a native name for a symbol, either from PSI or classpath.
  */
 fun resolveNativeName(

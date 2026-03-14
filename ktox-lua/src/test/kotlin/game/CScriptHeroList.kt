@@ -8,7 +8,7 @@ import com.isycat.ktox.annotations.NativeName
  */
 interface CScriptHeroList {
     @NativeName("GetHero")
-    fun getHero(nth: Int): String?
+    fun getHero(nth: Int): CScriptHeroList
 
     fun getDog(nth: Int): String?
 

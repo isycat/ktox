@@ -568,8 +568,6 @@ class TranspilerRequireTest {
             allSourceFiles = listOf(sourceFile),
         )
 
-        println(lua)
-
         assertContains(lua, """
             ktox_require("game/CScriptHeroList")
 
