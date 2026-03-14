@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import java.io.File
+import java.net.URLClassLoader
 
 /**
  * Language-agnostic base class for tools that parse and analyse Kotlin source
@@ -36,6 +37,26 @@ open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable
     private val disposable = Disposer.newDisposable("KotlinParser")
 
     val project get() = env.project
+
+    /**
+     * A [URLClassLoader] that includes the project's compile classpath so that
+     * reflection-based `@NativeName` resolution (via [resolveNativeNameFromClasspath]
+     * and related helpers) can load classes from external library dependencies.
+     *
+     * When no extra classpath is provided, this falls back to the parser's own
+     * class loader (the Gradle plugin classloader).
+     */
+    val classpathClassLoader: ClassLoader = run {
+        val files = classpath.filter { it.exists() }
+        if (files.isEmpty()) {
+            KotlinParser::class.java.classLoader
+        } else {
+            URLClassLoader(
+                files.map { it.toURI().toURL() }.toTypedArray(),
+                KotlinParser::class.java.classLoader,
+            )
+        }
+    }
 
     private val env: KotlinCoreEnvironment =
         KotlinCoreEnvironment.createForProduction(
@@ -126,6 +147,7 @@ open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable
     }
 
     override fun close() {
+        (classpathClassLoader as? URLClassLoader)?.close()
         Disposer.dispose(disposable)
     }
 }
