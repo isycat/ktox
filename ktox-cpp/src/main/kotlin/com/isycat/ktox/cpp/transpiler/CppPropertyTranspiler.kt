@@ -14,9 +14,17 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
 
     /**
      * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile];
-     * only properties that genuinely need a declaration reach this method.
+     * only properties that genuinely need a declaration reach this method.  [nativeGetName] and
+     * [nativeSetName] are passed from core to indicate whether `@get/@set:NativeName` accessors
+     * were already emitted; C++ handles member accessor generation in [CppClassTranspiler] so these
+     * are accepted but not used here.
      */
-    override fun transpileProperty(element: KtProperty, context: TranspilerContext) {
+    override fun transpileProperty(
+        element: KtProperty,
+        nativeGetName: String?,
+        nativeSetName: String?,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? CppWriter ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return

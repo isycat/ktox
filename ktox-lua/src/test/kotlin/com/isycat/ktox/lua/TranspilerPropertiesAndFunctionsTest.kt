@@ -144,4 +144,231 @@ class TranspilerPropertiesAndFunctionsTest {
         )
         assertContains(lua, "self.width = value / 2")
     }
+
+    // -------------------------------------------------------------------------
+    // Get/set transpilation: custom getter/setter routing and backing fields
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `expression getter body routes call site through getXxx()`() {
+        val defFile = File(tempDir, "Foo.kt").apply {
+            writeText(
+                """
+                class Foo {
+                    val computed: Int get() = 42
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun test(f: Foo): Int = f.computed
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        assertContains(lua, "f:getComputed()")
+        assertFalse(lua.contains("f.computed"), "direct field access must not be emitted for property with getter")
+    }
+
+    @Test
+    fun `block getter body routes call site through getXxx()`() {
+        val defFile = File(tempDir, "Foo.kt").apply {
+            writeText(
+                """
+                class Foo {
+                    var counter: Int
+                        get() {
+                            return 0
+                        }
+                        set(value) {
+                            println(value)
+                        }
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun test(f: Foo): Int = f.counter
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        assertContains(lua, "f:getCounter()")
+        assertFalse(lua.contains("f.counter"), "direct field access must not be emitted for property with getter")
+    }
+
+    @Test
+    fun `block setter body routes assignment through setXxx()`() {
+        val defFile = File(tempDir, "Foo.kt").apply {
+            writeText(
+                """
+                class Foo {
+                    var counter: Int
+                        get() {
+                            return 0
+                        }
+                        set(value) {
+                            println(value)
+                        }
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun test(f: Foo) {
+                    f.counter = 5
+                }
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        assertContains(lua, "f:setCounter(5)")
+        assertFalse(lua.contains("f.counter = "), "direct assignment must not be emitted for property with setter")
+    }
+
+    @Test
+    fun `property without custom getter remains direct field access`() {
+        val defFile = File(tempDir, "Foo.kt").apply {
+            writeText(
+                """
+                class Foo {
+                    var plainProp: String = "hello"
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun test(f: Foo): String = f.plainProp
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        assertContains(lua, "f.plainProp")
+        assertFalse(lua.contains("f:getPlainProp()"), "no getter function should be called on a plain property")
+    }
+
+    @Test
+    fun `property without custom setter remains direct assignment`() {
+        val defFile = File(tempDir, "Foo.kt").apply {
+            writeText(
+                """
+                class Foo {
+                    var plainProp: String = "hello"
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun test(f: Foo) {
+                    f.plainProp = "world"
+                }
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        assertContains(lua, "f.plainProp = \"world\"")
+        assertFalse(lua.contains("f:setPlainProp("), "no setter function should be called on a plain property")
+    }
+
+    @Test
+    fun `NativeName property with initializer still gets backing field in constructor`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            class Entity {
+                @get:NativeName("GetName")
+                @set:NativeName("SetName")
+                var name: String = "Entity"
+            }
+            """.trimIndent(),
+        )
+        // The backing field must be initialised even though @get:NativeName is present.
+        assertContains(lua, "self.name = \"Entity\"")
+        // The native getter should read from the backing field.
+        assertContains(
+            lua, """
+            function Entity:GetName()
+                return self.name
+            end
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `unbacked property (custom getter and setter) has no backing field in constructor`() {
+        val lua = transpileSource(
+            """
+            class Foo {
+                var y: Int
+                    get() {
+                        return 0
+                    }
+                    set(value) {
+                        println(value)
+                    }
+            }
+            """.trimIndent(),
+        )
+        // No backing field initialisation — y is unbacked.
+        assertFalse(lua.contains("self.y"), "unbacked property must not appear in constructor")
+        // Getter and setter must be emitted.
+        assertContains(lua, "function Foo:getY()")
+        assertContains(lua, "function Foo:setY(value)")
+    }
+
+    @Test
+    fun `classpath class with custom getter and setter routes through accessor methods`() {
+        // game.CustomAccessorClass is a compiled class on the test classpath (not a source file).
+        // The PSI-based getter/setter detection only applies when the class is passed as allSourceFiles.
+        // When the definition is available in allSourceFiles, accessor routing should work.
+        val defFile = File(tempDir, "CustomAccessorClass.kt").apply {
+            writeText(
+                """
+                package game
+                class CustomAccessorClass {
+                    val computedVal: Int get() = 42
+                    var counter: Int
+                        get() { return 0 }
+                        set(value) { println(value) }
+                    var plainProp: String = "hello"
+                }
+                """.trimIndent(),
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CustomAccessorClass
+                fun test(obj: CustomAccessorClass): Int {
+                    val v = obj.computedVal
+                    val c = obj.counter
+                    obj.counter = 5
+                    val p = obj.plainProp
+                    obj.plainProp = "world"
+                    return v + c
+                }
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+        // Properties with custom getter/setter → function calls
+        assertContains(lua, "obj:getComputedVal()")
+        assertContains(lua, "obj:getCounter()")
+        assertContains(lua, "obj:setCounter(5)")
+        // Plain property → direct field access
+        assertContains(lua, "obj.plainProp")
+        assertFalse(lua.contains("obj:getPlainProp()"))
+        assertFalse(lua.contains("obj.computedVal"), "direct field access must not be emitted for getter property")
+        assertFalse(lua.contains("obj.counter"), "direct field access must not be emitted for getter/setter property")
+    }
 }

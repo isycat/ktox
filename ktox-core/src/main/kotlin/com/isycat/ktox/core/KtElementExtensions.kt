@@ -1,5 +1,6 @@
 package com.isycat.ktox.core
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -14,6 +15,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -347,3 +349,41 @@ val KtCallExpression.isFirstArgRegex: Boolean
         }
         return false
     }
+
+/**
+ * If this binary expression is a simple assignment `propName = rhs` where [propName]
+ * is a non-local member property of [ownerClass], AND the expression is inside a class
+ * init block (not a named function body or property accessor body), returns the [KtProperty].
+ * Returns `null` otherwise.
+ *
+ * This is pure Kotlin/PSI detection — language-agnostic.  Language modules call this
+ * from their binary-expression transpiler in the `=` case and then delegate rendering to
+ * [KtExpressionTranspiler.transpileMemberPropertyAssignment].
+ *
+ * The restriction to init blocks reflects Kotlin semantics: inside an `init {}` block,
+ * bare member-property names always refer to backing fields on `this`.  Inside a named
+ * function or property accessor, bare names may still refer to class members but the
+ * existing routing logic (via `this.name = rhs`) already handles that path.
+ */
+fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?): KtProperty? {
+    if (operationToken != KtTokens.EQ) return null
+    if (ownerClass == null) return null
+    val leftExpr = left as? KtNameReferenceExpression ?: return null
+    val propName = leftExpr.getReferencedName()
+    val prop = ownerClass.declarations
+        .filterIsInstance<KtProperty>()
+        .find { it.name == propName && !it.isLocal } ?: return null
+    // Only apply inside init blocks: stop at any named-function or accessor boundary,
+    // and also stop if no KtAnonymousInitializer ancestor is found before the class body.
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this.parent
+    var inInitBlock = false
+    while (current != null && current !is KtClassOrObject) {
+        when {
+            // Named function or accessor body → this is NOT an init block context
+            current is KtPropertyAccessor || current is KtNamedFunction -> return null
+            current is KtAnonymousInitializer -> inInitBlock = true
+        }
+        current = current.parent
+    }
+    return if (inInitBlock) prop else null
+}

@@ -884,6 +884,17 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * Qualifies a bare member property assignment on the implicit `self` receiver.
+     * Called by the binary-expression transpiler when the core utility detects that the
+     * left side of `=` is a non-local class member property (e.g. in an init block).
+     */
+    override fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "self.$nativePropName = $rhs"
+
+    /**
      * Transpiles a dot-qualified expression.
      * Example: `obj.method()` -> `obj:method()`
      */
@@ -1017,6 +1028,16 @@ class LuaExpressionTranspiler(
                         "$receiver:${classExtensionProperties[propName]}()"
                     }
 
+                    // Custom getter body on a member property (no @get:NativeName, not an extension):
+                    // route through the generated getXxx() method so the call matches the Lua function
+                    // emitted by LuaPropertyTranspiler.  Extension properties are already handled above
+                    // via extensionProperties / classExtensionProperties.
+                    resolved is KtProperty &&
+                        resolved.receiverTypeReference == null &&
+                        resolved.getter?.bodyExpression != null -> {
+                        "$receiver:get${propName.replaceFirstChar { it.uppercaseChar() }}()"
+                    }
+
                     else -> {
                         "$receiver.$propName"
                     }
@@ -1125,7 +1146,22 @@ class LuaExpressionTranspiler(
             }
 
             is KtNameReferenceExpression -> {
-                "$receiver and $receiver.${selector.getReferencedName()}"
+                val propName = selector.getReferencedName()
+                val receiverFqn = getReceiverFqn(e.receiverExpression)
+                val resolved = resolveSymbol(propName)
+                val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+                val accessExpr = when {
+                    access.isFunctionCall -> "$receiver:${access.name}()"
+                    access.name != propName -> "$receiver.${access.name}"
+                    // Custom getter body on a member property (no @get:NativeName, not an extension):
+                    // mirrors transpileDot logic — route through getXxx() to match the emitted function.
+                    resolved is KtProperty &&
+                        resolved.receiverTypeReference == null &&
+                        resolved.getter?.bodyExpression != null ->
+                        "$receiver:get${propName.replaceFirstChar { it.uppercaseChar() }}()"
+                    else -> "$receiver.$propName"
+                }
+                "$receiver and $accessExpr"
             }
 
             else -> {

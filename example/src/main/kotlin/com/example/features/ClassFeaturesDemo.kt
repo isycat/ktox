@@ -34,10 +34,10 @@ class Rectangle(val w: Int, val h: Int) {
         get() = (this.w + this.h) * 2
 }
 
-/** Class with a var property and an explicit setter that writes through `this`. */
+/** Class with a var property and an explicit setter that writes through the backing field. */
 class Label(initial: String) {
     var text: String = initial
-        set(v) { this.text = v }
+        set(v) { field = v }
 
     fun readText(): String = this.text
 }

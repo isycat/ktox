@@ -23,6 +23,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
      */
     override fun transpileProperty(
         element: KtProperty,
+        nativeGetName: String?,
+        nativeSetName: String?,
         context: TranspilerContext,
     ) {
         val writer = context.writer
@@ -31,7 +33,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
 
         if (owner != null) {
             val isStatic = element.parent?.parent is KtObjectDeclaration
-            transpilePropertyAccessors(element, owner, isStatic, context, expressionTranspiler)
+            transpilePropertyAccessors(element, owner, isStatic, nativeGetName, nativeSetName, context, expressionTranspiler)
         } else {
             // Standard top-level property
             val kotlinName = resolveNativeName(element, element.name ?: "") ?: element.name ?: return
@@ -202,6 +204,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         prop: KtProperty,
         owner: org.jetbrains.kotlin.psi.KtClassOrObject?,
         isStatic: Boolean,
+        nativeGetName: String?,
+        nativeSetName: String?,
         ctx: TranspilerContext,
         expressionTranspiler: LuaExpressionTranspiler,
     ) {
@@ -246,23 +250,20 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // Note: @get:NativeName is resolved by core (KtPropertyTranspiler.transpile) and handled
         // via transpileNativeGetter before this method is called. This method handles all remaining
         // getter cases: explicit getter bodies (when @get:NativeName is absent) and abstract/interface stubs.
-        val nativeGetName = prop.nativeName("get")
         val nativePropName = prop.nativeName()
         val getter = prop.getter
         val backingFieldRef = "self.${nativePropName ?: kotlinName}"
 
         // Should we generate a getter?
-        // - explicit getter body in Kotlin (when @get:NativeName is absent — when @get:NativeName
-        //   IS present, transpileNativeGetter already handled the getter including any custom body)
-        // - abstract property (no initializer and no delegate)
-        // - interface property stub
+        // - explicit getter body in Kotlin (when @get:NativeName is absent)
+        // - abstract property (no initializer and no delegate), only when @get:NativeName absent
+        // - interface property stub, only when @get:NativeName absent
+        // When @get:NativeName IS present (nativeGetName != null), transpileNativeGetter already
+        // handled the getter (including any custom body) so we must not emit a duplicate.
         val hasCustomGetter = getter != null && getter.bodyExpression != null
         val isAbstract = getter == null && prop.initializer == null && delegate == null
         val isInterface = (owner as? KtClass)?.isInterface() == true
-        // @get:NativeName case is intentionally excluded: it is handled by transpileNativeGetter.
-        // Also exclude hasCustomGetter when @get:NativeName is present — transpileNativeGetter
-        // handles the entire getter (including any custom body) in that case.
-        val needsGetter = (hasCustomGetter && nativeGetName == null) || isAbstract || isInterface
+        val needsGetter = nativeGetName == null && (hasCustomGetter || isAbstract || isInterface)
 
         // Static (companion/object) property with initializer and no getter of any kind:
         // emit as a plain table field `ClassName.prop = value`.
@@ -305,16 +306,14 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
 
         // ---- Setter (only for `var`) ----
         if (prop.isVar) {
-            val nativeSetName = prop.nativeName("set")
             val setter = prop.setter
 
             // Should we generate a setter?
-            // @set:NativeName case is intentionally excluded: it is handled by transpileNativeSetter.
-            // Also exclude hasCustomSetter when @set:NativeName is present — transpileNativeSetter
-            // handles the entire setter (including any custom body) in that case.
+            // When @set:NativeName IS present (nativeSetName != null), transpileNativeSetter already
+            // handled the setter (including any custom body) so we must not emit a duplicate.
             val hasCustomSetter = setter != null && setter.bodyExpression != null
             val isAbstractSetter = setter == null && prop.initializer == null && delegate == null
-            val needsSetter = (hasCustomSetter && nativeSetName == null) || isAbstractSetter || isInterface
+            val needsSetter = nativeSetName == null && (hasCustomSetter || isAbstractSetter || isInterface)
 
             if (needsSetter) {
                 when {

@@ -306,6 +306,26 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String
 
     /**
+     * Returns the target-language assignment statement for assigning [rhs] to a
+     * non-local member property with resolved name [nativePropName] on the implicit
+     * receiver, from within the class body (init block, method, etc.).
+     *
+     * Called by language-module binary-expression transpilers after the core utility
+     * [asMemberPropertyAssignment] confirms that the left side of a bare `=` assignment
+     * refers to a class member property.  Language modules override this to qualify the
+     * property with the appropriate implicit receiver:
+     * - Lua:   `"self.$nativePropName = $rhs"`
+     * - C++:   `"this->$nativePropName = $rhs"` (or unqualified `"$nativePropName = $rhs"`)
+     *
+     * The default returns the unqualified form `"$nativePropName = $rhs"`.
+     */
+    fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "$nativePropName = $rhs"
+
+    /**
      * Transpiles a `this` expression.
      * Example: `this`
      */

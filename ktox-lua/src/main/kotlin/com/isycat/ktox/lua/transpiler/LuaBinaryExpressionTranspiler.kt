@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinMetadata.BITWISE_AND_OR_TYPES
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
@@ -243,15 +244,33 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             val resolved = resolveSymbol(propName, allFiles)
                             val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
 
-                            if (access.isFunctionCall) {
+                            // Custom setter body on a member property (no @set:NativeName, not an
+                            // extension): route through setXxx() to match the setter emitted by
+                            // LuaPropertyTranspiler.
+                            val isCustomSetter = !access.isFunctionCall &&
+                                resolved is KtProperty &&
+                                resolved.receiverTypeReference == null &&
+                                resolved.setter?.bodyExpression != null
+                            if (access.isFunctionCall || isCustomSetter) {
+                                val funcName = if (access.isFunctionCall) {
+                                    access.name
+                                } else {
+                                    "set${propName.replaceFirstChar { it.uppercaseChar() }}"
+                                }
                                 val receiver = expressionTranspiler.asExpression(qualified.receiverExpression, context)
                                 return if (leftExpr is KtSafeQualifiedExpression) {
-                                    "$receiver ~= nil and $receiver:${access.name}($right) or nil"
+                                    "$receiver ~= nil and $receiver:$funcName($right) or nil"
                                 } else {
-                                    "$receiver:${access.name}($right)"
+                                    "$receiver:$funcName($right)"
                                 }
                             }
                         }
+                    }
+                    // Core utility: bare member property assignment (e.g. `name = "Potato"` in init block
+                    // or method body where `name` is a non-local member property of the owning class).
+                    e.asMemberPropertyAssignment(expressionTranspiler.getOwnerClass())?.let { memberProp ->
+                        val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
+                        return expressionTranspiler.transpileMemberPropertyAssignment(nativePropName, right, context)
                     }
                     return "$left = $right"
                 }
