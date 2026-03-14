@@ -375,15 +375,15 @@ fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?):
         .find { it.name == propName && !it.isLocal } ?: return null
     // Only apply inside init blocks: stop at any named-function or accessor boundary,
     // and also stop if no KtAnonymousInitializer ancestor is found before the class body.
-    var ancestor: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this.parent
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this.parent
     var inInitBlock = false
-    while (ancestor != null && ancestor !is KtClassOrObject) {
+    while (current != null && current !is KtClassOrObject) {
         when {
             // Named function or accessor body → this is NOT an init block context
-            ancestor is KtPropertyAccessor || ancestor is KtNamedFunction -> return null
-            ancestor is KtAnonymousInitializer -> inInitBlock = true
+            current is KtPropertyAccessor || current is KtNamedFunction -> return null
+            current is KtAnonymousInitializer -> inInitBlock = true
         }
-        ancestor = ancestor.parent
+        current = current.parent
     }
     return if (inInitBlock) prop else null
 }
