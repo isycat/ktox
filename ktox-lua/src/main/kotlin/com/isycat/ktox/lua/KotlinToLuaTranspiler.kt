@@ -31,7 +31,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
-        allSourceFiles: Iterable<File> = listOf(sourceFile),
+        allSourceFiles: Iterable<File>,
     ): String {
         // Parse all files once so the same KtFile instances are used
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
@@ -58,7 +58,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
-        allSourceFiles: Iterable<File> = listOf(sourceFile),
+        allSourceFiles: Iterable<File>,
     ): TranspileResult {
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
         val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)

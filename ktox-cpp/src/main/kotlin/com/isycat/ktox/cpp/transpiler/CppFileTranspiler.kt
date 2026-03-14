@@ -28,7 +28,7 @@ class CppFileTranspiler(
     private val skipIncludePackages: Set<String> = DEFAULT_SKIP_INCLUDE_PACKAGES,
     private val rootNamespace: String = "",
     private val symbolIndex: Map<String, String> = emptyMap(),
-    allFiles: List<KtFile> = listOf(file),
+    allFiles: List<KtFile>,
 ) : KtFileTranspiler(file, allFiles) {
     internal val writer = CppWriter()
 

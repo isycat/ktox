@@ -15,12 +15,13 @@ import kotlin.test.assertTrue
  * emitted by [LuaFileTranspiler] in every generated Lua module.
  */
 class TranspilerSourcemapTest {
-
     companion object {
         /** Pattern that matches a single-line range entry like `["4"]=2`. */
         private val SINGLE_ENTRY_PATTERN = Regex("""\["(\d+)"\]=(\d+)""")
+
         /** Pattern that matches a multi-line range entry like `["4-7"]=2`. */
         private val RANGE_ENTRY_PATTERN = Regex("""\["(\d+)-(\d+)"\]=(\d+)""")
+
         /** Pattern that matches either a single or range entry. */
         private val ANY_ENTRY_PATTERN = Regex("""\["(\d+(?:-\d+)?)"\]=(\d+)""")
     }
@@ -42,7 +43,7 @@ class TranspilerSourcemapTest {
 
     private fun transpileSource(source: String): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file)
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
     // -------------------------------------------------------------------------
@@ -51,62 +52,73 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `every file emits ktox_sourcemap_traceback call`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         assertContains(lua, "ktox_sourcemap_traceback(")
     }
 
     @Test
     fun `sourcemap call uses safe debug getinfo expression for filename`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         assertContains(lua, "ktox_sourcemap_traceback(debug and debug.getinfo and")
     }
 
     @Test
     fun `sourcemap call includes kotlin filename as second argument and package as fourth`() {
-        val file = File(tempDir, "MyModule.kt").apply {
-            writeText("package com.example\nfun hello(): String = \"hi\"")
-        }
-        val lua = transpiler.transpile(file, kotlinRelativePath = "features/MyModule.kt")
+        val file =
+            File(tempDir, "MyModule.kt").apply {
+                writeText("package com.example\nfun hello(): String = \"hi\"")
+            }
+        val lua =
+            transpiler.transpile(
+                file,
+                kotlinRelativePath = "features/MyModule.kt",
+                allSourceFiles = listOf(file),
+            )
         assertContains(lua, "\"features/MyModule.kt\"")
         assertContains(lua, "\"com.example\"")
     }
 
     @Test
     fun `traceback formatting matches desired style`() {
-        val luaSource = """
+        val luaSource =
+            """
             package com.isycat.dota
             fun main() {
                 val x: String? = null
                 println(x!!)
             }
-        """.trimIndent()
-        
-        val file = File(tempDir, "Main.kt").apply {
-            writeText(luaSource)
-        }
-        
+            """.trimIndent()
+
+        val file =
+            File(tempDir, "Main.kt").apply {
+                writeText(luaSource)
+            }
+
         // This test only verifies that the generated Lua contains the correct ktox_sourcemap_traceback call
         // and doesn't actually run it (as running requires a full Lua environment with ktox-lib.lua).
-        val lua = transpiler.transpile(file, kotlinRelativePath = "Main.kt")
+        val lua = transpiler.transpile(file, kotlinRelativePath = "Main.kt", allSourceFiles = listOf(file))
         assertContains(lua, "ktox_sourcemap_traceback(")
         assertContains(lua, "\"com.isycat.dota\"")
     }
 
     @Test
     fun `sourcemap call appears right after require ktox-lib`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         val requireIdx = lua.indexOf("""require("ktox-lib")""")
         val sourcemapIdx = lua.indexOf("ktox_sourcemap_traceback(")
         assertTrue(requireIdx >= 0, "require ktox-lib must be present")
@@ -118,22 +130,24 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `sourcemap table contains string keys for lua lines`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         // Keys must start with a number inside quotes, e.g. ["1"] or ["1-5"]
         assertTrue(lua.contains("[\"1"), "sourcemap table must have string keys starting with [\"1")
     }
 
     @Test
     fun `sourcemap table maps lua lines to kotlin lines`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         // The table must contain at least one mapping entry
         assertTrue(
             ANY_ENTRY_PATTERN.containsMatchIn(lua),
@@ -143,13 +157,14 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `sourcemap table is non-empty`() {
-        val lua = transpileSource(
-            """
-            fun greet(name: String): String {
-                return "Hello, " + name
-            }
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun greet(name: String): String {
+                    return "Hello, " + name
+                }
+                """.trimIndent(),
+            )
         // The sourcemap table must contain at least one entry for a non-trivial file
         assertTrue(
             ANY_ENTRY_PATTERN.containsMatchIn(lua),
@@ -161,13 +176,14 @@ class TranspilerSourcemapTest {
     fun `sourcemap table uses range entries for consecutive same-kotlin-line lua lines`() {
         // A function with multiple Lua lines mapping to the same Kotlin line
         // must produce range entries rather than per-line entries.
-        val lua = transpileSource(
-            """
-            fun greet(name: String): String {
-                return "Hello, " + name
-            }
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun greet(name: String): String {
+                    return "Hello, " + name
+                }
+                """.trimIndent(),
+            )
         // At least one range entry (N-M) must be present — this confirms condensing works.
         assertTrue(
             RANGE_ENTRY_PATTERN.containsMatchIn(lua),
@@ -177,13 +193,14 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `sourcemap table is more compact than per-line encoding`() {
-        val source = """
+        val source =
+            """
             fun add(a: Int, b: Int): Int {
                 return a + b
             }
-        """.trimIndent()
+            """.trimIndent()
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        val result = transpiler.transpileWithMapping(file)
+        val result = transpiler.transpileWithMapping(file, allSourceFiles = listOf(file))
         val entryCount = ANY_ENTRY_PATTERN.findAll(result.content).count()
         // With range condensing there must be fewer entries than total Lua lines
         assertTrue(
@@ -194,13 +211,14 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `sourcemap table covers all dense mapping lines`() {
-        val source = """
+        val source =
+            """
             fun add(a: Int, b: Int): Int {
                 return a + b
             }
-        """.trimIndent()
+            """.trimIndent()
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        val result = transpiler.transpileWithMapping(file)
+        val result = transpiler.transpileWithMapping(file, allSourceFiles = listOf(file))
         val totalLines = result.mapping.size
         // Every Lua line from 1..totalLines must be covered by some entry in the table.
         // Build covered ranges from the table entries.
@@ -223,39 +241,44 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `sourcemap call is on its own line between require and blank separator`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         val lines = lua.lines()
         val requireLine = lines.indexOfFirst { it.contains("""require("ktox-lib")""") }
         val sourcemapLine = lines.indexOfFirst { it.contains("ktox_sourcemap_traceback(") }
         assertTrue(requireLine >= 0, "require line must be present")
-        assertTrue(sourcemapLine == requireLine + 1,
-            "sourcemap call must be on the line immediately after require(ktox-lib)")
+        assertTrue(
+            sourcemapLine == requireLine + 1,
+            "sourcemap call must be on the line immediately after require(ktox-lib)",
+        )
     }
 
     @Test
     fun `sourcemap call present in file with package declaration`() {
-        val lua = transpileSource(
-            """
-            package com.example
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                package com.example
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         assertContains(lua, "-- package: com.example")
         assertContains(lua, "ktox_sourcemap_traceback(")
     }
 
     @Test
     fun `sourcemap call present in file with project imports`() {
-        val lua = transpileSource(
-            """
-            import com.example.util.Helper
-            fun doThing() {}
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                import com.example.util.Helper
+                fun doThing() {}
+                """.trimIndent(),
+            )
         assertContains(lua, """require("ktox-lib")""")
         assertContains(lua, "ktox_sourcemap_traceback(")
         assertContains(lua, """ktox_require("com/example/util/Helper")""")
@@ -263,11 +286,12 @@ class TranspilerSourcemapTest {
 
     @Test
     fun `placeholder is fully replaced in output`() {
-        val lua = transpileSource(
-            """
-            fun hello(): String = "hi"
-            """.trimIndent()
-        )
+        val lua =
+            transpileSource(
+                """
+                fun hello(): String = "hi"
+                """.trimIndent(),
+            )
         assertFalse(
             lua.contains(LuaFileTranspiler.SOURCEMAP_PLACEHOLDER),
             "SOURCEMAP_PLACEHOLDER must be replaced in final output",

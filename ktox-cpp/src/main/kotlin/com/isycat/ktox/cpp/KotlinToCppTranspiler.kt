@@ -13,7 +13,7 @@ class KotlinToCppTranspiler : KotlinParser() {
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
-        allSourceFiles: Iterable<File> = listOf(sourceFile),
+        allSourceFiles: Iterable<File>,
     ): String {
         val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
         val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
