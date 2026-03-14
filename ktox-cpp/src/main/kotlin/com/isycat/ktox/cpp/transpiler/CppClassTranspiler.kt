@@ -18,11 +18,10 @@ import org.jetbrains.kotlin.psi.KtSuperTypeEntry
 
 object CppClassTranspiler : KtClassTranspiler {
 
-    override fun transpileClassDeclaration(cls: KtClass, context: TranspilerContext) {
+    override fun transpileClassDeclaration(cls: KtClass, name: String, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
-        val name = resolveNativeName(cls, cls.name ?: "") ?: cls.name ?: return
         val expr = context.expressionTranspiler as? CppExpressionTranspiler
 
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
@@ -369,10 +368,9 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.raw(code)
     }
 
-    override fun transpileInterfaceDeclaration(iface: KtClass, context: TranspilerContext) {
+    override fun transpileInterfaceDeclaration(iface: KtClass, name: String, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
-        val name = iface.nativeName() ?: iface.name ?: return
         writer.beginBlock("class $name")
         writer.dedent()
         writer.line("public:")
@@ -390,9 +388,8 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
-    override fun transpileEnumClassDeclaration(enum: KtClass, context: TranspilerContext) {
+    override fun transpileEnumClassDeclaration(enum: KtClass, name: String, context: TranspilerContext) {
         val writer = context.writer as? CppWriter ?: return
-        val name = enum.nativeName() ?: enum.name ?: return
         writer.beginBlock("enum class $name")
         val entries = enum.body?.enumEntries ?: emptyList()
         entries.forEachIndexed { i, entry ->

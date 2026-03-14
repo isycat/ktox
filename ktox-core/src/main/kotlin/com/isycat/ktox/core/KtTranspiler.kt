@@ -86,31 +86,36 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
  * emitted as a declaration (references to it are inlined at every call site).
  * This check is identical for every target language and therefore lives here in core.
  *
- * Language modules implement [transpileNamedFunction] and receive only functions that
- * genuinely need to be emitted.
+ * Language modules implement [transpileNamedFunction] and receive the already-resolved
+ * target-language name, so they never need to inspect `@NativeName` themselves.
  */
 interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
     /**
-     * Core dispatch: skip `@ReplaceReferencesWithLiteral`-annotated functions
-     * (Kotlin semantics — the same in every target language) then delegate to
-     * [transpileNamedFunction] for target-specific rendering.
+     * Core dispatch:
+     * 1. Skip `@ReplaceReferencesWithLiteral`-annotated functions.
+     * 2. Resolve `@NativeName` and pass the result as [name] to [transpileNamedFunction],
+     *    so language modules never need to call `nativeName()` on the element themselves.
      */
     override fun transpile(
         element: KtNamedFunction,
         context: TranspilerContext,
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
-        transpileNamedFunction(element, context)
+        val name = element.nativeName() ?: element.name ?: "unknown"
+        transpileNamedFunction(element, name, context)
     }
 
     /**
      * Transpile a named function to the target language.
      *
-     * The `@ReplaceReferencesWithLiteral` skip has already been handled by the
-     * core [transpile]; implement only the target-specific rendering here.
+     * The `@ReplaceReferencesWithLiteral` skip has already been handled by the core [transpile].
+     * [name] is the already-resolved target-language name (honoring `@NativeName`);
+     * language modules must use [name] directly and must not call `nativeName()` or
+     * `resolveMethodName()` on [element] for the function name.
      */
     fun transpileNamedFunction(
         element: KtNamedFunction,
+        name: String,
         context: TranspilerContext,
     )
 }

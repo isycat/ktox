@@ -14,11 +14,12 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
      * Transpiles a named function.
      * Example: `fun foo() { ... }` -> `function foo() ... end`
      *
-     * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtFunctionTranspiler.transpile];
-     * only functions that genuinely need a declaration reach this method.
+     * The `@ReplaceReferencesWithLiteral` skip and `@NativeName` resolution are handled by the
+     * core [KtFunctionTranspiler.transpile]; [name] is the already-resolved target-language name.
      */
     override fun transpileNamedFunction(
         element: KtNamedFunction,
+        name: String,
         context: TranspilerContext,
     ) {
         val writer = context.writer
@@ -53,8 +54,8 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val ctx = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
 
-        // Resolve the function/method name and parameters
-        val kotlinName = fileTranspiler.resolveMethodName(element)
+        // The function name is resolved by core (passed via the name parameter).
+        val kotlinName = name
         val params = fileTranspiler.buildParamList(element)
         val receiverTypeRef = element.receiverTypeReference
         val paramDefaults = fileTranspiler.buildParamDefaults(element, context)

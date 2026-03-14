@@ -15,40 +15,54 @@ import org.jetbrains.kotlin.psi.KtProperty
 interface KtClassTranspiler : KtElementTranspiler<KtClass> {
     /**
      * Transpile a class declaration.
-     * Delegates to [transpileClassDeclaration].
+     * Resolves the target-language name from `@NativeName` (if present) **before** delegating
+     * to the language-specific method, so language modules never need to inspect `@NativeName`.
      */
     override fun transpile(
         element: KtClass,
         context: TranspilerContext,
     ) {
+        // ktox-core resolves @NativeName BEFORE calling language module methods.
+        val name = element.nativeName() ?: element.name ?: return
         when {
-            element.isInterface() -> transpileInterfaceDeclaration(element, context)
-            element.isEnum() -> transpileEnumClassDeclaration(element, context)
-            else -> transpileClassDeclaration(element, context)
+            element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
+            element.isEnum() -> transpileEnumClassDeclaration(element, name, context)
+            else -> transpileClassDeclaration(element, name, context)
         }
     }
 
     /**
      * Transpile a standard class declaration.
+     *
+     * [name] is the already-resolved target-language name (honoring `@NativeName`).
+     * Language modules must not call `nativeName()` / `resolveNativeName()` on [cls]
+     * for the class name itself — use [name] directly.
      */
     fun transpileClassDeclaration(
         cls: KtClass,
+        name: String,
         context: TranspilerContext,
     )
 
     /**
      * Transpile an interface declaration.
+     *
+     * [name] is the already-resolved target-language name (honoring `@NativeName`).
      */
     fun transpileInterfaceDeclaration(
         iface: KtClass,
+        name: String,
         context: TranspilerContext,
     )
 
     /**
      * Transpile an enum class declaration.
+     *
+     * [name] is the already-resolved target-language name (honoring `@NativeName`).
      */
     fun transpileEnumClassDeclaration(
         enum: KtClass,
+        name: String,
         context: TranspilerContext,
     )
 
