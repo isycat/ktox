@@ -439,4 +439,75 @@ class TranspilerRequireTest {
             end
         """.trimIndent())
     }
+
+    @Test
+    fun `NativeName on function call from dependency uses native name`() {
+        val dependencyFile = File(tempDir, "HeroLib.kt").apply {
+            writeText(
+                """
+                package game
+                import com.isycat.ktox.annotations.NativeName
+                interface CScriptHeroList {
+                    @NativeName("GetHero")
+                    fun getHero(nth: Int): String?
+                }
+                """.trimIndent()
+            )
+        }
+
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun useHeroList(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+
+        assertContains(lua, "heroList:GetHero(0)")
+        assertFalse(lua.contains("heroList:getHero(0)"))
+    }
+
+    @Test
+    fun `NativeName on function call via imported top-level val uses native name`() {
+        val dependencyFile = File(tempDir, "HeroLib.kt").apply {
+            writeText(
+                """
+                package game
+                import com.isycat.ktox.annotations.NativeName
+                interface CScriptHeroList {
+                    @NativeName("GetHero")
+                    fun getHero(nth: Int): String?
+                }
+                val HeroList: CScriptHeroList = TODO()
+                """.trimIndent()
+            )
+        }
+
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.HeroList
+                fun main() {
+                    val hero = HeroList.getHero(0)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile, dependencyFile)
+        )
+
+        assertContains(lua, "HeroList:GetHero(0)")
+        assertFalse(lua.contains("HeroList:getHero(0)"))
+    }
 }

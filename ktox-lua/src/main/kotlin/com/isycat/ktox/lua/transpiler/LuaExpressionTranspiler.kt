@@ -182,6 +182,35 @@ class LuaExpressionTranspiler(
         return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
     }
 
+    /**
+     * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`, consulting:
+     * 1. Local-scope type of the receiver (e.g. function-parameter type annotation).
+     * 2. PSI symbol lookup across all source files (`resolveSymbol`).
+     * 3. Classpath reflection fallback (for cross-module dependencies where source
+     *    is unavailable but the compiled class is on the classpath).
+     *
+     * When the receiver type cannot be determined from local scope the implementation
+     * falls back to `getReceiverFqn`, which uses the receiver name as a type hint —
+     * effective for Kotlin `object` singletons imported from other modules.
+     */
+    private fun resolveCallNativeName(funcName: String, receiverExpr: KtExpression?): String? {
+        val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
+            receiverExpr.resolveLocalVariableType(it.getReferencedName())
+        } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
+        val resolved = resolveSymbol(funcName)
+        val receiverFqn = if (receiverType != null) {
+            fileTranspiler?.let { ft ->
+                val imports = ft.file.importDirectives
+                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                imported?.importedFqName?.asString()
+                    ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
+            } ?: receiverType
+        } else {
+            getReceiverFqn(receiverExpr)
+        }
+        return resolveNativeName(resolved, funcName, receiverFqn, null)
+    }
+
     val operatorOverloadClasses: Map<String, Set<String>>
         get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
 
@@ -878,12 +907,10 @@ class LuaExpressionTranspiler(
                     (selector.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: return "$receiver.${transpileExpression(selector, context)}"
 
-                val receiverType = (e.receiverExpression as? KtNameReferenceExpression)?.let { 
-                    e.resolveLocalVariableType(it.getReferencedName()) 
-                } ?: (e.receiverExpression as? KtThisExpression)?.let {
-                    ownerClass?.name
-                }
-                val nativeName = resolveNativeName(funcName, receiverType) ?: funcName
+                // When receiver type can't be resolved from local scope, fall back to using the
+                // receiver FQN (includes a "guess" for class/object receivers) to enable
+                // cross-module @NativeName resolution via classpath lookup.
+                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
 
                 // Kotlin Pair constructor: a.to(b) → {a, b}
                 if (nativeName == "to") {
@@ -1083,15 +1110,17 @@ class LuaExpressionTranspiler(
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector, context)
+                // Resolve @NativeName for the function (handles cross-module dependencies)
+                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
                 // Static receivers (singletons / companion objects) use dot syntax.
                 // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
                 val isStdlibReceiver =
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
                 if (receiver in staticReceivers || isStdlibReceiver) {
-                    "$receiver ~= nil and $receiver.$funcName($args) or nil"
+                    "$receiver ~= nil and $receiver.$nativeName($args) or nil"
                 } else {
-                    "$receiver and $receiver:$funcName($args)"
+                    "$receiver and $receiver:$nativeName($args)"
                 }
             }
 
