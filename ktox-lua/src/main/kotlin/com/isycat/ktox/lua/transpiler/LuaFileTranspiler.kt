@@ -255,7 +255,8 @@ class LuaFileTranspiler(
             "ktox_sourcemap_traceback(" +
                 "debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or \"\", " +
                 "\"$escapedKtPath\", " +
-                "${buildSourcemapTable(dense)})"
+                "${buildSourcemapTable(dense)}, " +
+                "\"$pkg\")"
         val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
 
         return TranspileResult(finalContent, dense)

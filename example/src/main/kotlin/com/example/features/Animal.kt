@@ -22,5 +22,5 @@ fun demoInheritance(): String {
     val dog = Dog("Rex")
     val desc = dog.describe()
     val sound = dog.bark()
-    return "${desc}, ${sound}"
+    return "${desc}, $sound"
 }

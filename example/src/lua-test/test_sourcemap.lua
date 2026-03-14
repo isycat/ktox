@@ -9,10 +9,11 @@ require("ktox-lib")
 -- -------------------------------------------------------------------------
 
 ktox_test("ktox_sourcemap_traceback registers the source map", function()
-    ktox_sourcemap_traceback("test_reg.lua", "test_reg.kt", {["1"] = 10, ["2-3"] = 20})
+    ktox_sourcemap_traceback("test_reg.lua", "test_reg.kt", {["1"] = 10, ["2-3"] = 20}, "com.example")
     ktox_assert_not_nil(_G.ktox_sourcemap, "_G.ktox_sourcemap should be initialized")
     ktox_assert_not_nil(_G.ktox_sourcemap["test_reg.lua"], "sourcemap for test_reg.lua should be registered")
     ktox_assert_eq(_G.ktox_sourcemap["test_reg.lua"].ktFile, "test_reg.kt", "ktFile should be stored")
+    ktox_assert_eq(_G.ktox_sourcemap["test_reg.lua"].ktPkg, "com.example", "ktPkg should be stored")
     ktox_assert_eq(_G.ktox_sourcemap["test_reg.lua"].map["1"], 10, "lua line 1 should map to kotlin line 10")
     ktox_assert_eq(_G.ktox_sourcemap["test_reg.lua"].map["2-3"], 20, "range 2-3 should map to kotlin line 20")
 end)
@@ -49,80 +50,33 @@ ktox_test("debug.traceback is overridden when debug library is available", funct
 end)
 
 ktox_test("traceback rewrite maps single-line entry to kotlin file and line", function()
-    -- Register: lua line 7 → kotlin line 42, in "mymodule.kt"
-    ktox_sourcemap_traceback("mymodule.lua", "features/mymodule.kt", {["7"] = 42})
+    -- Register: lua line 7 → kotlin line 42, in "mymodule.kt", pkg "com.feat"
+    ktox_sourcemap_traceback("mymodule.lua", "features/mymodule.kt", {["7"] = 42}, "com.feat")
     local entry = _G.ktox_sourcemap["mymodule.lua"]
     ktox_assert_not_nil(entry, "entry must be registered")
     local tb = "mymodule.lua:7: in function 'foo'"
-    local rewritten = (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-        local e = _G.ktox_sourcemap[tostring(file) .. ".lua"]
-        if e then
-            local n = tonumber(line)
-            for key, val in pairs(e.map) do
-                local rangeStart, rangeEnd = key:match("^(%d+)-(%d+)$")
-                if rangeStart then
-                    if n >= tonumber(rangeStart) and n <= tonumber(rangeEnd) then
-                        return e.ktFile .. ":" .. tostring(val)
-                    end
-                elseif tonumber(key) == n then
-                    return e.ktFile .. ":" .. tostring(val)
-                end
-            end
-        end
-        return file .. ".lua:" .. line
-    end))
-    ktox_assert_eq(rewritten, "features/mymodule.kt:42: in function 'foo'",
-        "traceback should show kotlin file path and line 42")
+    local rewritten = debug.traceback(tb)
+    -- Should strip path from mymodule.kt
+    ktox_assert_eq(rewritten, "com.feat(mymodule.kt:42): in function 'foo'",
+        "traceback should show kotlin package, file (no path) and line 42")
 end)
 
 ktox_test("traceback rewrite maps range entry to kotlin line", function()
     -- Register: lua lines 3-8 → kotlin line 15
-    ktox_sourcemap_traceback("ranged.lua", "ranged.kt", {["3-8"] = 15})
+    ktox_sourcemap_traceback("ranged.lua", "sub/ranged.kt", {["3-8"] = 15}, "com.pkg")
     local tb = "ranged.lua:5: in function 'bar'"
-    local rewritten = (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-        local e = _G.ktox_sourcemap[tostring(file) .. ".lua"]
-        if e then
-            local n = tonumber(line)
-            for key, val in pairs(e.map) do
-                local rangeStart, rangeEnd = key:match("^(%d+)-(%d+)$")
-                if rangeStart then
-                    if n >= tonumber(rangeStart) and n <= tonumber(rangeEnd) then
-                        return e.ktFile .. ":" .. tostring(val)
-                    end
-                elseif tonumber(key) == n then
-                    return e.ktFile .. ":" .. tostring(val)
-                end
-            end
-        end
-        return file .. ".lua:" .. line
-    end))
-    ktox_assert_eq(rewritten, "ranged.kt:15: in function 'bar'",
-        "lua line 5 falls in range 3-8 → kotlin line 15")
+    local rewritten = debug.traceback(tb)
+    -- Should strip path from ranged.kt
+    ktox_assert_eq(rewritten, "com.pkg(ranged.kt:15): in function 'bar'",
+        "lua line 5 falls in range 3-8 → kotlin line 15 (no path)")
 end)
 
-ktox_test("traceback rewrite preserves unmapped lua lines", function()
-    -- Line 99 is NOT covered by any range in the sourcemap for this file
-    ktox_sourcemap_traceback("partial.lua", "partial.kt", {["5"] = 10})
-    local tb = "partial.lua:99: in function 'bar'"
-    local rewritten = (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-        local e = _G.ktox_sourcemap[tostring(file) .. ".lua"]
-        if e then
-            local n = tonumber(line)
-            for key, val in pairs(e.map) do
-                local rangeStart, rangeEnd = key:match("^(%d+)-(%d+)$")
-                if rangeStart then
-                    if n >= tonumber(rangeStart) and n <= tonumber(rangeEnd) then
-                        return e.ktFile .. ":" .. tostring(val)
-                    end
-                elseif tonumber(key) == n then
-                    return e.ktFile .. ":" .. tostring(val)
-                end
-            end
-        end
-        return file .. ".lua:" .. line
-    end))
-    ktox_assert_eq(rewritten, "partial.lua:99: in function 'bar'",
-        "unmapped line should remain as .lua:N in traceback")
+ktox_test("traceback rewrite rewrites error message", function()
+    ktox_sourcemap_traceback("Main.lua", "Main.kt", {["18"] = 17}, "com.isycat.dota")
+    local tb = "@Main.lua:18: attempt to call nil"
+    local rewritten = debug.traceback(tb)
+    -- Expecting style @ktox.lua(Main.lua:18)
+    ktox_assert_true(rewritten:find("@ktox.lua%(Main.lua:18%)") ~= nil, "error message should be rewritten to @ktox.lua(...) format")
 end)
 
 ktox_test("traceback rewrite handles file with no registered sourcemap", function()
