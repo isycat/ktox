@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-33"]=1,["34"]=29,["35-38"]=30,["39-82"]=34,["83"]=48,["84"]=49,["85-88"]=50,["89"]=54,["90"]=55,["91"]=56,["92-95"]=57,["96"]=61,["97"]=62,["98"]=63,["99"]=64,["100-102"]=65})
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-33"]=1,["34"]=29,["35-38"]=30,["39-82"]=34,["83"]=48,["84"]=49,["85-88"]=50,["89"]=54,["90"]=55,["91"]=56,["92-95"]=57,["96"]=61,["97"]=62,["98"]=63,["99"]=64,["100-102"]=65}, "com.example.features")
 
 Config = {}
 Config.__index = Config
