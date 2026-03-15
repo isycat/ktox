@@ -184,11 +184,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function DamageTracker:add(amount)
-                total = total + amount
+                self.total = self.total + amount
             end
 
             function DamageTracker:getTotal()
-                return total
+                return self.total
             end
 
 
