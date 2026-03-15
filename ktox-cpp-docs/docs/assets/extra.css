@@ -87,6 +87,9 @@
     /*border-color: #282A34FF;*/
     border-color: #241f2c;
     border-width: 0.2rem;
+
+    max-height: 50vh;
+    overflow-y: scroll;
 }
 
 @media screen and (max-width: 76.234375em) {
@@ -106,6 +109,12 @@
 
     .md-sidebar.md-sidebar--primary {
         width: 10rem !important;
+    }
+}
+
+@media screen and (min-width: 62em) {
+    .md-sidebar.md-sidebar--primary {
+        width: 12.1rem !important;
     }
 }
 
