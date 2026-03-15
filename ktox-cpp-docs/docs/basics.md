@@ -84,18 +84,22 @@ int32_t internalCalc(int32_t x) {
 
 ### String Interpolation & Templates
 
-Kotlin's string interpolation is transpiled into C++ string concatenation using `ktox::toString()` for non-string types.
+Kotlin's string interpolation is transpiled into C++ string concatenation using `ktox::toString()` for non-string types. Note that the transpiler often wraps parts in empty strings to ensure correct `std::string` concatenation.
 
 **Kotlin:**
 ```kotlin
 val count = 5
 val message = "The count is $count"
+val lang = "Lua"
+val msg2 = "Running on $lang ${version + 0}"
 ```
 
 **C++:**
 ```cpp
 const auto count = 5;
-const auto message = "The count is " + ktox::toString(count);
+const auto message = "The count is " + ktox::toString(count) + "";
+const auto lang = "Lua";
+const auto msg2 = "Running on " + ktox::toString(lang) + " " + ktox::toString(version + 0) + "";
 ```
 
 ### Control Flow
@@ -138,7 +142,7 @@ const auto color = [&]() {
 
 #### For Loops and Ranges
 
-`ktox-cpp` optimizes Kotlin ranges into efficient C-style for loops.
+`ktox-cpp` optimizes Kotlin ranges into efficient C++ for loops. Note that it explicitly uses `+= 1` or `-= 1` for increments.
 
 **Kotlin:**
 ```kotlin
