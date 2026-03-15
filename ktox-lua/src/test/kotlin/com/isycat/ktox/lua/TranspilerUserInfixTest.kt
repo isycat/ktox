@@ -102,13 +102,11 @@ class TranspilerUserInfixTest {
             }
             """.trimIndent()
         )
-        // The transpiler emits member-property references without the `self.` prefix
-        // (this is the current behaviour; see LANGUAGE_COVERAGE.md §9 for context).
         assertContains(
             lua,
             """
             function Vec:dot(other)
-                return x * other.x + y * other.y
+                return self.x * other.x + self.y * other.y
             end
             """.trimIndent().trim()
         )

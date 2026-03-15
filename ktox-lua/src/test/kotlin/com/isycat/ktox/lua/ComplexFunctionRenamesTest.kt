@@ -96,11 +96,11 @@ class ComplexFunctionRenamesTest {
             end
             
             function Potato:GetAddress()
-                return _address
+                return self._address
             end
             
             function Potato:SetAddress(value)
-                _address = value
+                self._address = value
             end
             
             function Potato:getX()

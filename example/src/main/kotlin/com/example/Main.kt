@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.features.demoAllCompoundAssignOverloads
+import com.example.features.demoCallConstructorClass
 import com.example.features.demoClassExtensionProperty
 import com.example.math.Calculator
 import com.example.features.demoCollections
@@ -230,6 +231,8 @@ fun main() {
 
     println("demoCoolCatPlusAssign()")
     println(demoCoolCatPlusAssign())
+    println("demoCallConstructorClass()")
+    println(demoCallConstructorClass())
     println("demoExtensionProperty()")
     println(demoExtensionProperty())
     println("demoExtensionFunctionOnUserDefined()")

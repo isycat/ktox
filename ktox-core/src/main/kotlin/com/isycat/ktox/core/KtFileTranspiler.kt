@@ -310,24 +310,41 @@ abstract class KtFileTranspiler(
 
     /**
      * Look up a [KtClassTranspiler] override registered (via [KtTranspilerOverride]) on
-     * the class named [callee] in the current source set.
+     * the class named [callee].
      *
-     * This is the core mechanism for annotation-driven constructor call overrides: when a
-     * Kotlin constructor call `Foo(...)` is detected, this method is used to find whether
-     * `Foo` has a specialized [KtClassTranspiler] that should handle the call site.
+     * Resolution order:
+     * 1. Search the current project's source files ([allFiles]) for a class declaration
+     *    with that name and inspect its annotations via PSI.
+     * 2. When the class is not in the source set (i.e. it comes from a compiled dependency),
+     *    resolve the fully-qualified name from the current [file]'s import statements and
+     *    load the class from the compile classpath, then inspect its annotations via
+     *    reflection.  This makes annotation-driven transpiler overrides work across project
+     *    boundaries without duplicating any language-specific logic.
      *
      * Returns the resolved [KtClassTranspiler] if one is found, otherwise `null`.
      */
     @Suppress("UNCHECKED_CAST")
     fun findClassTranspilerOverride(callee: String): KtClassTranspiler? {
+        // 1. Search in current project's source files (same-project case).
         val targetClass =
             allFiles
                 .flatMap { it.declarations }
                 .filterIsInstance<KtClass>()
                 .firstOrNull { it.name == callee }
-                ?: return null
-        val override = findTranspilerOverride(targetClass) ?: return null
-        return getTranspiler(override.first as KClass<out KtClassTranspiler>)
+
+        if (targetClass != null) {
+            val override = findTranspilerOverride(targetClass) ?: return null
+            return getTranspiler(override.first as KClass<out KtClassTranspiler>)
+        }
+
+        // 2. Class not in source — try to resolve from the compile classpath.
+        // Use the current file's import statements to find the fully-qualified name,
+        // then check for a @KtTranspilerOverride annotation on the compiled class.
+        val fqn = resolveFqn(callee, file) ?: return null
+        val cls = forName(fqn) ?: return null
+        val (transpilerClass, _) = findTranspilerOverrideReflection(cls) ?: return null
+        val classTranspilerClass = transpilerClass as? KClass<out KtClassTranspiler> ?: return null
+        return getTranspiler(classTranspilerClass)
     }
 
     protected fun <T : KtElement, TR : KtElementTranspiler<T>> transpile(
