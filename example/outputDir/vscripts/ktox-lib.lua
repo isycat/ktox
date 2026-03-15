@@ -576,14 +576,18 @@ function ktox_minus(t, elem)
     return r
 end
 
--- plusAssign: implements Kotlin's `+=` operator for both numeric and collection types.
+-- plusAssign: implements Kotlin's `+=` operator for both numeric, string, and collection types.
 -- • number += number → arithmetic addition
+-- • string += string → concatenation
 -- • list   += element → new list with element appended  (rebinds the variable)
 -- • list   += list    → concatenated list               (rebinds the variable)
 -- • map    += pair    → new map with the pair inserted  (rebinds the variable)
 -- • map    += map     → merged map                      (rebinds the variable)
 -- Intended usage: `left = ktox_plusAssign(left, right)`
 function ktox_plusAssign(left, right)
+    if type(left) == "string" or type(right) == "string" then
+        return tostring(left) .. tostring(right)
+    end
     if type(left) ~= "table" then
         return left + right
     end
