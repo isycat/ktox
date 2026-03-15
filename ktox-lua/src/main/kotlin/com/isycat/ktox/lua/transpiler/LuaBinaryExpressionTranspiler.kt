@@ -12,20 +12,14 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
-import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
@@ -91,6 +85,10 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
             (current as? KtClassOrObject)?.name
         } ?: return null
+
+        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
+        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
+        if (receiverType.contains('.')) return receiverType
 
         return file?.let { f ->
             val imports = f.importDirectives
@@ -234,40 +232,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.EQ -> {
-                    val leftExpr = e.left
-                    if (leftExpr is KtDotQualifiedExpression || leftExpr is KtSafeQualifiedExpression) {
-                        val qualified = leftExpr as org.jetbrains.kotlin.psi.KtQualifiedExpression
-                        val selector = qualified.selectorExpression
-                        if (selector is KtNameReferenceExpression) {
-                            val propName = selector.getReferencedName()
-                            val receiverFqn = getReceiverFqn(qualified.receiverExpression, allFiles, luaTranspiler?.fileTranspiler?.file)
-                            val resolved = resolveSymbol(propName, allFiles)
-                            val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
+                    // Note: qualified-property assignments with a function setter are intercepted
+                    // by the core's KtExpressionTranspiler.transpileBinary BEFORE this method is
+                    // called, via the resolveQualifiedPropertyAccess / transpileQualifiedPropertyAssignment
+                    // hooks implemented in LuaExpressionTranspiler. Only field-access assignments
+                    // and bare member-property assignments (init blocks) reach here.
 
-                            // Custom setter body on a member property (no @set:NativeName, not an
-                            // extension): route through setXxx() to match the setter emitted by
-                            // LuaPropertyTranspiler.
-                            val isCustomSetter = !access.isFunctionCall &&
-                                resolved is KtProperty &&
-                                resolved.receiverTypeReference == null &&
-                                resolved.setter?.bodyExpression != null
-                            if (access.isFunctionCall || isCustomSetter) {
-                                val funcName = if (access.isFunctionCall) {
-                                    access.name
-                                } else {
-                                    "set${propName.replaceFirstChar { it.uppercaseChar() }}"
-                                }
-                                val receiver = expressionTranspiler.asExpression(qualified.receiverExpression, context)
-                                return if (leftExpr is KtSafeQualifiedExpression) {
-                                    "$receiver ~= nil and $receiver:$funcName($right) or nil"
-                                } else {
-                                    "$receiver:$funcName($right)"
-                                }
-                            }
-                        }
-                    }
-                    // Core utility: bare member property assignment (e.g. `name = "Potato"` in init block
-                    // or method body where `name` is a non-local member property of the owning class).
+                    // Core utility: bare member property assignment (e.g. `name = "Potato"` in init
+                    // block where `name` is a non-local member property of the owning class).
                     e.asMemberPropertyAssignment(expressionTranspiler.getOwnerClass())?.let { memberProp ->
                         val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
                         return expressionTranspiler.transpileMemberPropertyAssignment(nativePropName, right, context)

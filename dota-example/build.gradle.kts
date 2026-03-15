@@ -1,0 +1,26 @@
+plugins {
+    kotlin("jvm") version "2.3.10"
+    id("com.isycat.ktox.lua")
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    implementation("com.isycat.dota:lua-types:0.0.6")
+    implementation("com.isycat:ktox-annotations:0.1.0")
+}
+
+kotlinToLua {
+    // Strip "com.isycat.dota" from all paths so generated Lua sits at the project root
+    rootNamespace = "com.isycat.dota"
+    // Entry point executed by `./gradlew runLua`
+    luaEntryPoint = "Main.lua"
+    // Output directory for generated Lua (committed to source control)
+    outputDirectory = layout.projectDirectory.dir("outputDir/vscripts")
+    skipRequirePackages =
+        setOf(
+            "com.isycat.dota.lua",
+        )
+}

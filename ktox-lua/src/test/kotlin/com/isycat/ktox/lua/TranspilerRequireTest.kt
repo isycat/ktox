@@ -646,4 +646,98 @@ class TranspilerRequireTest {
         assertFalse(lua.contains("Potato = {}"))
         assertFalse(lua.contains("Potato.__index"))
     }
+
+    // -------------------------------------------------------------------------
+    // Compound assignment (+=, -=, …) on properties with function accessors
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `compound assign on classpath dependency property with NativeName uses setter`() {
+        // lua.Base has @get:NativeName("GetHealth") / @set:NativeName("SetHealth") on `health`.
+        // hero.health += 25  must become  hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Base
+
+                fun test(b: Base) {
+                    b.health += 25
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(lua, "b:SetHealth(ktox_plusAssign(b:GetHealth(), 25))")
+        assertFalse(lua.contains("b.health"), "direct field access must not appear")
+        assertFalse(lua.contains("b:GetHealth() ="), "getter result must not be an assignment target")
+    }
+
+    @Test
+    fun `compound assign on source-file property with NativeName uses setter`() {
+        // Verify the same behaviour when the class is defined in a source file (PSI path).
+        val defFile = File(tempDir, "Entity.kt").apply {
+            writeText(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                class Entity {
+                    @get:NativeName("GetMana")
+                    @set:NativeName("SetMana")
+                    var mana: Int = 0
+                }
+                """.trimIndent()
+            )
+        }
+        val callFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun use(e: Entity) {
+                    e.mana += 50
+                    e.mana -= 10
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
+
+        assertContains(lua, "e:SetMana(ktox_plusAssign(e:GetMana(), 50))")
+        assertContains(lua, "e:SetMana(ktox_minusAssign(e:GetMana(), 10))")
+        assertFalse(lua.contains("e.mana"), "direct field access must not appear")
+    }
+
+    @Test
+    fun `NativeName resolved for inferred-type local from classpath method return`() {
+        // game.CScriptHeroList.getHero() returns CScriptHeroList.
+        // hero's type must be inferred from the return type so that subsequent
+        // property accesses on hero resolve @NativeName via classpath reflection.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+
+                fun test(heroList: CScriptHeroList) {
+                    val hero = heroList.getHero(0)
+                    val p2 = hero.potato2
+                    hero.potato2 = "x"
+                    hero.potato2 += "y"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        // getter
+        assertContains(lua, "hero:GetPotato2()")
+        // plain setter
+        assertContains(lua, "hero:SetPotato2(\"x\")")
+        // compound-assign setter
+        assertContains(lua, "hero:SetPotato2(ktox_plusAssign(hero:GetPotato2(), \"y\"))")
+        // raw field access must not appear
+        assertFalse(lua.contains("hero.potato2"), "direct field access must not appear")
+        assertFalse(lua.contains("hero:GetPotato2() ="), "getter result must not be an assignment target")
+    }
 }
