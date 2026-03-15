@@ -46,7 +46,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         } ?: receiverType
                     } else null
 
-                    val resolved = expr.resolveSymbol(propName)
+                    val resolved = expr.resolveSourceSymbol(propName)
                     val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
                     
                     val sep = if (receiverExpr is KtThisExpression || receiverExpr.text == "this") "->" else "."

@@ -151,10 +151,6 @@ class CppFileTranspiler(
      * Override to handle `typealias` declarations (not in the core dispatch table).
      * All other elements are forwarded to the core [transpileElement].
      */
-    override fun resolveMethodName(element: KtNamedFunction): String {
-        return element.nativeName() ?: element.name ?: "unknown"
-    }
-
     override fun transpileElement(element: KtElement) {
         if (element is KtTypeAlias) {
             transpileTypeAlias(element)
