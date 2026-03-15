@@ -80,7 +80,7 @@ class TranspilerClassTest {
             end
 
             function Greeter:greet(name)
-                return greeting + name
+                return self.greeting + name
             end
         """.trimIndent().trim()
         )

@@ -234,5 +234,25 @@ class TranspilerAnnotationTest {
         )
         assertContains(lua, "local v = Vector(1.0, 2.0)")
         assertFalse(lua.contains("Vector:new(1.0, 2.0)"))
+        // Class declaration emits a __call metamethod so ClassName(args) works at runtime.
+        assertContains(lua, "setmetatable(Vector, {__call = function(cls, ...) return cls:new(...) end})")
+    }
+
+    @Test
+    fun `CallConstructorClass on classpath dependency class applies across project boundaries`() {
+        // lua.CallConstructorLibClass is a compiled class on the test classpath (not a source file).
+        // This test verifies that @CallConstructorClass annotations on dependency classes are
+        // resolved via classpath reflection rather than PSI, matching real Gradle dependency usage.
+        val lua = transpileSource(
+            """
+            import lua.CallConstructorLibClass
+
+            fun test() {
+                val x = CallConstructorLibClass(42)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local x = CallConstructorLibClass(42)")
+        assertFalse(lua.contains("CallConstructorLibClass:new(42)"))
     }
 }
