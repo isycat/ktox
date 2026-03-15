@@ -66,7 +66,8 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.luaDirectory.convention(extension.outputDirectory)
             task.luaTestDirectory.convention(extension.luaTestDirectory)
             task.dependsOn("transpileKotlinToLua")
-            task.description = "Runs Lua test files found in the lua test directory using the bundled LuaJ interpreter."
+            task.description =
+                "Runs Lua test files found in the lua test directory using the bundled LuaJ interpreter."
             task.group = "verification"
         }
 
@@ -92,6 +93,24 @@ class KotlinToLuaPlugin : Plugin<Project> {
                         task.dependsOn("compileKotlin")
                     }
                 }
+            }
+
+            // Register luaTestDirectory as a test source directory so that IDEs
+            // (like IntelliJ) pick it up automatically.
+            val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
+            if (sourceSets != null) {
+                val testSourceSet = sourceSets.findByName("test")
+                if (testSourceSet != null) {
+                    testSourceSet.resources.srcDir(extension.luaTestDirectory)
+                }
+            }
+        }
+
+        // Also add it to the 'idea' plugin if it's applied, though SourceSet
+        // is usually enough for modern IntelliJ via Gradle.
+        project.plugins.withId("idea") {
+            project.extensions.configure(org.gradle.plugins.ide.idea.model.IdeaModel::class.java) { idea ->
+                idea.module.testSources.from(extension.luaTestDirectory)
             }
         }
     }
