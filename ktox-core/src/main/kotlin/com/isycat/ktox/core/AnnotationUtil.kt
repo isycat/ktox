@@ -29,7 +29,7 @@ private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLitera
  * [KotlinToLuaTranspiler.transpile] does this automatically via the helper
  * [withTranspilerClassLoader].
  */
-internal val transpilerClassLoader: ThreadLocal<ClassLoader?> = ThreadLocal()
+val transpilerClassLoader: ThreadLocal<ClassLoader?> = ThreadLocal()
 
 /**
  * Runs [block] with [classLoader] installed as the [transpilerClassLoader] for
@@ -49,7 +49,7 @@ fun <T> withTranspilerClassLoader(classLoader: ClassLoader, block: () -> T): T {
  * Resolve [className] using the [transpilerClassLoader] (project compile
  * classpath) when available, falling back to the context class loader.
  */
-internal fun forName(className: String): Class<*>? {
+fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     return try {
         Class.forName(className, true, cl)
@@ -81,7 +81,96 @@ internal fun forName(className: String): Class<*>? {
  * Returns `null` if [fqn] is a class (callers should try [forName] first),
  * if the package cannot be scanned, or if no matching getter is found.
  */
-internal fun resolveTopLevelPropertyClass(fqn: String): Class<*>? {
+fun resolveTopLevelPropertyClass(fqn: String): Class<*>? =
+    findTopLevelPropertyGetter(fqn)?.let { getter ->
+        val retType = getter.returnType
+        if (retType == Void.TYPE || retType == Any::class.java) null else retType
+    }
+
+/**
+ * Returns the `@NativeName` value on the compiled getter method of a Kotlin
+ * top-level property (e.g. `@NativeName("CDOTA_CustomUIManager") val CustomUI: …`
+ * compiles to `ApiKt.getCustomUI()` carrying the annotation).
+ *
+ * Kotlin stores property-level annotations (without `@get:` use-site target) on a
+ * synthetic method named `getX$annotations()`.  This function checks both the real
+ * getter AND the `$annotations` synthetic method so that both
+ * `@get:NativeName("X") val foo` and `@NativeName("X") val foo` are resolved.
+ *
+ * Returns `null` when [fqn] is a class (not a top-level property), when no
+ * matching getter is found, or when the getter has no `@NativeName`.
+ */
+fun resolveTopLevelPropertyNativeName(fqn: String): String? {
+    val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
+    val shortName = fqn.substringAfterLast('.')
+    val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
+    // Kotlin synthetic method that holds property-level annotations (no use-site target)
+    val annotationsMethodName = "$getterName\$annotations"
+
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = cl as? URLClassLoader ?: return null
+
+    for (url in urlClassLoader.urLs) {
+        val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+
+        val classNames: List<String> = if (file.isFile) {
+            runCatching {
+                JarFile(file).use { jar ->
+                    val pkgSlash = pkg.replace('.', '/') + "/"
+                    jar.entries().toList()
+                        .filter { entry ->
+                            entry.name.startsWith(pkgSlash) &&
+                                entry.name.endsWith(".class") &&
+                                !entry.name.removePrefix(pkgSlash).contains('/') &&
+                                !entry.name.contains('$')
+                        }
+                        .map { "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
+                }
+            }.getOrDefault(emptyList())
+        } else if (file.isDirectory) {
+            val pkgDir = JFile(file, pkg.replace('.', '/'))
+            pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                ?.map { "$pkg.${it.name.removeSuffix(".class")}" }
+                ?: emptyList()
+        } else {
+            emptyList()
+        }
+
+        for (className in classNames) {
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+
+            // Check real getter first (covers `@get:NativeName` use-site annotations).
+            val realGetter = candidate.methods.firstOrNull { m ->
+                m.name == getterName &&
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0
+            }
+            if (realGetter != null) {
+                realGetter.nativeName()?.let { return it }
+
+                // Also check the Kotlin synthetic $annotations method (generated when
+                // @NativeName is placed on the property without a use-site target, which
+                // stores the annotation in Kotlin metadata via a synthetic method).
+                val annotationsMethod = candidate.declaredMethods.firstOrNull { m ->
+                    m.name == annotationsMethodName &&
+                        java.lang.reflect.Modifier.isStatic(m.modifiers)
+                }
+                annotationsMethod?.nativeName()?.let { return it }
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Scans the classpath for a static zero-argument getter method in the same
+ * package as [fqn] whose name is `get{CapShortName}`.  This is how Kotlin
+ * top-level `val`/`var` declarations are compiled (e.g.
+ * `val HeroList: CScriptHeroList` → `ApiKt.getHeroList()`).
+ *
+ * Returns the [java.lang.reflect.Method] if found, `null` otherwise.
+ */
+private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
     val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
@@ -126,9 +215,7 @@ internal fun resolveTopLevelPropertyClass(fqn: String): Class<*>? {
                     java.lang.reflect.Modifier.isStatic(m.modifiers) &&
                     m.parameterCount == 0
             } ?: continue
-            val retType = getter.returnType
-            if (retType == Void.TYPE || retType == Any::class.java) continue
-            return retType
+            return getter
         }
     }
     return null
@@ -141,7 +228,7 @@ internal fun resolveTopLevelPropertyClass(fqn: String): Class<*>? {
  * Use this wherever you need the JVM class that holds `@NativeName` members
  * for a receiver whose import might be a top-level val/var.
  */
-internal fun forNameOrPropertyType(fqn: String): Class<*>? =
+fun forNameOrPropertyType(fqn: String): Class<*>? =
     forName(fqn) ?: resolveTopLevelPropertyClass(fqn)
 
 /**
@@ -224,10 +311,12 @@ fun resolveNativeNameFromClasspath(
             return clazz.nativeName(useSiteTarget)
         }
 
-        // Try as a method
+        // Try as a method — also handles Kotlin value class parameter name mangling,
+        // where methods with value class parameters get a "-HASH" suffix
+        // (e.g. `fun foo(p: PlayerID)` → `foo-A9Ka7jM`).
         val methods = clazz.methods
         for (method in methods) {
-            if (method.name == memberName) {
+            if (method.name == memberName || method.name.startsWith("$memberName-")) {
                 method.nativeName(useSiteTarget)?.let { return it }
             }
         }
@@ -445,7 +534,7 @@ fun <T : Any> classArgument(
     }
 }
 
-private fun resolveFqn(
+fun resolveFqn(
     shortName: String,
     file: org.jetbrains.kotlin.psi.KtFile,
 ): String? {

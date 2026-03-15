@@ -5,7 +5,7 @@ ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).sh
 
 local function main()
     msg("Hello from Kotlin Dota 2 Lua!")
-    CustomUI:dynamicHudCreate(PlayerID:new(1), "", "", "")
+    CDOTA_CustomUIManager:DynamicHud_Create(1, "", "", "")
     local hero = HeroList:GetHero(0)
     if hero ~= nil then
         msg("First hero found: " .. tostring(hero:GetUnitName()))

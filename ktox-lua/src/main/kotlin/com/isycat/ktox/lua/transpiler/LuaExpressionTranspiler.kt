@@ -17,7 +17,12 @@ import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.forName
+import com.isycat.ktox.core.forNameOrPropertyType
+import com.isycat.ktox.core.transpilerClassLoader
+import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolveNativeNameFromClasspath
+import com.isycat.ktox.core.resolveTopLevelPropertyNativeName
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -984,6 +989,27 @@ class LuaExpressionTranspiler(
             return nativeName
         }
 
+        // Classpath fallback for compiled dependencies — covers two cases:
+        // 1. The property itself has @NativeName:
+        //    e.g. `@NativeName("CDOTA_CustomUIManager") val CustomUI: CustomUIManager`
+        //    → getter ApiKt.getCustomUI() carries the annotation.
+        // 2. The property's declared type has @NativeName:
+        //    e.g. `val CustomUI: CustomUIManager` where
+        //    `@NativeName("CDOTA_CustomUIManager") interface CustomUIManager`
+        //    → forNameOrPropertyType resolves CustomUIManager and reads its class-level annotation.
+        if (resolved == null) {
+            val file = fileTranspiler?.file
+            if (file != null) {
+                val fqn = resolveFqn(name, file)
+                if (fqn != null) {
+                    // Case 1: @NativeName on the property's own getter method.
+                    resolveTopLevelPropertyNativeName(fqn)?.let { return it }
+                    // Case 2: @NativeName on the property's declared type (class/interface).
+                    resolveNativeNameFromClasspath(fqn, null, null)?.let { return it }
+                }
+            }
+        }
+
         return name
     }
 
@@ -1400,6 +1426,32 @@ class LuaExpressionTranspiler(
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
         val args = transpileArgs(e, context)
+
+        // Kotlin value/inline classes compile a static `constructor-impl` method.  In
+        // Lua there is no concept of value types — the wrapped primitive IS the value.
+        // Detect via classpath reflection and pass through the single argument directly.
+        // Also handles Kotlin typealiases (no JVM class at all) the same way.
+        if (calleeRef != null && e.valueArguments.size == 1) {
+            val file = fileTranspiler?.file
+            if (file != null) {
+                val fqn = resolveFqn(callee, file)
+                if (fqn != null) {
+                    val isExplicitImport = file.importDirectives
+                        .any { it.importedFqName?.asString() == fqn }
+                    if (isExplicitImport && transpilerClassLoader.get() != null) {
+                        val cls = forName(fqn)
+                        val isValueClass = cls != null && cls.methods.any { m ->
+                            m.name == "constructor-impl" &&
+                                java.lang.reflect.Modifier.isStatic(m.modifiers)
+                        }
+                        val isTypealias = cls == null && forNameOrPropertyType(fqn) == null
+                        if (isValueClass || isTypealias) {
+                            return transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
+                        }
+                    }
+                }
+            }
+        }
 
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
