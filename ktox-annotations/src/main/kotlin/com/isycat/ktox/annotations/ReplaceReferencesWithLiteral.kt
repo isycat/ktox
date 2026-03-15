@@ -13,7 +13,7 @@ package com.isycat.ktox.annotations
  * The ktox-core handles the skip decision (whether to emit the declaration)
  * language-agnostically in `KtFunctionTranspiler.transpile()` and
  * `KtPropertyTranspiler.transpile()`.  Language expression transpilers use the
- * companion utility `KtFileTranspiler.collectReplaceReferencesMap()` to obtain the
+ * companion utility `KtFileTranspiler.replaceReferencesMap` to obtain the
  * name→literal map for inline substitution at call/reference sites.
  *
  * ### Usage example

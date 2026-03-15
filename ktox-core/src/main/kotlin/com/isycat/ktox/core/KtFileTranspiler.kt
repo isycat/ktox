@@ -49,7 +49,7 @@ abstract class KtFileTranspiler(
      * every reference site (e.g. when a name reference resolves to an annotated
      * property or function).
      *
-     * By centralising this scan here in core, language modules avoid duplicating the
+     * By centralizing this scan here in core, language modules avoid duplicating the
      * PSI traversal logic, and future language modules (JS, Luau, …) automatically
      * get correct `@ReplaceReferencesWithLiteral` handling for free.
      */

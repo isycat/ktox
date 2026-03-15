@@ -472,6 +472,8 @@ class CppExpressionTranspiler(
 
     override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String {
         val name = expression.getReferencedName()
+        // @ReplaceReferencesWithLiteral: inline the literal value if present.
+        fileTranspiler.replaceReferencesMap[name]?.let { return it }
         // PSI-based lookup first, then classpath fallback for compiled dependencies.
         return resolveNativeName(name)
             ?: resolveTopLevelPropertyNativeNameByShortName(name, fileTranspiler.file)
