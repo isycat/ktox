@@ -125,7 +125,14 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile, dependencyFile)
         )
 
-        assertContains(cpp, "heroList.GetHero(0)")
+        assertContains(
+            cpp,
+            """
+            auto useHeroList(CScriptHeroList heroList) {
+                const auto hero = heroList.GetHero(0);
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("heroList.getHero(0)"))
     }
 
@@ -161,7 +168,14 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile, dependencyFile)
         )
 
-        assertContains(cpp, "HeroList.GetHero(0)")
+        assertContains(
+            cpp,
+            """
+            auto main() {
+                const auto hero = HeroList.GetHero(0);
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("HeroList.getHero(0)"))
     }
 
@@ -188,9 +202,16 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile),
         )
 
-        assertContains(cpp, "b.GetHealth()")
+        assertContains(
+            cpp,
+            """
+            auto test(Base b) {
+                const auto h = b.GetHealth();
+                b.SetHealth(200);
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("b.health"))
-        assertContains(cpp, "b.SetHealth(200)")
     }
 
     @Test
@@ -218,7 +239,9 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile),
         )
 
-        assertContains(cpp, """
+        assertContains(
+            cpp,
+            """
             #include "game/CScriptHeroList.hpp"
 
             auto useHeroList(CScriptHeroList heroList) {
@@ -228,9 +251,8 @@ class TranspilerNativeNameTest {
                 hero.SetPotato2("potato2");
                 const auto p3 = hero.potato3;
             }
-        """.trimIndent())
-
-        assertContains(cpp, "heroList.GetHero(0)")
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("heroList.getHero(0)"))
     }
 
@@ -255,10 +277,13 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile),
         )
 
-        assertContains(cpp, """
+        assertContains(
+            cpp,
+            """
             auto usePotato(PoTayToe p) {
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("Potato p"))
     }
 
@@ -283,10 +308,13 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile),
         )
 
-        assertContains(cpp, """
+        assertContains(
+            cpp,
+            """
             auto useVendor(PoTayToeVendor v) {
             }
-        """.trimIndent())
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("PotatoVendor v"))
     }
 }

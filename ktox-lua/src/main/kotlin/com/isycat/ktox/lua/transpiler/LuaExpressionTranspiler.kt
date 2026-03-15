@@ -115,52 +115,119 @@ class LuaExpressionTranspiler(
     internal val fileTranspiler: LuaFileTranspiler? = null,
 ) : KtExpressionTranspiler {
 
-    internal fun resolveSymbol(name: String): org.jetbrains.kotlin.psi.KtNamedDeclaration? {
-        // First pass: exact name match in all files (top-level or class members)
-        for (file in allFiles) {
-            for (decl in file.declarations) {
-                if (decl is org.jetbrains.kotlin.psi.KtNamedDeclaration && decl.name == name) return decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        if (member is org.jetbrains.kotlin.psi.KtNamedDeclaration && member.name == name) {
-                            return member
-                        }
-                    }
-                    // Primary constructor parameters (can be val/var properties)
-                    for (param in decl.primaryConstructorParameters) {
-                        if (param.name == name) {
-                            return param
-                        }
-                    }
-                }
-            }
-        }
-        
-        // Second pass: handle FQN match
-        for (file in allFiles) {
-            val pkg = file.packageFqName.asString()
-            for (decl in file.declarations) {
-                val declName = (decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
-                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
-                if (fqn == name) return decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration
-                
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        val memberName = (member as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
-                        val memberFqn = "$fqn.$memberName"
-                        if (memberFqn == name) return member as? org.jetbrains.kotlin.psi.KtNamedDeclaration
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        val paramName = param.name ?: continue
-                        val paramFqn = "$fqn.$paramName"
-                        if (paramFqn == name) return param
-                    }
-                }
-            }
-        }
-        return null
+    // ── Core authority hooks ──────────────────────────────────────────────────
+    // These let ktox-core's default transpileName implementation handle all
+    // language-agnostic decisions (@ReplaceReferencesWithLiteral, @NativeName)
+    // without any duplication in this class.
+
+    override fun getReplaceReferencesMap(): Map<String, String> =
+        fileTranspiler?.replaceReferencesMap ?: replacements
+
+    override fun getSourceFile(): KtFile? = fileTranspiler?.file
+
+    /**
+     * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
+     * symbol-lookup implementation shared by all language modules.
+     */
+    override fun resolveSourceSymbol(name: String): org.jetbrains.kotlin.psi.KtNamedDeclaration? =
+        fileTranspiler?.resolveSymbol(name)
+
+    /**
+     * Formats a `@ReplaceReferencesWithLiteral` value as a Lua string literal by
+     * wrapping it in double quotes.  For example, `"demo_stop"` becomes `"\"demo_stop\""`.
+     */
+    override fun renderReplacementLiteral(literal: String): String = "\"$literal\""
+
+    /**
+     * Lua-specific name rendering after core has resolved `@NativeName`.
+     *
+     * Applies in order:
+     * 1. Lua stdlib constant remappings (e.g. `PI` → `ktox_math.PI`).
+     * 2. Bare class-member access — when [resolvedName] refers to a `val`/`var` member
+     *    of the enclosing class and is not shadowed by a closer local, prepends `self.`.
+     * 3. Otherwise returns [resolvedName] unchanged.
+     *
+     * Core has already handled `@ReplaceReferencesWithLiteral` and `@NativeName` before
+     * this method is called, so neither is re-checked here.
+     */
+    override fun transpileResolvedName(
+        expression: KtNameReferenceExpression,
+        resolvedName: String,
+        context: TranspilerContext,
+    ): String {
+        val originalName = expression.getReferencedName()
+        // Lua stdlib constant remappings (e.g. PI → ktox_math.PI).
+        // We intentionally check `originalName` (the Kotlin source name) rather than
+        // `resolvedName` (the @NativeName-resolved name) here: stdlib mappings are keyed
+        // on idiomatic Kotlin names (e.g. "PI", "E") before any annotation renames them.
+        // If a declaration has both a stdlib mapping and a @NativeName, the stdlib mapping
+        // takes precedence because it targets the specific Lua global/namespace form.
+        stdlibCallMappings[originalName]?.let { return it }
+        // Bare class-member access: prepend self. when applicable.
+        // PSI walk uses the original Kotlin name to match the PSI tree, but the output
+        // uses resolvedName (already @NativeName-resolved by core) so the emitted Lua
+        // correctly refers to the native property name when an annotation is present.
+        if (isBareClassMemberReference(expression, originalName)) return "self.$resolvedName"
+        return resolvedName
     }
 
+    /**
+     * Returns `true` when [name] refers to a `val`/`var` member property of
+     * [ownerClass] that is NOT shadowed by a closer local declaration between
+     * [expression] and the class boundary.
+     *
+     * This is extracted from the former `resolveBareClassMemberName` so that
+     * [transpileResolvedName] can ask "is this a class member?" without also
+     * doing name resolution (which core already handles).
+     */
+    private fun isBareClassMemberReference(
+        expression: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        if (ownerClass == null) return false
+        // Confirm `name` is a val/var property of ownerClass.
+        val memberDecl: org.jetbrains.kotlin.psi.KtAnnotated? =
+            ownerClass.primaryConstructorParameters
+                .firstOrNull { it.name == name && it.hasValOrVar() }
+                ?: ownerClass.body?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.firstOrNull { !it.isLocal && it.name == name }
+        if (memberDecl == null) return false
+        // Walk up the PSI tree, stopping at the class boundary.
+        // Any closer binding of [name] means the reference is to that local, not the member.
+        var current: PsiElement? = expression.parent
+        while (current != null && current !== ownerClass) {
+            when (current) {
+                is KtBlockExpression -> {
+                    for (stmt in current.statements) {
+                        if (stmt.textOffset >= expression.textOffset) break
+                        if (stmt is KtProperty && stmt.name == name) return false
+                        if (stmt is KtDestructuringDeclaration) {
+                            if (stmt.entries.any { it.name == name }) return false
+                        }
+                    }
+                }
+                is KtNamedFunction -> {
+                    if (current.valueParameters.any { it.name == name }) return false
+                }
+                is KtFunctionLiteral -> {
+                    if (current.valueParameters.any { it.name == name }) return false
+                }
+                is KtForExpression -> {
+                    val loop = current.loopParameter
+                    if (loop?.name == name) return false
+                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return false
+                }
+                is KtCatchClause -> {
+                    if (current.catchParameter?.name == name) return false
+                }
+            }
+            current = current.parent
+        }
+        return true
+    }
+
+    // ── Legacy private helpers (still used by transpileDot / transpileSafeDot) ─
     private fun getReceiverFqn(receiver: KtExpression?): String? {
         val receiverType = (receiver as? KtNameReferenceExpression)?.let {
             receiver.resolveLocalVariableType(it.getReferencedName())
@@ -182,7 +249,7 @@ class LuaExpressionTranspiler(
     }
 
     private fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
-        val resolved = resolveSymbol(name)
+        val resolved = resolveSourceSymbol(name)
         val receiverFqn = if (receiverType != null) {
             fileTranspiler?.let { ft ->
                 val imports = ft.file.importDirectives
@@ -197,7 +264,7 @@ class LuaExpressionTranspiler(
     /**
      * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`, consulting:
      * 1. Local-scope type of the receiver (e.g. function-parameter type annotation).
-     * 2. PSI symbol lookup across all source files (`resolveSymbol`).
+     * 2. PSI symbol lookup across all source files (via [resolveSourceSymbol]).
      * 3. Classpath reflection fallback (for cross-module dependencies where source
      *    is unavailable but the compiled class is on the classpath).
      *
@@ -209,7 +276,7 @@ class LuaExpressionTranspiler(
         val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
             receiverExpr.resolveLocalVariableType(it.getReferencedName())
         } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
-        val resolved = resolveSymbol(funcName)
+        val resolved = resolveSourceSymbol(funcName)
         val receiverFqn = if (receiverType != null) {
             fileTranspiler?.let { ft ->
                 val imports = ft.file.importDirectives
@@ -316,7 +383,7 @@ class LuaExpressionTranspiler(
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverFqn = getReceiverFqn(qualified.receiverExpression)
-        val resolved = resolveSymbol(propName)
+        val resolved = resolveSourceSymbol(propName)
 
         // Core annotation-driven lookup (@get:NativeName / @set:NativeName / classpath).
         val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter)
@@ -965,115 +1032,6 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * Transpiles a name reference expression.
-     * Example: `myVariable` -> `myVariable`
-     */
-    /**
-     * Returns the Lua-side name (honouring `@NativeName`) if [name], referenced at
-     * [expression], resolves to a `val`/`var` class member of [ownerClass] that is NOT
-     * shadowed by a closer local declaration between [expression] and the class boundary.
-     *
-     * When non-null, [transpileName] prepends `self.` so that bare member references in
-     * method bodies (e.g. `hero.health`) correctly lower to `self.hero.health` in Lua.
-     * The qualifier is valid inside lambdas and local functions too, because Lua closures
-     * capture `self` from the enclosing method frame.
-     *
-     * Returns `null` when:
-     * - [ownerClass] is null (top-level context),
-     * - [name] is not a `val`/`var` member of [ownerClass], or
-     * - [name] is shadowed by a local variable, function/lambda parameter, for-loop
-     *   variable, or catch-clause parameter that is closer to [expression].
-     */
-    private fun resolveBareClassMemberName(
-        expression: KtNameReferenceExpression,
-        name: String,
-    ): String? {
-        if (ownerClass == null) return null
-
-        // 1. Confirm `name` is a val/var property of ownerClass.
-        val memberDecl: org.jetbrains.kotlin.psi.KtAnnotated? =
-            ownerClass.primaryConstructorParameters
-                .firstOrNull { it.name == name && it.hasValOrVar() }
-                ?: ownerClass.body?.declarations
-                    ?.filterIsInstance<KtProperty>()
-                    ?.firstOrNull { !it.isLocal && it.name == name }
-        if (memberDecl == null) return null
-
-        // 2. Walk up the PSI tree, stopping at the class boundary.
-        //    Any closer binding of [name] means the reference is to that local, not the member.
-        var current: PsiElement? = expression.parent
-        while (current != null && current !== ownerClass) {
-            when (current) {
-                is KtBlockExpression -> {
-                    for (stmt in current.statements) {
-                        if (stmt.textOffset >= expression.textOffset) break
-                        if (stmt is KtProperty && stmt.name == name) return null
-                        if (stmt is KtDestructuringDeclaration) {
-                            if (stmt.entries.any { it.name == name }) return null
-                        }
-                    }
-                }
-                is KtNamedFunction -> {
-                    if (current.valueParameters.any { it.name == name }) return null
-                }
-                is KtFunctionLiteral -> {
-                    if (current.valueParameters.any { it.name == name }) return null
-                }
-                is KtForExpression -> {
-                    val loop = current.loopParameter
-                    if (loop?.name == name) return null
-                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return null
-                }
-                is KtCatchClause -> {
-                    if (current.catchParameter?.name == name) return null
-                }
-            }
-            current = current.parent
-        }
-
-        // 3. Resolve the Lua-side name (honouring @NativeName on the member).
-        val nativeName = (memberDecl as? org.jetbrains.kotlin.psi.KtAnnotated)?.nativeName()
-        return nativeName ?: name
-    }
-
-    override fun transpileName(
-        expression: KtNameReferenceExpression,
-        context: TranspilerContext,
-    ): String {
-        val name = expression.getReferencedName()
-        val literal = replacements[name]
-        if (literal != null) return "\"$literal\""
-        // Route stdlib constants (e.g. PI → ktox_math.PI, E → ktox_math.E).
-        val stdlibConst = stdlibCallMappings[name]
-        if (stdlibConst != null) return stdlibConst
-
-        // Bare member property access on the implicit `self` receiver.
-        // Must be checked before resolveSymbol so that a same-named top-level
-        // declaration doesn't shadow the member.
-        resolveBareClassMemberName(expression, name)?.let { return "self.$it" }
-
-        val resolved = resolveSymbol(name)
-        val nativeName = resolveNativeName(resolved, name)
-        if (nativeName != null && !nativeName.contains('(')) {
-            return nativeName
-        }
-
-        // Classpath fallback for compiled dependencies: if the symbol has no PSI
-        // declaration (resolved == null), check whether it is a top-level property
-        // carrying @NativeName on its getter.
-        // e.g. `@NativeName("CDOTA_CustomUIManager") val CustomUI: CustomUIManager`
-        //   → ApiKt.getCustomUI() / ApiKt.getCustomUI$annotations() carries the annotation.
-        if (resolved == null) {
-            val file = fileTranspiler?.file
-            if (file != null) {
-                resolveTopLevelPropertyNativeNameByShortName(name, file)?.let { return it }
-            }
-        }
-
-        return name
-    }
-
-    /**
      * Qualifies a bare member property assignment on the implicit `self` receiver.
      * Called by the binary-expression transpiler when the core utility detects that the
      * left side of `=` is a non-local class member property (e.g. in an init block).
@@ -1183,7 +1141,7 @@ class LuaExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val receiverFqn = getReceiverFqn(e.receiverExpression)
-                val resolved = resolveSymbol(propName)
+                val resolved = resolveSourceSymbol(propName)
                 val access = resolvePropertyAccess(resolved, propName, receiverFqn)
 
                 when {
@@ -1338,7 +1296,7 @@ class LuaExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val receiverFqn = getReceiverFqn(e.receiverExpression)
-                val resolved = resolveSymbol(propName)
+                val resolved = resolveSourceSymbol(propName)
                 val access = resolvePropertyAccess(resolved, propName, receiverFqn)
                 val accessExpr = when {
                     access.isFunctionCall -> "$receiver:${access.name}()"
