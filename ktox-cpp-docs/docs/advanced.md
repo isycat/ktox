@@ -73,7 +73,15 @@ const auto evens = ktox::filter(list, [&](auto it) { return it % 2 == 0; });
 
 ### Exception Handling
 
-Kotlin's `try-catch` blocks map directly to C++, with `Exception` mapped to `std::exception`.
+Kotlin's `try-catch` blocks map to C++ `try-catch`. Standard Kotlin exceptions are mapped to their `<stdexcept>` equivalents.
+
+| Kotlin Exception | C++ Exception |
+| :--- | :--- |
+| `RuntimeException` | `std::runtime_error` |
+| `IllegalArgumentException` | `std::invalid_argument` |
+| `IllegalStateException` | `std::logic_error` |
+| `IndexOutOfBoundsException` | `std::out_of_range` |
+| `Exception` | `std::exception` |
 
 **Kotlin:**
 ```kotlin
@@ -88,8 +96,85 @@ try {
 ```cpp
 try {
     performAction();
-} catch (const std::exception& e) {
-    println("Error: " + ktox::toString(e.what()));
+}
+catch (std::exception& e) {
+    println("Error: " + ktox::toString(e.what()) + "");
+}
+```
+
+#### Finally blocks
+
+Kotlin's `finally` blocks are transpiled using RAII via `ktox::ScopeGuard` to ensure they run even if an exception is thrown or a `return` is executed.
+
+**Kotlin:**
+```kotlin
+try {
+    doWork()
+} catch (e: Exception) {
+    handle(e)
+} finally {
+    cleanup()
+}
+```
+
+**C++:**
+```cpp
+{
+    auto __finally = ktox::ScopeGuard([&] {
+        cleanup();
+    });
+    try {
+        doWork();
+    }
+    catch (std::exception& e) {
+        handle(e);
+    }
+}
+```
+
+### Other Features
+
+#### Destructuring Declarations
+
+ktox-cpp supports Kotlin's destructuring declarations using C++17 structured bindings.
+
+**Kotlin:**
+```kotlin
+val (a, b) = p
+```
+
+**C++:**
+```cpp
+const auto [a, b] = p;
+```
+
+#### Type Aliases
+
+Kotlin `typealias` is transpiled to a C++ `using` declaration.
+
+**Kotlin:**
+```kotlin
+typealias StringList = List<String>
+```
+
+**C++:**
+```cpp
+using StringList = std::vector<std::string>;
+```
+
+#### Noreturn Functions
+
+Functions returning `Nothing` are marked with the `[[noreturn]]` attribute in C++.
+
+**Kotlin:**
+```kotlin
+fun fail(): Nothing = throw RuntimeException("fail")
+```
+
+**C++:**
+```cpp
+[[noreturn]] void fail() {
+    throw std::runtime_error("fail");
 }
 ```
 

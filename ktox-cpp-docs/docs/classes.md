@@ -25,7 +25,8 @@ public:
     Person(std::string name, int32_t age) : name(name), age(age) {}
 
     void greet() {
-        println("Hello, " + ktox::toString(name));
+        // println helper from ktox-lib.hpp
+        println("Hello, " + ktox::toString(name) + "");
     }
 };
 ```
@@ -61,6 +62,7 @@ class Shape {
 public:
     std::string color;
     Shape(std::string color) : color(color) {}
+    virtual ~Shape() = default;
 };
 
 class Circle : public Shape, public Drawable {
@@ -76,7 +78,42 @@ public:
 };
 ```
 
-### Objects and Singletons
+### Objects and Companion Objects
+
+Kotlin `object` declarations and `companion object`s are transpiled to C++ classes with static members or as singletons.
+
+#### Companion Objects
+
+Companion objects are transpiled to `static` members within the containing C++ class. Calls use the scope resolution operator `::`.
+
+**Kotlin:**
+```kotlin
+class Config(val host: String) {
+    companion object {
+        val DEFAULT_PORT = 8080
+        fun createDefault() = Config("localhost")
+    }
+}
+```
+
+**C++:**
+```cpp
+class Config {
+public:
+    std::string host;
+    Config(std::string host) : host(host) {}
+
+    static constexpr auto DEFAULT_PORT = 8080;
+    static Config createDefault() {
+        return Config("localhost");
+    }
+};
+
+// Usage:
+const auto cfg = Config::createDefault();
+```
+
+#### Object Declarations
 
 Kotlin `object` declarations are transpiled to Meyer's singletons in C++.
 
