@@ -53,9 +53,9 @@ fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     return try {
         Class.forName(className, true, cl)
-    } catch (_: ClassNotFoundException) {
-        null
-    } catch (_: Exception) {
+    } catch (_: Throwable) {
+        // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
+        // dependency), and any other loading / verification failure.
         null
     }
 }
@@ -140,21 +140,25 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
 
             // Check real getter first (covers `@get:NativeName` use-site annotations).
-            val realGetter = candidate.methods.firstOrNull { m ->
-                m.name == getterName &&
-                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                    m.parameterCount == 0
-            }
+            val realGetter = runCatching {
+                candidate.methods.firstOrNull { m ->
+                    m.name == getterName &&
+                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        m.parameterCount == 0
+                }
+            }.getOrNull()
             if (realGetter != null) {
                 realGetter.nativeName()?.let { return it }
 
                 // Also check the Kotlin synthetic $annotations method (generated when
                 // @NativeName is placed on the property without a use-site target, which
                 // stores the annotation in Kotlin metadata via a synthetic method).
-                val annotationsMethod = candidate.declaredMethods.firstOrNull { m ->
-                    m.name == annotationsMethodName &&
-                        java.lang.reflect.Modifier.isStatic(m.modifiers)
-                }
+                val annotationsMethod = runCatching {
+                    candidate.declaredMethods.firstOrNull { m ->
+                        m.name == annotationsMethodName &&
+                            java.lang.reflect.Modifier.isStatic(m.modifiers)
+                    }
+                }.getOrNull()
                 annotationsMethod?.nativeName()?.let { return it }
             }
         }
@@ -210,11 +214,13 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
 
         for (className in classNames) {
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-            val getter = candidate.methods.firstOrNull { m ->
-                m.name == getterName &&
-                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                    m.parameterCount == 0
-            } ?: continue
+            val getter = runCatching {
+                candidate.methods.firstOrNull { m ->
+                    m.name == getterName &&
+                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        m.parameterCount == 0
+                }
+            }.getOrNull() ?: continue
             return getter
         }
     }
@@ -305,7 +311,7 @@ fun resolveNativeNameFromClasspath(
 ): String? {
     // forNameOrPropertyType handles both direct classes AND top-level properties
     // (e.g. `val HeroList: CScriptHeroList` compiled to ApiKt.getHeroList()).
-    val clazz = forNameOrPropertyType(className) ?: return null
+    val clazz = try { forNameOrPropertyType(className) } catch (_: Throwable) { null } ?: return null
     return try {
         if (memberName == null) {
             return clazz.nativeName(useSiteTarget)
@@ -339,7 +345,7 @@ fun resolveNativeNameFromClasspath(
         }
 
         null
-    } catch (e: Exception) {
+    } catch (_: Throwable) {
         null
     }
 }
@@ -370,6 +376,53 @@ fun resolveImportedClassNativeName(simpleName: String, file: KtFile): String? {
         }
         ?: return null
     return resolveNativeNameFromClasspath(fqn, null, null)
+}
+
+/**
+ * Looks up the `@NativeName` on the **getter** (or synthetic `$annotations` method)
+ * of a Kotlin top-level `val`/`var` property that is imported by short [name] in
+ * [file].
+ *
+ * This is the core mechanism for renaming receiver symbols like
+ * `@NativeName("CDOTA_CustomUIManager") val CustomUI: CustomUIManager` — where the
+ * annotation lives on the property itself rather than on the class/interface.
+ *
+ * Returns `null` when [transpilerClassLoader] is not set (classpath not available),
+ * when [name] has no explicit import, or when no `@NativeName` is found.
+ */
+fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): String? {
+    if (transpilerClassLoader.get() == null) return null
+    val fqn = resolveFqn(name, file) ?: return null
+    return resolveTopLevelPropertyNativeName(fqn)
+}
+
+/**
+ * Returns `true` when [callee] is an explicitly imported name in [file] that
+ * resolves to either a **Kotlin value/inline class** (has a static `constructor-impl`
+ * method in its bytecode) or a **Kotlin typealias** (has no JVM class representation
+ * at all).
+ *
+ * Both cases are transparent wrappers: the "constructor" call `Foo(arg)` should be
+ * replaced by the unwrapped first argument `arg` in the target language.
+ *
+ * Returns `false` when [transpilerClassLoader] is not set, [callee] is not an
+ * explicit import, or the class is a real instantiable class.
+ */
+fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
+    if (transpilerClassLoader.get() == null) return false
+    val fqn = resolveFqn(callee, file) ?: return false
+    val isExplicitImport = file.importDirectives.any { it.importedFqName?.asString() == fqn }
+    if (!isExplicitImport) return false
+    return try {
+        val cls = forName(fqn)
+        val isValueClass = cls != null && cls.methods.any { m ->
+            m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+        }
+        val isTypealias = cls == null && forNameOrPropertyType(fqn) == null
+        isValueClass || isTypealias
+    } catch (_: Throwable) {
+        false
+    }
 }
 
 /**

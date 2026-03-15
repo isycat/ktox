@@ -42,6 +42,10 @@ abstract class TranspileKotlinToCppTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectories: ConfigurableFileCollection
 
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val classpath: ConfigurableFileCollection
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 
@@ -76,7 +80,7 @@ abstract class TranspileKotlinToCppTask : DefaultTask() {
         val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
         if (allKtFiles.isEmpty()) return
 
-        val transpiler = KotlinToCppTranspiler()
+        val transpiler = KotlinToCppTranspiler(classpath.files)
         transpiler.use {
             val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
 

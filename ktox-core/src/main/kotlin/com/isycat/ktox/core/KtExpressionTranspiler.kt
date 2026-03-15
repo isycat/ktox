@@ -392,6 +392,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 // constructor call in that case.
                 (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
         if (!isConstructor) return transpileFunctionCall(e, context)
+
+        // Core: Kotlin value/inline classes and typealiases are transparent wrappers
+        // whose single-arg "constructor" call is replaced by the unwrapped argument.
+        // e.g. `PlayerID(1)` → `1`  (PlayerID is a value class wrapping Int)
+        if (callee != null && e.valueArguments.size == 1) {
+            val file = e.containingFile as? org.jetbrains.kotlin.psi.KtFile
+            if (file != null && isValueClassOrTypealias(callee, file)) {
+                return asExpression(e.valueArguments[0].getArgumentExpression(), context)
+            }
+        }
+
         if (callee != null) {
             context.findClassTranspilerOverride(callee)?.let {
                 return it.transpileConstructorCall(e, context)
