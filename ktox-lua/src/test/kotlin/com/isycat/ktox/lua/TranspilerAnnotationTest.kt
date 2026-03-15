@@ -218,4 +218,21 @@ class TranspilerAnnotationTest {
             """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `CallConstructorClass annotation changes constructor call to ClassName()`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.lua.CallConstructorClass
+            @CallConstructorClass
+            class Vector(val x: Double, val y: Double)
+
+            fun test() {
+                val v = Vector(1.0, 2.0)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local v = Vector(1.0, 2.0)")
+        assertFalse(lua.contains("Vector:new(1.0, 2.0)"))
+    }
 }
