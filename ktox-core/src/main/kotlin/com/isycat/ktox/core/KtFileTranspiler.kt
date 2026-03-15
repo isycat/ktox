@@ -12,6 +12,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import kotlin.reflect.KClass
@@ -415,5 +416,62 @@ abstract class KtFileTranspiler(
             val name = element.name ?: "?"
             System.err.println("Warning: unsupported declaration (${element::class.simpleName}): $name")
         }
+    }
+
+    /**
+     * Resolves a Kotlin identifier [name] to its [KtNamedDeclaration] across all source files
+     * in the current compilation unit.
+     *
+     * Resolution is two-pass:
+     * 1. **Short-name pass** — any top-level declaration, class member, or primary constructor
+     *    parameter whose simple name equals [name].
+     * 2. **FQN pass** — any declaration whose fully-qualified name (package + simple name)
+     *    equals [name], enabling callers to pass FQNs for precise disambiguation.
+     *
+     * This is a pure PSI lookup; it does not consult the classpath.  For symbols that
+     * originate from compiled dependencies, callers should fall back to classpath reflection
+     * after this returns `null`.
+     *
+     * Lives in `KtFileTranspiler` (not in each language-module expression transpiler) so
+     * that every language module — Lua, C++, Luau, JS, etc. — shares a single canonical
+     * implementation and no duplicate traversal code exists in language modules.
+     */
+    fun resolveSymbol(name: String): KtNamedDeclaration? {
+        // First pass: exact short-name match in all files (top-level or class members)
+        for (f in allFiles) {
+            for (decl in f.declarations) {
+                if (decl is KtNamedDeclaration && decl.name == name) return decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is KtNamedDeclaration && member.name == name) return member
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) return param
+                    }
+                }
+            }
+        }
+        // Second pass: FQN match
+        for (f in allFiles) {
+            val pkg = f.packageFqName.asString()
+            for (decl in f.declarations) {
+                val declName = (decl as? KtNamedDeclaration)?.name ?: continue
+                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
+                if (fqn == name) return decl as? KtNamedDeclaration
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        val memberName = (member as? KtNamedDeclaration)?.name ?: continue
+                        val memberFqn = "$fqn.$memberName"
+                        if (memberFqn == name) return member as? KtNamedDeclaration
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        val paramName = param.name ?: continue
+                        val paramFqn = "$fqn.$paramName"
+                        if (paramFqn == name) return param
+                    }
+                }
+            }
+        }
+        return null
     }
 }

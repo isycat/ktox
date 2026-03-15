@@ -77,6 +77,22 @@ class CppExpressionTranspiler(
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
 
+    // ── Core authority hooks ──────────────────────────────────────────────────
+    // Expose file-level context so core's default transpileName can handle
+    // @ReplaceReferencesWithLiteral and @NativeName without any logic here.
+
+    override fun getReplaceReferencesMap(): Map<String, String> =
+        fileTranspiler.replaceReferencesMap
+
+    override fun getSourceFile(): KtFile = fileTranspiler.file
+
+    /**
+     * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
+     * symbol-lookup implementation shared by all language modules.
+     */
+    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? =
+        fileTranspiler.resolveSymbol(name)
+
     // -------------------------------------------------------------------------
     // Core overrides: transpile() and asExpression() use our own C++ dispatch
     // to add semicolons for statement context.
@@ -384,47 +400,6 @@ class CppExpressionTranspiler(
         return "\"${parts.joinToString("")}\""
     }
 
-    internal fun resolveSymbol(name: String): KtNamedDeclaration? {
-        // First pass: exact name match in all files (top-level or class members)
-        for (file in fileTranspiler.allFiles) {
-            for (decl in file.declarations) {
-                if (decl is KtNamedDeclaration && decl.name == name) return decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        if (member is KtNamedDeclaration && member.name == name) return member
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        if (param.name == name) return param
-                    }
-                }
-            }
-        }
-
-        // Second pass: handle FQN match
-        for (file in fileTranspiler.allFiles) {
-            val pkg = file.packageFqName.asString()
-            for (decl in file.declarations) {
-                val declName = (decl as? KtNamedDeclaration)?.name ?: continue
-                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
-                if (fqn == name) return decl as? KtNamedDeclaration
-
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        val memberName = (member as? KtNamedDeclaration)?.name ?: continue
-                        val memberFqn = "$fqn.$memberName"
-                        if (memberFqn == name) return member as? KtNamedDeclaration
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        val paramName = param.name ?: continue
-                        val paramFqn = "$fqn.$paramName"
-                        if (paramFqn == name) return param
-                    }
-                }
-            }
-        }
-        return null
-    }
-
     private fun getReceiverFqn(receiver: KtExpression?): String? {
         // Try to resolve the declared type of the receiver (works for local variables
         // and function parameters that have explicit type annotations).
@@ -458,7 +433,7 @@ class CppExpressionTranspiler(
     }
 
     internal fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
-        val resolved = resolveSymbol(name)
+        val resolved = resolveSourceSymbol(name)
         val receiverFqn = if (receiverType != null) {
             fileTranspiler.let { ft ->
                 val imports = ft.file.importDirectives
@@ -468,16 +443,6 @@ class CppExpressionTranspiler(
         } else null
 
         return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
-    }
-
-    override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String {
-        val name = expression.getReferencedName()
-        // @ReplaceReferencesWithLiteral: inline the literal value if present.
-        fileTranspiler.replaceReferencesMap[name]?.let { return it }
-        // PSI-based lookup first, then classpath fallback for compiled dependencies.
-        return resolveNativeName(name)
-            ?: resolveTopLevelPropertyNativeNameByShortName(name, fileTranspiler.file)
-            ?: name
     }
 
     /**
@@ -1002,7 +967,7 @@ class CppExpressionTranspiler(
             "reversed" -> "ktox::reversed($receiver)"
             else -> {
                 val receiverFqn = receiverExpr?.let { getReceiverFqn(it) }
-                val resolved = resolveSymbol(funcName)
+                val resolved = resolveSourceSymbol(funcName)
                 val nativeName = resolveNativeName(resolved, funcName, receiverFqn, null) ?: funcName
                 val combinedArgs = if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
@@ -1020,7 +985,7 @@ class CppExpressionTranspiler(
      */
     fun transpileDotProperty(receiver: String, propName: String, sep: String = ".", receiverExpr: KtExpression? = null): String {
         val receiverFqn = getReceiverFqn(receiverExpr)
-        val resolved = resolveSymbol(propName)
+        val resolved = resolveSourceSymbol(propName)
         val access = resolvePropertyAccess(resolved, propName, receiverFqn)
 
         if (access.isFunctionCall) {

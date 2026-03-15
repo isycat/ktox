@@ -17,12 +17,14 @@ import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -301,12 +303,144 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Transpiles a name reference expression.
+     *
+     * Default implementation centralises all language-agnostic decisions so that language
+     * modules never need to override this method for purely cross-cutting concerns:
+     *
+     * 1. **`@ReplaceReferencesWithLiteral`** — if the name maps to a literal in
+     *    [getReplaceReferencesMap], core calls [renderReplacementLiteral] and returns early.
+     *    The decision that the name must be substituted belongs to core; only the *format*
+     *    of the literal (e.g. quoted vs unquoted) is language-specific.
+     *
+     * 2. **`@NativeName` (PSI)** — core resolves the declared symbol via
+     *    [resolveSourceSymbol] and extracts any `@NativeName` annotation.
+     *    Simple-name native names (no parentheses) replace [name] before it reaches the
+     *    language module.  Function-call style names (e.g. `"GetFoo()"`) are filtered out
+     *    here because they are not valid bare-name references; callers handle them inside
+     *    [transpileDot] / [transpileSafeDot] where the call site context is available.
+     *
+     * 3. **Classpath fallback** — when the symbol has no PSI declaration (`resolved == null`),
+     *    core queries [resolveTopLevelPropertyNativeNameByShortName] for a compiled top-level
+     *    property carrying `@NativeName` on its getter.
+     *
+     * 4. **Language rendering** — the already-resolved name is forwarded to
+     *    [transpileResolvedName], which language modules override for concerns like Lua's
+     *    `self.` prefix or stdlib constant remappings.
+     *
+     * Language modules that require *only* rendering differences (the common case) implement
+     * [transpileResolvedName] and leave this method alone.  Overriding [transpileName] is
+     * an anti-pattern because it forces the language module to re-implement every step above
+     * for correctness, duplicating logic that must work identically across all languages.
+     *
      * Example: `myVariable`
      */
     fun transpileName(
         expression: KtNameReferenceExpression,
         context: TranspilerContext,
-    ): String
+    ): String {
+        val name = expression.getReferencedName()
+
+        // Core: @ReplaceReferencesWithLiteral substitution.
+        // The decision that this name should be replaced is annotation-driven and
+        // language-agnostic; only the literal format (quoted/unquoted) varies per language.
+        getReplaceReferencesMap()[name]?.let { return renderReplacementLiteral(it) }
+
+        // Core: @NativeName resolution via PSI symbol lookup across all source files.
+        val resolved = resolveSourceSymbol(name)
+        val nativeName = resolveNativeName(resolved, name, null, null)
+            // A native name containing '(' is a function-call getter expression (e.g.
+            // "GetFoo()") and is not valid as a bare name reference. Filter it out here;
+            // it will be picked up correctly inside transpileDot / transpileSafeDot.
+            ?.takeIf { !it.contains('(') }
+
+        // Core: classpath fallback for compiled top-level properties.
+        // Only consulted when the symbol has no PSI declaration (i.e. it lives in a
+        // compiled dependency rather than the current source set).
+        val effectiveName = nativeName
+            ?: if (resolved == null) {
+                getSourceFile()?.let { resolveTopLevelPropertyNativeNameByShortName(name, it) }
+            } else {
+                null
+            }
+            ?: name
+
+        // Language module renders the already-resolved name (adds qualifiers, stdlib
+        // remappings, etc.).
+        return transpileResolvedName(expression, effectiveName, context)
+    }
+
+    /**
+     * Returns the `@ReplaceReferencesWithLiteral` map for the file being transpiled.
+     *
+     * Core uses this inside the default [transpileName] to check whether a bare name
+     * reference should be substituted with an inline literal string.  Language modules
+     * expose their file-level map here; the default returns an empty map (no substitutions).
+     *
+     * Language modules must override this to return the map from their file transpiler
+     * (e.g. `fileTranspiler.replaceReferencesMap`).
+     */
+    fun getReplaceReferencesMap(): Map<String, String> = emptyMap()
+
+    /**
+     * Returns the [KtFile] currently being transpiled, used by core's classpath fallback
+     * inside [transpileName] when resolving `@NativeName` on compiled top-level properties.
+     *
+     * The default returns `null` (disables the classpath fallback).  Language modules must
+     * override this to return their file transpiler's `file`.
+     */
+    fun getSourceFile(): KtFile? = null
+
+    /**
+     * Resolves the Kotlin identifier [name] to its [KtNamedDeclaration] in the current
+     * source set by delegating to [KtFileTranspiler.resolveSymbol].
+     *
+     * Core uses the returned declaration inside [transpileName] to extract any `@NativeName`
+     * annotation before passing the resolved name to [transpileResolvedName].
+     *
+     * The default returns `null` (no source lookup).  Language modules must override this
+     * to forward the call to their file transpiler.
+     */
+    fun resolveSourceSymbol(name: String): KtNamedDeclaration? = null
+
+    /**
+     * Formats a `@ReplaceReferencesWithLiteral` value as an inline literal in the target
+     * language.
+     *
+     * Core calls this inside [transpileName] after confirming that [literal] is the
+     * registered replacement for the current name.  The default returns [literal] unchanged
+     * (suitable for languages where the literal is used verbatim, e.g. C++).  Language
+     * modules that need different formatting (e.g. Lua wraps it in double quotes to produce
+     * a Lua string literal) override this method.
+     *
+     * @param literal  The raw replacement string from the annotation (e.g. `"demo_stop"`).
+     */
+    fun renderReplacementLiteral(literal: String): String = literal
+
+    /**
+     * Renders a bare name reference after core has resolved any `@NativeName` annotation
+     * and `@ReplaceReferencesWithLiteral` substitution.
+     *
+     * This is the language-specific hook that language modules implement to add qualifiers
+     * or apply stdlib remappings.  Common use cases:
+     * - **Lua**: add `self.` prefix when [resolvedName] refers to a bare class-member
+     *   property, and apply stdlib constant mappings (e.g. `PI` → `ktox_math.PI`).
+     * - **C++**: no qualification needed for bare names; the default return is correct.
+     *
+     * [resolvedName] is already the final target-language name after `@NativeName`
+     * resolution.  Language modules must not call `resolveNativeName` or inspect
+     * `@NativeName` again — core has already done that.
+     *
+     * The default returns [resolvedName] unchanged.
+     *
+     * @param expression   The original PSI expression (available for context, e.g. position
+     *                     in the tree needed by Lua's shadow-walk to detect member access).
+     * @param resolvedName The name to render (after `@NativeName` resolution).
+     */
+    fun transpileResolvedName(
+        expression: KtNameReferenceExpression,
+        resolvedName: String,
+        context: TranspilerContext,
+    ): String = resolvedName
 
     /**
      * Returns the target-language assignment statement for assigning [rhs] to a
