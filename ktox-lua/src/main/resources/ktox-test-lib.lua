@@ -17,16 +17,24 @@
 _ktox_tests_pass = 0
 _ktox_tests_fail = 0
 
+-- Detailed per-test results table so RunLuaTestsTask can emit JUnit XML.
+-- Each entry: { name=string, passed=bool, error=string|nil, time=number }
+_ktox_test_results = {}
+
 -- Run a named test.  fn is called inside pcall; any error is caught and
 -- counted as a failure.
 function ktox_test(name, fn)
+    local startTime = os.clock()
     local ok, err = pcall(fn)
+    local elapsed = os.clock() - startTime
     if ok then
         print("[PASS] " .. name)
         _ktox_tests_pass = _ktox_tests_pass + 1
+        table.insert(_ktox_test_results, {name=name, passed=true, time=elapsed})
     else
         print("[FAIL] " .. name .. ": " .. tostring(err))
         _ktox_tests_fail = _ktox_tests_fail + 1
+        table.insert(_ktox_test_results, {name=name, passed=false, error=tostring(err), time=elapsed})
     end
 end
 

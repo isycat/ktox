@@ -2,24 +2,28 @@ package com.isycat.ktox.cpp.gradle
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.tasks.InputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 
 @DisableCachingByDefault(because = "Executes a compiled binary whose side-effects are not captured as task outputs")
 abstract class RunCppTask : DefaultTask() {
 
-    @get:InputDirectory
-    @get:PathSensitive(PathSensitivity.RELATIVE)
+    @get:Internal
     abstract val binaryDirectory: DirectoryProperty
 
     @TaskAction
     fun run() {
-        val binary = binaryDirectory.get().asFile.resolve("program")
+        val binaryDir = binaryDirectory.asFile.orNull ?: run {
+            logger.warn("No C++ binary directory configured — skipping runCpp.")
+            return
+        }
+        val binary = binaryDir.resolve("program")
         if (!binary.exists()) {
-            logger.warn("Compiled binary not found at ${binary.absolutePath}. Execute ./gradlew compileCpp first.")
+            logger.warn(
+                "Compiled binary not found at ${binary.absolutePath}. " +
+                    "Set `kotlinToCpp { mainFunction.set(\"...\") }` and run ./gradlew compileCpp first.",
+            )
             return
         }
 

@@ -56,10 +56,11 @@ abstract class RunLuaTask : DefaultTask() {
     fun run() {
         val entryPoint = luaEntryPoint.orNull
         if (entryPoint.isNullOrBlank()) {
-            throw GradleException(
-                "No Lua entry point configured. " +
+            logger.warn(
+                "No Lua entry point configured — skipping runLua. " +
                     "Set `kotlinToLua { luaEntryPoint.set(\"Main.lua\") }` in your build script.",
             )
+            return
         }
 
         val dir = luaDirectory.get().asFile

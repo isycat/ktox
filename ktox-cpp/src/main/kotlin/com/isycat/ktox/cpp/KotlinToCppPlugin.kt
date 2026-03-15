@@ -51,7 +51,6 @@ class KotlinToCppPlugin : Plugin<Project> {
 
         project.tasks.register("runCpp", RunCppTask::class.java) { task ->
             task.binaryDirectory.convention(cppBinaryDir)
-            task.dependsOn("compileCpp")
             task.description = "Runs the compiled C++ binary."
             task.group = "build"
         }
@@ -65,6 +64,24 @@ class KotlinToCppPlugin : Plugin<Project> {
                 if (project.tasks.findByName("compileKotlin") != null) {
                     project.tasks.named("transpileKotlinToCpp").configure { task ->
                         task.dependsOn("compileKotlin")
+                    }
+                }
+            }
+            // Only wire runCpp into the compileCpp dependency chain when an entry point is
+            // configured. This way `./gradlew runCpp` without a mainFunction just emits a
+            // warning rather than triggering a full compilation attempt.
+            val mainFn = extension.mainFunction.orNull?.takeIf { it.isNotBlank() }
+            if (mainFn != null) {
+                project.tasks.named("runCpp").configure { task ->
+                    task.dependsOn("compileCpp")
+                }
+            } else {
+                project.tasks.named("runCpp").configure { task ->
+                    task.doFirst {
+                        task.logger.warn(
+                            "No C++ entry point configured — skipping runCpp. " +
+                                "Set `kotlinToCpp { mainFunction.set(\"com::example::main\") }` in your build script.",
+                        )
                     }
                 }
             }
