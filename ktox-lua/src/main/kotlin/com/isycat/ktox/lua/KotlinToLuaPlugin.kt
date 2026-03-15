@@ -33,7 +33,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/lua"))
 
         // Default Lua test directory.
-        extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/lua-test"))
+        extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/test/lua"))
 
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
@@ -161,13 +161,13 @@ abstract class KotlinToLuaExtension {
 
     /**
      * Directory containing Lua test files (`.lua`) executed by `runLuaTests`.
-     * Defaults to `src/lua-test` relative to the project directory.
+     * Defaults to `src/test/lua` relative to the project directory.
      *
      * If the directory does not exist the `runLuaTests` task is skipped
      * silently.  Override to use a different location:
      * ```kotlin
      * kotlinToLua {
-     *     luaTestDirectory.set(layout.projectDirectory.dir("lua-tests"))
+     *     luaTestDirectory = layout.projectDirectory.dir("test/lua")
      * }
      * ```
      */

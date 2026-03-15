@@ -17,7 +17,7 @@ import java.io.File
  * Gradle task that discovers and runs Lua test files using the bundled LuaJ
  * interpreter (pure-JVM Lua 5.2 — no system `lua` required).
  *
- * Test files are discovered from [luaTestDirectory] (default: `src/lua-test`).
+ * Test files are discovered from [luaTestDirectory] (default: `src/test/lua`).
  * Each `.lua` file in that directory is executed in a shared LuaJ environment
  * that already has `ktox-test-lib.lua` loaded, providing `ktox_test()`,
  * `ktox_assert_eq()`, `ktox_assert_true()`, etc.
@@ -28,7 +28,7 @@ import java.io.File
  * Configure the test directory via the `kotlinToLua` extension:
  * ```kotlin
  * kotlinToLua {
- *     luaTestDirectory.set(layout.projectDirectory.dir("lua-tests"))
+ *     luaTestDirectory = layout.projectDirectory.dir("test/lua")
  * }
  * ```
  * Then run: `./gradlew runLuaTests`
@@ -45,7 +45,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
 
     /**
      * Directory containing Lua test files (files ending in `.lua`).
-     * Defaults to `src/lua-test` relative to the project directory.
+     * Defaults to `src/test/lua` relative to the project directory.
      * If the directory does not exist the task is skipped silently.
      */
     @get:Internal
