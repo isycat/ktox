@@ -122,6 +122,7 @@ class TranspilerAdvancedFeaturesTest {
             """
             fun test() {
                 val multiply = { x: Int, y: Int -> x * y }
+                val result = multiply(3, 4)
             }
             """.trimIndent(),
         )
@@ -132,6 +133,7 @@ class TranspilerAdvancedFeaturesTest {
                 const auto multiply = [&](int32_t x, int32_t y) {
                 return x * y;
             };
+                const auto result = multiply(3, 4);
             }
             """.trimIndent(),
         )

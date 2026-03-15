@@ -157,10 +157,16 @@ class LuaExpressionTranspiler(
     ): String {
         val originalName = expression.getReferencedName()
         // Lua stdlib constant remappings (e.g. PI → ktox_math.PI).
+        // We intentionally check `originalName` (the Kotlin source name) rather than
+        // `resolvedName` (the @NativeName-resolved name) here: stdlib mappings are keyed
+        // on idiomatic Kotlin names (e.g. "PI", "E") before any annotation renames them.
+        // If a declaration has both a stdlib mapping and a @NativeName, the stdlib mapping
+        // takes precedence because it targets the specific Lua global/namespace form.
         stdlibCallMappings[originalName]?.let { return it }
         // Bare class-member access: prepend self. when applicable.
-        // resolveBareClassMemberName uses the original Kotlin name for the PSI walk, but
-        // we use resolvedName (already @NativeName-resolved by core) for the output.
+        // PSI walk uses the original Kotlin name to match the PSI tree, but the output
+        // uses resolvedName (already @NativeName-resolved by core) so the emitted Lua
+        // correctly refers to the native property name when an annotation is present.
         if (isBareClassMemberReference(expression, originalName)) return "self.$resolvedName"
         return resolvedName
     }
