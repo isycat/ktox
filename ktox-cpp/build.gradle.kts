@@ -27,6 +27,7 @@ repositories {
 dependencies {
     implementation(project(":ktox-core"))
     implementation(project(":ktox-annotations"))
+    testImplementation(project(":ktox-annotations"))
     implementation(gradleApi())
     implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
