@@ -47,7 +47,7 @@ function demoTryCatchFinally()
     end)
     if not __ok then
         local e = __err
-        result = result .. "+catch"
+        result = ktox_plusAssign(result, "+catch")
     end
     result = result .. "+finally"
     return result

@@ -26,7 +26,7 @@ fun demoTryCatchFinally(): String {
         result = "try"
         throw RuntimeException("fail")
     } catch (e: Exception) {
-        result = result + "+catch"
+        result += "+catch"
     } finally {
         result = result + "+finally"
     }
