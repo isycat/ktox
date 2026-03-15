@@ -21,7 +21,7 @@ sub-targets (Node.js, browser, Deno, etc.) with minimal extra code.
    sub-targets overriding a small number of hooks rather than forking the whole transpiler.
 3. **Leverage Kotlin's existing JS stdlib coverage**: Kotlin already compiles to
    JavaScript (Kotlin/JS), which means the mapping from Kotlin constructs to JS idioms
-   is well understood and well-tested. We exploit that knowledge directly.
+   is well understood and well-tested. We exploit that knowledge (**and whatever code/classes we can realistically**) directly.
 4. **Runtime definition skipping**: Full support for `@NativeName` and
    `@ReplaceReferencesWithLiteral` so that Panorama/V8 bindings (like
    `$.GetContextPanel()`) can be referenced from Kotlin without emitting declarations
@@ -263,7 +263,7 @@ external object GameEventsApi {
 }
 ```
 
-### TypeScript output (optional)
+### TypeScript output (optional, toggleable via gradle plugin config)
 
 A `V8TypeScriptPlugin` subclass could emit `.ts` files instead of `.js` by:
 - Rendering type annotations from Kotlin's PSI type references
@@ -296,10 +296,10 @@ This would be a separate sub-target registered alongside `V8JsPlugin`.
 
 Following the same conventions established in `ktox-cpp`:
 
-- All transpiler output assertions use **multi-line strings** (no single-line
-  `assertContains(cpp, "foo")`).
+- Transpiler output assertions use **multi-line strings** (not single-line
+  `assertContains(cpp, "foo")`). This is critical for the tests to catch code line ordering, context, etc.
 - `@NativeName` tests include at least one **classpath-dependency** test (compiled
-  class, not PSI source) to verify reflection-based resolution.
+  class, not PSI source) to verify reflection-based resolution. The same applies to compiler override annotations (we don't have an example right now, but it must be supported)
 - One test file per feature group (`JsClassTest`, `JsNativeNameTest`, etc.).
 - A `JsV8PanoramaTest` exercises the full Panorama binding pattern end-to-end.
 
@@ -308,10 +308,10 @@ Following the same conventions established in `ktox-cpp`:
 ## Open Questions
 
 1. **ES version targeting**: Should V8 sub-target default to ES2015, ES2018, or ES2020?
-   Dota 2's V8 version needs investigation; optional chaining (`?.`) requires ES2020+.
+   Dota 2's V8 version needs investigation; optional chaining (`?.`) requires ES2020+. A: Whatever version Dota 2 uses. We support optional chaining no matter what. If we have to add a helper library, just like c++ and lua, that is 100% fine. We will need one for collections etc.
 2. **TypeScript vs plain JS**: Is emitting `.d.ts` type declaration files useful alongside
-   `.js` output for IDE tooling?
+   `.js` output for IDE tooling? A: Almost certainly
 3. **Dota Panorama types library**: Should we ship a `dota-panorama-types` Kotlin library
-   (analogous to `dota-lua-types`) in this repo, or keep it in a separate project?
+   (analogous to `dota-lua-types`) in this repo, or keep it in a separate project? A: we are already working on a `dota-panorama-types` library in dota2-kotlin-types that is generated alongside `dota-lua-types`. We must use similar/same patterns, using ktox-annotations for renaming etc. 
 4. **`dynamic` type**: Kotlin/JS has a `dynamic` type for escape hatches.  Should
-   `ktox-js` support it, and if so, how should it be rendered?
+   `ktox-js` support it, and if so, how should it be rendered? A: Maybe in future, don't block it off completely. For now, it's not needed. Kotlin JS will already have an answer for this, I assume.
