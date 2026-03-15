@@ -5,6 +5,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
@@ -14,7 +15,10 @@ import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
+import com.isycat.ktox.core.isListConstructor
+import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
+import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -49,6 +53,7 @@ import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
@@ -161,6 +166,10 @@ class LuaExpressionTranspiler(
         } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
 
         if (receiverType == null) return null
+
+        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
+        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
+        if (receiverType.contains('.')) return receiverType
 
         return fileTranspiler?.let { ft ->
             val imports = ft.file.importDirectives
@@ -285,6 +294,101 @@ class LuaExpressionTranspiler(
      * Returns the writer for the transpiler.
      */
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
+
+    // -------------------------------------------------------------------------
+    // Qualified property assignment hooks (core calls these when LHS is a
+    // dot-qualified property whose setter is a function call).
+    // -------------------------------------------------------------------------
+
+    /**
+     * Resolves how `qualified.selectedProperty` is accessed: returns getter/setter
+     * names and whether the access is via a function call (e.g. `@get:NativeName`
+     * or a property with a custom getter/setter body).
+     */
+    override fun resolveQualifiedPropertyAccess(
+        qualified: KtQualifiedExpression,
+        isSetter: Boolean,
+        context: TranspilerContext,
+    ): PropertyAccessInfo? {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
+        val resolved = resolveSymbol(propName)
+
+        // Core annotation-driven lookup (@get:NativeName / @set:NativeName / classpath).
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter)
+        if (access.isFunctionCall) return access
+
+        // Lua-specific: a property with a custom getter/setter body is routed through
+        // generated getXxx() / setXxx() methods (see LuaPropertyTranspiler).
+        if (resolved is KtProperty && resolved.receiverTypeReference == null) {
+            if (!isSetter && resolved.getter?.bodyExpression != null) {
+                return PropertyAccessInfo("get${propName.replaceFirstChar { it.uppercaseChar() }}", isFunctionCall = true)
+            }
+            if (isSetter && resolved.setter?.bodyExpression != null) {
+                return PropertyAccessInfo("set${propName.replaceFirstChar { it.uppercaseChar() }}", isFunctionCall = true)
+            }
+        }
+
+        return PropertyAccessInfo(access.name, isFunctionCall = false)
+    }
+
+    /**
+     * Emits a Lua setter call for `qualified.property = rhs`.
+     * Example: `hero.health = 200`  →  `hero:SetHealth(200)`
+     */
+    override fun transpileQualifiedPropertyAssignment(
+        qualified: KtQualifiedExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val rhsStr = asExpression(rhs, context)
+        return if (qualified is KtSafeQualifiedExpression) {
+            "$receiver ~= nil and $receiver:${setter.name}($rhsStr) or nil"
+        } else {
+            "$receiver:${setter.name}($rhsStr)"
+        }
+    }
+
+    /**
+     * Emits a Lua read–modify–write setter call for `qualified.property OP= rhs`.
+     * Example: `hero.health += 25`  →  `hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))`
+     */
+    override fun transpileCompoundAssignWithSetter(
+        qualified: KtQualifiedExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val getterExpr = if (getter.isFunctionCall) "$receiver:${getter.name}()" else "$receiver.${getter.name}"
+        val rhsStr = asExpression(rhs, context)
+
+        val newVal = when (token) {
+            KtTokens.PLUSEQ -> when {
+                rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO ->
+                    "ktox_mapPlus($getterExpr, $rhsStr)"
+                rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
+                rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
+                else -> "ktox_plusAssign($getterExpr, $rhsStr)"
+            }
+            KtTokens.MINUSEQ -> "ktox_minusAssign($getterExpr, $rhsStr)"
+            KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
+            KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
+            KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
+            else -> "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
+        }
+
+        return if (qualified is KtSafeQualifiedExpression) {
+            "$receiver ~= nil and $receiver:${setter.name}($newVal) or nil"
+        } else {
+            "$receiver:${setter.name}($newVal)"
+        }
+    }
 
     /**
      * Transpiles a `null` literal.
@@ -872,12 +976,22 @@ class LuaExpressionTranspiler(
         val stdlibConst = stdlibCallMappings[name]
         if (stdlibConst != null) return stdlibConst
 
-        // If it's a property from another file with @NativeName, we might need it here.
-        // But transpileName is typically for local variables or top-level properties.
         val resolved = resolveSymbol(name)
         val nativeName = resolveNativeName(resolved, name)
         if (nativeName != null && !nativeName.contains('(')) {
             return nativeName
+        }
+
+        // Classpath fallback for compiled dependencies: if the symbol has no PSI
+        // declaration (resolved == null), check whether it is a top-level property
+        // carrying @NativeName on its getter.
+        // e.g. `@NativeName("CDOTA_CustomUIManager") val CustomUI: CustomUIManager`
+        //   → ApiKt.getCustomUI() / ApiKt.getCustomUI$annotations() carries the annotation.
+        if (resolved == null) {
+            val file = fileTranspiler?.file
+            if (file != null) {
+                resolveTopLevelPropertyNativeNameByShortName(name, file)?.let { return it }
+            }
         }
 
         return name

@@ -2,6 +2,7 @@ package com.isycat.ktox.lua
 
 import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import java.io.File
 
@@ -32,12 +33,12 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
-    ): String {
+    ): String = withTranspilerClassLoader(classpathClassLoader) {
         // Parse all files once so the same KtFile instances are used
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
         val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)
-        
-        return LuaFileTranspiler(
+
+        LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
             rootNamespace,
@@ -59,11 +60,11 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
-    ): TranspileResult {
+    ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
         val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)
-        
-        return LuaFileTranspiler(
+
+        LuaFileTranspiler(
             ktFile,
             skipRequirePackages,
             rootNamespace,

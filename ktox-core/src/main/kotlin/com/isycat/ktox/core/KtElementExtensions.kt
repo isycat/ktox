@@ -221,10 +221,16 @@ private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpressio
     val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
     val receiverName = (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
 
-    val receiverType = context.resolveLocalVariableType(receiverName) ?: return null
+    // When the receiver is a local variable, resolve its declared type; when it is an
+    // imported object or class (not a local variable) fall back to using the receiver
+    // name itself as the type hint so the FQN can be resolved from imports below.
+    val receiverType = context.resolveLocalVariableType(receiverName) ?: receiverName
 
     val file = context.containingKtFile
     val receiverFqn = run {
+        // If resolveLocalVariableType already returned a fully-qualified name
+        // (contains a '.'), use it directly to avoid prepending the file package.
+        if (receiverType.contains('.')) return@run receiverType
         for (import in file.importDirectives) {
             val importFqn = import.importedFqName?.asString() ?: continue
             if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return@run importFqn

@@ -2,10 +2,11 @@ package com.isycat.ktox.cpp
 
 import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.cpp.transpiler.CppFileTranspiler
 import java.io.File
 
-class KotlinToCppTranspiler : KotlinParser() {
+class KotlinToCppTranspiler(classpath: Iterable<File> = emptyList()) : KotlinParser(classpath) {
 
     fun transpile(
         sourceFile: File,
@@ -14,11 +15,11 @@ class KotlinToCppTranspiler : KotlinParser() {
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
-    ): String {
+    ): String = withTranspilerClassLoader(classpathClassLoader) {
         val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
         val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
         val allFiles = parsedByPath.values.toList()
-        return CppFileTranspiler(
+        CppFileTranspiler(
             ktFile,
             skipIncludePackages,
             rootNamespace,
@@ -33,11 +34,11 @@ class KotlinToCppTranspiler : KotlinParser() {
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File> = listOf(sourceFile),
-    ): TranspileResult {
+    ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
         val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
         val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
         val allFiles = parsedByPath.values.toList()
-        return CppFileTranspiler(
+        CppFileTranspiler(
             ktFile,
             skipIncludePackages,
             rootNamespace,

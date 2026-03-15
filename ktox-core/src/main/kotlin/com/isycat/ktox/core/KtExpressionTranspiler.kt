@@ -1,5 +1,7 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -26,6 +28,7 @@ import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
@@ -389,6 +392,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 // constructor call in that case.
                 (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
         if (!isConstructor) return transpileFunctionCall(e, context)
+
+        // Core: Kotlin value/inline classes and typealiases are transparent wrappers
+        // whose single-arg "constructor" call is replaced by the unwrapped argument.
+        // e.g. `PlayerID(1)` → `1`  (PlayerID is a value class wrapping Int)
+        if (callee != null && e.valueArguments.size == 1) {
+            val file = e.containingFile as? org.jetbrains.kotlin.psi.KtFile
+            if (file != null && isValueClassOrTypealias(callee, file)) {
+                return asExpression(e.valueArguments[0].getArgumentExpression(), context)
+            }
+        }
+
         if (callee != null) {
             context.findClassTranspilerOverride(callee)?.let {
                 return it.transpileConstructorCall(e, context)
@@ -424,15 +438,132 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpiles a binary expression.
      * Example: `a + b`
+     *
+     * Before delegating to the registered [KtBinaryExpressionTranspiler], this default
+     * implementation intercepts assignments and compound assignments (`=`, `+=`, `-=`, etc.)
+     * whose left-hand side is a qualified property (`a.prop` / `a?.prop`) with a
+     * **function-call setter** (e.g. `@set:NativeName("SetFoo")`).
+     *
+     * Detection is language-agnostic: core calls [resolveQualifiedPropertyAccess] on the
+     * language module, which has access to the source-file symbol table and classpath.
+     * Rendering is also delegated to the language module via
+     * [transpileQualifiedPropertyAssignment] (for `=`) or
+     * [transpileCompoundAssignWithSetter] (for `+=` / `-=` / etc.).
+     *
+     * When the setter is NOT a function call, or the LHS is not a qualified expression,
+     * the call falls through to the registered [KtBinaryExpressionTranspiler] as before.
      */
     fun transpileBinary(
         e: KtBinaryExpression,
         context: TranspilerContext,
-    ): String =
-        context
+    ): String {
+        val token = e.operationToken
+        if (token == KtTokens.EQ || token in COMPOUND_ASSIGN_TOKENS) {
+            val leftExpr = e.left
+            if (leftExpr is KtQualifiedExpression &&
+                leftExpr.selectorExpression is KtNameReferenceExpression
+            ) {
+                val setter = resolveQualifiedPropertyAccess(leftExpr, isSetter = true, context)
+                if (setter != null && setter.isFunctionCall) {
+                    val rhs = e.right ?: return ""
+                    return if (token == KtTokens.EQ) {
+                        transpileQualifiedPropertyAssignment(leftExpr, setter, rhs, context)
+                    } else {
+                        val getter = resolveQualifiedPropertyAccess(leftExpr, isSetter = false, context)
+                            ?: PropertyAccessInfo(
+                                (leftExpr.selectorExpression as KtNameReferenceExpression).getReferencedName(),
+                                isFunctionCall = false,
+                            )
+                        transpileCompoundAssignWithSetter(leftExpr, getter, setter, rhs, token, context)
+                    }
+                }
+            }
+        }
+        return context
             .getTranspiler(KtBinaryExpressionTranspiler::class)
             ?.asExpression(e, context)
             ?: throw IllegalStateException("No transpiler found for ${e::class.simpleName}")
+    }
+
+    /**
+     * Resolves how the selected property of [qualified] (`a.prop` or `a?.prop`) is
+     * accessed in the target language.
+     *
+     * Core calls this from [transpileBinary] before emitting a `=` or compound
+     * assignment (`+=`, etc.) to determine whether the property's getter or setter is
+     * a function call (e.g. `@get:NativeName("GetFoo")` / `@set:NativeName("SetFoo")`).
+     *
+     * Language modules override this to consult their symbol tables, source files, and
+     * classpath for annotation-driven access info.  **The default returns `null`** (no
+     * special accessor known), which causes [transpileBinary] to fall through to the
+     * registered [KtBinaryExpressionTranspiler] unchanged.
+     *
+     * @param isSetter  When `true`, resolve the setter; otherwise the getter.
+     */
+    fun resolveQualifiedPropertyAccess(
+        qualified: KtQualifiedExpression,
+        isSetter: Boolean,
+        context: TranspilerContext,
+    ): PropertyAccessInfo? = null
+
+    /**
+     * Called by core when a simple assignment (`=`) targets a qualified property
+     * (`a.prop` / `a?.prop`) whose setter is a function call (confirmed by
+     * [resolveQualifiedPropertyAccess]).
+     *
+     * Language modules implement the setter-dispatch pattern for their target language.
+     *
+     * @param qualified  The qualified LHS expression (provides PSI for the receiver).
+     * @param setter     How to write the new value (`isFunctionCall` is always `true`).
+     * @param rhs        The raw Kotlin right-hand-side expression.
+     * @param context    The transpilation context.
+     */
+    fun transpileQualifiedPropertyAssignment(
+        qualified: KtQualifiedExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String = error(
+        "transpileQualifiedPropertyAssignment not implemented — " +
+            "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
+    )
+
+    /**
+     * Called by core when a compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) targets
+     * a qualified property (`a.prop` / `a?.prop`) whose setter is a function call
+     * (confirmed by [resolveQualifiedPropertyAccess]).
+     *
+     * Language modules implement the read–modify–write pattern for their target language.
+     *
+     * @param qualified  The qualified LHS expression (provides PSI for the receiver).
+     * @param getter     How to read the current value.
+     * @param setter     How to write the new value (`isFunctionCall` is always `true`).
+     * @param rhs        The raw Kotlin right-hand-side expression.
+     * @param token      `PLUSEQ` / `MINUSEQ` / `MULTEQ` / `DIVEQ` / `PERCEQ`.
+     * @param context    The transpilation context.
+     */
+    fun transpileCompoundAssignWithSetter(
+        qualified: KtQualifiedExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String = error(
+        "transpileCompoundAssignWithSetter not implemented — " +
+            "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
+    )
+
+    companion object {
+        /** Compound-assignment operator tokens that may require setter dispatch. */
+        val COMPOUND_ASSIGN_TOKENS: Set<IElementType> = setOf(
+            KtTokens.PLUSEQ,
+            KtTokens.MINUSEQ,
+            KtTokens.MULTEQ,
+            KtTokens.DIVEQ,
+            KtTokens.PERCEQ,
+        )
+    }
 
     /**
      * Transpiles a prefix expression.

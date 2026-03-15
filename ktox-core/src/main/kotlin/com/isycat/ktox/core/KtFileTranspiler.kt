@@ -219,13 +219,11 @@ abstract class KtFileTranspiler(
                 } else {
                     // Try reflection for library classes
                     val fqn = resolveFqn(shortName, annotated.containingKtFile) ?: shortName
-                    try {
-                        val cls = Class.forName(fqn)
+                    val cls = forName(fqn)
+                    if (cls != null) {
                         @Suppress("UNCHECKED_CAST")
                         findTranspilerOverrideReflection(cls)
                             ?.let { return it as Pair<KClass<out KtElementTranspiler<out T>>, String> }
-                    } catch (_: Exception) {
-                        // ignore
                     }
                 }
             }
@@ -241,8 +239,8 @@ abstract class KtFileTranspiler(
 
             // Check for @KtTranspilerOverride on the annotation definition
             val fqn = resolveFqn(shortName, annotated.containingKtFile) ?: shortName
-            try {
-                val annoClass = Class.forName(fqn)
+            val annoClass = forName(fqn)
+            if (annoClass != null) {
                 val meta = annoClass.getAnnotation(KtTranspilerOverride::class.java)
                 if (meta != null) {
                     val transpilerClass = meta.transpilerClass
@@ -251,8 +249,7 @@ abstract class KtFileTranspiler(
                     return Pair(transpilerClass, target)
                         as Pair<KClass<out KtElementTranspiler<out T>>, String>
                 }
-            } catch (_: Exception) {
-                // Not a class, or not on classpath. Fall back to PSI check for current project.
+            } else {
                 val ktAnno =
                     allFiles
                         .flatMap { it.declarations }

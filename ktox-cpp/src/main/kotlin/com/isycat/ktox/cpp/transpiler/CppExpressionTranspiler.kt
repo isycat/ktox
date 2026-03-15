@@ -23,6 +23,7 @@ import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.resolveNativeNameFromClasspath
+import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtFile
@@ -425,17 +426,35 @@ class CppExpressionTranspiler(
     }
 
     private fun getReceiverFqn(receiver: KtExpression?): String? {
+        // Try to resolve the declared type of the receiver (works for local variables
+        // and function parameters that have explicit type annotations).
         val receiverType = (receiver as? KtNameReferenceExpression)?.let {
             receiver.resolveLocalVariableType(it.getReferencedName())
         } ?: (receiver as? KtThisExpression)?.let {
             ownerClass?.name
-        } ?: return null
+        }
+
+        // When the receiver is a simple name that is NOT a local variable (e.g. a
+        // top-level property like `val CustomUI: CustomUIManager`), fall back to
+        // using the receiver name itself as the import-lookup key.  This lets
+        // resolveNativeNameFromClasspath find the compiled return type of the property
+        // (CustomUIManager) and resolve method-level @NativeName annotations on it.
+        val effectiveType = receiverType
+            ?: (receiver as? KtNameReferenceExpression)?.getReferencedName()
+            ?: return null
+
+        // If already fully-qualified (contains '.'), use directly.
+        if (effectiveType.contains('.')) return effectiveType
 
         return fileTranspiler.let { ft ->
             val imports = ft.file.importDirectives
-            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-        } ?: receiverType
+            val imported = imports.find { it.importedFqName?.shortName()?.asString() == effectiveType }
+            imported?.importedFqName?.asString()
+                ?: if (ft.file.packageFqName.asString().isNotEmpty())
+                    "${ft.file.packageFqName.asString()}.$effectiveType"
+                else
+                    effectiveType
+        }
     }
 
     internal fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
@@ -453,7 +472,10 @@ class CppExpressionTranspiler(
 
     override fun transpileName(expression: KtNameReferenceExpression, context: TranspilerContext): String {
         val name = expression.getReferencedName()
-        return resolveNativeName(name) ?: name
+        // PSI-based lookup first, then classpath fallback for compiled dependencies.
+        return resolveNativeName(name)
+            ?: resolveTopLevelPropertyNativeNameByShortName(name, fileTranspiler.file)
+            ?: name
     }
 
     /**
