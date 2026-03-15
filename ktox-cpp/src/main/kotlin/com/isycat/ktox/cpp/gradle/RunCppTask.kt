@@ -14,7 +14,7 @@ abstract class RunCppTask : DefaultTask() {
 
     @TaskAction
     fun run() {
-        val binaryDir = binaryDirectory.asFile.orNull ?: run {
+        val binaryDir = binaryDirectory.orNull?.asFile ?: run {
             logger.warn("No C++ binary directory configured — skipping runCpp.")
             return
         }

@@ -173,7 +173,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
 
             val suiteName = testFile.nameWithoutExtension
             val xmlFile = resultsDir.resolve("TEST-$suiteName.xml")
-            writeJUnitXml(xmlFile, suiteName, testCases, listOfNotNull(fileError))
+            writeJUnitXml(xmlFile, suiteName, testCases, fileError)
         }
 
         // Read accumulated pass/fail counts set by ktox-test-lib.lua.
@@ -207,10 +207,10 @@ abstract class RunLuaTestsTask : DefaultTask() {
         outputFile: File,
         suiteName: String,
         testCases: List<LuaTestCase>,
-        fileErrors: List<String>,
+        fileError: String?,
     ) {
         val failures = testCases.count { !it.passed }
-        val errors = fileErrors.size
+        val errors = if (fileError != null) 1 else 0
         val tests = testCases.size + errors
         val totalTime = testCases.sumOf { it.time }
 
@@ -233,8 +233,8 @@ abstract class RunLuaTestsTask : DefaultTask() {
             sb.appendLine("    </testcase>")
         }
 
-        for (err in fileErrors) {
-            val msg = err.xmlEscape()
+        if (fileError != null) {
+            val msg = fileError.xmlEscape()
             sb.appendLine(
                 """    <testcase name="file error" classname="${suiteName.xmlEscape()}" time="0.000">""",
             )

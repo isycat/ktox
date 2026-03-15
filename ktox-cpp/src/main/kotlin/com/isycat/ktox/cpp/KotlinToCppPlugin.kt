@@ -75,15 +75,6 @@ class KotlinToCppPlugin : Plugin<Project> {
                 project.tasks.named("runCpp").configure { task ->
                     task.dependsOn("compileCpp")
                 }
-            } else {
-                project.tasks.named("runCpp").configure { task ->
-                    task.doFirst {
-                        task.logger.warn(
-                            "No C++ entry point configured — skipping runCpp. " +
-                                "Set `kotlinToCpp { mainFunction.set(\"com::example::main\") }` in your build script.",
-                        )
-                    }
-                }
             }
         }
     }
