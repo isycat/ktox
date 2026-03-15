@@ -39,6 +39,31 @@ abstract class KtFileTranspiler(
             .any { it.name == "main" && it.valueParameters.isEmpty() }
 
     /**
+     * Scans [file] for every top-level declaration annotated with
+     * `@ReplaceReferencesWithLiteral` and returns a map of Kotlin name → literal string.
+     *
+     * This is language-agnostic bookkeeping: the decision that a declaration
+     * annotated with `@ReplaceReferencesWithLiteral` should not be emitted is
+     * already handled by the core [KtFunctionTranspiler] and [KtPropertyTranspiler].
+     * Language expression transpilers use this map to inline the literal string at
+     * every reference site (e.g. when a name reference resolves to an annotated
+     * property or function).
+     *
+     * By centralising this scan here in core, language modules avoid duplicating the
+     * PSI traversal logic, and future language modules (JS, Luau, …) automatically
+     * get correct `@ReplaceReferencesWithLiteral` handling for free.
+     */
+    val replaceReferencesMap: Map<String, String> by lazy {
+        val map = mutableMapOf<String, String>()
+        for (decl in file.declarations.filterIsInstance<KtNamedDeclaration>()) {
+            val literal = decl.replaceReferencesWithLiteral() ?: continue
+            val name = decl.name ?: continue
+            map[name] = literal
+        }
+        map
+    }
+
+    /**
      * Create a language-specific [TranspilerContext] for any [element].
      * Resolves the [ownerClass] for the element and calls [createTargetContext].
      */

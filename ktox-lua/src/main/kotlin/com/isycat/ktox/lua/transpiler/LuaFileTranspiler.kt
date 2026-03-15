@@ -16,7 +16,6 @@ import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.psi.KtClass
@@ -56,7 +55,8 @@ class LuaFileTranspiler(
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
-    private val replacements by lazy { collectReplacements() }
+    // Use the centralized core map instead of a local re-scan.
+    private val replacements get() = replaceReferencesMap
     private val stdlibMappings by lazy { collectStdlibMappings() }
 
     override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
@@ -453,22 +453,6 @@ class LuaFileTranspiler(
             expressionTranspiler: KtExpressionTranspiler,
         ): TranspilerContext =
             LuaTranspilerContext(writer, expressionTranspiler as LuaExpressionTranspiler, fileTranspiler)
-    }
-
-    /**
-     * Scan [file] for every top-level property or function annotated with
-     * `@ReplaceReferencesWithLiteral` and return a map of Kotlin name -> literal
-     * string value.  These entries will be inlined by [LuaExpressionTranspiler]
-     * whenever their name appears as a reference.
-     */
-    private fun collectReplacements(): Map<String, String> {
-        val map = mutableMapOf<String, String>()
-        for (decl in file.declarations.filterIsInstance<KtNamedDeclaration>()) {
-            val literal = decl.replaceReferencesWithLiteral() ?: continue
-            val name = decl.name ?: continue
-            map[name] = literal
-        }
-        return map
     }
 
     /**

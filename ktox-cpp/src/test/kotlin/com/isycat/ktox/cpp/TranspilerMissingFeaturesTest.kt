@@ -71,8 +71,24 @@ class TranspilerMissingFeaturesTest {
             """.trimIndent(),
         )
         // The transpiled output must use reverse iterators to search from the back.
-        assertContains(cpp, "std::find_if(items.rbegin(), items.rend(),")
-        assertContains(cpp, "return __it != items.rend()")
+        assertContains(
+            cpp,
+            """
+            std::optional<int32_t> lastEven(std::vector<int32_t> items) {
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            std::find_if(items.rbegin(), items.rend(),
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            return __it != items.rend()
+            """.trimIndent(),
+        )
         assertFalse(
             cpp.contains("""items.back()""") &&
                 !cpp.contains("""rbegin"""),
@@ -124,7 +140,13 @@ class TranspilerMissingFeaturesTest {
             #include "ktox-lib.hpp"
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::takeUnless(")
+        assertContains(
+            cpp,
+            """
+            std::optional<int32_t> test(int32_t x) {
+                return ktox::takeUnless(x,
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
