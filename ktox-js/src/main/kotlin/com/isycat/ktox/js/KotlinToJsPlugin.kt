@@ -1,0 +1,106 @@
+package com.isycat.ktox.js
+
+import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
+import com.isycat.ktox.js.transpiler.JsFileTranspiler
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
+import org.gradle.api.tasks.SourceSetContainer
+
+/**
+ * Gradle plugin that adds Kotlin-to-JavaScript transpilation support.
+ *
+ * Apply this plugin to a Kotlin project to automatically generate JavaScript output
+ * from Kotlin source files. The [com.isycat.ktox.js.gradle.TranspileKotlinToJsTask] is registered
+ * and wired to run as part of the `assemble` lifecycle task.
+ *
+ * When [KotlinToJsExtension.failOnKotlinErrors] is `true` (the default),
+ * `transpileKotlinToJs` depends on `compileKotlin` so that the transpiler fails if there
+ * are Kotlin compilation errors.
+ *
+ * Plugin id: `com.isycat.ktox.js`
+ */
+class KotlinToJsPlugin : Plugin<Project> {
+    override fun apply(project: Project) {
+        val extension = project.extensions.create("kotlinToJs", KotlinToJsExtension::class.java)
+        extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/js"))
+
+        project.tasks.register("transpileKotlinToJs", TranspileKotlinToJsTask::class.java) { task ->
+            val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
+            if (sourceSets != null) {
+                val mainSourceSet = sourceSets.findByName("main")
+                if (mainSourceSet != null) {
+                    task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
+                    task.classpath.from(mainSourceSet.compileClasspath)
+                }
+            }
+            task.outputDirectory.convention(extension.outputDirectory)
+            task.skipImportPackages.convention(extension.skipImportPackages)
+            task.rootNamespace.convention(extension.rootNamespace)
+            task.useV8Target.convention(false)
+            task.description = "Transpiles Kotlin source files to JavaScript."
+            task.group = "build"
+        }
+
+        project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
+            assemble.dependsOn("transpileKotlinToJs")
+        }
+
+        project.afterEvaluate {
+            if (extension.failOnKotlinErrors.get()) {
+                if (project.tasks.findByName("compileKotlin") != null) {
+                    project.tasks.named("transpileKotlinToJs").configure { task ->
+                        task.dependsOn("compileKotlin")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Extension DSL exposed as `kotlinToJs { }` in the consumer build script. */
+abstract class KotlinToJsExtension {
+    /**
+     * Import FQN prefixes that should NOT generate an import statement.
+     * Defaults to [com.isycat.ktox.js.transpiler.JsFileTranspiler.DEFAULT_SKIP_IMPORT_PACKAGES].
+     */
+    abstract val skipImportPackages: SetProperty<String>
+
+    /**
+     * Root package namespace for this project. When set, this prefix is stripped from
+     * import paths and output file paths so generated JS is relative to the project root.
+     *
+     * Example: `rootNamespace.set("com.example.myapp")`
+     */
+    abstract val rootNamespace: Property<String>
+
+    /**
+     * When `true` (the default), `transpileKotlinToJs` is wired to depend on
+     * `compileKotlin` so that the build fails fast when there are Kotlin compilation errors.
+     *
+     * Set to `false` to decouple the transpiler from Kotlin compilation.
+     */
+    abstract val failOnKotlinErrors: Property<Boolean>
+
+    /**
+     * Directory where generated `.js` files are written.
+     * Defaults to `<buildDir>/generated/js`.
+     *
+     * Override to place JS output anywhere convenient:
+     * ```kotlin
+     * kotlinToJs {
+     *     outputDirectory.set(layout.projectDirectory.dir("js"))
+     * }
+     * ```
+     */
+    abstract val outputDirectory: DirectoryProperty
+
+    init {
+        skipImportPackages.convention(JsFileTranspiler.DEFAULT_SKIP_IMPORT_PACKAGES)
+        rootNamespace.convention("")
+        @Suppress("UNCHECKED_CAST")
+        failOnKotlinErrors.convention(true)
+    }
+}

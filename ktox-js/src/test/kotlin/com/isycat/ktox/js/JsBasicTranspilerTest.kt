@@ -1,0 +1,302 @@
+package com.isycat.ktox.js
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class JsBasicTranspilerTest {
+    private lateinit var transpiler: KotlinToJsTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToJsTranspiler()
+        tempDir = Files.createTempDirectory("ktox-js-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    @Test
+    fun `simple top-level function`() {
+        val js = transpileSource(
+            """
+            fun greet(name: String): String {
+                return "Hello"
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function greet(name) {
+                return "Hello";
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `void function`() {
+        val js = transpileSource(
+            """
+            fun doNothing() {}
+            """.trimIndent(),
+        )
+        assertContains(js, "function doNothing()")
+    }
+
+    @Test
+    fun `val local variable`() {
+        val js = transpileSource(
+            """
+            fun foo() {
+                val x = 42
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function foo() {
+                const x = 42;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `var local variable`() {
+        val js = transpileSource(
+            """
+            fun foo() {
+                var x = 0
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function foo() {
+                let x = 0;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `null literal becomes null`() {
+        val js = transpileSource(
+            """
+            fun foo(): String? {
+                return null
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "return null;")
+        assertFalse(js.contains("std::nullopt"), "null must not become std::nullopt")
+        assertFalse(js.contains("nil"), "null must not become nil")
+    }
+
+    @Test
+    fun `if-else statement`() {
+        val js = transpileSource(
+            """
+            fun abs(x: Int): Int {
+                if (x < 0) {
+                    return -x
+                } else {
+                    return x
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function abs(x) {
+                if (x < 0) {
+                    return -x;
+                }
+                else {
+                    return x;
+                }
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `for loop over range`() {
+        val js = transpileSource(
+            """
+            fun countUp(n: Int) {
+                for (i in 1..n) {
+                    println(i)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "for (let i = 1; i <= n; i++)")
+    }
+
+    @Test
+    fun `for loop over collection`() {
+        val js = transpileSource(
+            """
+            fun printItems(items: List<String>) {
+                for (item in items) {
+                    println(item)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "for (const item of items)")
+    }
+
+    @Test
+    fun `while loop`() {
+        val js = transpileSource(
+            """
+            fun countdown(n: Int) {
+                var i = n
+                while (i > 0) {
+                    i--
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function countdown(n) {
+                let i = n;
+                while (i > 0) {
+                    i--;
+                }
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `equality uses triple equals`() {
+        val js = transpileSource(
+            """
+            fun isEqual(a: Int, b: Int): Boolean {
+                return a == b
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "return a === b;")
+        assertFalse(js.contains("a == b"), "Kotlin == must map to JS ===")
+    }
+
+    @Test
+    fun `inequality uses triple not-equals`() {
+        val js = transpileSource(
+            """
+            fun notEqual(a: Int, b: Int): Boolean {
+                return a != b
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "return a !== b;")
+    }
+
+    @Test
+    fun `string template with interpolation uses template literal`() {
+        val js = transpileSource(
+            """
+            fun greet(name: String): String {
+                return "Hello, ${'$'}name!"
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "`Hello, \${name}!`")
+    }
+
+    @Test
+    fun `plain string without interpolation uses double quotes`() {
+        val js = transpileSource(
+            """
+            fun hello(): String {
+                return "Hello"
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "\"Hello\"")
+    }
+
+    @Test
+    fun `top-level val property`() {
+        val js = transpileSource(
+            """
+            val CONSTANT = 42
+            """.trimIndent(),
+        )
+        assertContains(js, "const CONSTANT = 42;")
+    }
+
+    @Test
+    fun `top-level var property`() {
+        val js = transpileSource(
+            """
+            var counter = 0
+            """.trimIndent(),
+        )
+        assertContains(js, "let counter = 0;")
+    }
+
+    @Test
+    fun `package declaration emitted as comment`() {
+        val js = transpileSource(
+            """
+            package com.example
+            fun foo() {}
+            """.trimIndent(),
+        )
+        assertContains(js, "// package: com.example")
+    }
+
+    @Test
+    fun `elvis operator maps to nullish coalescing`() {
+        val js = transpileSource(
+            """
+            fun getOrDefault(x: String?): String {
+                return x ?: "default"
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "x ?? \"default\"")
+    }
+
+    @Test
+    fun `try-catch block`() {
+        val js = transpileSource(
+            """
+            fun safe() {
+                try {
+                    val x = 1
+                } catch (e: Exception) {
+                    println(e)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "try {")
+        assertContains(js, "catch (e)")
+    }
+}
