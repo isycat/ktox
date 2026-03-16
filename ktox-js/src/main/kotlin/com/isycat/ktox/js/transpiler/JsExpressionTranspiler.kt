@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.AsImplicitReturn
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
@@ -751,12 +752,11 @@ class JsExpressionTranspiler(
     // ─── Helpers ──────────────────────────────────────────────────────────────
 
     private fun buildCallArgList(call: KtCallExpression, context: TranspilerContext): String {
-        val regularArgs = call.valueArguments
-            .filter { it.getArgumentExpression() !is KtLambdaExpression }
+        val reordered = KtArgumentReorderer.reorderArguments(call, fileTranspiler)
         val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
         val allArgExprs = buildList {
-            for (arg in regularArgs) {
-                add(arg.getArgumentExpression()?.let { asExpression(it, context) } ?: "")
+            for (expr in reordered) {
+                add(expr?.let { asExpression(it, context) } ?: "")
             }
             if (trailingLambda != null) {
                 add(transpileLambda(trailingLambda, context))
