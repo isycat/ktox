@@ -400,51 +400,6 @@ class CppExpressionTranspiler(
         return "\"${parts.joinToString("")}\""
     }
 
-    private fun getReceiverFqn(receiver: KtExpression?): String? {
-        // Try to resolve the declared type of the receiver (works for local variables
-        // and function parameters that have explicit type annotations).
-        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
-            receiver.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiver as? KtThisExpression)?.let {
-            ownerClass?.name
-        }
-
-        // When the receiver is a simple name that is NOT a local variable (e.g. a
-        // top-level property like `val CustomUI: CustomUIManager`), fall back to
-        // using the receiver name itself as the import-lookup key.  This lets
-        // resolveNativeNameFromClasspath find the compiled return type of the property
-        // (CustomUIManager) and resolve method-level @NativeName annotations on it.
-        val effectiveType = receiverType
-            ?: (receiver as? KtNameReferenceExpression)?.getReferencedName()
-            ?: return null
-
-        // If already fully-qualified (contains '.'), use directly.
-        if (effectiveType.contains('.')) return effectiveType
-
-        return fileTranspiler.let { ft ->
-            val imports = ft.file.importDirectives
-            val imported = imports.find { it.importedFqName?.shortName()?.asString() == effectiveType }
-            imported?.importedFqName?.asString()
-                ?: if (ft.file.packageFqName.asString().isNotEmpty())
-                    "${ft.file.packageFqName.asString()}.$effectiveType"
-                else
-                    effectiveType
-        }
-    }
-
-    internal fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
-        val resolved = resolveSourceSymbol(name)
-        val receiverFqn = if (receiverType != null) {
-            fileTranspiler.let { ft ->
-                val imports = ft.file.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else null
-
-        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
-    }
-
     /**
      * C++ member property assignment: bare `name = rhs` in class body (e.g. init block)
      * becomes `this->name = rhs` for explicit member access.
@@ -968,7 +923,7 @@ class CppExpressionTranspiler(
             else -> {
                 val receiverFqn = receiverExpr?.let { getReceiverFqn(it) }
                 val resolved = resolveSourceSymbol(funcName)
-                val nativeName = resolveNativeName(resolved, funcName, receiverFqn, null) ?: funcName
+                val nativeName = resolveNativeName(resolved, funcName, receiverFqn, null, fileTranspiler.file) ?: funcName
                 val combinedArgs = if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
                 } else {
