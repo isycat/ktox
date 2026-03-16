@@ -1,0 +1,767 @@
+package com.isycat.ktox.js.transpiler
+
+import com.isycat.ktox.core.AsImplicitReturn
+import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.Inline
+import com.isycat.ktox.core.KtArgumentReorderer
+import com.isycat.ktox.core.KtBinaryExpressionTranspiler
+import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
+import org.jetbrains.kotlin.KtNodeTypes
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnnotatedExpression
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtBreakExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
+import org.jetbrains.kotlin.psi.KtConstantExpression
+import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
+import org.jetbrains.kotlin.psi.KtDoWhileExpression
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtIfExpression
+import org.jetbrains.kotlin.psi.KtIsExpression
+import org.jetbrains.kotlin.psi.KtLabeledExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
+import org.jetbrains.kotlin.psi.KtPostfixExpression
+import org.jetbrains.kotlin.psi.KtPrefixExpression
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtReturnExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtTryExpression
+import org.jetbrains.kotlin.psi.KtWhenExpression
+import org.jetbrains.kotlin.psi.KtWhileExpression
+
+/**
+ * Transpiles Kotlin expressions into JavaScript.
+ *
+ * This class owns **only rendering decisions** — how to represent each Kotlin construct
+ * in valid JavaScript.  It never decides *whether* to transpile an element (that is
+ * handled entirely by [com.isycat.ktox.core.KtFileTranspiler]).
+ */
+class JsExpressionTranspiler(
+    internal val writer: JsWriter,
+    private val ownerClass: KtClassOrObject?,
+    private val fileTranspiler: JsFileTranspiler,
+    /** When non-null, `this` expressions are rendered as this alias (e.g. `"self"` for extension functions). */
+    private val receiverAlias: String? = null,
+) : KtExpressionTranspiler {
+
+    override fun getOwnerClass(): KtClassOrObject? = ownerClass
+    override fun getTranspilerWriter(): BaseTranspilerWriter = writer
+
+    override fun getReplaceReferencesMap(): Map<String, String> = fileTranspiler.replaceReferencesMap
+    override fun getSourceFile(): KtFile = fileTranspiler.file
+
+    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? =
+        fileTranspiler.resolveSymbol(name)
+
+    // ─── Statement dispatch ───────────────────────────────────────────────────
+
+    override fun transpile(element: KtExpression, context: TranspilerContext) {
+        writer.sourceLineHint = element.kotlinLine()
+
+        if (element is KtBlockExpression) {
+            transpileBlock(element, context)
+            return
+        }
+
+        when (element) {
+            is KtProperty -> { transpileLocalProperty(element, context); return }
+            is KtDestructuringDeclaration -> { transpileDestructuringDeclaration(element, context); return }
+            is KtWhileExpression -> { transpileWhile(element, context); return }
+            is KtDoWhileExpression -> { transpileDoWhile(element, context); return }
+            is KtForExpression -> { transpileFor(element, context); return }
+            is KtBreakExpression -> { transpileBreak(element, context); return }
+            is KtContinueExpression -> { transpileContinue(element, context); return }
+            is KtTryExpression -> { transpileTry(element, context); return }
+        }
+
+        val result = jsDispatch(element, context, Inline.AS_STATEMENT)
+        if (result != null && result.isNotEmpty()) {
+            val trimmed = result.trimEnd()
+            if (trimmed.endsWith(";") || trimmed.endsWith("}")) {
+                writer.line(trimmed)
+            } else {
+                writer.line("$trimmed;")
+            }
+        }
+    }
+
+    override fun asExpression(e: KtExpression?, context: TranspilerContext): String {
+        if (e == null) return transpileNull()
+        return jsDispatch(e, context, Inline.AS_EXPRESSION) ?: ""
+    }
+
+    private fun jsDispatch(e: KtExpression, context: TranspilerContext, inline: Inline): String? {
+        return when (e) {
+            is KtConstantExpression -> transpileConstant(e, context)
+            is KtStringTemplateExpression -> transpileStringTemplate(e, context)
+            is KtNameReferenceExpression -> transpileName(e, context)
+            is KtThisExpression -> transpileThis(e, context)
+            is KtDotQualifiedExpression -> transpileDot(e, context)
+            is KtSafeQualifiedExpression -> transpileSafeDot(e, context)
+            is KtCallExpression -> transpileCall(e, context)
+            is KtBinaryExpression -> transpileBinary(e, context)
+            is KtPrefixExpression -> transpilePrefix(e, context)
+            is KtPostfixExpression -> transpilePostfix(e, context)
+            is KtParenthesizedExpression -> transpileParenthesized(e, context)
+            is KtIfExpression -> transpileIf(e, context, inline = inline)
+            is KtWhenExpression -> transpileWhen(e, context, inline = inline)
+            is KtLambdaExpression -> transpileLambda(e, context)
+            is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
+            is KtArrayAccessExpression -> transpileArrayAccess(e, context)
+            is KtBlockExpression -> transpileBlockExpression(e, context)
+            is KtReturnExpression -> transpileReturn(e, context)
+            is KtThrowExpression -> transpileThrow(e, context)
+            is KtIsExpression -> transpileIs(e, context)
+            is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
+            is KtAnnotatedExpression -> transpileAnnotated(e, context)
+            is KtLabeledExpression -> transpileLabeled(e, context)
+            is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
+            else -> transpileOther(e, context)
+        }
+    }
+
+    // ─── Implicit return ──────────────────────────────────────────────────────
+
+    override fun transpileImplicitReturnValueExpression(
+        expression: KtExpression,
+        context: TranspilerContext,
+    ) {
+        val result = asExpression(expression, context)
+        writer.line("return $result;")
+    }
+
+    // ─── Statement-only constructs ────────────────────────────────────────────
+
+    override fun transpileLocalProperty(property: KtProperty, context: TranspilerContext) {
+        val name = property.name ?: return
+        val keyword = if (property.isVar) "let" else "const"
+        val init = property.initializer
+        if (init != null) {
+            writer.line("$keyword $name = ${asExpression(init, context)};")
+        } else {
+            writer.line("$keyword $name;")
+        }
+    }
+
+    override fun transpileDestructuringDeclaration(
+        declaration: KtDestructuringDeclaration,
+        context: TranspilerContext,
+    ) {
+        val keyword = if (declaration.isVar) "let" else "const"
+        var underscoreIdx = 0
+        val names = declaration.entries.joinToString(", ") { entry ->
+            val name = entry.name
+            if (name == null || name == "_") "__ktox_u${++underscoreIdx}" else name
+        }
+        val rhs = declaration.initializer?.let { asExpression(it, context) } ?: ""
+        writer.line("$keyword [$names] = $rhs;")
+    }
+
+    override fun transpileWhile(expression: KtWhileExpression, context: TranspilerContext) {
+        val cond = asExpression(expression.condition ?: return, context)
+        writer.beginBlock("while ($cond)")
+        val body = expression.body
+        if (body is KtBlockExpression) transpileBlock(body, context)
+        else if (body != null) transpile(body, context)
+        writer.endBlock()
+    }
+
+    override fun transpileDoWhile(expression: KtDoWhileExpression, context: TranspilerContext) {
+        writer.beginBlock("do")
+        val body = expression.body
+        if (body is KtBlockExpression) transpileBlock(body, context)
+        else if (body != null) transpile(body, context)
+        val cond = asExpression(expression.condition ?: return, context)
+        writer.endBlock("while ($cond);")
+    }
+
+    override fun transpileFor(expression: KtForExpression, context: TranspilerContext) {
+        val loopParam = expression.loopParameter
+        val destructuring = expression.destructuringDeclaration
+        val range = expression.loopRange ?: return
+
+        val loopVar = when {
+            destructuring != null -> {
+                val names = destructuring.entries.joinToString(", ") { it.name ?: "_" }
+                "[$names]"
+            }
+            else -> loopParam?.name ?: loopParam?.text ?: "_"
+        }
+
+        if (range is KtBinaryExpression) {
+            val opRef = range.operationReference.text
+            when {
+                range.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
+                    val start = asExpression(range.left, context)
+                    val end = asExpression(range.right, context)
+                    writer.beginBlock("for (let $loopVar = $start; $loopVar <= $end; $loopVar++)")
+                }
+                opRef == "until" -> {
+                    val start = asExpression(range.left, context)
+                    val end = asExpression(range.right, context)
+                    writer.beginBlock("for (let $loopVar = $start; $loopVar < $end; $loopVar++)")
+                }
+                opRef == "downTo" -> {
+                    val start = asExpression(range.left, context)
+                    val end = asExpression(range.right, context)
+                    writer.beginBlock("for (let $loopVar = $start; $loopVar >= $end; $loopVar--)")
+                }
+                else -> {
+                    val rangeExpr = asExpression(range, context)
+                    writer.beginBlock("for (const $loopVar of $rangeExpr)")
+                }
+            }
+        } else {
+            val rangeExpr = asExpression(range, context)
+            writer.beginBlock("for (const $loopVar of $rangeExpr)")
+        }
+
+        val body = expression.body
+        if (body is KtBlockExpression) transpileBlock(body, context)
+        else if (body != null) transpile(body, context)
+        writer.endBlock()
+    }
+
+    override fun transpileBreak(expression: KtBreakExpression, context: TranspilerContext) {
+        writer.line("break;")
+    }
+
+    override fun transpileContinue(expression: KtContinueExpression, context: TranspilerContext) {
+        writer.line("continue;")
+    }
+
+    override fun transpileTry(expression: KtTryExpression, context: TranspilerContext) {
+        val finallyBlock = expression.finallyBlock
+        val hasCatches = expression.catchClauses.isNotEmpty()
+
+        if (hasCatches) {
+            writer.beginBlock("try")
+            transpileBlock(expression.tryBlock, context)
+            writer.endBlock()
+            // JS only supports a single catch clause; combine multiple Kotlin catches into one.
+            val firstParam = expression.catchClauses.firstOrNull()?.catchParameter?.name ?: "e"
+            if (expression.catchClauses.size == 1) {
+                writer.beginBlock("catch ($firstParam)")
+                expression.catchClauses.first().catchBody?.let { transpile(it, context) }
+                writer.endBlock()
+            } else {
+                // Multiple catch clauses: emit as instanceof checks inside a single catch block.
+                writer.beginBlock("catch (__e)")
+                var first = true
+                for (clause in expression.catchClauses) {
+                    val paramName = clause.catchParameter?.name ?: "e"
+                    val typeName = clause.catchParameter?.typeReference?.text ?: "Error"
+                    val keyword = if (first) "if" else "else if"
+                    writer.beginBlock("$keyword (__e instanceof $typeName)")
+                    writer.line("const $paramName = __e;")
+                    clause.catchBody?.let { transpile(it, context) }
+                    writer.endBlock()
+                    first = false
+                }
+                writer.beginBlock("else")
+                writer.line("throw __e;")
+                writer.endBlock()
+                writer.endBlock()
+            }
+        } else {
+            transpileBlock(expression.tryBlock, context)
+        }
+
+        if (finallyBlock != null) {
+            writer.beginBlock("finally")
+            transpile(finallyBlock.finalExpression, context)
+            writer.endBlock()
+        }
+    }
+
+    override fun transpileGenericStatement(expression: KtExpression, context: TranspilerContext) {
+        val text = asExpression(expression, context)
+        writer.line("$text;")
+    }
+
+    // ─── Expression methods ───────────────────────────────────────────────────
+
+    override fun transpileNull(): String = "null"
+
+    override fun transpileOther(e: KtExpression?, context: TranspilerContext): String {
+        if (e != null) writer.line("/* unsupported: ${e::class.simpleName} */")
+        return ""
+    }
+
+    override fun transpileConstant(constantExpression: KtConstantExpression, context: TranspilerContext): String {
+        if (constantExpression.text == "null") return "null"
+        return when (constantExpression.elementType) {
+            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.trimEnd('L', 'l')
+            KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
+            KtTokens.NULL_KEYWORD -> "null"
+            KtTokens.TRUE_KEYWORD -> "true"
+            KtTokens.FALSE_KEYWORD -> "false"
+            else -> constantExpression.text
+        }
+    }
+
+    override fun transpileStringTemplate(
+        stringTemplate: KtStringTemplateExpression,
+        context: TranspilerContext,
+    ): String {
+        if (stringTemplate.entries.isEmpty()) return "\"\""
+
+        // Detect whether we need template literals (for interpolations)
+        val hasInterpolations = stringTemplate.entries.any { entry ->
+            entry is KtSimpleNameStringTemplateEntry || entry is KtBlockStringTemplateEntry
+        }
+
+        if (!hasInterpolations) {
+            // Plain string — use regular double-quoted string
+            val parts = stringTemplate.entries.joinToString("") { entry ->
+                when (entry) {
+                    is KtLiteralStringTemplateEntry -> entry.text
+                        .replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                    is KtEscapeStringTemplateEntry -> entry.text
+                    else -> entry.text
+                }
+            }
+            return "\"$parts\""
+        }
+
+        // Template literal
+        val parts = stringTemplate.entries.joinToString("") { entry ->
+            when (entry) {
+                is KtLiteralStringTemplateEntry -> entry.text
+                    .replace("\\", "\\\\")
+                    .replace("`", "\\`")
+                    .replace("\$", "\\\$")
+                is KtEscapeStringTemplateEntry -> entry.text
+                is KtSimpleNameStringTemplateEntry ->
+                    "\${${entry.expression?.text ?: ""}}"
+                is KtBlockStringTemplateEntry ->
+                    "\${${entry.expression?.let { asExpression(it, context) } ?: ""}}"
+                else -> entry.text
+            }
+        }
+        return "`$parts`"
+    }
+
+    override fun transpileThis(e: KtThisExpression, context: TranspilerContext): String =
+        receiverAlias ?: "this"
+
+    override fun transpileParenthesized(e: KtParenthesizedExpression, context: TranspilerContext): String {
+        val inner = e.expression ?: return "()"
+        return "(${asExpression(inner, context)})"
+    }
+
+    override fun transpileObjectLiteral(e: KtObjectLiteralExpression, context: TranspilerContext): String =
+        "/* object literal */{}"
+
+    override fun transpileReturn(e: KtReturnExpression, context: TranspilerContext): String {
+        val returned = e.returnedExpression
+        return if (returned != null) "return ${asExpression(returned, context)}" else "return"
+    }
+
+    override fun transpileThrow(e: KtThrowExpression, context: TranspilerContext): String {
+        val thrown = e.thrownExpression
+        return if (thrown != null) "throw ${asExpression(thrown, context)}" else "throw new Error()"
+    }
+
+    override fun transpileBinaryWithTypeRHS(
+        e: KtBinaryExpressionWithTypeRHS,
+        context: TranspilerContext,
+    ): String {
+        // JS has no static casts; just emit the expression.
+        return asExpression(e.left, context)
+    }
+
+    override fun transpileAnnotated(e: KtAnnotatedExpression, context: TranspilerContext): String =
+        e.baseExpression?.let { asExpression(it, context) } ?: ""
+
+    override fun transpileLabeled(e: KtLabeledExpression, context: TranspilerContext): String =
+        e.baseExpression?.let { asExpression(it, context) } ?: ""
+
+    override fun transpileIs(e: KtIsExpression, context: TranspilerContext): String {
+        val expr = asExpression(e.leftHandSide, context)
+        val type = e.typeReference?.text ?: "Object"
+        val neg = if (e.isNegated) "!" else ""
+        return "${neg}($expr instanceof $type)"
+    }
+
+    override fun transpileCollectionLiteral(e: KtCollectionLiteralExpression, context: TranspilerContext): String {
+        val items = e.getInnerExpressions().joinToString(", ") { asExpression(it, context) }
+        return "[$items]"
+    }
+
+    override fun transpileBlockExpression(e: KtBlockExpression, context: TranspilerContext): String {
+        val innerWriter = writer.createInnerWriter()
+        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val stmts = e.statements
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+        return "(() => {\n${innerWriter}})()"
+    }
+
+    override fun transpileIf(e: KtIfExpression, context: TranspilerContext, inline: Inline): String {
+        val cond = asExpression(e.condition ?: return "/* if */", context)
+
+        if (!inline.value) {
+            // Expression context: ternary
+            val thenExpr = e.then?.let { asExpression(it, context) } ?: "undefined"
+            val elseExpr = e.`else`?.let { asExpression(it, context) } ?: "undefined"
+            return "($cond ? $thenExpr : $elseExpr)"
+        }
+
+        writeIfChain(e, context, "if")
+        return ""
+    }
+
+    private fun writeIfChain(e: KtIfExpression, context: TranspilerContext, keyword: String) {
+        val cond = asExpression(e.condition ?: return, context)
+        writer.beginBlock("$keyword ($cond)")
+        val then = e.then
+        if (then is KtBlockExpression) transpileBlock(then, context)
+        else if (then != null) transpile(then, context)
+        writer.endBlock()
+
+        val elseExpr = e.`else`
+        if (elseExpr is KtIfExpression) {
+            writeIfChain(elseExpr, context, "else if")
+        } else if (elseExpr != null) {
+            writer.beginBlock("else")
+            if (elseExpr is KtBlockExpression) transpileBlock(elseExpr, context)
+            else transpile(elseExpr, context)
+            writer.endBlock()
+        }
+    }
+
+    override fun transpileWhen(e: KtWhenExpression, context: TranspilerContext, inline: Inline): String =
+        fileTranspiler.getTranspiler(KtWhenTranspiler::class)?.transpile(e, context, inline) ?: ""
+
+    override fun transpileLambda(e: KtLambdaExpression, context: TranspilerContext): String {
+        val explicitParams = e.valueParameters
+        val params = if (explicitParams.isNotEmpty()) {
+            explicitParams.joinToString(", ") { it.name ?: "_" }
+        } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
+            "it"
+        } else {
+            ""
+        }
+
+        val innerWriter = writer.createInnerWriter()
+        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val body = e.bodyExpression
+        if (body != null) {
+            val stmts = body.statements
+            stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+            stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+        }
+        return "($params) => {\n${innerWriter}}"
+    }
+
+    override fun transpileArrayAccess(e: KtArrayAccessExpression, context: TranspilerContext): String {
+        val array = asExpression(e.arrayExpression, context)
+        val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
+        return "$array[$indices]"
+    }
+
+    override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
+        val receiver = asExpression(e.receiverExpression, context)
+        val selector = e.selectorExpression
+        return when (selector) {
+            is KtCallExpression -> {
+                val funcName = selector.calleeExpression?.text ?: return receiver
+                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
+                if (funcName in fileTranspiler.extensionFunctions) {
+                    val jsName = fileTranspiler.extensionFunctions[funcName] ?: funcName
+                    val args = buildCallArgList(selector, context)
+                    return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+                }
+                transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
+            }
+            is KtNameReferenceExpression -> {
+                val propName = selector.getReferencedName()
+                transpileDotProperty(receiver, propName, e.receiverExpression)
+            }
+            else -> "$receiver.${selector?.text ?: ""}"
+        }
+    }
+
+    override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
+        val receiver = asExpression(e.receiverExpression, context)
+        val selector = e.selectorExpression
+        return when (selector) {
+            is KtCallExpression -> {
+                val funcName = selector.calleeExpression?.text ?: return receiver
+                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
+                val args = buildCallArgList(selector, context)
+                if (args.isEmpty()) "$receiver?.$nativeName()"
+                else "$receiver?.$nativeName($args)"
+            }
+            is KtNameReferenceExpression -> {
+                "$receiver?.${selector.getReferencedName()}"
+            }
+            else -> "$receiver?.${selector?.text ?: ""}"
+        }
+    }
+
+    /**
+     * Handles method calls on a receiver — maps Kotlin stdlib methods to their JS equivalents.
+     */
+    private fun transpileDotCall(
+        receiver: String,
+        funcName: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+        receiverExpr: KtExpression? = null,
+    ): String {
+        val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: call.valueArguments.lastOrNull()
+                ?.takeIf { it.getArgumentExpression() is KtLambdaExpression }
+                ?.let { it.getArgumentExpression() as KtLambdaExpression }
+        val regularArgs = call.valueArguments.filter {
+            it.getArgumentExpression() !is KtLambdaExpression
+        }
+        val args = regularArgs.joinToString(", ") {
+            it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
+        }
+
+        fun lambdaStr(paramOverride: String? = null, implicitReturn: Boolean = false): String {
+            if (trailingLambda == null) return ""
+            val params = trailingLambda.valueParameters
+            val jsParams = when {
+                params.isNotEmpty() -> params.joinToString(", ") { it.name ?: "_" }
+                paramOverride != null -> paramOverride
+                trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
+                else -> ""
+            }
+            val innerWriter = writer.createInnerWriter()
+            val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+            val innerCtx = context.makeInner(innerWriter, innerExpr)
+            if (implicitReturn) {
+                val stmts = trailingLambda.bodyExpression?.statements ?: emptyList()
+                stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+                stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+            } else {
+                trailingLambda.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
+            }
+            return "($jsParams) => {\n${innerWriter}}"
+        }
+
+        return when (funcName) {
+            // Scope functions
+            "let" -> {
+                val lambda = lambdaStr("it", implicitReturn = true)
+                "($lambda)($receiver)"
+            }
+            "also" -> {
+                val lambda = lambdaStr("it")
+                "(() => { $lambda($receiver); return $receiver; })()"
+            }
+            "apply" -> {
+                val lambda = lambdaStr("self")
+                "(() => { const self = $receiver; $lambda(self); return self; })()"
+            }
+            "run" -> {
+                val lambda = lambdaStr(implicitReturn = true)
+                "($lambda)()"
+            }
+            "takeIf" -> {
+                val lambda = lambdaStr("it", implicitReturn = true)
+                "($lambda)($receiver) ? $receiver : null"
+            }
+            "takeUnless" -> {
+                val lambda = lambdaStr("it", implicitReturn = true)
+                "!($lambda)($receiver) ? $receiver : null"
+            }
+            // Collection operations
+            "forEach" -> "$receiver.forEach(${lambdaStr("it")})"
+            "map" -> "$receiver.map(${lambdaStr("it", implicitReturn = true)})"
+            "filter" -> "$receiver.filter(${lambdaStr("it", implicitReturn = true)})"
+            "any" -> if (trailingLambda != null) "$receiver.some(${lambdaStr("it", implicitReturn = true)})" else "$receiver.length > 0"
+            "all" -> "$receiver.every(${lambdaStr("it", implicitReturn = true)})"
+            "none" -> if (trailingLambda != null) "!$receiver.some(${lambdaStr("it", implicitReturn = true)})" else "$receiver.length === 0"
+            "count" -> if (trailingLambda != null) {
+                "$receiver.filter(${lambdaStr("it", implicitReturn = true)}).length"
+            } else {
+                "$receiver.length"
+            }
+            "isEmpty" -> "$receiver.length === 0"
+            "isNotEmpty" -> "$receiver.length > 0"
+            "first" -> if (trailingLambda != null) {
+                "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+            } else {
+                "$receiver[0]"
+            }
+            "last" -> if (trailingLambda != null) {
+                "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+            } else {
+                "$receiver[$receiver.length - 1]"
+            }
+            "find" -> "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+            "findLast" -> "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+            "sorted" -> "[...$receiver].sort()"
+            "sortedWith" -> "[...$receiver].sort(${lambdaStr("a, b", implicitReturn = true)})"
+            "sortedBy" -> "[...$receiver].sort((a, b) => (${lambdaStr("it", implicitReturn = true)})(a) < (${lambdaStr("it", implicitReturn = true)})(b) ? -1 : 1)"
+            "reversed" -> "[...$receiver].reverse()"
+            "joinToString" -> {
+                val sep = if (args.isNotEmpty()) args else "\", \""
+                "$receiver.join($sep)"
+            }
+            "contains" -> "$receiver.includes($args)"
+            "indexOf" -> "$receiver.indexOf($args)"
+            "add" -> { writer.line("$receiver.push($args);"); "" }
+            "addAll" -> { writer.line("$receiver.push(...$args);"); "" }
+            "remove" -> {
+                writer.line("const __idx = $receiver.indexOf($args);")
+                writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
+                ""
+            }
+            "clear" -> { writer.line("$receiver.length = 0;"); "" }
+            "size" -> "$receiver.length"
+            // Map operations
+            "containsKey" -> "$receiver.has($args)"
+            "containsValue" -> "Array.from($receiver.values()).includes($args)"
+            "getOrDefault" -> "$receiver.get(${args.split(", ").getOrElse(0) { "" }}) ?? ${args.split(", ").getOrElse(1) { "null" }}"
+            "put" -> "$receiver.set($args)"
+            "keys" -> "Array.from($receiver.keys())"
+            "values" -> "Array.from($receiver.values())"
+            "entries" -> "Array.from($receiver.entries())"
+            // String operations
+            "length" -> "$receiver.length"
+            "uppercase", "toUpperCase" -> "$receiver.toUpperCase()"
+            "lowercase", "toLowerCase" -> "$receiver.toLowerCase()"
+            "trim" -> "$receiver.trim()"
+            "trimStart", "trimIndent" -> "$receiver.trimStart()"
+            "trimEnd" -> "$receiver.trimEnd()"
+            "startsWith" -> "$receiver.startsWith($args)"
+            "endsWith" -> "$receiver.endsWith($args)"
+            "replace" -> "$receiver.replace($args)"
+            "split" -> "$receiver.split($args)"
+            "substring" -> "$receiver.substring($args)"
+            "toInt" -> "parseInt($receiver, 10)"
+            "toDouble", "toFloat" -> "parseFloat($receiver)"
+            "toString" -> "String($receiver)"
+            "toLong" -> "parseInt($receiver, 10)"
+            "isNullOrEmpty" -> "($receiver == null || $receiver.length === 0)"
+            "isNullOrBlank" -> "($receiver == null || $receiver.trim().length === 0)"
+            // Math / number
+            "absoluteValue" -> "Math.abs($receiver)"
+            "coerceIn" -> {
+                val (min, max) = args.split(", ").let { it.getOrElse(0) { "0" } to it.getOrElse(1) { "0" } }
+                "Math.min(Math.max($receiver, $min), $max)"
+            }
+            // println / print
+            "println" -> "console.log($args)"
+            "print" -> "process.stdout.write($args)"
+            else -> {
+                val nativeName = resolveCallNativeName(funcName, receiverExpr) ?: funcName
+                if (args.isEmpty()) "$receiver.$nativeName()"
+                else "$receiver.$nativeName($args)"
+            }
+        }
+    }
+
+    /**
+     * Resolves a dot-property access, mapping Kotlin stdlib property names to JS equivalents.
+     */
+    private fun transpileDotProperty(
+        receiver: String,
+        propName: String,
+        receiverExpr: KtExpression? = null,
+    ): String {
+        return when (propName) {
+            "size" -> "$receiver.length"
+            "length" -> "$receiver.length"
+            "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
+            "lastIndex" -> "$receiver.length - 1"
+            "message" -> "$receiver.message"
+            "first" -> "$receiver[0]"
+            "second" -> "$receiver[1]"
+            "third" -> "$receiver[2]"
+            else -> "$receiver.$propName"
+        }
+    }
+
+    override fun transpileFunctionCall(e: KtCallExpression, context: TranspilerContext): String {
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
+        val args = buildCallArgList(e, context)
+
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveCallNativeName(calleeName, null) ?: callee
+        } else {
+            callee
+        }
+
+        return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
+    }
+
+    override fun transpileConstructorCall(e: KtCallExpression, context: TranspilerContext): String {
+        val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            ?: asExpression(e.calleeExpression ?: return "", context)
+        val args = buildCallArgList(e, context)
+        return if (args.isEmpty()) "new $callee()" else "new $callee($args)"
+    }
+
+    override fun transpilePrefix(e: KtPrefixExpression, context: TranspilerContext): String {
+        val op = e.operationReference.text
+        val base = asExpression(e.baseExpression ?: return "", context)
+        return "$op$base"
+    }
+
+    override fun transpilePostfix(e: KtPostfixExpression, context: TranspilerContext): String {
+        val op = e.operationReference.text
+        val base = asExpression(e.baseExpression ?: return "", context)
+        return when (op) {
+            "!!" -> base  // non-null assertion — JS has no equivalent, emit as-is
+            else -> "$base$op"
+        }
+    }
+
+    override fun makeInner(writer: BaseTranspilerWriter): KtExpressionTranspiler =
+        JsExpressionTranspiler(writer as? JsWriter ?: JsWriter(), ownerClass, fileTranspiler, receiverAlias)
+
+    // ─── Helpers ──────────────────────────────────────────────────────────────
+
+    private fun buildCallArgList(call: KtCallExpression, context: TranspilerContext): String {
+        val reordered = KtArgumentReorderer.reorderArguments(call, fileTranspiler)
+        val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        val allArgExprs = buildList {
+            for (expr in reordered) {
+                add(expr?.let { asExpression(it, context) } ?: "")
+            }
+            if (trailingLambda != null) {
+                add(transpileLambda(trailingLambda, context))
+            }
+        }
+        return allArgExprs.joinToString(", ")
+    }
+}

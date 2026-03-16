@@ -1,0 +1,99 @@
+package com.isycat.ktox.js.gradle
+
+import com.isycat.ktox.js.KotlinToJsTranspiler
+import com.isycat.ktox.js.transpiler.JsFileTranspiler
+import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.ConfigurableFileCollection
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
+import org.gradle.work.DisableCachingByDefault
+import java.io.File
+
+internal fun resolveRelativePath(
+    file: File,
+    sourceDirs: Iterable<File>,
+    rootNamespace: String = "",
+): String {
+    for (srcDir in sourceDirs) {
+        if (file.startsWith(srcDir)) {
+            val relative = file.relativeTo(srcDir).invariantSeparatorsPath
+            if (rootNamespace.isNotEmpty()) {
+                val prefix = rootNamespace.replace('.', '/') + "/"
+                if (relative.startsWith(prefix)) return relative.removePrefix(prefix)
+            }
+            return relative
+        }
+    }
+    return file.name
+}
+
+@DisableCachingByDefault(because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs")
+abstract class TranspileKotlinToJsTask : DefaultTask() {
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sourceDirectories: ConfigurableFileCollection
+
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val classpath: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDirectory: DirectoryProperty
+
+    @get:Input
+    abstract val skipImportPackages: SetProperty<String>
+
+    @get:Input
+    abstract val rootNamespace: Property<String>
+
+    /** When `true`, use the V8 target file transpiler (no module imports). Defaults to `false`. */
+    @get:Input
+    abstract val useV8Target: Property<Boolean>
+
+    @TaskAction
+    fun transpile() {
+        val outDir = outputDirectory.get().asFile
+        outDir.mkdirs()
+
+        val skipPackages = skipImportPackages.get()
+        val rootPkg = rootNamespace.get()
+        val v8 = useV8Target.orElse(false).get()
+
+        val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
+        if (allKtFiles.isEmpty()) return
+
+        val transpiler = KotlinToJsTranspiler(classpath.files, useV8 = v8)
+        transpiler.use {
+            val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
+
+            allKtFiles.forEach { ktFile ->
+                try {
+                    val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+                    val result = transpiler.transpileWithMapping(
+                        ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles,
+                    )
+                    if (result.content.isNotBlank()) {
+                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                        val outFile = File(outDir, jsRelative)
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeText(result.content)
+                        logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
+                    }
+                } catch (e: Exception) {
+                    logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
+                }
+            }
+        }
+    }
+}

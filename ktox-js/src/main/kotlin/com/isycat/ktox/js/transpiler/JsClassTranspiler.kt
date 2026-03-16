@@ -1,0 +1,150 @@
+package com.isycat.ktox.js.transpiler
+
+import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolveNativeName
+import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtSuperTypeEntry
+
+/**
+ * Transpiles Kotlin classes to ES6 JavaScript classes.
+ *
+ * This class owns **only rendering decisions** — how to represent each Kotlin class
+ * construct in valid JavaScript.
+ *
+ * Kotlin → JavaScript class mapping:
+ * - `class Foo(val x: Int)` → `class Foo { constructor(x) { this.x = x; } }`
+ * - `open class` / `abstract class` → plain `class` (JS has no `abstract`)
+ * - `interface` → not emitted (no runtime representation needed)
+ * - `enum class` → frozen object literal or `Object.freeze`
+ * - `data class` → `class` with `toString()` and `equals()` methods
+ */
+object JsClassTranspiler : KtClassTranspiler {
+
+    override fun transpileClassDeclaration(cls: KtClass, name: String, context: TranspilerContext) {
+        val writer = context.writer as? JsWriter ?: return
+        val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return
+
+        val superClass = cls.superTypeListEntries
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.typeReference?.text?.substringBefore("(")
+
+        val superCtorArgs = cls.superTypeListEntries
+            .filterIsInstance<KtSuperTypeCallEntry>()
+            .firstOrNull()
+            ?.valueArgumentList?.arguments
+            ?.joinToString(", ") { it.text }
+            ?: ""
+
+        val classHeader = if (superClass != null) "class $name extends $superClass" else "class $name"
+        writer.beginBlock(classHeader)
+
+        // Constructor
+        val ctorParams = cls.primaryConstructorParameters
+        val fieldParams = ctorParams.filter { it.hasValOrVar() }
+        val initBlocks = cls.body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
+
+        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
+            val paramList = ctorParams.joinToString(", ") { param ->
+                val pName = param.name ?: "_"
+                val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                "$pName$default"
+            }
+            writer.beginBlock("constructor($paramList)")
+
+            if (superCtorArgs.isNotEmpty()) {
+                writer.line("super($superCtorArgs);")
+            }
+
+            for (param in fieldParams) {
+                val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
+                writer.line("this.$pName = ${param.name ?: "_"};")
+            }
+
+            for (initBlock in initBlocks) {
+                val blockBody = initBlock.body as? KtBlockExpression ?: continue
+                expr.transpileBlock(blockBody, context)
+            }
+
+            writer.endBlock()
+        }
+
+        // Body: properties and methods
+        val body = cls.body
+        if (body != null) {
+            for (decl in body.declarations) {
+                when (decl) {
+                    is KtNamedFunction -> context.transpileDefault(decl)
+                    is KtObjectDeclaration -> context.transpileDefault(decl)
+                    is KtProperty -> {
+                        // Properties are initialised in the constructor; emit getter/setter only if
+                        // an explicit getter or setter body is provided.
+                        val pName = decl.nativeName() ?: decl.name ?: continue
+                        val getter = decl.getter
+                        val setter = decl.setter
+                        if (getter?.bodyExpression != null) {
+                            writer.beginBlock("get $pName()")
+                            val getterBody = getter.bodyExpression!!
+                            if (getterBody is KtBlockExpression) {
+                                expr.transpileBlock(getterBody, context)
+                            } else {
+                                writer.line("return ${expr.asExpression(getterBody, context)};")
+                            }
+                            writer.endBlock()
+                        }
+                        if (setter?.bodyExpression != null) {
+                            val paramName = setter.parameter?.name ?: "value"
+                            writer.beginBlock("set $pName($paramName)")
+                            val setterBody = setter.bodyExpression!!
+                            if (setterBody is KtBlockExpression) {
+                                expr.transpileBlock(setterBody, context)
+                            } else {
+                                writer.line("${expr.asExpression(setterBody, context)};")
+                            }
+                            writer.endBlock()
+                        }
+                    }
+                    is KtAnonymousInitializer -> Unit // already handled above
+                }
+            }
+        }
+
+        writer.endBlock()
+        writer.line()
+    }
+
+    override fun transpileInterfaceDeclaration(iface: KtClass, name: String, context: TranspilerContext) {
+        // JS has no runtime interface concept — emit a comment.
+        val writer = context.writer as? JsWriter ?: return
+        writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
+        writer.line()
+    }
+
+    override fun transpileEnumClassDeclaration(enum: KtClass, name: String, context: TranspilerContext) {
+        val writer = context.writer as? JsWriter ?: return
+
+        val entries = enum.body?.enumEntries ?: emptyList()
+
+        writer.line("const $name = Object.freeze({")
+        for (entry in entries) {
+            val entryName = entry.name ?: continue
+            writer.line("    $entryName: \"$entryName\",")
+        }
+        writer.line("});")
+        writer.line()
+    }
+
+    override fun transpileConstructorCall(call: org.jetbrains.kotlin.psi.KtCallExpression, context: TranspilerContext): String {
+        val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return call.text
+        return expr.transpileConstructorCall(call, context)
+    }
+}
