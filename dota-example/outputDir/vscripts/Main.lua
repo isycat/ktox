@@ -1,23 +1,44 @@
 -- package: com.isycat.dota
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-6"]=1,["7"]=15,["8"]=17,["9"]=19,["10"]=20,["11"]=21,["12"]=22,["13"]=23,["14-15"]=24,["16-26"]=27}, "com.isycat.dota")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-26"]=1,["27"]=26,["28-32"]=28,["33-34"]=31,["35"]=34,["36"]=35,["37"]=36,["38"]=37,["39"]=38,["40-41"]=39,["42-68"]=42}, "com.isycat.dota")
+
+function getActivePlayers()
+    return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+        return PlayerResource:IsValidPlayer(it)
+    end), function(it)
+        return it
+    end), function(it)
+        return PlayerResource:GetPlayer(it)
+    end), function(it)
+        return it ~= nil
+    end), function(it)
+        return it
+    end), function(it)
+        return it.isPlayer
+    end), function(it)
+        return it.isAlive
+    end), function(it)
+        return it.assignedHero.isAlive
+    end)
+end
 
 local function main()
     Msg("Hello from Kotlin Dota 2 Lua!")
-    CustomUI:DynamicHud_Create(1, "", "", "")
+    local __ok, __err = pcall(function()
+        CustomUI:DynamicHud_Create(1, "", "", "")
+    end)
+    if not __ok then
+        local e = __err
+        println("Failed to create dynamic HUD. Expected! bs params")
+    end
     local hero = HeroList:GetHero(0)
     if hero ~= nil then
         Msg("First hero found: " .. tostring(hero:GetUnitName()))
         local hp = hero:GetHealth()
-        hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
-        Msg("Hero health is now " .. tostring(hp))
-    end
-    ListenToGameEvent("player_chat", function(event)
-        local zxc = event
-        println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
-        CreateUnitByName("npc_dota_hero_antimage", Vector(0, 0, 0), true, PlayerInstanceFromIndex(0), PlayerInstanceFromIndex(0), PlayerInstanceFromIndex(0) and PlayerInstanceFromIndex(0).team)
-        return CreateUnitByName("npc_dota_hero_antimage", Vector(0, 0, 0), PlayerInstanceFromIndex(0), PlayerInstanceFromIndex(0), PlayerInstanceFromIndex(0) and PlayerInstanceFromIndex(0).team, true)
+        hero:SetHealth(hero:GetHealth() + 25)
+        Msg("Hero health is now " .. tostring(string(it.team))
+        end)
     end, nil)
 end
 

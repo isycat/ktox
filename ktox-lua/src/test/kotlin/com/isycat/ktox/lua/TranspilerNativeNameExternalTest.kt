@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertFalse
+import kotlin.test.assertContains
 import kotlin.test.assertTrue
 
 class TranspilerNativeNameExternalTest {
@@ -250,5 +251,130 @@ class TranspilerNativeNameExternalTest {
             lua.contains("b:GetHealth()"),
             "Should call GetHealth() inside lambda with typed param, got:\n$lua",
         )
+    }
+
+    @Test
+    fun `NativeName on nested property access via dot is correctly resolved`() {
+        val kotlin = """
+            fun getActivePlayers(): List<PlayerController> =
+                (0..PlayerResource.playerCount)
+                    .filter { PlayerResource.isValidPlayer(it) }
+                    .map { PlayerID(it) }
+                    .map { PlayerResource.getPlayer(it) }
+                    .filter { it != null }
+                    .map { it as PlayerController }
+                    .filter { it.isPlayer }
+                    .filter { it.isAlive }
+                    .filter { it.assignedHero.isAlive }
+
+            fun main() {
+                msg("Hello from Kotlin Dota 2 Lua!")
+
+                try {
+                    CustomUI.dynamicHudCreate(PlayerID(1), "", "", "")
+                } catch (e: Exception) {
+                    println("Failed to create dynamic HUD. Expected! bs params")
+                }
+
+                val hero = HeroList.getHero(0)
+                if (hero != null) {
+                    msg("First hero found: ${'$'}{hero.unitName}")
+                    val hp = hero.health
+                    hero.health += 25
+                    msg("Hero health is now ${'$'}hp")
+                }
+
+                listenToGameEvent(
+                    "player_chat",
+                    { event ->
+                        val zxc = event as PlayerChat
+                        println("Player ${'$'}{event.playerid} said: ${'$'}{event.text}")
+                        println("HELLO:) " + getActivePlayers().size)
+                        (0..PlayerResource.playerCount)
+                            .filter { PlayerResource.isValidPlayer(it) }
+                            .map { PlayerID(it) }
+                            .map { PlayerResource.getPlayer(it) }
+                            .filter { it != null }
+                            .map { it as PlayerController }
+                            .forEach {
+                                println("alive: ${'$'}{it.isAlive}")
+                                println("hero: ${'$'}{it.assignedHero.unitName}")
+                                println("heroAlive: ${'$'}{it.assignedHero.isAlive}")
+                                println("isPlayer: ${'$'}{it.isPlayer}")
+                                println("team: ${'$'}{it.team}")
+                            }
+                    },
+                    null,
+                )
+            }
+        """.trimIndent()
+        val lua = transpileSource(kotlin)
+        println("Debug bad nativename ignoring")
+        println(lua)
+        assertContains(lua, """
+            function getActivePlayers()
+                return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                    return PlayerResource:isValidPlayer(it)
+                end), function(it)
+                    return PlayerID:new(it)
+                end), function(it)
+                    return PlayerResource:getPlayer(it)
+                end), function(it)
+                    return it ~= nil
+                end), function(it)
+                    return it
+                end), function(it)
+                    return it:IsPlayer()
+                end), function(it)
+                    return it:IsAlive()
+                end), function(it)
+                    return it:GetAssignedHero():IsAlive()
+                end)
+            end
+
+            local function main()
+                msg("Hello from Kotlin Dota 2 Lua!")
+                local __ok, __err = pcall(function()
+                    CustomUI:dynamicHudCreate(PlayerID:new(1), "", "", "")
+                end)
+                if not __ok then
+                    local e = __err
+                    println("Failed to create dynamic HUD. Expected! bs params")
+                end
+                local hero = HeroList:getHero(0)
+                if hero ~= nil then
+                    msg("First hero found: " .. tostring(hero:GetUnitName()))
+                    local hp = hero:GetHealth()
+                    hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
+                    msg("Hero health is now " .. tostring(hp))
+                end
+                listenToGameEvent("player_chat", function(event)
+                    local zxc = event
+                    println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
+                    println("HELLO:) " .. #(getActivePlayers()))
+                    return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                        return PlayerResource:isValidPlayer(it)
+                    end), function(it)
+                        return it
+                    end), function(it)
+                        return PlayerResource:getPlayer(it)
+                    end), function(it)
+                        return it ~= nil
+                    end), function(it)
+                        return it
+                    end), function(it)
+                        println("alive: " .. tostring(it:IsAlive()))
+                        println("hero: " .. tostring(it:GetAssignedHero():GetUnitName()))
+                        println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
+                        println("isPlayer: " .. tostring(it:IsPlayer()))
+                        return println("team: " .. tostring(it:GetTeam()))
+                    end)
+                end, nil)
+            end
+
+
+            -- Auto-generated call to main function
+            main()
+        """.trimIndent())
     }
 }
