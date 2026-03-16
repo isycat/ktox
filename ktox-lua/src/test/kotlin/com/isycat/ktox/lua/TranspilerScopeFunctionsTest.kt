@@ -102,7 +102,7 @@ class TranspilerScopeFunctionsTest {
     }
 
     @Test
-    fun `null-safe also`() {
+    fun `null-safe also as statement uses ktox_safe_call`() {
         val lua = transpileSource(
             """
             fun test(x: Any?) {
@@ -110,8 +110,8 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "x ~= nil and ktox_also(x, function(it)")
-        assertContains(lua, "or nil")
+        assertContains(lua, "ktox_safe_call(x, function(it)")
+        assertFalse(lua.contains("x ~= nil and ktox_also(x"), "statement form should use ktox_safe_call, not double-eval pattern")
     }
 
     @Test
@@ -181,6 +181,48 @@ class TranspilerScopeFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, "x ~= nil and ktox_let(x, function(it)")
+    }
+
+    @Test
+    fun `null-safe let as statement uses ktox_safe_call`() {
+        val lua = transpileSource(
+            """
+            fun test(x: Int?) {
+                x?.let { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_safe_call(x, function(it)")
+        assertFalse(lua.contains("x ~= nil and ktox_let(x"), "statement form should use ktox_safe_call, not double-eval pattern")
+    }
+
+    @Test
+    fun `null-safe let with complex receiver as statement evaluates receiver once`() {
+        val lua = transpileSource(
+            """
+            fun getPlayer(id: Int): String? = null
+            fun test(id: Int) {
+                getPlayer(id)?.let { player -> println(player) }
+            }
+            """.trimIndent()
+        )
+        // Receiver should appear only once — inside ktox_safe_call, not in a duplicate nil check
+        assertContains(lua, "ktox_safe_call(getPlayer(id), function(player)")
+        assertFalse(lua.contains("getPlayer(id) ~= nil"), "complex receiver must not be evaluated twice")
+    }
+
+    @Test
+    fun `null-safe run as statement uses ktox_safe_call`() {
+        val lua = transpileSource(
+            """
+            class Box(var value: Int)
+            fun test(box: Box?) {
+                box?.run { value = 42 }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_safe_call(box, function(self)")
+        assertFalse(lua.contains("box ~= nil and"), "statement form should use ktox_safe_call, not double-eval pattern")
     }
 
     // -------------------------------------------------------------------------

@@ -150,6 +150,13 @@ function ktox_apply(obj, fn)
     return obj
 end
 
+-- Null-safe call for statement use: calls fn(obj) only when obj is not nil.
+-- Used by Kotlin `?.let`, `?.also`, `?.run`, `?.apply`, `?.takeIf` etc. when
+-- the result is discarded, ensuring the receiver is evaluated exactly once.
+function ktox_safe_call(obj, fn)
+    if obj ~= nil then fn(obj) end
+end
+
 -- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.
 -- This avoids the `a and a or b` pitfall where `false` is treated as nil.
 function ktox_elvis(a, b)
