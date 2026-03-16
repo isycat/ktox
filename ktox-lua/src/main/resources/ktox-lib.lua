@@ -99,9 +99,33 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
     end
 end
 
+
 -- -------------------------------------------------------------------------
--- Scope functions
+-- Standard functions
 -- -------------------------------------------------------------------------
+
+-- println: standard print with newline.
+function println(...)
+    print(...)
+end
+
+-- print: changed to not do newline, uses io.write if available,
+-- otherwise fallbacks to print.
+-- Note: many embedded Lua environments (like Dota 2) only have print()
+-- and it always appends a newline. In those cases, this cannot avoid the newline.
+function print(...)
+    if io and io.write then
+        local args = {...}
+        for i, v in ipairs(args) do
+            io.write(tostring(v))
+            if i < #args then
+                io.write("\t")
+            end
+        end
+    else
+        _G.print(...)
+    end
+end
 
 -- Kotlin `also`: calls fn(obj), then returns obj.
 function ktox_also(obj, fn)
