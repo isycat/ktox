@@ -1063,7 +1063,7 @@ class LuaExpressionTranspiler(
                     }
 
                     propName in KotlinMetadata.LENGTH_PROPERTIES -> {
-                        "#$receiver"
+                        "#($receiver)"
                     }
 
                     propName in KTOX_TABLE_PROPERTIES -> {

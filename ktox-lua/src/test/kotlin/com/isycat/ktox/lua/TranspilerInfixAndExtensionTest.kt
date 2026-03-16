@@ -838,7 +838,7 @@ class TranspilerInfixAndExtensionTest {
         // Function signature must use `self` (not a class method or global variable)
         assertContains(lua, "function string_wordCount(self)")
         // Body must delegate to the split helper and take the # length
-        assertContains(lua, "return #ktox_split(self, \" \")")
+        assertContains(lua, "return #(ktox_split(self, \" \"))")
         assertContains(lua, "end")
         // Must NOT appear as a global variable assignment
         assertFalse(
@@ -885,7 +885,7 @@ class TranspilerInfixAndExtensionTest {
         // Getter function definition
         assertContains(lua, "function string_lastChar(self)")
         // Body must be emitted (uses substring helper)
-        assertContains(lua, "ktox_substring(self, #self - 1)")
+        assertContains(lua, "ktox_substring(self, #(self) - 1)")
         // Call site: return string_lastChar(s)
         assertContains(lua, "return string_lastChar(s)")
         assertFalse(lua.contains("s.lastChar"), "extension property access must not be a field access")
@@ -1219,7 +1219,7 @@ class TranspilerInfixAndExtensionTest {
                 fun test(list: List<Int>): Int = list.size
                 """.trimIndent(),
             )
-        assertContains(lua, "#list")
+        assertContains(lua, "#(list)")
         assertFalse(lua.contains("list.size"), "size must map to # not a field access")
     }
 
@@ -1231,7 +1231,7 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): Int = s.length
                 """.trimIndent(),
             )
-        assertContains(lua, "#s")
+        assertContains(lua, "#(s)")
         assertFalse(lua.contains("s.length"), "length must map to # not a field access")
     }
 

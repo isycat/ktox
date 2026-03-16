@@ -605,7 +605,7 @@ class TranspilerIterableFunctionsTest {
             fun test(s: String): Int = s.length
             """.trimIndent()
         )
-        assertContains(lua, "#s")
+        assertContains(lua, "#(s)")
         assertFalse(lua.contains("s.length"), ".length must not appear in Lua output")
     }
 
@@ -616,7 +616,7 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>): Int = t.size
             """.trimIndent()
         )
-        assertContains(lua, "#t")
+        assertContains(lua, "#(t)")
         assertFalse(lua.contains("t.size"), ".size must not appear in Lua output")
     }
 
@@ -628,7 +628,7 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, "ktox_sortedBy(t, function(it)")
-        assertContains(lua, "#it")
+        assertContains(lua, "#(it)")
         assertFalse(lua.contains("it.length"), ".length inside lambda must not appear in Lua output")
     }
 
