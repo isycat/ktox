@@ -1338,7 +1338,8 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
-        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: transpileExpression(e.calleeExpression, context)
         val args = transpileArgs(e, context)
 
         val chain = singleArgNullSafeChain(e)
@@ -1359,8 +1360,15 @@ class LuaExpressionTranspiler(
             return ""
         }
 
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveNativeName(calleeName) ?: callee
+        } else {
+            callee
+        }
+
         // with(receiver) { ... } → (function(self) body end)(receiver)
-        if (callee == "with" && e.valueArguments.isNotEmpty()) {
+        if (resolvedCallee == "with" && e.valueArguments.isNotEmpty()) {
             val receiverExpression = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
             val lambda =
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -1377,7 +1385,7 @@ class LuaExpressionTranspiler(
         // run { ... } → (function() body end)()
         // Note: in Kotlin PSI, e.valueArguments includes trailing lambda arguments.
         // A bare `run { ... }` has no explicit args and exactly one trailing lambda.
-        if (callee == "run") {
+        if (resolvedCallee == "run") {
             val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             val hasOnlyLambdaArgs = e.valueArguments.size == e.lambdaArguments.size
             if (lambda != null && hasOnlyLambdaArgs) {
@@ -1390,19 +1398,19 @@ class LuaExpressionTranspiler(
         }
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
-        val stdlibLua = stdlibCallMappings[callee]
+        val stdlibLua = stdlibCallMappings[resolvedCallee]
         if (calleeRef != null && stdlibLua != null) {
             return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
-        if (calleeRef != null && callee in KotlinMetadata.LIST_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS) {
             return "{$args}"
         }
 
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
         // Each argument should be a `key to value` pair expression.
-        if (calleeRef != null && callee in KotlinMetadata.MAP_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS) {
             val pairs =
                 e.valueArguments.joinToString(", ") { arg ->
                     val argExpression = arg.getArgumentExpression()
@@ -1422,8 +1430,8 @@ class LuaExpressionTranspiler(
             return "{$pairs}"
         }
 
-        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
-        return if (invokeOverload != null) "$callee:invoke($args)" else "$callee($args)"
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
+        return if (invokeOverload != null) "$resolvedCallee:invoke($args)" else "$resolvedCallee($args)"
     }
 
     /**
