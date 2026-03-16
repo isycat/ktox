@@ -314,11 +314,11 @@ class TranspilerNativeNameExternalTest {
         assertContains(lua, """
             function getActivePlayers()
                 return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
-                    return PlayerResource:isValidPlayer(it)
+                    return PlayerResource:IsValidPlayer(it)
                 end), function(it)
-                    return PlayerID:new(it)
+                    return (it)
                 end), function(it)
-                    return PlayerResource:getPlayer(it)
+                    return PlayerResource:GetPlayer(it)
                 end), function(it)
                     return it ~= nil
                 end), function(it)
@@ -333,31 +333,31 @@ class TranspilerNativeNameExternalTest {
             end
 
             local function main()
-                msg("Hello from Kotlin Dota 2 Lua!")
+                Msg("Hello from Kotlin Dota 2 Lua!")
                 local __ok, __err = pcall(function()
-                    CustomUI:dynamicHudCreate(PlayerID:new(1), "", "", "")
+                    CustomUI:DynamicHudCreate(1, "", "", "")
                 end)
                 if not __ok then
                     local e = __err
                     println("Failed to create dynamic HUD. Expected! bs params")
                 end
-                local hero = HeroList:getHero(0)
+                local hero = HeroList:GetHero(0)
                 if hero ~= nil then
-                    msg("First hero found: " .. tostring(hero:GetUnitName()))
+                    Msg("First hero found: " .. tostring(hero:GetUnitName()))
                     local hp = hero:GetHealth()
                     hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
-                    msg("Hero health is now " .. tostring(hp))
+                    Msg("Hero health is now " .. tostring(hp))
                 end
                 listenToGameEvent("player_chat", function(event)
                     local zxc = event
                     println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
                     println("HELLO:) " .. #(getActivePlayers()))
                     return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
-                        return PlayerResource:isValidPlayer(it)
+                        return PlayerResource:IsValidPlayer(it)
                     end), function(it)
                         return it
                     end), function(it)
-                        return PlayerResource:getPlayer(it)
+                        return PlayerResource:GetPlayer(it)
                     end), function(it)
                         return it ~= nil
                     end), function(it)
