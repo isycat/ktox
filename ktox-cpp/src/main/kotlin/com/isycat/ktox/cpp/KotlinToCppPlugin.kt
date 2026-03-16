@@ -59,6 +59,11 @@ class KotlinToCppPlugin : Plugin<Project> {
             assemble.dependsOn("transpileKotlinToCpp")
         }
 
+        // TODO: when a runCppTests task is added, wire it into check and test
+        //   identically to how the Lua plugin wires runLuaTests:
+        //     project.tasks.matching { it.name == "check" }.configureEach { it.dependsOn("runCppTests") }
+        //     project.tasks.matching { it.name == "test" }.configureEach { it.dependsOn("runCppTests") }
+
         project.afterEvaluate {
             if (extension.failOnKotlinErrors.get()) {
                 if (project.tasks.findByName("compileKotlin") != null) {

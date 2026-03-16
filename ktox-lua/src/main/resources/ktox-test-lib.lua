@@ -24,17 +24,27 @@ _ktox_test_results = {}
 -- Run a named test.  fn is called inside pcall; any error is caught and
 -- counted as a failure.
 function ktox_test(name, fn)
-    local startTime = os.clock()
+    -- Notify the Gradle task that this test is starting so it can record an
+    -- accurate wall-clock start time and emit a live test-started event.
+    -- _ktox_test_start is injected by RunLuaTestsTask when running under Gradle.
+    if _ktox_test_start then
+        _ktox_test_start(name)
+    end
     local ok, err = pcall(fn)
-    local elapsed = os.clock() - startTime
     if ok then
         print("[PASS] " .. name)
         _ktox_tests_pass = _ktox_tests_pass + 1
-        table.insert(_ktox_test_results, {name=name, passed=true, time=elapsed})
+        table.insert(_ktox_test_results, {name=name, passed=true})
     else
         print("[FAIL] " .. name .. ": " .. tostring(err))
         _ktox_tests_fail = _ktox_tests_fail + 1
-        table.insert(_ktox_test_results, {name=name, passed=false, error=tostring(err), time=elapsed})
+        table.insert(_ktox_test_results, {name=name, passed=false, error=tostring(err)})
+    end
+    -- Notify the Gradle task that the test finished so it can record the end
+    -- time and emit a live test-succeeded/failed event.
+    -- _ktox_test_reporter is injected by RunLuaTestsTask when running under Gradle.
+    if _ktox_test_reporter then
+        _ktox_test_reporter(name, ok, err and tostring(err) or nil)
     end
 end
 

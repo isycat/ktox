@@ -6,13 +6,21 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.testing.TestEventReporter
+import org.gradle.api.tasks.testing.TestEventReporterFactory
 import org.gradle.work.DisableCachingByDefault
 import org.luaj.vm2.LuaError
 import org.luaj.vm2.LuaValue
+import org.luaj.vm2.Varargs
 import org.luaj.vm2.lib.DebugLib
 import org.luaj.vm2.lib.OneArgFunction
+import org.luaj.vm2.lib.VarArgFunction
 import org.luaj.vm2.lib.jse.JsePlatform
 import java.io.File
+import java.time.Instant
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import javax.inject.Inject
 
 /**
  * Gradle task that discovers and runs Lua test files using the bundled LuaJ
@@ -29,6 +37,11 @@ import java.io.File
  * JUnit-compatible XML reports are written to [resultsDirectory]
  * (default: `build/test-results/runLuaTests`) so that IntelliJ IDEA, CI
  * systems, and other JUnit-aware tools can discover the results.
+ *
+ * Live Gradle test events are emitted via [TestEventReporterFactory] (Gradle
+ * 8.3+), which also generates an HTML report in [htmlReportsDirectory].
+ * IntelliJ IDEA and the Gradle Tooling API receive per-test
+ * started/succeeded/failed notifications in real time.
  *
  * Configure the test directory via the `kotlinToLua` extension:
  * ```kotlin
@@ -65,6 +78,31 @@ abstract class RunLuaTestsTask : DefaultTask() {
     @get:OutputDirectory
     abstract val resultsDirectory: DirectoryProperty
 
+    /**
+     * Directory where Gradle stores its internal binary test result format.
+     * Used by [TestEventReporterFactory] as the basis for HTML report
+     * generation.  Defaults to `<buildDir>/test-results/runLuaTests/binary`.
+     */
+    @get:OutputDirectory
+    abstract val binaryResultsDirectory: DirectoryProperty
+
+    /**
+     * Directory where the HTML test report is written.
+     * Defaults to `<buildDir>/reports/tests/runLuaTests`.
+     * Open `index.html` in this directory after the build to browse results.
+     */
+    @get:OutputDirectory
+    abstract val htmlReportsDirectory: DirectoryProperty
+
+    /**
+     * Gradle build service that creates live test event reporters.
+     * Injected automatically by Gradle (requires Gradle 8.3+).
+     * Enables IntelliJ IDEA and Tooling API clients to show test results in
+     * real time and triggers HTML report generation on task completion.
+     */
+    @get:Inject
+    abstract val testEventReporterFactory: TestEventReporterFactory
+
     init {
         // Always re-run: test execution has observable side-effects.
         outputs.upToDateWhen { false }
@@ -95,6 +133,8 @@ abstract class RunLuaTestsTask : DefaultTask() {
 
         val luaDir = luaDirectory.get().asFile
         val resultsDir = resultsDirectory.get().asFile.also { it.mkdirs() }
+        val binaryResultsDir = binaryResultsDirectory.get()
+        val htmlReportsDir = htmlReportsDirectory.get()
 
         val globals = JsePlatform.standardGlobals()
 
@@ -139,57 +179,147 @@ abstract class RunLuaTestsTask : DefaultTask() {
             throw GradleException("Failed to load ktox-test-lib.lua: ${e.message}", e)
         }
 
-        // Run every test file in the shared environment, tracking per-file results for XML output.
-        var fileErrors = 0
-        for (testFile in testFiles) {
-            logger.lifecycle("  Running ${testFile.name}")
-            globals.load(DebugLib())
+        var totalPass = 0
+        var totalFail = 0
+        var totalFileErrors = 0
 
-            // Snapshot the results count so we can attribute new results to this file.
-            val prevCount = globals.get("_ktox_test_results").length()
+        // Create the root Gradle test event reporter.  This emits live events to
+        // the Tooling API (IntelliJ IDEA, etc.) and generates an HTML report when
+        // the reporter is closed.  closeThrowsOnTestFailures=false because we
+        // throw GradleException ourselves after the reporter is closed.
+        testEventReporterFactory
+            .createTestEventReporter(path, binaryResultsDir, htmlReportsDir, false)
+            .use { rootReporter ->
+                rootReporter.started(Instant.now())
 
-            var fileError: String? = null
-            try {
-                val source = testFile.readText()
-                globals.load(source, "@${testFile.name}").call()
-            } catch (e: LuaError) {
-                logger.error("Lua error in ${testFile.name}: ${e.message}")
-                fileError = e.message ?: "unknown error"
-                fileErrors++
-            }
+                for (testFile in testFiles) {
+                    logger.lifecycle("  Running ${testFile.name}")
+                    globals.load(DebugLib())
 
-            // Collect the test cases added by this file and write a JUnit XML report.
-            val resultsTable = globals.get("_ktox_test_results")
-            val newCount = resultsTable.length()
-            val testCases = (prevCount + 1..newCount).map { i ->
-                val entry = resultsTable.rawget(i)
-                LuaTestCase(
-                    name = entry.rawget("name").tojstring(),
-                    passed = entry.rawget("passed").toboolean(),
-                    error = entry.rawget("error").takeIf { !it.isnil() }?.tojstring(),
-                    time = entry.rawget("time").todouble(),
+                    val suiteName = testFile.nameWithoutExtension
+                    val testCases = mutableListOf<LuaTestCase>()
+
+                    // These arrays let the anonymous Lua-callback objects capture a mutable
+                    // reference without violating Kotlin's "effectively-final" closure rule.
+                    val testStartArr = arrayOfNulls<Instant>(1)
+                    val currentTestReporterArr = arrayOfNulls<TestEventReporter>(1)
+
+                    val suiteStart = Instant.now()
+                    var fileError: String? = null
+                    rootReporter.reportTestGroup(suiteName).use { suiteReporter ->
+                        suiteReporter.started(suiteStart)
+
+                        // _ktox_test_start(name) — called by ktox_test() BEFORE pcall(fn).
+                        // Records an accurate start Instant and opens a per-test reporter.
+                        globals["_ktox_test_start"] =
+                            object : OneArgFunction() {
+                                override fun call(nameVal: LuaValue): LuaValue {
+                                    val start = Instant.now()
+                                    testStartArr[0] = start
+                                    val testReporter =
+                                        suiteReporter.reportTest(
+                                            nameVal.tojstring(),
+                                            nameVal.tojstring(),
+                                        )
+                                    testReporter.started(start)
+                                    currentTestReporterArr[0] = testReporter
+                                    return LuaValue.NIL
+                                }
+                            }
+
+                        // _ktox_test_reporter(name, passed, err) — called by ktox_test() AFTER
+                        // pcall(fn) returns.  Closes the per-test reporter with the correct
+                        // outcome and appends the result to testCases for JUnit XML output.
+                        globals["_ktox_test_reporter"] =
+                            object : VarArgFunction() {
+                                override fun invoke(args: Varargs): Varargs {
+                                    val name = args.arg(1).tojstring()
+                                    val passed = args.arg(2).toboolean()
+                                    val error =
+                                        if (args.arg(3).isnil()) null else args.arg(3).tojstring()
+                                    val end = Instant.now()
+                                    val start = testStartArr[0] ?: end
+
+                                    val testReporter = currentTestReporterArr[0]
+                                    if (testReporter != null) {
+                                        if (passed) {
+                                            testReporter.succeeded(end)
+                                        } else {
+                                            val msg = error ?: "assertion failed"
+                                            testReporter.failed(end, msg, msg)
+                                        }
+                                        testReporter.close()
+                                        currentTestReporterArr[0] = null
+                                    }
+
+                                    testCases.add(
+                                        LuaTestCase(
+                                            name = name,
+                                            passed = passed,
+                                            error = error,
+                                            startTime = start,
+                                            endTime = end,
+                                        ),
+                                    )
+                                    return LuaValue.NIL
+                                }
+                            }
+
+                        try {
+                            val source = testFile.readText()
+                            globals.load(source, "@${testFile.name}").call()
+                        } catch (e: LuaError) {
+                            logger.error("Lua error in ${testFile.name}: ${e.message}")
+                            val errMsg = e.message ?: "unknown error"
+                            fileError = errMsg
+                            totalFileErrors++
+                            // Emit a synthetic "file error" test event so the suite
+                            // failure is visible in IntelliJ / HTML report.
+                            val errStart = Instant.now()
+                            suiteReporter.reportTest("file error", "file error").use { tr ->
+                                tr.started(errStart)
+                                tr.failed(Instant.now(), errMsg, errMsg)
+                            }
+                        }
+
+                        val fileFail = testCases.count { !it.passed }
+                        val filePass = testCases.count { it.passed }
+                        totalPass += filePass
+                        totalFail += fileFail
+
+                        if (fileFail > 0 || fileError != null) {
+                            val msg = fileError ?: "$fileFail test(s) failed"
+                            suiteReporter.failed(Instant.now(), msg, msg)
+                        } else {
+                            suiteReporter.succeeded(Instant.now())
+                        }
+                    }
+
+                    val xmlFile = resultsDir.resolve("TEST-$suiteName.xml")
+                    writeJUnitXml(xmlFile, suiteName, testCases, fileError, suiteStart)
+                }
+
+                logger.lifecycle(
+                    "Lua tests: $totalPass passed, $totalFail failed" +
+                        (if (totalFileErrors > 0) ", $totalFileErrors file error(s)" else ""),
                 )
+                val htmlIndex = htmlReportsDirectory.get().asFile.resolve("index.html")
+                logger.lifecycle("HTML test report: ${htmlIndex.toURI()}")
+
+                if (totalFail > 0 || totalFileErrors > 0) {
+                    val msg =
+                        "Lua tests failed: $totalFail assertion failure(s)" +
+                            (if (totalFileErrors > 0) ", $totalFileErrors file error(s)" else "")
+                    rootReporter.failed(Instant.now(), msg, msg)
+                } else {
+                    rootReporter.succeeded(Instant.now())
+                }
             }
 
-            val suiteName = testFile.nameWithoutExtension
-            val xmlFile = resultsDir.resolve("TEST-$suiteName.xml")
-            writeJUnitXml(xmlFile, suiteName, testCases, fileError)
-        }
-
-        // Read accumulated pass/fail counts set by ktox-test-lib.lua.
-        val pass = globals.get("_ktox_tests_pass").toint()
-        val fail = globals.get("_ktox_tests_fail").toint()
-
-        logger.lifecycle(
-            "Lua tests: $pass passed, $fail failed" +
-                (if (fileErrors > 0) ", $fileErrors file error(s)" else ""),
-        )
-        logger.lifecycle("JUnit XML reports written to: ${resultsDir.absolutePath}")
-
-        if (fail > 0 || fileErrors > 0) {
+        if (totalFail > 0 || totalFileErrors > 0) {
             throw GradleException(
-                "Lua tests failed: $fail assertion failure(s)" +
-                    (if (fileErrors > 0) ", $fileErrors file error(s)" else ""),
+                "Lua tests failed: $totalFail assertion failure(s)" +
+                    (if (totalFileErrors > 0) ", $totalFileErrors file error(s)" else ""),
             )
         }
     }
@@ -199,8 +329,13 @@ abstract class RunLuaTestsTask : DefaultTask() {
         val name: String,
         val passed: Boolean,
         val error: String?,
-        val time: Double,
-    )
+        val startTime: Instant,
+        val endTime: Instant,
+    ) {
+        /** Elapsed wall-clock time in seconds, computed from Kotlin-side Instants. */
+        val elapsedSeconds: Double
+            get() = (endTime.toEpochMilli() - startTime.toEpochMilli()) / 1000.0
+    }
 
     /** Writes a JUnit-compatible XML report for a single Lua test file. */
     private fun writeJUnitXml(
@@ -208,23 +343,30 @@ abstract class RunLuaTestsTask : DefaultTask() {
         suiteName: String,
         testCases: List<LuaTestCase>,
         fileError: String?,
+        suiteStart: Instant,
     ) {
         val failures = testCases.count { !it.passed }
         val errors = if (fileError != null) 1 else 0
         val tests = testCases.size + errors
-        val totalTime = testCases.sumOf { it.time }
+        val totalTime = testCases.sumOf { it.elapsedSeconds }
+        // Use suiteStart (the actual start of this test file's execution) and include
+        // timezone offset for full ISO 8601 compatibility with JUnit consumers.
+        val timestamp =
+            ZonedDateTime.ofInstant(suiteStart, java.time.ZoneId.systemDefault())
+                .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
 
         val sb = StringBuilder()
         sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
         sb.appendLine(
             """<testsuite name="${suiteName.xmlEscape()}" tests="$tests" """ +
-                """failures="$failures" errors="$errors" time="${"%.3f".format(totalTime)}">""",
+                """failures="$failures" errors="$errors" """ +
+                """time="${"%.3f".format(totalTime)}" timestamp="$timestamp">""",
         )
 
         for (tc in testCases) {
             sb.appendLine(
                 """    <testcase name="${tc.name.xmlEscape()}" """ +
-                    """classname="${suiteName.xmlEscape()}" time="${"%.3f".format(tc.time)}">""",
+                    """classname="${suiteName.xmlEscape()}" time="${"%.3f".format(tc.elapsedSeconds)}">""",
             )
             if (!tc.passed) {
                 val msg = tc.error?.xmlEscape() ?: "assertion failed"
