@@ -7,11 +7,14 @@ import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.KtNodeTypes
+import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -44,6 +47,7 @@ import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
@@ -524,7 +528,12 @@ class JsExpressionTranspiler(
                 else "$receiver?.$nativeName($args)"
             }
             is KtNameReferenceExpression -> {
-                "$receiver?.${selector.getReferencedName()}"
+                val propName = selector.getReferencedName()
+                val resolved = transpileDotProperty(receiver, propName, e.receiverExpression)
+                // transpileDotProperty returns "$receiver.$propName" in the base case;
+                // re-emit as safe access by replacing the first "." with "?."
+                if (resolved == "$receiver.$propName") "$receiver?.$propName"
+                else resolved.replaceFirst("$receiver.", "$receiver?.")
             }
             else -> "$receiver?.${selector?.text ?: ""}"
         }
@@ -688,24 +697,32 @@ class JsExpressionTranspiler(
     }
 
     /**
-     * Resolves a dot-property access, mapping Kotlin stdlib property names to JS equivalents.
+     * Resolves a dot-property access, mapping Kotlin stdlib property names to JS equivalents
+     * and honouring any `@get:NativeName` / `@NativeName` annotation on the property.
      */
     private fun transpileDotProperty(
         receiver: String,
         propName: String,
         receiverExpr: KtExpression? = null,
     ): String {
-        return when (propName) {
-            "size" -> "$receiver.length"
-            "length" -> "$receiver.length"
-            "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
-            "lastIndex" -> "$receiver.length - 1"
-            "message" -> "$receiver.message"
-            "first" -> "$receiver[0]"
-            "second" -> "$receiver[1]"
-            "third" -> "$receiver[2]"
-            else -> "$receiver.$propName"
+        // Stdlib shortcuts take priority.
+        when (propName) {
+            "size" -> return "$receiver.length"
+            "length" -> return "$receiver.length"
+            "indices" -> return "Array.from({length: $receiver.length}, (_, i) => i)"
+            "lastIndex" -> return "$receiver.length - 1"
+            "message" -> return "$receiver.message"
+            "first" -> return "$receiver[0]"
+            "second" -> return "$receiver[1]"
+            "third" -> return "$receiver[2]"
         }
+        // NativeName resolution — consults PSI source and classpath.
+        val receiverFqn = getReceiverFqn(receiverExpr)
+        val resolved = resolveSourceSymbol(propName)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler.file)
+        return if (access.isFunctionCall) "$receiver.${access.name}()"
+        else if (access.name != propName) "$receiver.${access.name}"
+        else "$receiver.$propName"
     }
 
     override fun transpileFunctionCall(e: KtCallExpression, context: TranspilerContext): String {
@@ -749,7 +766,62 @@ class JsExpressionTranspiler(
     override fun makeInner(writer: BaseTranspilerWriter): KtExpressionTranspiler =
         JsExpressionTranspiler(writer as? JsWriter ?: JsWriter(), ownerClass, fileTranspiler, receiverAlias)
 
-    // ─── Helpers ──────────────────────────────────────────────────────────────
+    // ─── NativeName setter dispatch (core hooks) ──────────────────────────────
+
+    override fun resolveQualifiedPropertyAccess(
+        qualified: KtQualifiedExpression,
+        isSetter: Boolean,
+        context: TranspilerContext,
+    ): PropertyAccessInfo? {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
+        val resolved = resolveSourceSymbol(propName)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, fileTranspiler.file)
+        return if (access.isFunctionCall) access else null
+    }
+
+    /**
+     * Emits a JS setter call for `qualified.property = rhs`.
+     * Example: `hero.health = 200`  →  `hero.SetHealth(200)`
+     */
+    override fun transpileQualifiedPropertyAssignment(
+        qualified: KtQualifiedExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val rhsStr = asExpression(rhs, context)
+        return "$receiver.${setter.name}($rhsStr)"
+    }
+
+    /**
+     * Emits a JS read–modify–write setter call for `qualified.property OP= rhs`.
+     * Example: `hero.health += 25`  →  `hero.SetHealth(hero.GetHealth() + 25)`
+     */
+    override fun transpileCompoundAssignWithSetter(
+        qualified: KtQualifiedExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val getterExpr = if (getter.isFunctionCall) "$receiver.${getter.name}()" else "$receiver.${getter.name}"
+        val rhsStr = asExpression(rhs, context)
+        val op = when (token) {
+            KtTokens.PLUSEQ -> "+"
+            KtTokens.MINUSEQ -> "-"
+            KtTokens.MULTEQ -> "*"
+            KtTokens.DIVEQ -> "/"
+            KtTokens.PERCEQ -> "%"
+            else -> token.toString().removeSuffix("=")
+        }
+        return "$receiver.${setter.name}($getterExpr $op $rhsStr)"
+    }
+
 
     private fun buildCallArgList(call: KtCallExpression, context: TranspilerContext): String {
         val reordered = KtArgumentReorderer.reorderArguments(call, fileTranspiler)

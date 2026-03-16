@@ -114,4 +114,96 @@ class JsNativeNameTest {
         // The `const gameEventsSubscribe = ...` declaration should NOT appear.
         assertFalse(js.contains("const gameEventsSubscribe"), "Declaration must be suppressed")
     }
+
+    @Test
+    fun `NativeName get on classpath property uses getter function`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Base
+                fun test(b: Base) {
+                    const val h = b.health
+                }
+                """.trimIndent()
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "b.GetHealth()")
+        assertFalse(js.contains("b.health"), "Should not access field directly")
+    }
+
+    @Test
+    fun `NativeName set on classpath property uses setter function`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Base
+                fun test(b: Base) {
+                    b.health = 200
+                }
+                """.trimIndent()
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "b.SetHealth(200)")
+        assertFalse(js.contains("b.health"), "Should not assign field directly")
+    }
+
+    @Test
+    fun `NativeName compound plusAssign on classpath property uses getter and setter`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Base
+                fun test(b: Base) {
+                    b.health += 25
+                }
+                """.trimIndent()
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "b.SetHealth(b.GetHealth() + 25)")
+        assertFalse(js.contains("b.health"), "Should not access field directly in compound assign")
+    }
+
+    @Test
+    fun `NativeName on classpath interface property uses getter function`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                fun test(h: CScriptHeroList) {
+                    val p = h.potato
+                    val p2 = h.potato2
+                    h.potato2 = "new"
+                    val p3 = h.potato3
+                }
+                """.trimIndent()
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "h.GetPotato()")
+        assertContains(js, "h.GetPotato2()")
+        assertContains(js, "h.SetPotato2(\"new\")")
+        assertContains(js, "h.potato3")
+    }
+
+    @Test
+    fun `NativeName on explicit lambda parameter property uses native name`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Base
+                fun test(items: List<Base>) {
+                    items.forEach { b: Base ->
+                        val h = b.health
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "b.GetHealth()")
+        assertFalse(js.contains("b.health"), "Should use GetHealth() inside lambda")
+    }
 }

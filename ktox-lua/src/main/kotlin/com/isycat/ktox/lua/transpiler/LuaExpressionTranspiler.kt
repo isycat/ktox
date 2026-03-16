@@ -354,9 +354,10 @@ class LuaExpressionTranspiler(
                     "ktox_mapPlus($getterExpr, $rhsStr)"
                 rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
                 rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
-                else -> "ktox_plusAssign($getterExpr, $rhsStr)"
+                rhs is KtStringTemplateExpression -> "$getterExpr .. $rhsStr"
+                else -> "$getterExpr + $rhsStr"
             }
-            KtTokens.MINUSEQ -> "ktox_minusAssign($getterExpr, $rhsStr)"
+            KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
             KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
             KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
             KtTokens.PERCEQ -> "$getterExpr % $rhsStr"

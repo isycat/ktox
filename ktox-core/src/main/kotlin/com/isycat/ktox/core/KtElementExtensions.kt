@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -167,6 +168,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 // `val x = receiver.method(args)` → look up method return type via classpath.
                 val inferredType = inferReturnTypeFromMethodCall(prop, this)
                 if (inferredType != null) return inferredType
+            }
+        } else if (current is KtFunctionLiteral) {
+            // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
+            for (param in current.valueParameters) {
+                if (param.name == varName) {
+                    val typeRef = param.typeReference
+                    if (typeRef != null) return typeRef.text.cleanType()
+                }
             }
         } else if (current is KtNamedFunction) {
             for (param in current.valueParameters) {

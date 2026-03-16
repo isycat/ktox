@@ -4,12 +4,8 @@ import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.resolvePropertyAccess
-import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
-import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
@@ -24,47 +20,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val op = e.operationReference.text
         val right = e.right?.let { expr.asExpression(it, context) } ?: ""
 
-        // Handle assignment to a property that has an explicit setter.
-        // `receiver.prop = value` → `receiver.setProp(value)`
         if (op == "=") {
-            val lhsExpr = e.left
-            if (lhsExpr is KtDotQualifiedExpression) {
-                val selector = lhsExpr.selectorExpression
-                if (selector is KtNameReferenceExpression) {
-                    val propName = selector.getReferencedName()
-                    val receiverExpr = lhsExpr.receiverExpression
-                    val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
-                        receiverExpr.resolveLocalVariableType(it.getReferencedName())
-                    } ?: (receiverExpr as? KtThisExpression)?.let {
-                        expr.getOwnerClass()?.name
-                    }
-                    val receiverFqn = if (receiverType != null) {
-                        expr.fileTranspilerRef.let { ft ->
-                            val imports = ft.file.importDirectives
-                            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-                        } ?: receiverType
-                    } else null
-
-                    val resolved = expr.resolveSourceSymbol(propName)
-                    val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true)
-                    
-                    val sep = if (receiverExpr is KtThisExpression || receiverExpr.text == "this") "->" else "."
-                    
-                    if (access.isFunctionCall) {
-                        val receiverStr = expr.asExpression(receiverExpr, context)
-                        return "$receiverStr$sep${access.name}($right)"
-                    }
-                    
-                    if (propName in expr.fileTranspilerRef.settablePropertyNames) {
-                        val receiverStr = expr.asExpression(receiverExpr, context)
-                        val setterName = "set${propName.replaceFirstChar { it.uppercaseChar() }}"
-                        return "$receiverStr$sep$setterName($right)"
-                    }
-                }
-            }
             // Core utility: bare member property assignment in class body (e.g. `name = v` in an
             // init block where `name` is a non-local member property of the owning class).
+            // Qualified property assignments with a function-call setter are intercepted by the
+            // core's KtExpressionTranspiler.transpileBinary via resolveQualifiedPropertyAccess /
+            // transpileQualifiedPropertyAssignment — they never reach here.
             e.asMemberPropertyAssignment(expr.getOwnerClass())?.let { memberProp ->
                 val nativePropName = memberProp.nativeName() ?: memberProp.name
                     ?: e.left?.let { expr.asExpression(it, context) } ?: ""
