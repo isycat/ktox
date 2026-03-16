@@ -1,0 +1,132 @@
+package com.isycat.ktox.js
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+class JsClassTest {
+    private lateinit var transpiler: KotlinToJsTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToJsTranspiler()
+        tempDir = Files.createTempDirectory("ktox-js-class-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    @Test
+    fun `simple class with constructor params`() {
+        val js = transpileSource(
+            """
+            class Counter(var count: Int = 0) {
+                fun increment() { count++ }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class Counter {
+                constructor(count = 0) {
+                    this.count = count;
+                }
+            """.trimIndent(),
+        )
+        assertContains(js, "increment()")
+    }
+
+    @Test
+    fun `class with inheritance`() {
+        val js = transpileSource(
+            """
+            open class Animal(val name: String)
+            class Dog(name: String) : Animal(name)
+            """.trimIndent(),
+        )
+        assertContains(js, "class Animal {")
+        assertContains(js, "class Dog extends Animal {")
+        assertContains(js, "super(name)")
+    }
+
+    @Test
+    fun `interface not emitted at runtime`() {
+        val js = transpileSource(
+            """
+            interface Printable {
+                fun print()
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "// interface Printable")
+        assertFalse(js.contains("class Printable"), "interfaces must not emit class declarations")
+    }
+
+    @Test
+    fun `enum class emitted as frozen object`() {
+        val js = transpileSource(
+            """
+            enum class Color {
+                RED, GREEN, BLUE
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const Color = Object.freeze({")
+        assertContains(js, "RED: \"RED\"")
+        assertContains(js, "GREEN: \"GREEN\"")
+        assertContains(js, "BLUE: \"BLUE\"")
+    }
+
+    @Test
+    fun `class without constructor params`() {
+        val js = transpileSource(
+            """
+            class Empty
+            """.trimIndent(),
+        )
+        assertContains(js, "class Empty {")
+    }
+
+    @Test
+    fun `class with body properties and methods`() {
+        val js = transpileSource(
+            """
+            class Person(val name: String) {
+                fun greet(): String {
+                    return "Hello, " + name
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "class Person {")
+        assertContains(js, "constructor(name)")
+        assertContains(js, "this.name = name;")
+        assertContains(js, "greet()")
+    }
+
+    @Test
+    fun `object singleton emitted as frozen object`() {
+        val js = transpileSource(
+            """
+            object Registry {
+                val entries = mutableListOf<String>()
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const Registry = Object.freeze(")
+    }
+}

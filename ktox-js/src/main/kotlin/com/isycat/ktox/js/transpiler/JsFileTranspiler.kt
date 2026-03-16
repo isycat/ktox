@@ -1,0 +1,262 @@
+package com.isycat.ktox.js.transpiler
+
+import com.isycat.ktox.core.KtBinaryExpressionTranspiler
+import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.KtElementTranspiler
+import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KtFileTranspiler
+import com.isycat.ktox.core.KtFunctionTranspiler
+import com.isycat.ktox.core.KtObjectTranspiler
+import com.isycat.ktox.core.KtPropertyTranspiler
+import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.TranspileResult
+import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.TranspilerWriter
+import com.isycat.ktox.core.collectOperatorOverloadClasses
+import com.isycat.ktox.core.nativeName
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import kotlin.reflect.KClass
+
+/**
+ * Transpiles all top-level declarations in a [KtFile] to JavaScript, writing output
+ * to an internal [JsWriter] and returning the result via [transpile].
+ *
+ * This is the base class for all JS sub-targets.  Sub-targets (e.g. [com.isycat.ktox.js.targets.v8.V8JsFileTranspiler])
+ * override [moduleSystem] and [skipImportPackages] to customise output for their environment.
+ *
+ * @param skipImportPackages import FQN prefixes that should NOT generate an import statement.
+ * @param rootNamespace package prefix stripped from import paths.
+ * @param symbolIndex project-wide map from declaration FQN to relative module path.
+ */
+open class JsFileTranspiler(
+    file: KtFile,
+    protected open val skipImportPackages: Set<String> = DEFAULT_SKIP_IMPORT_PACKAGES,
+    protected val rootNamespace: String = "",
+    protected val symbolIndex: Map<String, String> = emptyMap(),
+    allFiles: List<KtFile> = listOf(file),
+) : KtFileTranspiler(file, allFiles) {
+
+    internal val writer = JsWriter()
+
+    /** The module system to use when emitting imports.  Defaults to ESModules. */
+    open val moduleSystem: JsModuleSystem = JsModuleSystem.ESModules
+
+    override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+
+    /** Extension functions declared in this file: Kotlin name → JS function name. */
+    internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
+
+    private fun collectExtensionFunctions(): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
+            func.receiverTypeReference ?: continue
+            val kotlinName = func.name ?: continue
+            val jsName = func.nativeName() ?: kotlinName
+            result[kotlinName] = jsName
+        }
+        return result
+    }
+
+    private fun makeExpression(ownerClass: KtClassOrObject?): JsExpressionTranspiler =
+        JsExpressionTranspiler(writer, ownerClass, this)
+
+    override fun createTargetContext(ownerClass: KtClassOrObject?): TranspilerContext =
+        JsTranspilerContext(writer, makeExpression(ownerClass), this)
+
+    override val transpilerDefaults: Map<KClass<out KtElementTranspiler<*>>, KtElementTranspiler<*>> by lazy {
+        mapOf(
+            KtClassTranspiler::class to JsClassTranspiler,
+            KtObjectTranspiler::class to JsObjectTranspiler,
+            KtFunctionTranspiler::class to JsFunctionTranspiler,
+            KtPropertyTranspiler::class to JsPropertyTranspiler,
+            KtExpressionTranspiler::class to makeExpression(null),
+            KtBinaryExpressionTranspiler::class to JsBinaryExpressionTranspiler(),
+            KtWhenTranspiler::class to JsWhenTranspiler,
+        )
+    }
+
+    fun transpile(): String {
+        transpileFile()
+        return writer.toString()
+    }
+
+    fun transpileWithMapping(): TranspileResult {
+        transpileFile()
+        val content = writer.toString()
+        val sparse = writer.sparseMapping
+        val totalLines = writer.lineCount
+        val sparseMap = sparse.toMap()
+        val dense = mutableListOf<Pair<Int, Int>>()
+        var last = 0
+        for (i in 1..totalLines) {
+            val mapped = sparseMap[i] ?: last
+            dense.add(i to mapped)
+            if (sparseMap[i] != null) last = mapped
+        }
+        return TranspileResult(content, dense)
+    }
+
+    private fun transpileFile() {
+        val pkg = file.packageFqName.asString()
+        if (pkg.isNotEmpty()) {
+            writer.line("// package: $pkg")
+            writer.line()
+        }
+
+        emitImports()
+
+        for (declaration in file.declarations) {
+            transpileElement(declaration)
+        }
+    }
+
+    /**
+     * Emits import statements for each imported symbol, according to [moduleSystem].
+     * Does nothing for [JsModuleSystem.None] (e.g. Panorama inline scripts).
+     */
+    private fun emitImports() {
+        if (moduleSystem == JsModuleSystem.None) return
+
+        val included = mutableSetOf<String>()
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            if (skipImportPackages.any { fqn.startsWith(it) }) continue
+
+            val rawPath = symbolIndex[fqn] ?: run {
+                val p = fqn.replace('.', '/')
+                if (rootNamespace.isNotEmpty()) {
+                    val prefix = rootNamespace.replace('.', '/') + "/"
+                    if (p.startsWith(prefix)) p.removePrefix(prefix) else p
+                } else {
+                    p
+                }
+            }
+            val jsPath = if (rawPath.endsWith(".js")) rawPath else "$rawPath.js"
+            if (!included.add(jsPath)) continue
+
+            val shortName = fqn.substringAfterLast('.')
+            when (moduleSystem) {
+                JsModuleSystem.ESModules -> writer.line("import { $shortName } from \"./$jsPath\";")
+                JsModuleSystem.CommonJS -> writer.line("const { $shortName } = require(\"./$jsPath\");")
+                JsModuleSystem.AMD -> writer.line("// AMD import: $jsPath")
+                JsModuleSystem.None -> Unit
+            }
+        }
+        if (included.isNotEmpty()) writer.line()
+    }
+
+    /**
+     * Maps a Kotlin type string to a JS type comment string (used in JSDoc annotations).
+     * Since JS has no static types, this is only emitted as documentation.
+     */
+    fun mapType(kotlinType: String): String = kotlinTypeToJs(kotlinType)
+
+    inner class JsTranspilerContext(
+        override val writer: TranspilerWriter,
+        override val expressionTranspiler: JsExpressionTranspiler,
+        val fileTranspiler: JsFileTranspiler,
+    ) : TranspilerContext {
+        override val hasMain: Boolean get() = fileTranspiler.hasMain
+
+        override fun expression(element: KtElement?): String {
+            if (element == null) return ""
+            val expr = element as? KtExpression ?: return ""
+            return expressionTranspiler.asExpression(expr, this)
+        }
+
+        override fun transpileDefault(element: KtElement) = fileTranspiler.transpileElement(element)
+
+        override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
+            fileTranspiler.getTranspiler(transpilerClass)
+
+        override fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
+            fileTranspiler.findClassTranspilerOverride(callee)
+
+        override fun makeInner(
+            writer: TranspilerWriter,
+            expressionTranspiler: KtExpressionTranspiler,
+        ): TranspilerContext =
+            JsTranspilerContext(
+                writer,
+                expressionTranspiler as? JsExpressionTranspiler ?: this.expressionTranspiler,
+                fileTranspiler,
+            )
+    }
+
+    companion object {
+        /**
+         * Default set of import FQN prefixes that are skipped when generating import statements.
+         * Covers the Kotlin / Java standard libraries and the ktox annotation library.
+         */
+        val DEFAULT_SKIP_IMPORT_PACKAGES: Set<String> =
+            setOf(
+                "kotlin.",
+                "kotlinx.",
+                "java.",
+                "javax.",
+                "com.isycat.ktox.",
+            )
+
+        private val KOTLIN_TYPE_TO_JS: Map<String, String> =
+            mapOf(
+                "Int" to "number",
+                "Long" to "number",
+                "Short" to "number",
+                "Byte" to "number",
+                "Float" to "number",
+                "Double" to "number",
+                "Boolean" to "boolean",
+                "Char" to "string",
+                "String" to "string",
+                "Unit" to "void",
+                "Any" to "any",
+                "Nothing" to "never",
+                "Number" to "number",
+                "List" to "Array",
+                "MutableList" to "Array",
+                "ArrayList" to "Array",
+                "Set" to "Set",
+                "MutableSet" to "Set",
+                "Map" to "Map",
+                "MutableMap" to "Map",
+            )
+
+        fun kotlinTypeToJs(kotlinType: String): String {
+            val t = kotlinType.trim()
+            if (t.endsWith("?")) return "${kotlinTypeToJs(t.dropLast(1))} | null | undefined"
+            val angleBracket = t.indexOf('<')
+            if (angleBracket > 0 && t.endsWith('>')) {
+                val baseName = t.substring(0, angleBracket).trim()
+                val jsBase = KOTLIN_TYPE_TO_JS[baseName] ?: baseName
+                return "$jsBase<${t.substring(angleBracket + 1, t.length - 1)}>"
+            }
+            return KOTLIN_TYPE_TO_JS[t] ?: t
+        }
+    }
+}
+
+/**
+ * Represents the JavaScript module system to use when emitting imports.
+ *
+ * - [None]: No module system (inline scripts, e.g. Dota 2 Panorama).
+ * - [CommonJS]: `require()` / `module.exports` (Node.js legacy).
+ * - [ESModules]: `import` / `export` (modern JS).
+ * - [AMD]: `define()` / `require()` (legacy browser bundlers).
+ */
+enum class JsModuleSystem {
+    /** Inline scripts — no import/export (e.g. Dota 2 Panorama UI). */
+    None,
+
+    /** CommonJS — `require()` / `module.exports` (Node.js). */
+    CommonJS,
+
+    /** ES Modules — `import` / `export` (modern JS). */
+    ESModules,
+
+    /** AMD — `define()` / `require()` (legacy browser bundlers). */
+    AMD,
+}

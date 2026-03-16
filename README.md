@@ -38,6 +38,7 @@ Examples of decisions that belong in the **language module**:
 | `ktox-core` | PSI bootstrapping (`KotlinParser`), annotation utilities, element extensions, and **language-agnostic** AST traversal, dispatch, and transpiler interfaces |
 | `ktox-lua` | Kotlin → Lua transpiler (implements ktox-core interfaces)                                                                                                  |
 | `ktox-cpp` | Kotlin → C++ transpiler (implements ktox-core interfaces)                                                                                                  |
+| `ktox-js` | Kotlin → JavaScript transpiler (implements ktox-core interfaces; includes V8/Panorama sub-target)                                                          |
 | `ktox-lua-docs` | MkDocs documentation site for the Lua transpiler                                                                                                           |
 | `ktox-cpp-docs` | MkDocs documentation site for the C++ transpiler                
 
