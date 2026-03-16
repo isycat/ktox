@@ -9,7 +9,6 @@ import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -502,7 +501,7 @@ class JsExpressionTranspiler(
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
                 }
-                transpileDotCall(receiver, funcName, selector, context)
+                transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
@@ -518,9 +517,10 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
+                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
                 val args = buildCallArgList(selector, context)
-                if (args.isEmpty()) "$receiver?.$funcName()"
-                else "$receiver?.$funcName($args)"
+                if (args.isEmpty()) "$receiver?.$nativeName()"
+                else "$receiver?.$nativeName($args)"
             }
             is KtNameReferenceExpression -> {
                 "$receiver?.${selector.getReferencedName()}"
@@ -537,6 +537,7 @@ class JsExpressionTranspiler(
         funcName: String,
         call: KtCallExpression,
         context: TranspilerContext,
+        receiverExpr: KtExpression? = null,
     ): String {
         val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
             ?: call.valueArguments.lastOrNull()
@@ -659,7 +660,6 @@ class JsExpressionTranspiler(
             "trimEnd" -> "$receiver.trimEnd()"
             "startsWith" -> "$receiver.startsWith($args)"
             "endsWith" -> "$receiver.endsWith($args)"
-            "contains" -> "$receiver.includes($args)"
             "replace" -> "$receiver.replace($args)"
             "split" -> "$receiver.split($args)"
             "substring" -> "$receiver.substring($args)"
@@ -679,8 +679,9 @@ class JsExpressionTranspiler(
             "println" -> "console.log($args)"
             "print" -> "process.stdout.write($args)"
             else -> {
-                if (args.isEmpty()) "$receiver.$funcName()"
-                else "$receiver.$funcName($args)"
+                val nativeName = resolveCallNativeName(funcName, receiverExpr) ?: funcName
+                if (args.isEmpty()) "$receiver.$nativeName()"
+                else "$receiver.$nativeName($args)"
             }
         }
     }
@@ -707,9 +708,19 @@ class JsExpressionTranspiler(
     }
 
     override fun transpileFunctionCall(e: KtCallExpression, context: TranspilerContext): String {
-        val callee = asExpression(e.calleeExpression ?: return "", context)
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
-        return if (args.isEmpty()) "$callee()" else "$callee($args)"
+
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveCallNativeName(calleeName, null) ?: callee
+        } else {
+            callee
+        }
+
+        return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
     }
 
     override fun transpileConstructorCall(e: KtCallExpression, context: TranspilerContext): String {

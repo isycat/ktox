@@ -39,8 +39,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             val isStatic = element.parent?.parent is KtObjectDeclaration
             if (isStatic && element.initializer != null) {
                 val name = element.nativeName() ?: element.name ?: return
-                val keyword = if (element.isVar) "static " else "static "
-                writer.line("${keyword}${name} = ${expr.asExpression(element.initializer!!, context)};")
+                writer.line("static ${name} = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
             return
@@ -57,7 +56,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
         } == true
 
         if (isLazyDelegate) {
-            val lazyExpr = (delegate ?: return).expression
+            val lazyExpr = delegate?.expression ?: return
             val lazyLambda = (lazyExpr as? KtCallExpression)
                 ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
                 ?: (lazyExpr as? KtCallExpression)

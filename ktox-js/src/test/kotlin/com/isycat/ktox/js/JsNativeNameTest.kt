@@ -48,6 +48,24 @@ class JsNativeNameTest {
     }
 
     @Test
+    fun `NativeName on external function renames call sites`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            @NativeName("GameUI_ActivateGameUI")
+            external fun activateGameUI()
+
+            fun use() {
+                activateGameUI()
+            }
+            """.trimIndent(),
+        )
+        // The call site should use the native name.
+        assertContains(js, "GameUI_ActivateGameUI()")
+    }
+
+    @Test
     fun `NativeName renames function declaration`() {
         val js = transpileSource(
             """
