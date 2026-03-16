@@ -4,6 +4,7 @@ import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.Internal
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 import org.luaj.vm2.LuaError
@@ -24,6 +25,10 @@ import java.io.File
  *
  * The task fails if any `ktox_test()` assertion fails or if a test file throws
  * an uncaught error.
+ *
+ * JUnit-compatible XML reports are written to [resultsDirectory]
+ * (default: `build/test-results/runLuaTests`) so that IntelliJ IDEA, CI
+ * systems, and other JUnit-aware tools can discover the results.
  *
  * Configure the test directory via the `kotlinToLua` extension:
  * ```kotlin
@@ -50,6 +55,15 @@ abstract class RunLuaTestsTask : DefaultTask() {
      */
     @get:Internal
     abstract val luaTestDirectory: DirectoryProperty
+
+    /**
+     * Directory where JUnit-compatible XML test reports are written.
+     * Defaults to `<buildDir>/test-results/runLuaTests`.
+     * Tools such as IntelliJ IDEA and most CI systems (Jenkins, GitHub Actions,
+     * etc.) discover these reports automatically.
+     */
+    @get:OutputDirectory
+    abstract val resultsDirectory: DirectoryProperty
 
     init {
         // Always re-run: test execution has observable side-effects.
@@ -80,6 +94,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
         }
 
         val luaDir = luaDirectory.get().asFile
+        val resultsDir = resultsDirectory.get().asFile.also { it.mkdirs() }
 
         val globals = JsePlatform.standardGlobals()
 
@@ -124,18 +139,41 @@ abstract class RunLuaTestsTask : DefaultTask() {
             throw GradleException("Failed to load ktox-test-lib.lua: ${e.message}", e)
         }
 
-        // Run every test file in the shared environment.
+        // Run every test file in the shared environment, tracking per-file results for XML output.
         var fileErrors = 0
         for (testFile in testFiles) {
             logger.lifecycle("  Running ${testFile.name}")
             globals.load(DebugLib())
+
+            // Snapshot the results count so we can attribute new results to this file.
+            val prevCount = globals.get("_ktox_test_results").length()
+
+            var fileError: String? = null
             try {
                 val source = testFile.readText()
                 globals.load(source, "@${testFile.name}").call()
             } catch (e: LuaError) {
                 logger.error("Lua error in ${testFile.name}: ${e.message}")
+                fileError = e.message ?: "unknown error"
                 fileErrors++
             }
+
+            // Collect the test cases added by this file and write a JUnit XML report.
+            val resultsTable = globals.get("_ktox_test_results")
+            val newCount = resultsTable.length()
+            val testCases = (prevCount + 1..newCount).map { i ->
+                val entry = resultsTable.rawget(i)
+                LuaTestCase(
+                    name = entry.rawget("name").tojstring(),
+                    passed = entry.rawget("passed").toboolean(),
+                    error = entry.rawget("error").takeIf { !it.isnil() }?.tojstring(),
+                    time = entry.rawget("time").todouble(),
+                )
+            }
+
+            val suiteName = testFile.nameWithoutExtension
+            val xmlFile = resultsDir.resolve("TEST-$suiteName.xml")
+            writeJUnitXml(xmlFile, suiteName, testCases, fileError)
         }
 
         // Read accumulated pass/fail counts set by ktox-test-lib.lua.
@@ -146,6 +184,7 @@ abstract class RunLuaTestsTask : DefaultTask() {
             "Lua tests: $pass passed, $fail failed" +
                 (if (fileErrors > 0) ", $fileErrors file error(s)" else ""),
         )
+        logger.lifecycle("JUnit XML reports written to: ${resultsDir.absolutePath}")
 
         if (fail > 0 || fileErrors > 0) {
             throw GradleException(
@@ -154,4 +193,62 @@ abstract class RunLuaTestsTask : DefaultTask() {
             )
         }
     }
+
+    /** Holds the result of a single `ktox_test()` invocation. */
+    private data class LuaTestCase(
+        val name: String,
+        val passed: Boolean,
+        val error: String?,
+        val time: Double,
+    )
+
+    /** Writes a JUnit-compatible XML report for a single Lua test file. */
+    private fun writeJUnitXml(
+        outputFile: File,
+        suiteName: String,
+        testCases: List<LuaTestCase>,
+        fileError: String?,
+    ) {
+        val failures = testCases.count { !it.passed }
+        val errors = if (fileError != null) 1 else 0
+        val tests = testCases.size + errors
+        val totalTime = testCases.sumOf { it.time }
+
+        val sb = StringBuilder()
+        sb.appendLine("""<?xml version="1.0" encoding="UTF-8"?>""")
+        sb.appendLine(
+            """<testsuite name="${suiteName.xmlEscape()}" tests="$tests" """ +
+                """failures="$failures" errors="$errors" time="${"%.3f".format(totalTime)}">""",
+        )
+
+        for (tc in testCases) {
+            sb.appendLine(
+                """    <testcase name="${tc.name.xmlEscape()}" """ +
+                    """classname="${suiteName.xmlEscape()}" time="${"%.3f".format(tc.time)}">""",
+            )
+            if (!tc.passed) {
+                val msg = tc.error?.xmlEscape() ?: "assertion failed"
+                sb.appendLine("""        <failure message="$msg">$msg</failure>""")
+            }
+            sb.appendLine("    </testcase>")
+        }
+
+        if (fileError != null) {
+            val msg = fileError.xmlEscape()
+            sb.appendLine(
+                """    <testcase name="file error" classname="${suiteName.xmlEscape()}" time="0.000">""",
+            )
+            sb.appendLine("""        <error message="$msg">$msg</error>""")
+            sb.appendLine("    </testcase>")
+        }
+
+        sb.append("</testsuite>")
+        outputFile.writeText(sb.toString())
+    }
+
+    private fun String.xmlEscape(): String =
+        replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
 }

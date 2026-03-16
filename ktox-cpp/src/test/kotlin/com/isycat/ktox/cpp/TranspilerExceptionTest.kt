@@ -400,4 +400,92 @@ class TranspilerExceptionTest {
         assert(outerCatch >= 0) { "outer catch block must be present" }
         assert(innerCatch >= 0) { "inner catch block must be present" }
     }
+
+    // -------------------------------------------------------------------------
+    // 7. OO exception classes extending standard Kotlin exception types
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `class extending RuntimeException generates valid C++ class extending std-runtime-error`() {
+        val cpp = transpileSource(
+            """
+            class NetworkException(message: String) : RuntimeException(message)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class NetworkException : public std::runtime_error {
+            public:
+
+                NetworkException(std::string message) : std::runtime_error(message) {}
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `class extending Exception generates C++ class with what() override`() {
+        val cpp = transpileSource(
+            """
+            class AppException(message: String) : Exception(message)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class AppException : public std::exception {
+                std::string _what;
+            public:
+
+                AppException(std::string message) : _what(message) {}
+
+                const char* what() const noexcept override { return _what.c_str(); }
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `class extending IllegalArgumentException generates valid C++ class extending std-invalid-argument`() {
+        val cpp = transpileSource(
+            """
+            class ValidationException(message: String) : IllegalArgumentException(message)
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class ValidationException : public std::invalid_argument {
+            public:
+
+                ValidationException(std::string message) : std::invalid_argument(message) {}
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `custom exception class can be thrown and caught`() {
+        val cpp = transpileSource(
+            """
+            class DomainException(message: String) : RuntimeException(message)
+
+            fun test(): String {
+                try {
+                    throw DomainException("domain error")
+                } catch (e: DomainException) {
+                    return e.message
+                }
+                return "ok"
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "class DomainException : public std::runtime_error {")
+        assertContains(cpp, "throw DomainException(\"domain error\");")
+        assertContains(cpp, "catch (DomainException& e)")
+        assertContains(cpp, "e.what()")
+    }
 }

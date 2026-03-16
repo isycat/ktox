@@ -54,13 +54,28 @@ object CppClassTranspiler : KtClassTranspiler {
             .filterIsInstance<KtSuperTypeEntry>()
             .mapNotNull { it.typeReference?.text?.substringBefore("<")?.trim() }
 
-        val allBases = listOfNotNull(superClass) + extraBases
+        // Map the super-class name through the type mapper so that Kotlin exception types
+        // (e.g. RuntimeException → std::runtime_error) resolve to their C++ equivalents.
+        val mappedSuperClass = superClass?.let { fileTranspiler.mapType(it) }
+
+        // std::exception has no message-accepting constructor. When a Kotlin class extends
+        // Exception/Throwable (→ std::exception) with a message argument, we store the
+        // message in a private `_what` field and provide a `what()` override instead of
+        // attempting to pass the message to the base constructor (which would not compile).
+        val isExceptionBaseWithMsg = mappedSuperClass == "std::exception" && superCtorArgs.isNotEmpty()
+
+        val allBases = listOfNotNull(mappedSuperClass ?: superClass) +
+            extraBases.map { fileTranspiler.mapType(it) }
         val classHeader = if (allBases.isNotEmpty()) {
             "class $name : ${allBases.joinToString(", ") { "public $it" }}"
         } else {
             "class $name"
         }
         writer.beginBlock(classHeader)
+        // Private backing field for the exception message, emitted before `public:`.
+        if (isExceptionBaseWithMsg) {
+            writer.line("std::string _what;")
+        }
         writer.dedent()
         writer.line("public:")
         writer.indent()
@@ -126,7 +141,14 @@ object CppClassTranspiler : KtClassTranspiler {
                 val pName = it.nativeName() ?: it.name ?: "_"
                 "$pName(${it.name ?: "_"})" 
             }
-            val superInit = if (superClass != null && superCtorArgs.isNotEmpty()) "$superClass($superCtorArgs)" else ""
+            val superInit = when {
+                // std::exception base: store message in `_what` instead of calling a non-existent
+                // message constructor on std::exception.
+                isExceptionBaseWithMsg -> "_what($superCtorArgs)"
+                mappedSuperClass != null && superCtorArgs.isNotEmpty() -> "$mappedSuperClass($superCtorArgs)"
+                superClass != null && superCtorArgs.isNotEmpty() -> "$superClass($superCtorArgs)"
+                else -> ""
+            }
             val initParts = listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
             writer.line()
@@ -243,6 +265,12 @@ object CppClassTranspiler : KtClassTranspiler {
                     }
                 }
             }
+        }
+
+        // what() override for exception classes extending std::exception with a message.
+        // std::exception has no message storage, so we override what() to return _what.
+        if (isExceptionBaseWithMsg) {
+            writer.line("const char* what() const noexcept override { return _what.c_str(); }")
         }
 
         // Virtual destructor for open/abstract/sealed classes

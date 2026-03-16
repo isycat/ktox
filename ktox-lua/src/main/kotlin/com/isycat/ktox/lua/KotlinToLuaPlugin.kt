@@ -65,6 +65,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
         project.tasks.register("runLuaTests", RunLuaTestsTask::class.java) { task ->
             task.luaDirectory.convention(extension.outputDirectory)
             task.luaTestDirectory.convention(extension.luaTestDirectory)
+            task.resultsDirectory.convention(project.layout.buildDirectory.dir("test-results/runLuaTests"))
             task.dependsOn("transpileKotlinToLua")
             task.description =
                 "Runs Lua test files found in the lua test directory using the bundled LuaJ interpreter."
