@@ -1163,17 +1163,37 @@ class CppExpressionTranspiler(
     override fun isKnownNonConstructorCall(callee: String?): Boolean = false
 
     override fun transpileFunctionCall(e: KtCallExpression, context: TranspilerContext): String {
-        val callee = e.calleeExpression?.text ?: return ""
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
-        return "$callee($args)"
+
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveNativeName(calleeName) ?: callee
+        } else {
+            callee
+        }
+
+        return "$resolvedCallee($args)"
     }
 
     override fun transpileConstructorCall(e: KtCallExpression, context: TranspilerContext): String {
-        val callee = e.calleeExpression?.text ?: return ""
+        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
-        return "$callee$typeArgsPart($args)"
+
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveNativeName(calleeName) ?: callee
+        } else {
+            callee
+        }
+
+        return "$resolvedCallee$typeArgsPart($args)"
     }
 
     override fun transpileBinary(e: KtBinaryExpression, context: TranspilerContext): String =
