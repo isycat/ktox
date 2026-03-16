@@ -8,6 +8,9 @@ import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtConstructor
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
@@ -584,13 +587,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
         if (isKnownNonConstructorCall(callee)) return transpileFunctionCall(e, context)
+
+        // Try resolution first to avoid heuristic mistakes
+        val resolved = callee?.let { resolveSourceSymbol(it) }
         val isConstructor =
-            e.isConstructorCall() ||
-                // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
-                // third-party classes). BindingContext returns false when it cannot resolve the
-                // call; a simple unqualified uppercase name with no type args is treated as a
-                // constructor call in that case.
-                (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
+            when (resolved) {
+                is KtClass -> true
+                is KtConstructor<*> -> true
+                is KtNamedFunction -> false
+                else -> {
+                    // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
+                    // third-party classes). BindingContext returns false when it cannot resolve the
+                    // call; a simple unqualified uppercase name with no type args is treated as a
+                    // constructor call in that case.
+                    e.isConstructorCall() || (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
+                }
+            }
         if (!isConstructor) return transpileFunctionCall(e, context)
 
         // Core: Kotlin value/inline classes and typealiases are transparent wrappers
