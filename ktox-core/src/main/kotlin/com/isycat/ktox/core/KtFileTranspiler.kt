@@ -316,7 +316,7 @@ abstract class KtFileTranspiler(
         return null
     }
 
-    private fun resolveFqn(
+    fun resolveFqn(
         shortName: String,
         file: KtFile,
     ): String? {

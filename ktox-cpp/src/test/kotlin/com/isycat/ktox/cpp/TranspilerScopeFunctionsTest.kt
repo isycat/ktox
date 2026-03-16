@@ -273,4 +273,19 @@ class TranspilerScopeFunctionsTest {
             "println(it) must appear exactly once (not duplicated)"
         }
     }
+
+    @Test
+    fun `regular function with trailing lambda`() {
+        val cpp = transpileSource(
+            """
+            fun custom(x: Int, block: (Int) -> Unit) {
+                block(x)
+            }
+            fun test() {
+                custom(10) { println(it) }
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "custom(10, [&](auto& it)")
+    }
 }

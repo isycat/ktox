@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.AsImplicitReturn
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
@@ -1019,7 +1020,7 @@ class CppExpressionTranspiler(
 
         // `with(obj) { ... }` → `ktox::with(obj, [&](auto& self) { return ...; })`
         if (callee == "with") {
-            val objArg = e.valueArguments.firstOrNull()?.getArgumentExpression()
+            val objArg = e.valueArguments.firstOrNull { it.getArgumentExpression() !is KtLambdaExpression }?.getArgumentExpression()
             val objExpr = objArg?.let { asExpression(it, context) } ?: ""
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
@@ -1035,6 +1036,7 @@ class CppExpressionTranspiler(
 
         // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
         if (callee == "repeat") {
+            val regularArgs = buildCallArgList(e, context)
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
@@ -1042,7 +1044,7 @@ class CppExpressionTranspiler(
                 val innerCtx = context.makeInner(innerWriter, innerExpr)
                 lambdaArg.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
                 val lambdaStr = "[&](int32_t __i) {\n${innerWriter}}"
-                return "ktox::repeat($args, $lambdaStr)"
+                return "ktox::repeat($regularArgs, $lambdaStr)"
             }
         }
 
@@ -1080,34 +1082,15 @@ class CppExpressionTranspiler(
 
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
-        // Include any trailing lambda as the last argument (for user-defined HOFs
-        // called with trailing lambda syntax, e.g. `transform(x) { it + 1 }`).
-        val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
-        val allArgs = if (trailingLambda != null) {
-            val lambdaStr = transpileLambda(trailingLambda, context)
-            if (args.isEmpty()) lambdaStr else "$args, $lambdaStr"
-        } else {
-            args
-        }
-        return "$callee$typeArgsPart($allArgs)"
+        return "$callee$typeArgsPart($args)"
     }
 
     private fun buildArgList(e: KtCallExpression, context: TranspilerContext): String {
-        // Trailing lambdas (outside parentheses) appear in BOTH lambdaArguments AND
-        // valueArguments due to a PSI quirk.  We exclude them from valueArguments here
-        // to avoid double-counting; they are handled separately at each call site.
-        // Lambdas passed inside parentheses (non-trailing) appear only in valueArguments
-        // and must be transpiled normally.
-        val trailingLambdaExprs: Set<KtLambdaExpression> =
-            e.lambdaArguments.mapNotNull { it.getLambdaExpression() }.toSet()
-        return e.valueArguments
-            .filter { va ->
-                val argExpr = va.getArgumentExpression()
-                argExpr !is KtLambdaExpression || argExpr !in trailingLambdaExprs
-            }
-            .joinToString(", ") {
-                it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
-            }
+        val reordered = KtArgumentReorderer.reorderArguments(e, fileTranspiler)
+        val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
+
+        return (reordered + trailingLambdas)
+            .joinToString(", ") { asExpression(it, context) }
     }
 
     private fun buildTypeArgString(e: KtCallExpression): String =

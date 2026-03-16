@@ -1,0 +1,86 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtLambdaExpression
+
+/**
+ * Utility to reorder Kotlin call arguments to match the parameter order of the
+ * resolved function or constructor.
+ */
+object KtArgumentReorderer {
+    /**
+     * Reorders arguments of [call] to match the parameter order of the function/constructor.
+     *
+     * @param call The call expression whose arguments are being reordered.
+     * @param fileTranspiler The transpiler for the file containing the call, used for symbol resolution.
+     * @return A list of [KtExpression] objects in the correct order, with nulls for missing arguments.
+     */
+    fun reorderArguments(
+        call: KtCallExpression,
+        fileTranspiler: KtFileTranspiler,
+    ): List<KtExpression?> {
+        val args = call.valueArguments
+        if (args.isEmpty()) return emptyList()
+
+        // Trailing lambdas (outside parentheses) appear in BOTH lambdaArguments AND
+        // valueArguments due to a PSI quirk. We exclude them from valueArguments here
+        // to avoid double-counting; they are handled separately at each call site.
+        val trailingLambdaExprs: Set<KtLambdaExpression> =
+            call.lambdaArguments.mapNotNull { it.getLambdaExpression() }.toSet()
+
+        val filteredArgs =
+            args.filter { va ->
+                val argExpr = va.getArgumentExpression()
+                argExpr !is KtLambdaExpression || argExpr !in trailingLambdaExprs
+            }
+
+        // If there are no named arguments, return expressions as-is.
+        if (filteredArgs.none { it.isNamed() }) return filteredArgs.map { it.getArgumentExpression() }
+
+        // Resolve the function/constructor to get parameter names.
+        val paramNames = KtSymbolResolver.resolveParameterNames(call, fileTranspiler)
+
+        if (paramNames.isEmpty()) return filteredArgs.map { it.getArgumentExpression() }
+
+        val rearranged = Array<KtExpression?>(paramNames.size) { null }
+        val unmatched = mutableListOf<KtExpression?>()
+
+        for (i in filteredArgs.indices) {
+            val arg = filteredArgs[i]
+            val expr = arg.getArgumentExpression()
+            val name = arg.getArgumentName()?.asName?.asString()
+
+            if (name != null) {
+                val idx = paramNames.indexOfFirst { it == name }
+                if (idx != -1) {
+                    rearranged[idx] = expr
+                } else {
+                    // Try to match "argN" fallback for reflection-based names
+                    val argNMatch = Regex("arg(\\d+)").matchEntire(name)
+                    val argNIdx = argNMatch?.groupValues?.get(1)?.toIntOrNull()
+                    if (argNIdx != null && argNIdx < rearranged.size) {
+                        rearranged[argNIdx] = expr
+                    } else {
+                        unmatched.add(expr)
+                    }
+                }
+            } else {
+                // Positional argument
+                if (i < rearranged.size) {
+                    rearranged[i] = expr
+                } else {
+                    unmatched.add(expr)
+                }
+            }
+        }
+
+        val result = mutableListOf<KtExpression?>()
+        for (item in rearranged) {
+            if (item != null) result.add(item)
+        }
+        result.addAll(unmatched)
+
+        return result
+    }
+}
