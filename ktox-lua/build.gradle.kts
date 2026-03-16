@@ -48,8 +48,9 @@ kotlin {
     jvmToolchain(21)
 }
 
-tasks.named("test") {
+tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
+    useJUnit()
 }
 
 gradlePlugin {
