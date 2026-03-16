@@ -354,10 +354,8 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ): String {
         val callee = call.calleeExpression?.text ?: return ""
-        val args =
-            call.valueArguments.joinToString(", ") {
-                context.expression(it.getArgumentExpression())
-            }
+        val exprTranspiler = context.expressionTranspiler as LuaExpressionTranspiler
+        val args = exprTranspiler.transpileArgs(call, context)
         return "$callee:new($args)"
     }
 }

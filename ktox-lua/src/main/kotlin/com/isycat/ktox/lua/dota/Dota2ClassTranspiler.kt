@@ -70,10 +70,8 @@ class Dota2ClassTranspiler : KtClassTranspiler {
         // Dota 2 classes emit a plain ClassName(args) call for construction,
         // because the class({}) idiom installs a __call metamethod.
         val callee = call.calleeExpression?.text ?: return ""
-        val args =
-            call.valueArguments.joinToString(", ") {
-                context.expression(it.getArgumentExpression())
-            }
+        val exprTranspiler = context.expressionTranspiler as com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler
+        val args = exprTranspiler.transpileArgs(call, context)
         return "$callee($args)"
     }
 }
