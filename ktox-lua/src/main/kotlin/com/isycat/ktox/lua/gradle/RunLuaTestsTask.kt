@@ -303,7 +303,8 @@ abstract class RunLuaTestsTask : DefaultTask() {
                     "Lua tests: $totalPass passed, $totalFail failed" +
                         (if (totalFileErrors > 0) ", $totalFileErrors file error(s)" else ""),
                 )
-                logger.lifecycle("JUnit XML reports written to: ${resultsDir.absolutePath}")
+                val htmlIndex = htmlReportsDirectory.get().asFile.resolve("index.html")
+                logger.lifecycle("HTML test report: ${htmlIndex.toURI()}")
 
                 if (totalFail > 0 || totalFileErrors > 0) {
                     val msg =

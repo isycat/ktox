@@ -90,6 +90,13 @@ class KotlinToLuaPlugin : Plugin<Project> {
             check.dependsOn("runLuaTests")
         }
 
+        // Wire runLuaTests into the test lifecycle so that `./gradlew test`
+        // (and IntelliJ's "Run Tests" action, which targets the `test` task)
+        // also executes Lua tests and emits per-test events to the Tooling API.
+        project.tasks.matching { it.name == "test" }.configureEach { test ->
+            test.dependsOn("runLuaTests")
+        }
+
         // When failOnKotlinErrors is true (default), make transpileKotlinToLua
         // depend on compileKotlin so that the transpiler task is skipped (and
         // the build fails) when there are Kotlin compilation errors.
