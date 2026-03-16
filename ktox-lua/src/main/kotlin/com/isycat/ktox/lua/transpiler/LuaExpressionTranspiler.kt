@@ -11,6 +11,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
+import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -376,8 +377,93 @@ class LuaExpressionTranspiler(
     override fun transpileNull(): String = "nil"
 
     /**
-     * Transpiles any other expression that doesn't have a specialized method.
+     * Intercepts null-safe expressions used as statements to emit `ktox_safe_call(receiver, fn)`
+     * instead of the double-evaluation `X ~= nil and f(X) or nil` pattern.
+     *
+     * The double-evaluation is only safe when `X` is a simple variable, but is dangerously
+     * wrong when `X` is a complex expression (e.g. a function call), since it invokes the
+     * function twice.  `ktox_safe_call` passes `X` once as a Lua argument and the Lua VM
+     * evaluates it exactly once.
+     *
+     * Only triggers when the expression is a direct child of a [KtBlockExpression]
+     * (i.e. a standalone statement), so expression-context uses such as
+     * `val result = x?.let { ... }` are unaffected.
      */
+    override fun transpile(element: KtExpression, context: TranspilerContext) {
+        if (element is KtSafeQualifiedExpression && element.parent is KtBlockExpression) {
+            getTranspilerWriter().sourceLineHint = element.kotlinLine()
+            if (transpileSafeDotAsStatement(element, context)) return
+        }
+        super<KtExpressionTranspiler>.transpile(element, context)
+    }
+
+    /**
+     * Emits a statement-level null-safe call using `ktox_safe_call`.
+     * Returns `true` when the expression was handled and written to the writer,
+     * or `false` when the caller should fall back to the expression-level path.
+     */
+    private fun transpileSafeDotAsStatement(
+        e: KtSafeQualifiedExpression,
+        context: TranspilerContext,
+    ): Boolean {
+        val selectorCall = e.selectorExpression as? KtCallExpression ?: return false
+        val funcName =
+            (selectorCall.calleeExpression as? KtNameReferenceExpression)
+                ?.getReferencedName() ?: return false
+
+        val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver =
+            if (rawReceiver != null) {
+                stdlibReceiverMappings[rawReceiver]
+                    ?: transpileExpression(e.receiverExpression, context)
+            } else {
+                transpileExpression(e.receiverExpression, context)
+            }
+
+        // apply/run: lambda body uses `self` as the implicit receiver, so transpile with
+        // transpileBody (matching the expression-level handling in transpileSafeDot).
+        if (funcName == "apply" || funcName == "run") {
+            val lambda =
+                selectorCall.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: selectorCall.valueArguments
+                        .firstOrNull()
+                        ?.getArgumentExpression() as? KtLambdaExpression
+            if (lambda != null) {
+                val outerIndent = writer.indentOf(writer.currentIndent)
+                writer.indent()
+                val body = transpileBody(lambda.bodyExpression, context)
+                writer.dedent()
+                writer.line("ktox_safe_call($receiver, function(self)\n$body\n${outerIndent}end)")
+                return true
+            }
+        }
+
+        // let/also/takeIf (SCOPE_FUNCTIONS): the lambda is a regular argument — transpileArgs
+        // handles the function(it)/function(param) wrapping.
+        if (funcName in KotlinMetadata.SCOPE_FUNCTIONS) {
+            val args = transpileArgs(selectorCall, context)
+            writer.line(
+                if (args.isEmpty()) "ktox_safe_call($receiver)" else "ktox_safe_call($receiver, $args)",
+            )
+            return true
+        }
+
+        // Other isKtoxLibFunction calls (iterable, map, string functions): desugar via
+        // emitNullSafeBlock so call semantics are preserved while avoiding double evaluation.
+        // The empty callback is intentional: as a statement the final temp variable's value
+        // is discarded, so there is nothing to assign or return.
+        if (isKtoxLibFunction(funcName)) {
+            val chain = e.extractNullSafeChain()
+            if (chain != null) {
+                emitNullSafeBlock(chain, context) { /* result discarded — statement use */ }
+                return true
+            }
+        }
+
+        return false
+    }
+
+
     override fun transpileOther(
         e: KtExpression?,
         context: TranspilerContext,
