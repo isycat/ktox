@@ -50,6 +50,7 @@ import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
@@ -129,7 +130,7 @@ class LuaExpressionTranspiler(
      * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
      * symbol-lookup implementation shared by all language modules.
      */
-    override fun resolveSourceSymbol(name: String): org.jetbrains.kotlin.psi.KtNamedDeclaration? =
+    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? =
         fileTranspiler?.resolveSymbol(name)
 
     /**
@@ -228,68 +229,6 @@ class LuaExpressionTranspiler(
     }
 
     // ── Legacy private helpers (still used by transpileDot / transpileSafeDot) ─
-    private fun getReceiverFqn(receiver: KtExpression?): String? {
-        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
-            receiver.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiver as? KtThisExpression)?.let {
-            ownerClass?.name
-        } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
-
-        if (receiverType == null) return null
-
-        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
-        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
-        if (receiverType.contains('.')) return receiverType
-
-        return fileTranspiler?.let { ft ->
-            val imports = ft.file.importDirectives
-            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-            imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-        } ?: receiverType
-    }
-
-    private fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
-        val resolved = resolveSourceSymbol(name)
-        val receiverFqn = if (receiverType != null) {
-            fileTranspiler?.let { ft ->
-                val imports = ft.file.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString() ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else null
-
-        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
-    }
-
-    /**
-     * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`, consulting:
-     * 1. Local-scope type of the receiver (e.g. function-parameter type annotation).
-     * 2. PSI symbol lookup across all source files (via [resolveSourceSymbol]).
-     * 3. Classpath reflection fallback (for cross-module dependencies where source
-     *    is unavailable but the compiled class is on the classpath).
-     *
-     * When the receiver type cannot be determined from local scope the implementation
-     * falls back to `getReceiverFqn`, which uses the receiver name as a type hint —
-     * effective for Kotlin `object` singletons imported from other modules.
-     */
-    private fun resolveCallNativeName(funcName: String, receiverExpr: KtExpression?): String? {
-        val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
-            receiverExpr.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
-        val resolved = resolveSourceSymbol(funcName)
-        val receiverFqn = if (receiverType != null) {
-            fileTranspiler?.let { ft ->
-                val imports = ft.file.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString()
-                    ?: if (ft.file.packageFqName.asString().isNotEmpty()) "${ft.file.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else {
-            getReceiverFqn(receiverExpr)
-        }
-        return resolveNativeName(resolved, funcName, receiverFqn, null)
-    }
-
     val operatorOverloadClasses: Map<String, Set<String>>
         get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
 
@@ -386,7 +325,7 @@ class LuaExpressionTranspiler(
         val resolved = resolveSourceSymbol(propName)
 
         // Core annotation-driven lookup (@get:NativeName / @set:NativeName / classpath).
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, fileTranspiler?.file)
         if (access.isFunctionCall) return access
 
         // Lua-specific: a property with a custom getter/setter body is routed through
@@ -1142,7 +1081,7 @@ class LuaExpressionTranspiler(
                 val propName = selector.getReferencedName()
                 val receiverFqn = getReceiverFqn(e.receiverExpression)
                 val resolved = resolveSourceSymbol(propName)
-                val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+                val access = resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler?.file)
 
                 when {
                     access.isFunctionCall -> {
@@ -1297,7 +1236,7 @@ class LuaExpressionTranspiler(
                 val propName = selector.getReferencedName()
                 val receiverFqn = getReceiverFqn(e.receiverExpression)
                 val resolved = resolveSourceSymbol(propName)
-                val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+                val access = resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler?.file)
                 val accessExpr = when {
                     access.isFunctionCall -> "$receiver:${access.name}()"
                     access.name != propName -> "$receiver.${access.name}"
@@ -1338,7 +1277,8 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
-        val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
+        val calleeName = calleeRef?.getReferencedName()
+        val callee = calleeName ?: transpileExpression(e.calleeExpression, context)
         val args = transpileArgs(e, context)
 
         val chain = singleArgNullSafeChain(e)
@@ -1359,8 +1299,15 @@ class LuaExpressionTranspiler(
             return ""
         }
 
+        // Resolve NativeName for simple (unqualified) calls
+        val resolvedCallee = if (calleeName != null) {
+            resolveCallNativeName(calleeName, null) ?: callee
+        } else {
+            callee
+        }
+
         // with(receiver) { ... } → (function(self) body end)(receiver)
-        if (callee == "with" && e.valueArguments.isNotEmpty()) {
+        if (resolvedCallee == "with" && e.valueArguments.isNotEmpty()) {
             val receiverExpression = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
             val lambda =
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -1377,7 +1324,7 @@ class LuaExpressionTranspiler(
         // run { ... } → (function() body end)()
         // Note: in Kotlin PSI, e.valueArguments includes trailing lambda arguments.
         // A bare `run { ... }` has no explicit args and exactly one trailing lambda.
-        if (callee == "run") {
+        if (resolvedCallee == "run") {
             val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             val hasOnlyLambdaArgs = e.valueArguments.size == e.lambdaArguments.size
             if (lambda != null && hasOnlyLambdaArgs) {
@@ -1390,19 +1337,19 @@ class LuaExpressionTranspiler(
         }
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
-        val stdlibLua = stdlibCallMappings[callee]
+        val stdlibLua = stdlibCallMappings[resolvedCallee]
         if (calleeRef != null && stdlibLua != null) {
             return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
-        if (calleeRef != null && callee in KotlinMetadata.LIST_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS) {
             return "{$args}"
         }
 
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
         // Each argument should be a `key to value` pair expression.
-        if (calleeRef != null && callee in KotlinMetadata.MAP_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS) {
             val pairs =
                 e.valueArguments.joinToString(", ") { arg ->
                     val argExpression = arg.getArgumentExpression()
@@ -1422,8 +1369,8 @@ class LuaExpressionTranspiler(
             return "{$pairs}"
         }
 
-        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, callee, e.calleeExpression)
-        return if (invokeOverload != null) "$callee:invoke($args)" else "$callee($args)"
+        val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
+        return if (invokeOverload != null) "$resolvedCallee:invoke($args)" else "$resolvedCallee($args)"
     }
 
     /**

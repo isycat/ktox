@@ -99,9 +99,33 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
     end
 end
 
+
 -- -------------------------------------------------------------------------
--- Scope functions
+-- Standard functions
 -- -------------------------------------------------------------------------
+
+-- println: standard print with newline.
+function println(...)
+    print(...)
+end
+
+-- print: changed to not do newline, uses io.write if available,
+-- otherwise fallbacks to print.
+-- Note: many embedded Lua environments (like Dota 2) only have print()
+-- and it always appends a newline. In those cases, this cannot avoid the newline.
+function print(...)
+    if io and io.write then
+        local args = {...}
+        for i, v in ipairs(args) do
+            io.write(tostring(v))
+            if i < #args then
+                io.write("\t")
+            end
+        end
+    else
+        _G.print(...)
+    end
+end
 
 -- Kotlin `also`: calls fn(obj), then returns obj.
 function ktox_also(obj, fn)
@@ -576,14 +600,18 @@ function ktox_minus(t, elem)
     return r
 end
 
--- plusAssign: implements Kotlin's `+=` operator for both numeric and collection types.
+-- plusAssign: implements Kotlin's `+=` operator for both numeric, string, and collection types.
 -- • number += number → arithmetic addition
+-- • string += string → concatenation
 -- • list   += element → new list with element appended  (rebinds the variable)
 -- • list   += list    → concatenated list               (rebinds the variable)
 -- • map    += pair    → new map with the pair inserted  (rebinds the variable)
 -- • map    += map     → merged map                      (rebinds the variable)
 -- Intended usage: `left = ktox_plusAssign(left, right)`
 function ktox_plusAssign(left, right)
+    if type(left) == "string" or type(right) == "string" then
+        return tostring(left) .. tostring(right)
+    end
     if type(left) ~= "table" then
         return left + right
     end
