@@ -347,7 +347,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
         // Core: @NativeName resolution via PSI symbol lookup across all source files.
         val resolved = resolveSourceSymbol(name)
-        val nativeName = resolveNativeName(resolved, name, null, null)
+        val nativeName = resolveNativeName(resolved, name, null, null, getSourceFile())
             // A native name containing '(' is a function-call getter expression (e.g.
             // "GetFoo()") and is not valid as a bare name reference. Filter it out here;
             // it will be picked up correctly inside transpileDot / transpileSafeDot.
@@ -367,6 +367,72 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // Language module renders the already-resolved name (adds qualifiers, stdlib
         // remappings, etc.).
         return transpileResolvedName(expression, effectiveName, context)
+    }
+
+    /**
+     * Resolves the fully-qualified name (FQN) of the receiver of an expression,
+     * consulting:
+     * 1. Local-scope type of the receiver (e.g. function-parameter type annotation).
+     * 2. This expression (current class name).
+     * 3. Guessing from the receiver name if it's a class/object name.
+     */
+    fun getReceiverFqn(receiver: KtExpression?): String? {
+        if (receiver == null) return null
+        val ownerClass = getOwnerClass()
+        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
+            receiver.resolveLocalVariableType(it.getReferencedName())
+        } ?: (receiver as? KtThisExpression)?.let {
+            ownerClass?.name
+        } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
+
+        if (receiverType == null) return null
+
+        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
+        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
+        if (receiverType.contains('.')) return receiverType
+
+        val f = getSourceFile() ?: return receiverType
+        val imports = f.importDirectives
+        val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+        return imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+    }
+
+    /**
+     * Resolves the `@NativeName` for a symbol, optionally with a receiver type.
+     */
+    fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
+        val resolved = resolveSourceSymbol(name)
+        val receiverFqn = if (receiverType != null) {
+            getSourceFile()?.let { f ->
+                val imports = f.importDirectives
+                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+            } ?: receiverType
+        } else null
+
+        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget, getSourceFile())
+    }
+
+    /**
+     * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
+     */
+    fun resolveCallNativeName(funcName: String, receiverExpr: KtExpression?): String? {
+        val ownerClass = getOwnerClass()
+        val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
+            receiverExpr.resolveLocalVariableType(it.getReferencedName())
+        } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
+        val resolved = resolveSourceSymbol(funcName)
+        val receiverFqn = if (receiverType != null) {
+            getSourceFile()?.let { f ->
+                val imports = f.importDirectives
+                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                imported?.importedFqName?.asString()
+                    ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+            } ?: receiverType
+        } else {
+            getReceiverFqn(receiverExpr)
+        }
+        return resolveNativeName(resolved, funcName, receiverFqn, null, getSourceFile())
     }
 
     /**

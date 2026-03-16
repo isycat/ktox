@@ -41,74 +41,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         context.writer.line(asExpression(element, context))
     }
 
-    private fun resolveSymbol(name: String, allFiles: List<KtFile>): org.jetbrains.kotlin.psi.KtNamedDeclaration? {
-        // First pass: exact name match in all files (top-level or class members)
-        for (file in allFiles) {
-            for (decl in file.declarations) {
-                if (decl is org.jetbrains.kotlin.psi.KtNamedDeclaration && decl.name == name) return decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        if (member is org.jetbrains.kotlin.psi.KtNamedDeclaration && member.name == name) return member
-                    }
-                }
-            }
-        }
-        
-        // Second pass: handle FQN match
-        for (file in allFiles) {
-            val pkg = file.packageFqName.asString()
-            for (decl in file.declarations) {
-                val declName = (decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
-                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
-                if (fqn == name) return decl as? org.jetbrains.kotlin.psi.KtNamedDeclaration
-                
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        val memberName = (member as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name ?: continue
-                        val memberFqn = "$fqn.$memberName"
-                        if (memberFqn == name) return member as? org.jetbrains.kotlin.psi.KtNamedDeclaration
-                    }
-                }
-            }
-        }
-        return null
-    }
-
-    private fun getReceiverFqn(receiver: KtExpression?, allFiles: List<KtFile>, file: KtFile?): String? {
-        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
-            receiver.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiver as? KtThisExpression)?.let {
-            // Find the class containing this expression
-            var current = receiver.parent
-            while (current != null && current !is KtClassOrObject) {
-                current = current.parent
-            }
-            (current as? KtClassOrObject)?.name
-        } ?: return null
-
-        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
-        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
-        if (receiverType.contains('.')) return receiverType
-
-        return file?.let { f ->
-            val imports = f.importDirectives
-            val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-            imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
-        } ?: receiverType
-    }
-
-    private fun resolveNativeName(name: String, allFiles: List<KtFile>, receiverType: String? = null, useSiteTarget: String? = null, file: KtFile? = null): String? {
-        val resolved = resolveSymbol(name, allFiles)
-        val receiverFqn = if (receiverType != null) {
-            file?.let { f ->
-                val imports = f.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else null
-
-        return resolveNativeName(resolved, name, receiverFqn, useSiteTarget)
-    }
 
     /**
      * Transpiles a binary expression and returns its Lua representation.
@@ -120,12 +52,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     ): String {
         val expressionTranspiler = context.expressionTranspiler
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler
-        val allFiles = luaTranspiler?.let {
-            val field = LuaExpressionTranspiler::class.java.getDeclaredField("allFiles")
-            field.isAccessible = true
-            @Suppress("UNCHECKED_CAST")
-            field.get(it) as List<KtFile>
-        } ?: emptyList()
         val operatorOverloadClasses = luaTranspiler?.operatorOverloadClasses ?: emptyMap()
         val primitiveExtensionFunctions = luaTranspiler?.primitiveExtensionFunctions ?: emptyMap()
 
@@ -410,12 +336,15 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                 }
                             if (varType != null && opText in (operatorOverloadClasses[varType] ?: emptySet())) {
                                 // Infix member method dispatch: a:method(b)
-                                "$left:$opText($right)"
+                                val nativeName = expressionTranspiler.resolveCallNativeName(opText, e.left) ?: opText
+                                "$left:$nativeName($right)"
                             } else {
                                 // Top-level infix function (possibly mapped to a Lua name)
                                 // or unknown: fallback to free function call.
-                                val luaName = primitiveExtensionFunctions[opText] ?: opText
-                                "$luaName($left, $right)"
+                                val nativeName = expressionTranspiler.resolveCallNativeName(opText, null)
+                                    ?: primitiveExtensionFunctions[opText]
+                                    ?: opText
+                                "$nativeName($left, $right)"
                             }
                         }
                     }
@@ -454,7 +383,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (varType == null) return null
         val ops = operatorOverloadClasses[varType] ?: emptySet()
         if (methodName !in ops) return null
-        return "$left:$methodName($right)"
+        val expressionTranspiler = context.expressionTranspiler
+        val nativeName = expressionTranspiler.resolveCallNativeName(methodName, lhs) ?: methodName
+        return "$left:$nativeName($right)"
     }
 
     /**
