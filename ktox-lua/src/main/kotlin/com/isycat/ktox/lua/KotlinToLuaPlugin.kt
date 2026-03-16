@@ -66,6 +66,12 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.luaDirectory.convention(extension.outputDirectory)
             task.luaTestDirectory.convention(extension.luaTestDirectory)
             task.resultsDirectory.convention(project.layout.buildDirectory.dir("test-results/runLuaTests"))
+            task.binaryResultsDirectory.convention(
+                project.layout.buildDirectory.dir("test-results/runLuaTests/binary"),
+            )
+            task.htmlReportsDirectory.convention(
+                project.layout.buildDirectory.dir("reports/tests/runLuaTests"),
+            )
             task.dependsOn("transpileKotlinToLua")
             task.description =
                 "Runs Lua test files found in the lua test directory using the bundled LuaJ interpreter."
@@ -82,6 +88,13 @@ class KotlinToLuaPlugin : Plugin<Project> {
         // `./gradlew build` (which runs check) also runs the Lua test suite.
         project.tasks.matching { it.name == "check" }.configureEach { check ->
             check.dependsOn("runLuaTests")
+        }
+
+        // Wire runLuaTests into the test lifecycle so that `./gradlew test`
+        // (and IntelliJ's "Run Tests" action, which targets the `test` task)
+        // also executes Lua tests and emits per-test events to the Tooling API.
+        project.tasks.matching { it.name == "test" }.configureEach { test ->
+            test.dependsOn("runLuaTests")
         }
 
         // When failOnKotlinErrors is true (default), make transpileKotlinToLua
