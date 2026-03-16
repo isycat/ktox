@@ -17,55 +17,13 @@ import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.KtAnnotatedExpression
-import org.jetbrains.kotlin.psi.KtArrayAccessExpression
-import org.jetbrains.kotlin.psi.KtBinaryExpression
-import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
-import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
-import org.jetbrains.kotlin.psi.KtBreakExpression
-import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
-import org.jetbrains.kotlin.psi.KtConstantExpression
-import org.jetbrains.kotlin.psi.KtContinueExpression
-import org.jetbrains.kotlin.psi.KtCatchClause
-import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
-import org.jetbrains.kotlin.psi.KtDoWhileExpression
-import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
-import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
-import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtForExpression
-import org.jetbrains.kotlin.psi.KtFunctionLiteral
-import org.jetbrains.kotlin.psi.KtIfExpression
-import org.jetbrains.kotlin.psi.KtIsExpression
-import org.jetbrains.kotlin.psi.KtLabeledExpression
-import org.jetbrains.kotlin.psi.KtLambdaExpression
-import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
-import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
-import org.jetbrains.kotlin.psi.KtParenthesizedExpression
-import org.jetbrains.kotlin.psi.KtPostfixExpression
-import org.jetbrains.kotlin.psi.KtPrefixExpression
-import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtQualifiedExpression
-import org.jetbrains.kotlin.psi.KtReturnExpression
-import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
-import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
-import org.jetbrains.kotlin.psi.KtStringTemplateExpression
-import org.jetbrains.kotlin.psi.KtThisExpression
-import org.jetbrains.kotlin.psi.KtThrowExpression
-import org.jetbrains.kotlin.psi.KtTryExpression
-import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.psi.*
 
 /**
  * Converts Kotlin PSI expressions and statements to their Lua equivalents.
@@ -170,6 +128,145 @@ class LuaExpressionTranspiler(
         // correctly refers to the native property name when an annotation is present.
         if (isBareClassMemberReference(expression, originalName)) return "self.$resolvedName"
         return resolvedName
+    }
+
+    fun transpileArgs(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val args = e.valueArguments
+        if (args.isEmpty()) return ""
+
+        // If there are no named arguments, output them in the current order.
+        if (args.none { it.isNamed() }) {
+            return args.joinToString(", ") { arg ->
+                transpileExpression(arg.getArgumentExpression(), context)
+            }
+        }
+
+        // Attempt to resolve the function to know the correct parameter order.
+        val callee = e.calleeExpression
+        val resolved =
+            when (callee) {
+                is KtNameReferenceExpression -> resolveSourceSymbol(callee.getReferencedName())
+                is KtDotQualifiedExpression -> {
+                    val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    // Try to resolve the full expression (e.g. dota.createUnitByName)
+                    val resolvedFull = resolveSourceSymbol(callee.text)
+                    if (resolvedFull != null) {
+                        resolvedFull
+                    } else {
+                        // If it's something like dota.createUnitByName, it might be an import.
+                        // resolveSourceSymbol(callee.text) should have handled it if it's in allFiles.
+                        // If not, we try the short name.
+                        name?.let { resolveSourceSymbol(it) }
+                    }
+                }
+                else -> null
+            }
+
+        class ParamInfo(val name: String?)
+        val params: List<ParamInfo> =
+            when (resolved) {
+                is KtNamedFunction -> resolved.valueParameters.map { ParamInfo(it.name) }
+                is KtClass -> resolved.primaryConstructorParameters.map { ParamInfo(it.name) }
+                is KtConstructor<*> -> resolved.valueParameters.map { ParamInfo(it.name) }
+                is KtParameter -> {
+                    // This could be a constructor parameter that is also a property
+                    emptyList()
+                }
+                null -> {
+                    // Try classpath resolution if PSI resolution failed
+                    val calleeText = e.calleeExpression?.text
+                    if (calleeText != null) {
+                        val fqn = resolveFqn(calleeText, getSourceFile()!!)
+                        if (fqn != null) {
+                            try {
+                                val cls = Class.forName(fqn)
+                                // It's a class/constructor
+                                val params = cls.constructors.firstOrNull()?.parameters?.map { ParamInfo(it.name) }
+                                if (params != null) {
+                                    params
+                                } else {
+                                    // Try to find as a top-level function in a Kt file
+                                    val pkg = fqn.substringBeforeLast('.')
+                                    val simpleName = fqn.substringAfterLast('.')
+                                    val ktClsName = "${pkg}.${simpleName.replaceFirstChar { it.titlecase() }}Kt"
+                                    val ktCls = Class.forName(ktClsName)
+                                    ktCls.methods.find { it.name == simpleName }?.parameters?.map { ParamInfo(it.name) } ?: emptyList()
+                                }
+                            } catch (e: Exception) {
+                                // Try to find as a top-level function in a Kt file directly if Class.forName(fqn) failed
+                                try {
+                                    val pkg = fqn.substringBeforeLast('.')
+                                    val simpleName = fqn.substringAfterLast('.')
+                                    val ktClsName = "${pkg}.${simpleName.replaceFirstChar { it.uppercase() }}Kt"
+                                    val ktCls = Class.forName(ktClsName)
+                                    ktCls.methods.find { it.name == simpleName }?.parameters?.map { ParamInfo(it.name) } ?: emptyList()
+                                } catch (e2: Exception) {
+                                    emptyList()
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
+                }
+                else -> {
+                    // If it's a property access that returns a function, we don't have the param names easily.
+                    // But maybe we can resolve the type and find invoke? For now, empty.
+                    emptyList()
+                }
+            }
+
+        if (params.isEmpty()) {
+            return args.joinToString(", ") { arg ->
+                transpileExpression(arg.getArgumentExpression(), context)
+            }
+        }
+
+        // Rearrange arguments based on parameter names.
+        val rearranged = Array<String?>(params.size) { null }
+        val unnamedArgs = mutableListOf<KtValueArgument>()
+
+        for (arg in args) {
+            val name = arg.getArgumentName()?.asName?.asString()
+            val expr = transpileExpression(arg.getArgumentExpression(), context)
+            if (name != null) {
+                val idx = params.indexOfFirst { it.name == name }
+                if (idx != -1) {
+                    rearranged[idx] = expr
+                } else {
+                    // Try to match "argN" if it's a generic parameter name from reflection
+                    val argNMatch = Regex("arg(\\d+)").matchEntire(name)
+                    val argNIdx = argNMatch?.groupValues?.get(1)?.toIntOrNull()
+                    if (argNIdx != null && argNIdx < params.size) {
+                        rearranged[argNIdx] = expr
+                    } else {
+                        unnamedArgs.add(arg)
+                    }
+                }
+            } else {
+                unnamedArgs.add(arg)
+            }
+        }
+
+        // Fill in positional arguments.
+        var unnamedIdx = 0
+        for (i in rearranged.indices) {
+            if (rearranged[i] == null && unnamedIdx < unnamedArgs.size) {
+                rearranged[i] = transpileExpression(unnamedArgs[unnamedIdx++].getArgumentExpression(), context)
+            }
+        }
+
+        // Fill in remaining unnamed arguments that didn't fit into known parameter slots.
+        val result = rearranged.filterNotNull().toMutableList()
+        while (unnamedIdx < unnamedArgs.size) {
+            result.add(transpileExpression(unnamedArgs[unnamedIdx++].getArgumentExpression(), context))
+        }
+        return result.joinToString(", ")
     }
 
     /**

@@ -5,11 +5,7 @@ import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
-import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtIfExpression
-import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.*
 
 /**
  * If [call] has exactly one argument that is a null-safe chain (possibly
@@ -64,10 +60,7 @@ fun LuaExpressionTranspiler.singleExpression(
 fun LuaExpressionTranspiler.transpileArgs(
     e: KtCallExpression,
     context: TranspilerContext,
-): String =
-    e.valueArguments.joinToString(", ") { arg ->
-        transpileExpression(arg.getArgumentExpression(), context)
-    }
+): String = (context.expressionTranspiler as LuaExpressionTranspiler).transpileArgs(e, context)
 
 fun LuaExpressionTranspiler.transpileExpression(
     e: KtExpression?,

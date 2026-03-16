@@ -1,20 +1,16 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.psi.KtAnnotated
-import org.jetbrains.kotlin.psi.KtAnonymousInitializer
-import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtClassBody
-import org.jetbrains.kotlin.psi.KtClassOrObject
-import org.jetbrains.kotlin.psi.KtElement
-import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtFile
-import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
-import org.jetbrains.kotlin.psi.KtParameter
-import org.jetbrains.kotlin.psi.KtProperty
-import org.jetbrains.kotlin.psi.KtWhenExpression
+import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import java.lang.reflect.Method
+import java.lang.reflect.Constructor
+import java.lang.reflect.Parameter
+import java.lang.reflect.Modifier
+import java.net.URLClassLoader
+import java.util.jar.JarFile
+import java.io.File as JFile
+import com.isycat.ktox.annotations.NativeName
+import com.isycat.ktox.core.forName
 import kotlin.reflect.KClass
 
 /**
@@ -472,6 +468,119 @@ abstract class KtFileTranspiler(
                 }
             }
         }
+
+        // Third pass: Classpath fallback
+        // If 'name' is already an FQN (contains a dot), use it; otherwise resolve via imports
+        val fqn = if (name.contains('.')) name else resolveFqn(name, file)
+        if (fqn != null) {
+            val cls = forName(fqn)
+            if (cls != null) {
+                return createKtClassMock(cls)
+            }
+            // Maybe it's a top-level function in a Kt-file class
+            val lastDot = fqn.lastIndexOf('.')
+            if (lastDot != -1) {
+                val pkg = fqn.substring(0, lastDot)
+                val simpleName = fqn.substring(lastDot + 1)
+
+                // 1. Try Top-Level Function (ApiKt.foo)
+                // Also check every *Kt class in the package because we don't know the file name
+                val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+                val urls = when (cl) {
+                    is URLClassLoader -> cl.urLs.toList()
+                    else -> {
+                        System.getProperty("java.class.path")
+                            ?.split(JFile.pathSeparator)
+                            ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                            ?: emptyList()
+                    }
+                }
+                
+                for (url in urls) {
+                    val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+                    val ktClasses = if (root.isFile) {
+                        runCatching {
+                            JarFile(root).use { jar ->
+                                val pkgSlash = pkg.replace('.', '/') + "/"
+                                jar.entries().toList()
+                                    .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
+                                    .map { it.name.removePrefix(pkgSlash).removeSuffix(".class") }
+                            }
+                        }.getOrDefault(emptyList())
+                    } else if (root.isDirectory) {
+                        val pkgDir = JFile(root, pkg.replace('.', '/'))
+                        pkgDir.listFiles { _, fileName -> fileName.endsWith("Kt.class") }
+                            ?.map { f -> f.name.removeSuffix(".class") } ?: emptyList()
+                    } else emptyList()
+
+                    for (ktClassName in ktClasses) {
+                        val fullKtClassName = if (pkg.isEmpty()) ktClassName else "$pkg.$ktClassName"
+                        val ktFileClass = forName(fullKtClassName) ?: continue
+                        val method = ktFileClass.methods.find { it.name == simpleName && Modifier.isStatic(it.modifiers) }
+                        if (method != null) {
+                            return createKtFunctionMock(method)
+                        }
+                    }
+                }
+
+                // 2. Try Class Member (MyClass.foo)
+                val className = fqn.substring(0, lastDot)
+                val memberName = fqn.substring(lastDot + 1)
+                val ownerCls = forName(className)
+                if (ownerCls != null) {
+                    val method = ownerCls.methods.find { it.name == memberName }
+                    if (method != null) {
+                        return createKtFunctionMock(method)
+                    }
+                }
+            }
+        }
+
         return null
+    }
+
+    private fun createKtFunctionMock(method: Method): KtNamedFunction {
+        val psiFactory = KtPsiFactory(file.project)
+        
+        // Try to get real parameter names via kotlin-reflect if available.
+        // We use reflection to call kotlinFunction to avoid hard dependency issues if not present at runtime,
+        // though we added it to implementation.
+        val kFunction = runCatching { 
+            val reflectJvm = Class.forName("kotlin.reflect.jvm.ReflectJvmMapping")
+            val getKotlinFunction = reflectJvm.getMethod("getKotlinFunction", Method::class.java)
+            getKotlinFunction.invoke(null, method) as? kotlin.reflect.KFunction<*>
+        }.getOrNull()
+
+        val params = if (kFunction != null) {
+            kFunction.parameters
+                .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                .joinToString(", ") { p ->
+                    val name = p.name ?: "arg"
+                    "$name: Any?"
+                }
+        } else {
+            method.parameters.joinToString(", ") { p ->
+                val name = p.name
+                "$name: Any?"
+            }
+        }
+        
+        // Transfer @NativeName if present
+        val nativeNameAnnotation = method.annotations.find { it.annotationClass.simpleName == "NativeName" }
+        val annotationPrefix = if (nativeNameAnnotation != null) {
+            val valueMethod = nativeNameAnnotation.annotationClass.java.methods.find { it.name == "value" }
+            val value = valueMethod?.invoke(nativeNameAnnotation) as? String
+            if (value != null) "@NativeName(\"$value\") " else ""
+        } else ""
+
+        val function = psiFactory.createFunction("${annotationPrefix}fun ${method.name}($params) {}")
+        return function
+    }
+
+    private fun createKtClassMock(cls: Class<*>): KtClass {
+        val psiFactory = KtPsiFactory(file.project)
+        val ctor = cls.constructors.maxByOrNull { it.parameterCount }
+        val params = ctor?.parameters?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" } ?: ""
+        return psiFactory.createClass("class ${cls.simpleName}($params)")
     }
 }

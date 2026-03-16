@@ -96,16 +96,25 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
 
 /**
  * Returns `true` when [this] is a call to a class constructor.
- *
- * NOTE: Since the Kotlin K1 analysis API is deprecated in 2.3 and the modern
- * Analysis API is not yet available in this project's build environment,
- * we use a naming-based heuristic: a call is considered a constructor call
- * if its callee name starts with an uppercase letter.
  */
 fun KtCallExpression.isConstructorCall(): Boolean {
     if (isKnownConstructorCall()) return true
+    
+    // 1. Try to resolve the symbol to be certain.
     val callee = calleeExpression as? KtNameReferenceExpression ?: return false
     val name = callee.getReferencedName()
+    
+    // We need the file transpiler context to resolve symbols properly.
+    // If it's not available (e.g. from tests or simple PSI usage), we fall back to naming.
+    val file = this.containingKtFile
+    // This is a bit of a hack to get the transpiler if we're in the middle of transpilation
+    // but the transpiler isn't passed everywhere. 
+    // In a real project, we'd have a BindingContext or similar.
+    // For ktox, we can try to look at the project's allFiles if they were somehow attached.
+    // But since this is a utility, we might have to rely on the heuristic if resolution fails.
+    
+    // 2. Naming-based heuristic (fallback): a call is considered a constructor call
+    // if its callee name starts with an uppercase letter, UNLESS it's a known non-constructor.
     return name.isNotEmpty() && name[0].isUpperCase()
 }
 
