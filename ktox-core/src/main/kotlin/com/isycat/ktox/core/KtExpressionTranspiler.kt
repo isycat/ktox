@@ -375,12 +375,32 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Resolves the fully-qualified name (FQN) of the receiver of an expression,
      * consulting:
-     * 1. Local-scope type of the receiver (e.g. function-parameter type annotation).
-     * 2. This expression (current class name).
-     * 3. Guessing from the receiver name if it's a class/object name.
+     * 1. Chained qualified access: recursively resolves `a.b` by getting the FQN of `a`
+     *    and looking up the return type of property `b`'s getter via classpath reflection.
+     *    Handles both `.` and `?.` chains of arbitrary depth.
+     * 2. Local-scope type of the receiver (e.g. function-parameter type annotation).
+     * 3. This expression (current class name).
+     * 4. Guessing from the receiver name if it's a class/object name.
      */
     fun getReceiverFqn(receiver: KtExpression?): String? {
         if (receiver == null) return null
+
+        // Handle chained qualified access: `a.b` or `a?.b` — resolve FQN of `a`, then look
+        // up the return type of `b`'s property getter on that type. This enables resolving
+        // NativeName on the *next* level, e.g. `it.assignedHero.isAlive` where we need the
+        // FQN of `assignedHero`'s return type to look up `isAlive`'s NativeName.
+        // Recurses through chains of arbitrary length.
+        if (receiver is KtDotQualifiedExpression || receiver is KtSafeQualifiedExpression) {
+            val qualExpr = receiver as org.jetbrains.kotlin.psi.KtQualifiedExpression
+            val innerFqn = getReceiverFqn(qualExpr.receiverExpression) ?: return null
+            val propName = (qualExpr.selectorExpression as? KtNameReferenceExpression)
+                ?.getReferencedName() ?: return null
+            // Try getter method first (Kotlin property bytecode convention), then direct name.
+            val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
+            return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
+                ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
+        }
+
         val ownerClass = getOwnerClass()
         val receiverType = (receiver as? KtNameReferenceExpression)?.let {
             receiver.resolveLocalVariableType(it.getReferencedName())

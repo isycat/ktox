@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -12,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -20,6 +22,7 @@ import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /**
  * Returns the 1-based Kotlin source line number of this PSI element by
@@ -177,6 +180,13 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                     if (typeRef != null) return typeRef.text.cleanType()
                 }
             }
+            // Implicit 'it': infer element type by walking the dot-call chain backwards.
+            // Handles chains of arbitrary length. Only runs when the lambda has no explicit
+            // parameters — i.e. the Kotlin `it` implicit parameter.
+            if (varName == "it" && current.valueParameters.isEmpty()) {
+                val inferred = inferImplicitItType(current)
+                if (inferred != null) return inferred
+            }
         } else if (current is KtNamedFunction) {
             for (param in current.valueParameters) {
                 if (param.name == varName) {
@@ -284,6 +294,54 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
             }
     }
     return null
+}
+
+/**
+ * When [literal] is a lambda with no explicit parameters (using Kotlin's implicit `it`),
+ * infers the element type by walking the dot-call chain that feeds into the enclosing call
+ * expression backwards, looking for a `.map { ... as T }` (or `.mapNotNull { ... as T }`)
+ * that establishes the element type via a type cast.
+ *
+ * The traversal recurses through the receiver chain and therefore handles chains of
+ * arbitrary length.
+ */
+private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
+    val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
+    val callExpr: KtCallExpression = when (val p = lambdaExpr.parent) {
+        is KtLambdaArgument -> p.parent as? KtCallExpression
+        is KtValueArgumentList -> p.parent as? KtCallExpression
+        else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
+    } ?: return null
+    val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
+    return findElementTypeInChain(dotExpr.receiverExpression)
+}
+
+/**
+ * Recursively walks a dot-call chain backwards (receiver → receiver → …) and returns
+ * the element type as soon as a `.something { it as T }` cast is found.
+ * Returns `null` if the chain is exhausted without finding a type cast.
+ *
+ * Supports arbitrarily long chains.
+ */
+private fun findElementTypeInChain(expr: KtExpression): String? {
+    if (expr !is KtDotQualifiedExpression) return null
+    val selector = expr.selectorExpression as? KtCallExpression
+        ?: return findElementTypeInChain(expr.receiverExpression)
+    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        ?: (selector.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
+    if (lambda != null) {
+        val body = lambda.functionLiteral.bodyExpression
+        if (body != null && body.statements.size == 1) {
+            val stmt = body.statements.first()
+            if (stmt is KtBinaryExpressionWithTypeRHS) {
+                val op = stmt.operationReference.text
+                if (op == "as" || op == "as?") {
+                    return stmt.right?.text?.cleanType()
+                }
+            }
+        }
+    }
+    return findElementTypeInChain(expr.receiverExpression)
 }
 
 private fun resolveTypeFromProperty(prop: KtProperty): String? {

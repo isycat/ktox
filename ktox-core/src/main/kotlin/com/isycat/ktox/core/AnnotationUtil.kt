@@ -331,6 +331,14 @@ fun resolveNativeNameFromClasspath(
         if (useSiteTarget == "get") {
             val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods.find { it.name == getterName }?.nativeName(useSiteTarget)?.let { return it }
+            // Kotlin Boolean properties use `isXxx()` not `getXxx()` as the JVM getter name.
+            // Also handles properties whose name already starts with "is" (e.g. `isAlive` → `isAlive()`).
+            val isGetterName = if (memberName.startsWith("is") && memberName.length > 2 && memberName[2].isUpperCase()) {
+                memberName
+            } else {
+                "is" + memberName.replaceFirstChar { it.uppercase() }
+            }
+            clazz.methods.find { it.name == isGetterName }?.nativeName(useSiteTarget)?.let { return it }
         } else if (useSiteTarget == "set") {
             val setterName = "set" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods.find { it.name == setterName }?.nativeName(useSiteTarget)?.let { return it }
@@ -411,8 +419,6 @@ fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): St
 fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
     if (transpilerClassLoader.get() == null) return false
     val fqn = resolveFqn(callee, file) ?: return false
-    val isExplicitImport = file.importDirectives.any { it.importedFqName?.asString() == fqn }
-    if (!isExplicitImport) return false
     return try {
         val cls = forName(fqn)
         val isValueClass = cls != null && cls.methods.any { m ->
