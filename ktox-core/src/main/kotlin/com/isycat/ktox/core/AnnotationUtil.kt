@@ -573,19 +573,18 @@ fun resolvePropertyAccess(
         if (nativeName.endsWith("()")) {
             return PropertyAccessInfo(nativeName.removeSuffix("()"), true)
         }
-        // If we have a @get:NativeName or @set:NativeName, it's a function call
-        // Unless it was just a general @NativeName
+        // When resolved from classpath (resolved == null), reflected AnnotatedElement.nativeName
+        // ignores use-site target, so both the get-targeted and general queries return the same
+        // name — but the property is always accessed via a getter/setter method call.
+        // For PSI-resolved symbols we can distinguish @get:NativeName from @NativeName by
+        // comparing the targeted result against the un-targeted result.
+        if (resolved == null) {
+            return PropertyAccessInfo(nativeName, true)
+        }
         val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)
-        if (nativeName != generalNativeName) {
+        if (nativeName != generalNativeName || generalNativeName == null) {
             return PropertyAccessInfo(nativeName, true)
         }
-        
-        // Even if it's the same, if it came from target it might be intended as function call
-        // But for now follow the logic: if there's no general name, and there IS a targeted name, it's a function.
-        if (generalNativeName == null) {
-            return PropertyAccessInfo(nativeName, true)
-        }
-        
         return PropertyAccessInfo(nativeName, false)
     }
 

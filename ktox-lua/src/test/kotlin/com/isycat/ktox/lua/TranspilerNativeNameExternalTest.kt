@@ -316,7 +316,7 @@ class TranspilerNativeNameExternalTest {
                 return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
                     return PlayerResource:IsValidPlayer(it)
                 end), function(it)
-                    return (it)
+                    return it
                 end), function(it)
                     return PlayerResource:GetPlayer(it)
                 end), function(it)
@@ -345,10 +345,10 @@ class TranspilerNativeNameExternalTest {
                 if hero ~= nil then
                     Msg("First hero found: " .. tostring(hero:GetUnitName()))
                     local hp = hero:GetHealth()
-                    hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
+                    hero:SetHealth(hero:GetHealth() + 25)
                     Msg("Hero health is now " .. tostring(hp))
                 end
-                listenToGameEvent("player_chat", function(event)
+                ListenToGameEvent("player_chat", function(event)
                     local zxc = event
                     println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
                     println("HELLO:) " .. #(getActivePlayers()))
