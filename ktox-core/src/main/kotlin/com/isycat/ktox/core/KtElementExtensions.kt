@@ -181,9 +181,15 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 }
             }
             // Implicit 'it': infer element type by walking the dot-call chain backwards.
-            // Handles chains of arbitrary length. Only runs when the lambda has no explicit
-            // parameters — i.e. the Kotlin `it` implicit parameter.
-            if (varName == "it" && current.valueParameters.isEmpty()) {
+            // Handles chains of arbitrary length.  Runs when the lambda has no explicit
+            // parameters (Kotlin's implicit `it`) OR when the single explicit parameter is
+            // named `it` but has no type annotation (e.g. `{ it -> it.prop }`).
+            val isImplicitIt = varName == "it" && current.valueParameters.isEmpty()
+            val isExplicitItNoType = varName == "it" &&
+                current.valueParameters.size == 1 &&
+                current.valueParameters[0].name == "it" &&
+                current.valueParameters[0].typeReference == null
+            if (isImplicitIt || isExplicitItNoType) {
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
             }

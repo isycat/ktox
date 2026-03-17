@@ -15,11 +15,11 @@ function getActivePlayers()
     end), function(it)
         return it
     end), function(it)
-        return it.isPlayer
+        return it:IsPlayer()
     end), function(it)
-        return it.isAlive
+        return it:IsAlive()
     end), function(it)
-        return it.assignedHero.isAlive
+        return it:GetAssignedHero():IsAlive()
     end)
 end
 
@@ -37,7 +37,28 @@ local function main()
         Msg("First hero found: " .. tostring(hero:GetUnitName()))
         local hp = hero:GetHealth()
         hero:SetHealth(hero:GetHealth() + 25)
-        Msg("Hero health is now " .. tostring(string(it.team))
+        Msg("Hero health is now " .. tostring(hp))
+    end
+    ListenToGameEvent("player_chat", function(event)
+        local zxc = event
+        println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
+        println("HELLO:) " .. #(getActivePlayers()))
+        return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+            return PlayerResource:IsValidPlayer(it)
+        end), function(it)
+            return it
+        end), function(it)
+            return PlayerResource:GetPlayer(it)
+        end), function(it)
+            return it ~= nil
+        end), function(it)
+            return it
+        end), function(it)
+            println("alive: " .. tostring(it:IsAlive()))
+            println("hero: " .. tostring(it:GetAssignedHero():GetUnitName()))
+            println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
+            println("isPlayer: " .. tostring(it:IsPlayer()))
+            return println("team: " .. tostring(it:GetTeam()))
         end)
     end, nil)
 end

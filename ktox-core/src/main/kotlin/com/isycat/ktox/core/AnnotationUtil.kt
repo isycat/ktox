@@ -421,11 +421,22 @@ fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
     val fqn = resolveFqn(callee, file) ?: return false
     return try {
         val cls = forName(fqn)
-        val isValueClass = cls != null && cls.methods.any { m ->
-            m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+        if (cls != null) {
+            // The class IS on the classpath — check if it's a Kotlin value/inline class.
+            return cls.methods.any { m ->
+                m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+            }
         }
-        val isTypealias = cls == null && forNameOrPropertyType(fqn) == null
-        isValueClass || isTypealias
+        // Class not found on the classpath.  Only treat it as a typealias when the callee
+        // was explicitly imported — this prevents source-defined classes (Counter, Animal,
+        // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
+        val isExplicitlyImported = file.importDirectives.any { import ->
+            !import.isAllUnder &&
+                import.importedFqName?.shortName()?.asString() == callee
+        }
+        if (!isExplicitlyImported) return false
+        // Explicit import that does not resolve to any class on the classpath → typealias.
+        forNameOrPropertyType(fqn) == null
     } catch (_: Throwable) {
         false
     }

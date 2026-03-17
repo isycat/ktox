@@ -335,11 +335,11 @@ class TranspilerControlFlowTest {
         )
         val expected = """
             function compileTest()
-                listenToGameEvent("npc_spawned", function(event)
+                ListenToGameEvent("npc_spawned", function(event)
                     return assertType((event).entindex)
                 end, nil)
                 local gameMode = GameModeTest:new()
-                listenToGameEvent("npc_spawned", function(event)
+                ListenToGameEvent("npc_spawned", function(event)
                     return gameMode:npcSpawned(event)
                 end, gameMode)
                 onGameEvent(NPC_SPAWNED, gameMode, function(event)

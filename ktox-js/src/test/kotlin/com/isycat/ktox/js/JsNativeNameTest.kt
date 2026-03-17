@@ -122,7 +122,7 @@ class JsNativeNameTest {
                 """
                 import js.Base
                 fun test(b: Base) {
-                    const val h = b.health
+                    val h = b.health
                 }
                 """.trimIndent()
             )
