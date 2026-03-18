@@ -317,4 +317,76 @@ class TranspilerNativeNameTest {
         )
         assertFalse(cpp.contains("PotatoVendor v"))
     }
+
+    @Test
+    fun `NativeName compound plusAssign on classpath property uses getter and setter`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                fun test(b: Base) {
+                    b.health += 25
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            cpp,
+            """
+            auto test(Base b) {
+                b.SetHealth(b.GetHealth() + 25);
+            }
+            """.trimIndent(),
+        )
+        assertFalse(cpp.contains("b.health"), "Should not access health field directly")
+    }
+
+    @Test
+    fun `NativeName compound minusAssign on classpath property uses getter and setter`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                fun test(b: Base) {
+                    b.health -= 5
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            cpp,
+            """
+            auto test(Base b) {
+                b.SetHealth(b.GetHealth() - 5);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `NativeName on classpath property inside lambda with typed param uses native name`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import cpp.Base
+                fun test(items: List<Base>) {
+                    items.forEach { b: Base ->
+                        val h = b.health
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(cpp, "b.GetHealth()")
+        assertFalse(cpp.contains("b.health"), "Should not access health field directly in lambda")
+    }
 }

@@ -4,11 +4,11 @@ import com.isycat.ktox.core.AsImplicitReturn
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
-import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
+import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
@@ -49,6 +50,7 @@ import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSimpleNameStringTemplateEntry
@@ -558,7 +560,7 @@ class CppExpressionTranspiler(
         return "$array[$indices]"
     }
 
-    override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileDotFallback(e: KtDotQualifiedExpression, context: TranspilerContext): String {
         val receiverExpr = e.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
         val receiver = asExpression(receiverExpr, context)
@@ -942,7 +944,7 @@ class CppExpressionTranspiler(
     fun transpileDotProperty(receiver: String, propName: String, sep: String = ".", receiverExpr: KtExpression? = null): String {
         val receiverFqn = getReceiverFqn(receiverExpr)
         val resolved = resolveSourceSymbol(propName)
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler.file)
 
         if (access.isFunctionCall) {
             return "$receiver$sep${access.name}()"
@@ -982,7 +984,7 @@ class CppExpressionTranspiler(
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
 
-    override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileSafeDotFallback(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
         return when (selector) {
@@ -993,10 +995,38 @@ class CppExpressionTranspiler(
                 val innerResult = transpileDotCall("__it", funcName, selector, context)
                 "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
-            is KtNameReferenceExpression ->
-                "ktox::safe_get($receiver, [&](auto& __it) { return __it.${selector.getReferencedName()}; })"
+            is KtNameReferenceExpression -> {
+                val propName = selector.getReferencedName()
+                val innerResult = transpileDotProperty("__it", propName, ".")
+                "ktox::safe_get($receiver, [&](auto& __it) { return $innerResult; })"
+            }
             else ->
                 "ktox::safe_get($receiver, [&](auto& __it) { return __it.${selector?.text ?: ""}; })"
+        }
+    }
+
+    /**
+     * Renders a qualified property getter call for C++.
+     * Called by core when @NativeName resolves to a function-call getter.
+     * For safe-qualified expressions emits via ktox::safe_get lambda.
+     */
+    override fun transpileQualifiedPropertyRead(
+        qualified: KtQualifiedExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String {
+        val receiverExpr = qualified.receiverExpression
+        val isSuper = receiverExpr is KtSuperExpression
+        val receiver = asExpression(receiverExpr, context)
+        val sep = when {
+            isSuper -> "::"
+            receiver == "this" -> "->"
+            else -> "."
+        }
+        return if (qualified is KtSafeQualifiedExpression) {
+            "ktox::safe_get($receiver, [&](auto& __it) { return __it${sep}${access.name}(); })"
+        } else {
+            "$receiver${sep}${access.name}()"
         }
     }
 
@@ -1134,10 +1164,6 @@ class CppExpressionTranspiler(
         return "$resolvedCallee$typeArgsPart($args)"
     }
 
-    override fun transpileBinary(e: KtBinaryExpression, context: TranspilerContext): String =
-        (fileTranspiler.getTranspiler(KtBinaryExpressionTranspiler::class) as? CppBinaryExpressionTranspiler)
-            ?.asExpression(e, context) ?: e.text
-
     override fun transpilePrefix(e: KtPrefixExpression, context: TranspilerContext): String {
         val op = e.operationReference.text
         val base = e.baseExpression?.let { asExpression(it, context) } ?: return ""
@@ -1160,6 +1186,80 @@ class CppExpressionTranspiler(
             "!!" -> "$base.value()" // non-null assertion: unwrap optional
             else -> "$base$op"
         }
+    }
+
+    // ─── NativeName setter dispatch (core hooks) ──────────────────────────────
+
+    override fun resolveQualifiedPropertyAccess(
+        qualified: KtQualifiedExpression,
+        isSetter: Boolean,
+        context: TranspilerContext,
+    ): PropertyAccessInfo? {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
+        val resolved = resolveSourceSymbol(propName)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, fileTranspiler.file)
+        if (access.isFunctionCall) return access
+        // C++ source-only: property with a custom setter body is routed through setXxx().
+        if (!isSetter && resolved is KtProperty &&
+            resolved.receiverTypeReference == null &&
+            resolved.getter?.bodyExpression != null
+        ) {
+            return PropertyAccessInfo("get${propName.replaceFirstChar { it.uppercaseChar() }}", isFunctionCall = true)
+        }
+        if (isSetter && (
+            propName in fileTranspiler.settablePropertyNames ||
+            (resolved is KtProperty && resolved.receiverTypeReference == null && resolved.setter?.bodyExpression != null)
+        )) {
+            return PropertyAccessInfo("set${propName.replaceFirstChar { it.uppercaseChar() }}", isFunctionCall = true)
+        }
+        return null
+    }
+
+    /**
+     * Emits a C++ setter call for `qualified.property = rhs`.
+     * Example: `hero.health = 200`  →  `hero.SetHealth(200)`
+     */
+    override fun transpileQualifiedPropertyAssignment(
+        qualified: KtQualifiedExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String {
+        val sep = if (qualified.receiverExpression is KtThisExpression ||
+            qualified.receiverExpression.text == "this") "->" else "."
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val rhsStr = asExpression(rhs, context)
+        return "$receiver$sep${setter.name}($rhsStr)"
+    }
+
+    /**
+     * Emits a C++ read–modify–write setter call for `qualified.property OP= rhs`.
+     * Example: `hero.health += 25`  →  `hero.SetHealth(hero.GetHealth() + 25)`
+     */
+    override fun transpileCompoundAssignWithSetter(
+        qualified: KtQualifiedExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val sep = if (qualified.receiverExpression is KtThisExpression ||
+            qualified.receiverExpression.text == "this") "->" else "."
+        val receiver = asExpression(qualified.receiverExpression, context)
+        val getterExpr = if (getter.isFunctionCall) "$receiver$sep${getter.name}()" else "$receiver$sep${getter.name}"
+        val rhsStr = asExpression(rhs, context)
+        val op = when (token) {
+            KtTokens.PLUSEQ -> "+"
+            KtTokens.MINUSEQ -> "-"
+            KtTokens.MULTEQ -> "*"
+            KtTokens.DIVEQ -> "/"
+            KtTokens.PERCEQ -> "%"
+            else -> token.toString().removeSuffix("=")
+        }
+        return "$receiver$sep${setter.name}($getterExpr $op $rhsStr)"
     }
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
