@@ -1,6 +1,7 @@
 package com.isycat.ktox.panorama
 
 import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
+import io.freefair.gradle.plugins.sass.SassCompile
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -57,11 +58,29 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
             }
 
-        // copyPanoramaStyles: Sync styles source → stylesOutputDir.
+        // compilePanoramaSass: Compile .sass/.scss files from stylesSourceDir to an intermediate
+        // directory using the io.freefair.sass-java plugin's SassCompile task type.
+        project.pluginManager.apply("io.freefair.sass-java")
+        val sassCompiledDir = project.layout.buildDirectory.dir("generated/panorama/sass-compiled/custom_game")
+        val compileSass =
+            project.tasks.register("compilePanoramaSass", SassCompile::class.java) { task ->
+                task.source(ext.stylesSourceDir)
+                task.include("**/*.sass", "**/*.scss")
+                task.destinationDir.convention(sassCompiledDir)
+            }
+
+        // copyPanoramaStyles: Sync plain CSS from stylesSourceDir and compiled CSS from
+        // compilePanoramaSass into stylesOutputDir.
         val copyStyles =
             project.tasks.register("copyPanoramaStyles", Sync::class.java) { task ->
-                task.from(ext.stylesSourceDir)
+                // Copy plain CSS files (skip sass/scss — those are handled by compilePanoramaSass).
+                task.from(ext.stylesSourceDir) { spec ->
+                    spec.exclude("**/*.sass", "**/*.scss")
+                }
+                // Include compiled CSS produced by compilePanoramaSass.
+                task.from(compileSass.flatMap { it.destinationDir })
                 task.into(ext.stylesOutputDir)
+                task.dependsOn(compileSass)
                 task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
             }
 
