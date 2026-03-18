@@ -1,7 +1,7 @@
 -- package: com.isycat.dota
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-26"]=1,["27"]=26,["28-32"]=28,["33-34"]=31,["35"]=34,["36"]=35,["37"]=36,["38"]=37,["39"]=38,["40-41"]=39,["42-68"]=42}, "com.isycat.dota")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-26"]=1,["27"]=26,["28-32"]=28,["33-34"]=31,["35"]=34,["36"]=35,["37"]=36,["38"]=37,["39"]=38,["40-41"]=39,["42-72"]=42}, "com.isycat.dota")
 
 function getActivePlayers()
     return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
@@ -43,7 +43,7 @@ local function main()
         local zxc = event
         println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
         println("HELLO:) " .. #(getActivePlayers()))
-        return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+        ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
             return PlayerResource:IsValidPlayer(it)
         end), function(it)
             return it
@@ -55,11 +55,15 @@ local function main()
             return it
         end), function(it)
             println("alive: " .. tostring(it:IsAlive()))
+            println("PlayerResource: " .. tostring(PlayerResource))
             println("hero: " .. tostring(it:GetAssignedHero():GetUnitName()))
             println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
             println("isPlayer: " .. tostring(it:IsPlayer()))
             return println("team: " .. tostring(it:GetTeam()))
         end)
+        local player0 = PlayerResource:GetPlayer(event.playerid)
+        local p0Team = player0:GetTeam()
+        return CreateUnitByName("npc_dota_hero_lich", Vector(0, 0, 0), true, player0:GetAssignedHero(), player0, p0Team)
     end, nil)
 end
 

@@ -446,8 +446,8 @@ class TranspilerNativeNameExternalTest {
         println(lua)
 
         // potato and parent are real vals, getPotatoM and GetParentM are real methods,
-        // parentN is a superficial val with a @NativeName getter named GetParentNative
-        // i.e. .parentN doesn't exist, nor does getParentN(); only GetParentNative()
+        // parentN is a superficial val with a @NativeName getter named GIVEMEParntNativeOKAY
+        // i.e. .parentN doesn't exist, nor does getParentN(); only GIVEMEParntNativeOKAY()
         val expected =
             """
             function meta(metaAf)
@@ -461,9 +461,9 @@ class TranspilerNativeNameExternalTest {
                         return __t1
                     end
                 end)
-                println(it:GetParentNative())
+                println(it:GIVEMEParntNativeOKAY())
                 ktox_safe_call(it.parent, function(it)
-                    return println(it.parent:getParentM().parent:GetParentNative():getPotatoM())
+                    return println(it.parent:getParentM().parent:GIVEMEParntNativeOKAY():getPotatoM())
                 end)
             end
             """.trimIndent()

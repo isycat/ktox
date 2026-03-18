@@ -45,6 +45,7 @@ fun main() {
             val zxc = event as PlayerChat
             println("Player ${event.playerid} said: ${event.text}")
             println("HELLO:) " + getActivePlayers().size)
+//            getActivePlayers()
             (0..PlayerResource.playerCount)
                 .filter { PlayerResource.isValidPlayer(it) }
                 .map { PlayerID(it) }
@@ -53,11 +54,30 @@ fun main() {
                 .map { it as PlayerController }
                 .forEach {
                     println("alive: ${it.isAlive}")
+                    println("PlayerResource: $PlayerResource")
                     println("hero: ${it.assignedHero.unitName}")
                     println("heroAlive: ${it.assignedHero.isAlive}")
                     println("isPlayer: ${it.isPlayer}")
                     println("team: ${it.team}")
                 }
+            val player0 = PlayerResource.getPlayer(event.playerid)!!
+            val p0Team = player0.team
+            createUnitByName(
+                "npc_dota_hero_lich",
+                Vector(0f, 0f, 0f),
+                true,
+                player0.assignedHero,
+                player0,
+                p0Team,
+            )
+//            createUnitByName(
+//                "npc_dota_hero_antimage",
+//                Vector(0f, 0f, 0f),
+//                true,
+//                player0,
+//                player0,
+//                player0?.team!!,
+//            )
         },
         null,
     )

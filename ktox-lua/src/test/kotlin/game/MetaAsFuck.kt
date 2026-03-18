@@ -15,6 +15,6 @@ class MetaAsFuck {
 
     fun getParentM(): MetaAsFuck = externalSource()
 
-    @get:NativeName("GetParentNative")
+    @get:NativeName("GIVEMEParntNativeOKAY")
     val parentN: MetaAsFuck = externalSource()
 }
