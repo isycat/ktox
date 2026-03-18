@@ -13,4 +13,5 @@ dependencies {
 
 ktoxPanorama {
     // outputDirectory is managed by the root ktox-dota plugin
+    rootNamespace = "com.isycat.dotaaddon.panorama"
 }

@@ -4,6 +4,7 @@ import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
 
 /**
  * Gradle plugin that adds Kotlin-to-Panorama JS transpilation support for Dota 2 addon UI.
@@ -26,6 +27,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         project.afterEvaluate {
             val v8Ext = project.extensions.getByType(KotlinToV8JsExtension::class.java)
             v8Ext.outputDirectory.convention(ext.outputDirectory)
+            v8Ext.rootNamespace.convention(ext.rootNamespace)
         }
     }
 }
@@ -37,7 +39,19 @@ abstract class KtoxPanoramaExtension {
      * Defaults to `<buildDir>/generated/panorama`.
      *
      * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
-     * redirected into the staged content directory.
+     * redirected into the staged content directory (`content/panorama/scripts/custom_game/`).
      */
     abstract val outputDirectory: DirectoryProperty
+
+    /**
+     * Root package namespace for the Panorama project. When set, this prefix is stripped
+     * from output file paths so generated JS is relative to the project root.
+     *
+     * Example: `rootNamespace.set("com.example.myaddon.panorama")`
+     */
+    abstract val rootNamespace: Property<String>
+
+    init {
+        rootNamespace.convention("")
+    }
 }

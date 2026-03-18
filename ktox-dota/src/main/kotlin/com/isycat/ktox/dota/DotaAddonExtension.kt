@@ -16,9 +16,22 @@ abstract class DotaAddonExtension {
 
     /**
      * Real Dota 2 addon content directory (e.g. `…/dota 2 beta/content/dota_addons/<name>`).
-     * When not set, the plugin falls back to a build-time placeholder.
+     * When not set, the plugin resolves the path via the Steam library locator.
      */
     abstract val contentDir: DirectoryProperty
+
+    /**
+     * Project-level directory containing static addon content (materials, models, panorama
+     * layouts, images, styles, etc.) that should be copied verbatim to the Dota addon
+     * content directory when running [syncContentToDota][com.isycat.ktox.dota.DotaAddonPlugin].
+     *
+     * Defaults to `content/` in the root project directory. If this directory does not
+     * exist, it is silently skipped — no error is raised.
+     *
+     * Generated Panorama JS scripts are placed separately under
+     * `content/panorama/scripts/custom_game/` and are never written here.
+     */
+    abstract val staticContentDir: DirectoryProperty
 
     /**
      * Real Dota 2 addon vscripts directory (e.g. `…/dota 2 beta/game/dota_addons/<name>/scripts/vscripts`).
