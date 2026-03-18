@@ -54,7 +54,7 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
-            
+
             -- Rewrite error message: @FileName.lua:Line ... -> @ktox.lua(FileName.lua:Line) ...
             -- The goal is to keep @FileName.lua at the start so that the IDE can link to it.
             tb = tb:gsub("^(@%S+%.lua):(%d+)", function(fileAt, line)
@@ -104,17 +104,16 @@ end
 -- Standard functions
 -- -------------------------------------------------------------------------
 
+local original_print = print
+
 -- println: standard print with newline.
 function println(...)
-    print(...)
+    original_print(...)
 end
 
--- print: changed to not do newline, uses io.write if available,
--- otherwise fallbacks to print.
--- Note: many embedded Lua environments (like Dota 2) only have print()
--- and it always appends a newline. In those cases, this cannot avoid the newline.
-function print(...)
-    if io and io.write then
+if io and io.write then
+    -- print without newline
+    function print(...)
         local args = {...}
         for i, v in ipairs(args) do
             io.write(tostring(v))
@@ -122,8 +121,11 @@ function print(...)
                 io.write("\t")
             end
         end
-    else
-        _G.print(...)
+    end
+else
+    -- fallback: use original print (always newline, sorry)
+    function print(...)
+        original_print(...)
     end
 end
 

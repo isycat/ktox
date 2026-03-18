@@ -45,7 +45,6 @@ fun main() {
             val zxc = event as PlayerChat
             println("Player ${event.playerid} said: ${event.text}")
             println("HELLO:) " + getActivePlayers().size)
-//            getActivePlayers()
             (0..PlayerResource.playerCount)
                 .filter { PlayerResource.isValidPlayer(it) }
                 .map { PlayerID(it) }
@@ -60,6 +59,14 @@ fun main() {
                     println("isPlayer: ${it.isPlayer}")
                     println("team: ${it.team}")
                 }
+            getActivePlayers().forEach {
+                println("alive: ${it.isAlive}")
+                println("PlayerResource: $PlayerResource")
+                println("hero: ${it.assignedHero.unitName}")
+                println("heroAlive: ${it.assignedHero.isAlive}")
+                println("isPlayer: ${it.isPlayer}")
+                println("team: ${it.team}")
+            }
             val player0 = PlayerResource.getPlayer(event.playerid)!!
             val p0Team = player0.team
             createUnitByName(
