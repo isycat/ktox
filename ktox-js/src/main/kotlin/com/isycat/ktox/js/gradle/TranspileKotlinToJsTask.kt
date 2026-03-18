@@ -16,7 +16,10 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.ChangeType
 import org.gradle.work.DisableCachingByDefault
+import org.gradle.work.Incremental
+import org.gradle.work.InputChanges
 import java.io.File
 
 internal fun resolveRelativePath(
@@ -40,6 +43,7 @@ internal fun resolveRelativePath(
 @DisableCachingByDefault(because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs")
 abstract class TranspileKotlinToJsTask : DefaultTask() {
 
+    @get:Incremental
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectories: ConfigurableFileCollection
@@ -62,7 +66,7 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
     abstract val useV8Target: Property<Boolean>
 
     @TaskAction
-    fun transpile() {
+    fun transpile(inputChanges: InputChanges) {
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
 
@@ -73,11 +77,45 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
         val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
         if (allKtFiles.isEmpty()) return
 
+        // Determine which files to process and which outputs to delete.
+        val filesToProcess: Set<File>
+        val filesToRemove: Set<File>
+        if (inputChanges.isIncremental) {
+            val changes = inputChanges.getFileChanges(sourceDirectories).toList()
+            filesToProcess =
+                changes
+                    .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+            filesToRemove =
+                changes
+                    .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+        } else {
+            filesToProcess = allKtFiles
+            filesToRemove = emptySet()
+        }
+
+        // Delete output files for any removed Kotlin sources.
+        for (removed in filesToRemove) {
+            val relativePath = resolveRelativePath(removed, sourceDirectories.files, rootPkg)
+            val jsFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
+            if (jsFile.exists() && !jsFile.delete()) {
+                logger.warn("Failed to delete stale output file: ${jsFile.absolutePath}")
+            }
+        }
+
+        if (filesToProcess.isEmpty()) return
+
         val transpiler = KotlinToJsTranspiler(classpath.files, useV8 = v8)
         transpiler.use {
+            // Always build the symbol index from ALL source files so that cross-file
+            // import paths in the transpiled output remain correct even when only a
+            // subset of files is being re-transpiled.
             val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
 
-            allKtFiles.forEach { ktFile ->
+            filesToProcess.forEach { ktFile ->
                 try {
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                     val result = transpiler.transpileWithMapping(

@@ -26,6 +26,7 @@ repositories {
 
 dependencies {
     implementation(project(":ktox-lua"))
+    implementation(project(":ktox-js"))
     implementation(project(":ktox-panorama"))
     implementation(gradleApi())
     implementation("com.isycat:steam-utils:0.0.2")
