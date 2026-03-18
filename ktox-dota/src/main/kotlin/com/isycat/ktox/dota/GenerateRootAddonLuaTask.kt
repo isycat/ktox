@@ -2,6 +2,7 @@ package com.isycat.ktox.dota
 
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.TaskAction
 
@@ -11,6 +12,7 @@ import org.gradle.api.tasks.TaskAction
  * The generated file is placed at `<stagedVscriptsDir>/addon_game_mode.lua` and is
  * controlled by [DotaAddonExtension.generateRootAddonLuaFile].
  */
+@CacheableTask
 abstract class GenerateRootAddonLuaTask : DefaultTask() {
 
     @get:OutputFile

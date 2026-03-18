@@ -15,6 +15,7 @@ dependencies {
 
 kotlinToLua {
     rootNamespace = "com.isycat.dotaaddon"
+    luaEntryPoint = "Main.lua"
     skipRequirePackages =
         setOf(
             "com.isycat.dota.lua",

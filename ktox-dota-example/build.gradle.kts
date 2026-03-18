@@ -3,7 +3,7 @@ plugins {
 }
 
 dotaAddon {
-    projectName = "my_addon"
+    projectName = "ktoxtest"
 
     generateRootAddonLuaFile = true
 
