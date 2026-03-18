@@ -12,7 +12,7 @@ import org.gradle.api.provider.Property
  * Wraps [com.isycat.ktox.js.targets.v8.V8JsPlugin] and exposes a dedicated
  * [KtoxPanoramaExtension] DSL. The [KtoxPanoramaExtension.outputDirectory] is
  * forwarded to the underlying V8 JS plugin's output directory so that the
- * [com.isycat.ktox.dota.DotaAddonPlugin] can redirect output into the staged build layout.
+ * [com.isycat.ktox.dota.DotaAddonPlugin] can redirect output into the addon content directory.
  *
  * Plugin id: `com.isycat.ktox-panorama`
  */
@@ -39,7 +39,8 @@ abstract class KtoxPanoramaExtension {
      * Defaults to `<buildDir>/generated/panorama`.
      *
      * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
-     * redirected into the staged content directory (`content/panorama/scripts/custom_game/`).
+     * redirected to `<rootProject>/content/panorama/scripts/custom_game/` so that the
+     * root project's content directory is the single source of truth for all addon content.
      */
     abstract val outputDirectory: DirectoryProperty
 
