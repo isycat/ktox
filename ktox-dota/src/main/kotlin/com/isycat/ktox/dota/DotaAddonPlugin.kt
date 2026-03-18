@@ -33,8 +33,8 @@ import java.io.File
  *     .gitignore              ← ignores scripts/, layout/, styles/
  *     images/                 ← committed static assets
  *     scripts/custom_game/    ← generated JS (gitignored)
- *     layout/custom_game/     ← generated layout XML (gitignored, future)
- *     styles/custom_game/     ← generated CSS (gitignored, future)
+ *     layout/                 ← copied layout XML (gitignored)
+ *     styles/                 ← copied CSS/Sass output (gitignored)
  *   materials/                ← committed
  *   models/                   ← committed
  *   …
@@ -203,11 +203,17 @@ class DotaAddonPlugin : Plugin<Project> {
 
         val panoExt = panoProject.extensions.getByType(KtoxPanoramaExtension::class.java)
 
-        // Direct panorama JS output into the root project's content dir so it lands at
-        // content/panorama/scripts/custom_game/ — the Dota 2 custom-game JS convention.
-        // This path is gitignored; syncContentToDota then syncs the full content/ tree to Dota.
+        // Direct all three panorama output types into the root project's content dir.
+        // All three destination sub-paths are gitignored in content/panorama/.gitignore.
+        // syncContentToDota then syncs the full content/ tree to the live Dota addon dir.
         panoExt.outputDirectory.convention(
             ext.addonContentDir.map { it.dir("panorama/scripts/custom_game") },
+        )
+        panoExt.layoutOutputDir.convention(
+            ext.addonContentDir.map { it.dir("panorama/layout/custom_game") },
+        )
+        panoExt.stylesOutputDir.convention(
+            ext.addonContentDir.map { it.dir("panorama/styles/custom_game") },
         )
     }
 

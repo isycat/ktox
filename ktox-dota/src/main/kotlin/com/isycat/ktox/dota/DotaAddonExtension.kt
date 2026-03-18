@@ -29,8 +29,8 @@ abstract class DotaAddonExtension {
      * - Committed static assets: materials, models, particles, panorama images, etc.
      * - Gitignored generated sub-paths written by the panorama build:
      *   - `panorama/scripts/custom_game/` ← transpiled JS
-     *   - `panorama/layout/custom_game/`  ← generated layout XML (future)
-     *   - `panorama/styles/custom_game/`  ← generated CSS/Sass output (future)
+     *   - `panorama/layout/`              ← copied layout XML
+     *   - `panorama/styles/`              ← copied CSS/Sass output
      *
      * A `content/panorama/.gitignore` that ignores `scripts/`, `layout/`, and `styles/`
      * keeps generated artifacts out of version control while leaving the rest committed.
