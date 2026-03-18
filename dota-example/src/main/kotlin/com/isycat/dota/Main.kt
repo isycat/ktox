@@ -70,14 +70,22 @@ fun main() {
                 player0,
                 p0Team,
             )
-//            createUnitByName(
-//                "npc_dota_hero_antimage",
-//                Vector(0f, 0f, 0f),
-//                true,
-//                player0,
-//                player0,
-//                player0?.team!!,
-//            )
+            createUnitByName(
+                "npc_dota_hero_antimage",
+                Vector(0f, 0f, 0f),
+                true,
+                player0.assignedHero,
+                player0,
+                p0Team,
+            )
+            createUnitByName(
+                "npc_dota_hero_antimage",
+                Vector(0f, 0f, 0f),
+                true,
+                player0,
+                player0,
+                player0?.team!!,
+            )
         },
         null,
     )
