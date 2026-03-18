@@ -564,6 +564,22 @@ fun resolveNativeName(
         }
     }
 
+    // Last-resort fallback: scan all explicit (non-star) imports as candidate receiver types.
+    // This handles cases where the receiver type cannot be resolved from local scope (e.g.
+    // `it.prop` where `it` is an undefined or ambiguous name), yet the property carries a
+    // @NativeName annotation on a directly imported class.  We also reach this when
+    // receiverFqn was a best-guess identifier that failed the classpath lookup.
+    // We return the first matching NativeName found across all imported class types.
+    if (file != null) {
+        for (importDirective in file.importDirectives) {
+            if (importDirective.isAllUnder) continue
+            val importedFqn = importDirective.importedFqName?.asString() ?: continue
+            // Skip if we already tried this exact FQN as receiverFqn above.
+            if (importedFqn == receiverFqn) continue
+            resolveNativeNameFromClasspath(importedFqn, name, useSiteTarget)?.let { return it }
+        }
+    }
+
     return null
 }
 

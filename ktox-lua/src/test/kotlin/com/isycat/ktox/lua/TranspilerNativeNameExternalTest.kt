@@ -461,7 +461,7 @@ class TranspilerNativeNameExternalTest {
                         return __t1
                     end
                 end)
-                println(it:GetParentNative()))
+                println(it:GetParentNative())
                 ktox_safe_call(it.parent, function(it)
                     return println(it.parent:getParentM().parent:GetParentNative():getPotatoM())
                 end)

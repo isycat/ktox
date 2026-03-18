@@ -494,7 +494,7 @@ class JsExpressionTranspiler(
         return "$array[$indices]"
     }
 
-    override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileDotFallback(e: KtDotQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
         return when (selector) {
@@ -516,7 +516,7 @@ class JsExpressionTranspiler(
         }
     }
 
-    override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileSafeDotFallback(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
         return when (selector) {
@@ -538,6 +538,21 @@ class JsExpressionTranspiler(
             else -> "$receiver?.${selector?.text ?: ""}"
         }
     }
+
+    /**
+     * Renders a qualified property getter call for JavaScript.
+     * Called by core when @NativeName resolves to a function-call getter.
+     */
+    override fun transpileQualifiedPropertyRead(
+        qualified: KtQualifiedExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        return if (qualified is KtSafeQualifiedExpression) "$receiver?.${access.name}()"
+        else "$receiver.${access.name}()"
+    }
+
 
     /**
      * Handles method calls on a receiver — maps Kotlin stdlib methods to their JS equivalents.

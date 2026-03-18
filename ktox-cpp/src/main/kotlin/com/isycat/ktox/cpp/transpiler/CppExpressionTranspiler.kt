@@ -560,7 +560,7 @@ class CppExpressionTranspiler(
         return "$array[$indices]"
     }
 
-    override fun transpileDot(e: KtDotQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileDotFallback(e: KtDotQualifiedExpression, context: TranspilerContext): String {
         val receiverExpr = e.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
         val receiver = asExpression(receiverExpr, context)
@@ -984,7 +984,7 @@ class CppExpressionTranspiler(
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
 
-    override fun transpileSafeDot(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
+    override fun transpileSafeDotFallback(e: KtSafeQualifiedExpression, context: TranspilerContext): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
         return when (selector) {
@@ -1002,6 +1002,31 @@ class CppExpressionTranspiler(
             }
             else ->
                 "ktox::safe_get($receiver, [&](auto& __it) { return __it.${selector?.text ?: ""}; })"
+        }
+    }
+
+    /**
+     * Renders a qualified property getter call for C++.
+     * Called by core when @NativeName resolves to a function-call getter.
+     * For safe-qualified expressions emits via ktox::safe_get lambda.
+     */
+    override fun transpileQualifiedPropertyRead(
+        qualified: KtQualifiedExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String {
+        val receiverExpr = qualified.receiverExpression
+        val isSuper = receiverExpr is KtSuperExpression
+        val receiver = asExpression(receiverExpr, context)
+        val sep = when {
+            isSuper -> "::"
+            receiver == "this" -> "->"
+            else -> "."
+        }
+        return if (qualified is KtSafeQualifiedExpression) {
+            "ktox::safe_get($receiver, [&](auto& __it) { return __it${sep}${access.name}(); })"
+        } else {
+            "$receiver${sep}${access.name}()"
         }
     }
 

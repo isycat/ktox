@@ -398,12 +398,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (receiver is KtDotQualifiedExpression || receiver is KtSafeQualifiedExpression) {
             val qualExpr = receiver as org.jetbrains.kotlin.psi.KtQualifiedExpression
             val innerFqn = getReceiverFqn(qualExpr.receiverExpression) ?: return null
-            val propName = (qualExpr.selectorExpression as? KtNameReferenceExpression)
-                ?.getReferencedName() ?: return null
-            // Try getter method first (Kotlin property bytecode convention), then direct name.
-            val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
-            return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
-                ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
+            val selector = qualExpr.selectorExpression
+            // Property access: look up getter or direct method with that name.
+            if (selector is KtNameReferenceExpression) {
+                val propName = selector.getReferencedName()
+                val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
+                return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
+                    ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
+            }
+            // Method call: resolve the return type of the called method on the inner type.
+            if (selector is KtCallExpression) {
+                val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
+                    ?.getReferencedName() ?: return null
+                return resolveMethodReturnTypeFromClasspath(innerFqn, funcName)
+            }
+            return null
         }
 
         val ownerClass = getOwnerClass()
@@ -567,19 +576,93 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Transpiles a dot-qualified expression.
+     *
+     * The default implementation intercepts property reads whose getter has a `@NativeName`
+     * annotation (or an equivalent classpath-resolved accessor), so that every language module
+     * gets correct `@NativeName` handling **for free** without needing to know anything about
+     * `@NativeName`.  The interception calls [resolveQualifiedPropertyAccess]; if the result is
+     * a function-call accessor, it delegates to [transpileQualifiedPropertyRead] for rendering.
+     *
+     * For all other cases (method calls, non-NativeName property reads, extension functions,
+     * stdlib remappings, etc.) the default falls through to [transpileDotFallback], which
+     * language modules implement with their language-specific logic.
+     *
      * Example: `obj.method()`
      */
     fun transpileDot(
+        e: KtDotQualifiedExpression,
+        context: TranspilerContext,
+    ): String {
+        if (e.selectorExpression is KtNameReferenceExpression) {
+            val access = resolveQualifiedPropertyAccess(e, isSetter = false, context)
+            if (access != null && access.isFunctionCall) {
+                return transpileQualifiedPropertyRead(e, access, context)
+            }
+        }
+        return transpileDotFallback(e, context)
+    }
+
+    /**
+     * Language-module-specific fallback for dot-qualified expressions that do not involve a
+     * `@NativeName` getter call.  Core calls this from the default [transpileDot] after
+     * NativeName interception; language modules implement all their language-specific logic here
+     * (stdlib mappings, extension functions, method-call syntax, etc.).
+     *
+     * Example: `obj.method()`
+     */
+    fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String
 
     /**
      * Transpiles a safe dot-qualified expression.
+     *
+     * The default implementation mirrors [transpileDot]: it intercepts property reads with a
+     * `@NativeName` getter and delegates to [transpileQualifiedPropertyRead], falling through to
+     * [transpileSafeDotFallback] for all other cases.
+     *
      * Example: `obj?.method()`
      */
     fun transpileSafeDot(
         e: KtSafeQualifiedExpression,
+        context: TranspilerContext,
+    ): String {
+        if (e.selectorExpression is KtNameReferenceExpression) {
+            val access = resolveQualifiedPropertyAccess(e, isSetter = false, context)
+            if (access != null && access.isFunctionCall) {
+                return transpileQualifiedPropertyRead(e, access, context)
+            }
+        }
+        return transpileSafeDotFallback(e, context)
+    }
+
+    /**
+     * Language-module-specific fallback for safe dot-qualified expressions that do not involve a
+     * `@NativeName` getter call.  Mirrors [transpileDotFallback] for the `?.` case.
+     *
+     * Example: `obj?.method()`
+     */
+    fun transpileSafeDotFallback(
+        e: KtSafeQualifiedExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Renders a qualified property read whose getter is a function call (e.g. a property
+     * annotated with `@get:NativeName("GetFoo")`).
+     *
+     * Core calls this from the default [transpileDot] / [transpileSafeDot] after
+     * [resolveQualifiedPropertyAccess] confirms `isFunctionCall == true`.  Language modules
+     * implement the target-language syntax for calling a getter method on a receiver.
+     *
+     * @param qualified  The qualified expression (`a.prop` or `a?.prop`).
+     * @param access     The resolved accessor info (`name` = getter name, `isFunctionCall = true`).
+     * @param context    The transpilation context.
+     */
+    fun transpileQualifiedPropertyRead(
+        qualified: KtQualifiedExpression,
+        access: PropertyAccessInfo,
         context: TranspilerContext,
     ): String
 
@@ -726,14 +809,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Resolves how the selected property of [qualified] (`a.prop` or `a?.prop`) is
      * accessed in the target language.
      *
-     * Core calls this from [transpileBinary] before emitting a `=` or compound
-     * assignment (`+=`, etc.) to determine whether the property's getter or setter is
-     * a function call (e.g. `@get:NativeName("GetFoo")` / `@set:NativeName("SetFoo")`).
+     * Core calls this from:
+     * - [transpileBinary] for `=` and compound assignments (`+=`, `-=`, etc.)
+     * - [transpileDot] / [transpileSafeDot] for property reads
      *
-     * Language modules override this to consult their symbol tables, source files, and
-     * classpath for annotation-driven access info.  **The default returns `null`** (no
-     * special accessor known), which causes [transpileBinary] to fall through to the
-     * registered [KtBinaryExpressionTranspiler] unchanged.
+     * The **default implementation** performs a language-agnostic `@NativeName` lookup via
+     * [getReceiverFqn] + [resolvePropertyAccess], covering both source-defined symbols (PSI)
+     * and compiled classpath dependencies.  Language modules override this to add
+     * language-specific rules on top of the default (e.g. Lua/C++ custom getter bodies).
+     *
+     * Returns `null` when the property has no special accessor, causing callers to fall
+     * through to normal field-access emission or the [KtBinaryExpressionTranspiler].
      *
      * @param isSetter  When `true`, resolve the setter; otherwise the getter.
      */
@@ -741,7 +827,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         qualified: KtQualifiedExpression,
         isSetter: Boolean,
         context: TranspilerContext,
-    ): PropertyAccessInfo? = null
+    ): PropertyAccessInfo? {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
+        val resolved = resolveSourceSymbol(propName)
+        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, getSourceFile())
+        return access.takeIf { it.isFunctionCall }
+    }
 
     /**
      * Called by core when a simple assignment (`=`) targets a qualified property
