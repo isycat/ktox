@@ -421,4 +421,54 @@ class TranspilerNativeNameExternalTest {
         )
         assertTrue(lua.contains(":GetTeam()"), "Should resolve GetTeam() through ?.!! receiver, got:\n$lua")
     }
+
+    @Test
+    fun `NativeName on property call from classpath uses native name but meta af`() {
+        val lua =
+            transpileSource(
+                """
+                import game.MetaAsFuck
+                fun meta(metaAf: MetaAsFuck) {
+                    println(metaAf.parent.parent.parent.potato))
+                    metaAf.parent?.let {
+                        it.parent?.let { it2 ->
+                            println(it2.parent.parent.potato)
+                        }
+                    }
+                    it.parent?.let {
+                        println(it.parent.getParentM().parent.parentN.getPotatoM())
+                    }
+                }
+                """.trimIndent(),
+            )
+
+        println(lua)
+
+        // potato and parent are real vals, getPotatoM and GetParentM are real methods,
+        // parentN is a superficial val with a @NativeName getter named GetParentNative
+        // i.e. .parentN doesn't exist, nor does getParentN(); only GetParentNative()
+        val expected =
+            """
+            function meta(metaAf)
+                println(metaAf.parent.parent.parent.potato)
+                ktox_safe_call(metaAf.parent, function(it)
+                    do
+                        local __t0 = it.parent
+                        local __t1 = (__t0 ~= nil) and ktox_let(__t0, function(it2)
+                            return println(it2.parent.parent.potato)
+                        end) or nil
+                        return __t1
+                    end
+                end)
+                ktox_safe_call(it.parent, function(it)
+                    return println(it.parent:getParentM().parent:GetParentNative():getPotatoM())
+                end)
+            end
+            """.trimIndent()
+
+        assertTrue(
+            lua.contains(expected),
+            "Should contain CScriptHeroList:GetHero(0) call with proper indentation, but found:\n$lua",
+        )
+    }
 }
