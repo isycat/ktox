@@ -13,7 +13,10 @@ import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.work.ChangeType
 import org.gradle.work.DisableCachingByDefault
+import org.gradle.work.Incremental
+import org.gradle.work.InputChanges
 import java.io.File
 
 /**
@@ -60,6 +63,7 @@ internal fun resolveRelativePath(
 abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
     /** Source directories containing Kotlin files to transpile. */
+    @get:Incremental
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val sourceDirectories: ConfigurableFileCollection
@@ -125,33 +129,71 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     abstract val writeMappingsYaml: Property<Boolean>
 
     @TaskAction
-    fun transpile() {
+    fun transpile(inputChanges: InputChanges) {
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
 
-        // Copy the ktox runtime library into the output directory so that
-        // transpiled files can `require("ktox-lib")` at runtime.
-        if (copyKtoxLib.get()) {
+        val rootPkg = rootNamespace.get()
+        val skipPackages = skipRequirePackages.get()
+        val packageFilter = includePackages.get()
+
+        val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
+
+        // Determine which files to process and which output files to remove.
+        // In incremental mode only changed/added files are re-transpiled; in a
+        // full rebuild every source file is processed (same as before).
+        val filesToProcess: Set<File>
+        val filesToRemove: Set<File>
+        if (inputChanges.isIncremental) {
+            val changes = inputChanges.getFileChanges(sourceDirectories).toList()
+            filesToProcess =
+                changes
+                    .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+            filesToRemove =
+                changes
+                    .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+        } else {
+            filesToProcess = allKtFiles
+            filesToRemove = emptySet()
+        }
+
+        // Delete output files for any removed Kotlin sources.
+        for (removed in filesToRemove) {
+            val relativePath = resolveRelativePath(removed, sourceDirectories.files, rootPkg)
+            val luaFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
+            if (luaFile.exists() && !luaFile.delete()) {
+                logger.warn("Failed to delete stale output file: ${luaFile.absolutePath}")
+            }
+        }
+
+        val transpiler = KotlinToLuaTranspiler(classpath.files)
+
+        // Copy the ktox runtime library.  Always copy on a full rebuild; on incremental
+        // runs also copy if the file is absent (e.g. the output directory was cleaned while
+        // a previous incremental run left no changed sources to trigger a full rebuild).
+        if (copyKtoxLib.get() && (!inputChanges.isIncremental || !File(outDir, "ktox-lib.lua").exists())) {
             val ktoxLib = this::class.java.classLoader.getResourceAsStream("ktox-lib.lua")
             if (ktoxLib != null) {
                 File(outDir, "ktox-lib.lua").outputStream().use { out -> ktoxLib.copyTo(out) }
             }
         }
 
-        val transpiler = KotlinToLuaTranspiler(classpath.files)
-        val packageFilter = includePackages.get()
-        val skipPackages = skipRequirePackages.get()
-        val rootPkg = rootNamespace.get()
+        if (filesToProcess.isEmpty()) {
+            transpiler.close()
+            return
+        }
 
         // luaRelativePath → (kotlinRelativePath, dense mapping list)
         val allMappings = mutableMapOf<String, Pair<String, List<Pair<Int, Int>>>>()
 
         transpiler.use {
-            val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
-
-            // Detect which ktox stdlib libs are required by any source file and copy
-            // them into the output directory so that `require("ktox_math")` etc. works.
-            if (copyKtoxLib.get()) {
+            // Detect and copy ktox stdlib companion libs (only on full rebuild to avoid
+            // redundant work; newly added imports will be present in the next full build).
+            if (copyKtoxLib.get() && !inputChanges.isIncremental) {
                 val neededLibs = transpiler.detectStdlibLibs(allKtFiles)
                 for (lib in neededLibs) {
                     val stream = this::class.java.classLoader.getResourceAsStream("$lib.lua")
@@ -161,12 +203,12 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                 }
             }
 
-            // Build a project-wide symbol index once so that every file's
-            // emitRequires() can resolve function/property imports to their
-            // actual containing file and deduplicate require paths.
+            // Always build the symbol index from ALL source files so that cross-file
+            // require() paths in the transpiled output remain correct even when only
+            // a subset of files is being re-transpiled.
             val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
 
-            allKtFiles.forEach { ktFile ->
+            filesToProcess.forEach { ktFile ->
                 try {
                     val pkg = transpiler.packageOf(ktFile)
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
@@ -195,8 +237,9 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             }
         }
 
-        // Write the consolidated source mapping file only when explicitly enabled.
-        if (writeMappingsYaml.get()) {
+        // Write the consolidated source mapping file only when explicitly enabled
+        // and only during a full rebuild (incremental runs append to the existing map).
+        if (writeMappingsYaml.get() && !inputChanges.isIncremental) {
             writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
         }
     }
