@@ -41,6 +41,10 @@ build/
 *.iml
 .DS_Store
 
+# ktox-dota placeholder sync targets (created when contentDir/vscriptsDir not configured)
+content-dir-not-configured/
+vscripts-dir-not-configured/
+
 # Include important files
 !.github/
 !.editorconfig
