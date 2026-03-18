@@ -331,6 +331,14 @@ fun resolveNativeNameFromClasspath(
         if (useSiteTarget == "get") {
             val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods.find { it.name == getterName }?.nativeName(useSiteTarget)?.let { return it }
+            // Kotlin Boolean properties use `isXxx()` not `getXxx()` as the JVM getter name.
+            // Also handles properties whose name already starts with "is" (e.g. `isAlive` → `isAlive()`).
+            val isGetterName = if (memberName.startsWith("is") && memberName.length > 2 && memberName[2].isUpperCase()) {
+                memberName
+            } else {
+                "is" + memberName.replaceFirstChar { it.uppercase() }
+            }
+            clazz.methods.find { it.name == isGetterName }?.nativeName(useSiteTarget)?.let { return it }
         } else if (useSiteTarget == "set") {
             val setterName = "set" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods.find { it.name == setterName }?.nativeName(useSiteTarget)?.let { return it }
@@ -411,15 +419,24 @@ fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): St
 fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
     if (transpilerClassLoader.get() == null) return false
     val fqn = resolveFqn(callee, file) ?: return false
-    val isExplicitImport = file.importDirectives.any { it.importedFqName?.asString() == fqn }
-    if (!isExplicitImport) return false
     return try {
         val cls = forName(fqn)
-        val isValueClass = cls != null && cls.methods.any { m ->
-            m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+        if (cls != null) {
+            // The class IS on the classpath — check if it's a Kotlin value/inline class.
+            return cls.methods.any { m ->
+                m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+            }
         }
-        val isTypealias = cls == null && forNameOrPropertyType(fqn) == null
-        isValueClass || isTypealias
+        // Class not found on the classpath.  Only treat it as a typealias when the callee
+        // was explicitly imported — this prevents source-defined classes (Counter, Animal,
+        // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
+        val isExplicitlyImported = file.importDirectives.any { importDirective ->
+            !importDirective.isAllUnder &&
+                importDirective.importedFqName?.shortName()?.asString() == callee
+        }
+        if (!isExplicitlyImported) return false
+        // Explicit import that does not resolve to any class on the classpath → typealias.
+        forNameOrPropertyType(fqn) == null
     } catch (_: Throwable) {
         false
     }
@@ -440,7 +457,8 @@ fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String):
     // forNameOrPropertyType handles both direct classes AND top-level properties.
     val clazz = forNameOrPropertyType(className) ?: return null
     return try {
-        val method = clazz.methods.firstOrNull { it.name == methodName } ?: return null
+        // Match exact name OR the value-class-mangled name (e.g. `getPlayer-A9Ka7jM`).
+        val method = clazz.methods.firstOrNull { it.name == methodName || it.name.startsWith("$methodName-") } ?: return null
         val returnType = method.returnType
         if (returnType == Void.TYPE || returnType == Any::class.java) return null
         // Return the canonical name (e.g. "com.example.Foo") so that subsequent
@@ -546,6 +564,22 @@ fun resolveNativeName(
         }
     }
 
+    // Last-resort fallback: scan all explicit (non-star) imports as candidate receiver types.
+    // This handles cases where the receiver type cannot be resolved from local scope (e.g.
+    // `it.prop` where `it` is an undefined or ambiguous name), yet the property carries a
+    // @NativeName annotation on a directly imported class.  We also reach this when
+    // receiverFqn was a best-guess identifier that failed the classpath lookup.
+    // We return the first matching NativeName found across all imported class types.
+    if (file != null) {
+        for (importDirective in file.importDirectives) {
+            if (importDirective.isAllUnder) continue
+            val importedFqn = importDirective.importedFqName?.asString() ?: continue
+            // Skip if we already tried this exact FQN as receiverFqn above.
+            if (importedFqn == receiverFqn) continue
+            resolveNativeNameFromClasspath(importedFqn, name, useSiteTarget)?.let { return it }
+        }
+    }
+
     return null
 }
 
@@ -567,19 +601,18 @@ fun resolvePropertyAccess(
         if (nativeName.endsWith("()")) {
             return PropertyAccessInfo(nativeName.removeSuffix("()"), true)
         }
-        // If we have a @get:NativeName or @set:NativeName, it's a function call
-        // Unless it was just a general @NativeName
+        // When resolved from classpath (resolved == null), reflected AnnotatedElement.nativeName
+        // ignores use-site target, so both the get-targeted and general queries return the same
+        // name — but the property is always accessed via a getter/setter method call.
+        // For PSI-resolved symbols we can distinguish @get:NativeName from @NativeName by
+        // comparing the targeted result against the un-targeted result.
+        if (resolved == null) {
+            return PropertyAccessInfo(nativeName, true)
+        }
         val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)
-        if (nativeName != generalNativeName) {
+        if (nativeName != generalNativeName || generalNativeName == null) {
             return PropertyAccessInfo(nativeName, true)
         }
-        
-        // Even if it's the same, if it came from target it might be intended as function call
-        // But for now follow the logic: if there's no general name, and there IS a targeted name, it's a function.
-        if (generalNativeName == null) {
-            return PropertyAccessInfo(nativeName, true)
-        }
-        
         return PropertyAccessInfo(nativeName, false)
     }
 

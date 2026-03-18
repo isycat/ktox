@@ -5,6 +5,8 @@ import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertContains
 import kotlin.test.assertTrue
 
 class TranspilerNativeNameExternalTest {
@@ -144,6 +146,325 @@ class TranspilerNativeNameExternalTest {
             """
             local function main()
                 CScriptHeroList:GetHero(0)
+            end
+            """.trimIndent()
+
+        assertTrue(
+            lua.contains(expected),
+            "Should contain CScriptHeroList:GetHero(0) call with proper indentation, but found:\n$lua",
+        )
+    }
+
+    @Test
+    fun `NativeName get on classpath property uses getter function`() {
+        val lua = transpileSource(
+            """
+            import lua.Base
+            fun test(b: Base) {
+                val h = b.health
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("b:GetHealth()"), "Should call GetHealth() getter, got:\n$lua")
+        assertFalse(lua.contains("b.health"), "Should not access field directly, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName set on classpath property uses setter function`() {
+        val lua = transpileSource(
+            """
+            import lua.Base
+            fun test(b: Base) {
+                b.health = 200
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("b:SetHealth(200)"), "Should call SetHealth(200) setter, got:\n$lua")
+        assertFalse(lua.contains("b.health"), "Should not assign field directly, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName compound plusAssign on classpath property uses getter and setter`() {
+        val lua = transpileSource(
+            """
+            import lua.Base
+            fun test(b: Base) {
+                b.health += 25
+            }
+            """.trimIndent(),
+        )
+        assertTrue(
+            lua.contains("b:SetHealth(b:GetHealth() + 25)"),
+            "Should emit SetHealth(GetHealth() + 25), got:\n$lua",
+        )
+        assertFalse(lua.contains("ktox_plusAssign"), "Should not use ktox_plusAssign, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName compound minusAssign on classpath property uses getter and setter`() {
+        val lua = transpileSource(
+            """
+            import lua.Base
+            fun test(b: Base) {
+                b.health -= 5
+            }
+            """.trimIndent(),
+        )
+        assertTrue(
+            lua.contains("b:SetHealth(b:GetHealth() - 5)"),
+            "Should emit SetHealth(GetHealth() - 5), got:\n$lua",
+        )
+    }
+
+    @Test
+    fun `NativeName on classpath property get-only uses getter function`() {
+        val lua = transpileSource(
+            """
+            import game.CScriptHeroList
+            fun test(h: CScriptHeroList) {
+                val p = h.potato
+                val p2 = h.potato2
+                h.potato2 = "new"
+                val p3 = h.potato3
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("h:GetPotato()"), "Should call GetPotato(), got:\n$lua")
+        assertTrue(lua.contains("h:GetPotato2()"), "Should call GetPotato2(), got:\n$lua")
+        assertTrue(lua.contains("h:SetPotato2(\"new\")"), "Should call SetPotato2(), got:\n$lua")
+        assertTrue(lua.contains("h.potato3"), "potato3 has no NativeName, should be field access, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on explicit lambda parameter property uses native name`() {
+        val lua = transpileSource(
+            """
+            import lua.Base
+            fun test(items: List<Base>) {
+                items.forEach { b: Base ->
+                    val h = b.health
+                }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(
+            lua.contains("b:GetHealth()"),
+            "Should call GetHealth() inside lambda with typed param, got:\n$lua",
+        )
+    }
+
+    @Test
+    fun `NativeName on nested property access via dot is correctly resolved`() {
+        val kotlin = """
+            fun getActivePlayers(): List<PlayerController> =
+                (0..PlayerResource.playerCount)
+                    .filter { PlayerResource.isValidPlayer(it) }
+                    .map { PlayerID(it) }
+                    .map { PlayerResource.getPlayer(it) }
+                    .filter { it != null }
+                    .map { it as PlayerController }
+                    .filter { it.isPlayer }
+                    .filter { it.isAlive }
+                    .filter { it.assignedHero.isAlive }
+
+            fun main() {
+                msg("Hello from Kotlin Dota 2 Lua!")
+
+                try {
+                    CustomUI.dynamicHudCreate(PlayerID(1), "", "", "")
+                } catch (e: Exception) {
+                    println("Failed to create dynamic HUD. Expected! bs params")
+                }
+
+                val hero = HeroList.getHero(0)
+                if (hero != null) {
+                    msg("First hero found: ${'$'}{hero.unitName}")
+                    val hp = hero.health
+                    hero.health += 25
+                    msg("Hero health is now ${'$'}hp")
+                }
+
+                listenToGameEvent(
+                    "player_chat",
+                    { event ->
+                        val zxc = event as PlayerChat
+                        println("Player ${'$'}{event.playerid} said: ${'$'}{event.text}")
+                        println("HELLO:) " + getActivePlayers().size)
+                        (0..PlayerResource.playerCount)
+                            .filter { PlayerResource.isValidPlayer(it) }
+                            .map { PlayerID(it) }
+                            .map { PlayerResource.getPlayer(it) }
+                            .filter { it != null }
+                            .map { it as PlayerController }
+                            .forEach {
+                                println("alive: ${'$'}{it.isAlive}")
+                                println("hero: ${'$'}{it.assignedHero.unitName}")
+                                println("heroAlive: ${'$'}{it.assignedHero.isAlive}")
+                                println("isPlayer: ${'$'}{it.isPlayer}")
+                                println("team: ${'$'}{it.team}")
+                            }
+                    },
+                    null,
+                )
+            }
+        """.trimIndent()
+        val lua = transpileSource(kotlin)
+        println("Debug bad nativename ignoring")
+        println(lua)
+        assertContains(lua, """
+            function getActivePlayers()
+                return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                    return PlayerResource:IsValidPlayer(it)
+                end), function(it)
+                    return it
+                end), function(it)
+                    return PlayerResource:GetPlayer(it)
+                end), function(it)
+                    return it ~= nil
+                end), function(it)
+                    return it
+                end), function(it)
+                    return it:IsPlayer()
+                end), function(it)
+                    return it:IsAlive()
+                end), function(it)
+                    return it:GetAssignedHero():IsAlive()
+                end)
+            end
+
+            local function main()
+                Msg("Hello from Kotlin Dota 2 Lua!")
+                local __ok, __err = pcall(function()
+                    CustomUI:DynamicHudCreate(1, "", "", "")
+                end)
+                if not __ok then
+                    local e = __err
+                    println("Failed to create dynamic HUD. Expected! bs params")
+                end
+                local hero = HeroList:GetHero(0)
+                if hero ~= nil then
+                    Msg("First hero found: " .. tostring(hero:GetUnitName()))
+                    local hp = hero:GetHealth()
+                    hero:SetHealth(hero:GetHealth() + 25)
+                    Msg("Hero health is now " .. tostring(hp))
+                end
+                ListenToGameEvent("player_chat", function(event)
+                    local zxc = event
+                    println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
+                    println("HELLO:) " .. #(getActivePlayers()))
+                    return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                        return PlayerResource:IsValidPlayer(it)
+                    end), function(it)
+                        return it
+                    end), function(it)
+                        return PlayerResource:GetPlayer(it)
+                    end), function(it)
+                        return it ~= nil
+                    end), function(it)
+                        return it
+                    end), function(it)
+                        println("alive: " .. tostring(it:IsAlive()))
+                        println("hero: " .. tostring(it:GetAssignedHero():GetUnitName()))
+                        println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
+                        println("isPlayer: " .. tostring(it:IsPlayer()))
+                        return println("team: " .. tostring(it:GetTeam()))
+                    end)
+                end, nil)
+            end
+
+
+            -- Auto-generated call to main function
+            main()
+        """.trimIndent())
+    }
+
+    @Test
+    fun `NativeName on property of inferred-type variable from bang-bang initializer`() {
+        // player0's type is NOT explicitly annotated — it must be inferred from
+        // PlayerResource.getPlayer(...)!! whose return type is PlayerController.
+        val lua = transpileSource(
+            """
+            fun test(playerId: Int) {
+                val player0 = PlayerResource.getPlayer(PlayerID(playerId))!!
+                val p0Team = player0.team
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("player0:GetTeam()"), "Should resolve GetTeam() via inferred type, got:\n$lua")
+        assertFalse(lua.contains("player0.team"), "Should not emit field access for team, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on property via bang-bang receiver uses native name`() {
+        // player0 has explicit type PlayerController; the !! at the call site still needs
+        // to not prevent NativeName resolution.
+        val lua = transpileSource(
+            """
+            fun test(player0: PlayerController?) {
+                val t = player0!!.team
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("player0:GetTeam()"), "Should resolve GetTeam() through !! receiver, got:\n$lua")
+        assertFalse(lua.contains("player0.team"), "Should not emit field access for team, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on property via safe-call bang-bang receiver uses native name`() {
+        // player0 has explicit type PlayerController?; player0?.team!! must still use GetTeam()
+        val lua = transpileSource(
+            """
+            fun test(player0: PlayerController?) {
+                val t = player0?.team!!
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains(":GetTeam()"), "Should resolve GetTeam() through ?.!! receiver, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on property call from classpath uses native name but meta af`() {
+        val lua =
+            transpileSource(
+                """
+                import game.MetaAsFuck
+                fun meta(metaAf: MetaAsFuck) {
+                    println(metaAf.parent.parent.parent.potato))
+                    metaAf.parent?.let {
+                        it.parent?.let { it2 ->
+                            println(it2.parent.parent.potato)
+                        }
+                    }
+                    println(it.parentN)
+                    it.parent?.let {
+                        println(it.parent.getParentM().parent.parentN.getPotatoM())
+                    }
+                }
+                """.trimIndent(),
+            )
+
+        println(lua)
+
+        // potato and parent are real vals, getPotatoM and GetParentM are real methods,
+        // parentN is a superficial val with a @NativeName getter named GIVEMEParntNativeOKAY
+        // i.e. .parentN doesn't exist, nor does getParentN(); only GIVEMEParntNativeOKAY()
+        val expected =
+            """
+            function meta(metaAf)
+                println(metaAf.parent.parent.parent.potato)
+                ktox_safe_call(metaAf.parent, function(it)
+                    do
+                        local __t0 = it.parent
+                        local __t1 = (__t0 ~= nil) and ktox_let(__t0, function(it2)
+                            return println(it2.parent.parent.potato)
+                        end) or nil
+                        return __t1
+                    end
+                end)
+                println(it:GIVEMEParntNativeOKAY())
+                ktox_safe_call(it.parent, function(it)
+                    return println(it.parent:getParentM().parent:GIVEMEParntNativeOKAY():getPotatoM())
+                end)
             end
             """.trimIndent()
 

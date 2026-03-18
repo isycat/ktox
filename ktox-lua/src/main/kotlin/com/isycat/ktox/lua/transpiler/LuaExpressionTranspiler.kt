@@ -354,9 +354,10 @@ class LuaExpressionTranspiler(
                     "ktox_mapPlus($getterExpr, $rhsStr)"
                 rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
                 rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
-                else -> "ktox_plusAssign($getterExpr, $rhsStr)"
+                rhs is KtStringTemplateExpression -> "$getterExpr .. $rhsStr"
+                else -> "$getterExpr + $rhsStr"
             }
-            KtTokens.MINUSEQ -> "ktox_minusAssign($getterExpr, $rhsStr)"
+            KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
             KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
             KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
             KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
@@ -1038,10 +1039,11 @@ class LuaExpressionTranspiler(
     ): String = "self.$nativePropName = $rhs"
 
     /**
-     * Transpiles a dot-qualified expression.
+     * Language-specific fallback for dot-qualified expressions.
+     * Core handles @NativeName getter reads before calling this.
      * Example: `obj.method()` -> `obj:method()`
      */
-    override fun transpileDot(
+    override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
@@ -1194,10 +1196,11 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * Transpiles a safe dot-qualified expression.
+     * Language-specific fallback for safe dot-qualified expressions.
+     * Core handles @NativeName getter reads before calling this.
      * Example: `obj?.method()` -> `obj and obj:method()`
      */
-    override fun transpileSafeDot(
+    override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
     ): String {
@@ -1310,6 +1313,29 @@ class LuaExpressionTranspiler(
             else -> {
                 "$receiver and $receiver.${transpileExpression(selector, context)}"
             }
+        }
+    }
+
+    /**
+     * Renders a qualified property getter call for Lua.
+     * Called by core when @NativeName resolves to a function-call getter (e.g. `GetFoo()`).
+     * For safe-qualified expressions (`?.`) emits the Lua nil-guard form.
+     */
+    override fun transpileQualifiedPropertyRead(
+        qualified: KtQualifiedExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String {
+        val rawReceiver = (qualified.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val receiver = if (rawReceiver != null) {
+            stdlibReceiverMappings[rawReceiver] ?: asExpression(qualified.receiverExpression, context)
+        } else {
+            asExpression(qualified.receiverExpression, context)
+        }
+        return if (qualified is KtSafeQualifiedExpression) {
+            "$receiver and $receiver:${access.name}()"
+        } else {
+            "$receiver:${access.name}()"
         }
     }
 

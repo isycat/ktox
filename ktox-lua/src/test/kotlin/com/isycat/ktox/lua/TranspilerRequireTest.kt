@@ -654,7 +654,7 @@ class TranspilerRequireTest {
     @Test
     fun `compound assign on classpath dependency property with NativeName uses setter`() {
         // lua.Base has @get:NativeName("GetHealth") / @set:NativeName("SetHealth") on `health`.
-        // hero.health += 25  must become  hero:SetHealth(ktox_plusAssign(hero:GetHealth(), 25))
+        // hero.health += 25  must become  hero:SetHealth(hero:GetHealth() + 25)
         val sourceFile = File(tempDir, "Test.kt").apply {
             writeText(
                 """
@@ -669,7 +669,7 @@ class TranspilerRequireTest {
 
         val lua = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(lua, "b:SetHealth(ktox_plusAssign(b:GetHealth(), 25))")
+        assertContains(lua, "b:SetHealth(b:GetHealth() + 25)")
         assertFalse(lua.contains("b.health"), "direct field access must not appear")
         assertFalse(lua.contains("b:GetHealth() ="), "getter result must not be an assignment target")
     }
@@ -703,8 +703,8 @@ class TranspilerRequireTest {
 
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
 
-        assertContains(lua, "e:SetMana(ktox_plusAssign(e:GetMana(), 50))")
-        assertContains(lua, "e:SetMana(ktox_minusAssign(e:GetMana(), 10))")
+        assertContains(lua, "e:SetMana(e:GetMana() + 50)")
+        assertContains(lua, "e:SetMana(e:GetMana() - 10)")
         assertFalse(lua.contains("e.mana"), "direct field access must not appear")
     }
 
@@ -734,8 +734,8 @@ class TranspilerRequireTest {
         assertContains(lua, "hero:GetPotato2()")
         // plain setter
         assertContains(lua, "hero:SetPotato2(\"x\")")
-        // compound-assign setter
-        assertContains(lua, "hero:SetPotato2(ktox_plusAssign(hero:GetPotato2(), \"y\"))")
+        // compound-assign setter: string += → uses .. for Lua string concatenation
+        assertContains(lua, "hero:SetPotato2(hero:GetPotato2() .. \"y\")")
         // raw field access must not appear
         assertFalse(lua.contains("hero.potato2"), "direct field access must not appear")
         assertFalse(lua.contains("hero:GetPotato2() ="), "getter result must not be an assignment target")

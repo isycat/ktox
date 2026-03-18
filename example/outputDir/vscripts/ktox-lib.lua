@@ -54,7 +54,7 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
-            
+
             -- Rewrite error message: @FileName.lua:Line ... -> @ktox.lua(FileName.lua:Line) ...
             -- The goal is to keep @FileName.lua at the start so that the IDE can link to it.
             tb = tb:gsub("^(@%S+%.lua):(%d+)", function(fileAt, line)
@@ -99,9 +99,35 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
     end
 end
 
+
 -- -------------------------------------------------------------------------
--- Scope functions
+-- Standard functions
 -- -------------------------------------------------------------------------
+
+local original_print = print
+
+-- println: standard print with newline.
+function println(...)
+    original_print(...)
+end
+
+if io and io.write then
+    -- print without newline
+    function print(...)
+        local args = {...}
+        for i, v in ipairs(args) do
+            io.write(tostring(v))
+            if i < #args then
+                io.write("\t")
+            end
+        end
+    end
+else
+    -- fallback: use original print (always newline, sorry)
+    function print(...)
+        original_print(...)
+    end
+end
 
 -- Kotlin `also`: calls fn(obj), then returns obj.
 function ktox_also(obj, fn)
@@ -124,6 +150,13 @@ end
 function ktox_apply(obj, fn)
     fn(obj)
     return obj
+end
+
+-- Null-safe call for statement use: calls fn(obj) only when obj is not nil.
+-- Used by Kotlin `?.let`, `?.also`, `?.run`, `?.apply`, `?.takeIf` etc. when
+-- the result is discarded, ensuring the receiver is evaluated exactly once.
+function ktox_safe_call(obj, fn)
+    if obj ~= nil then fn(obj) end
 end
 
 -- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.

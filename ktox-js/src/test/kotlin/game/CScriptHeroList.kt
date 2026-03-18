@@ -1,0 +1,21 @@
+package game
+
+import com.isycat.ktox.annotations.NativeName
+
+/**
+ * Compiled test dependency interface used to verify that @NativeName annotations
+ * on classpath dependencies (not source files) are correctly resolved for JS.
+ */
+interface CScriptHeroList {
+    @NativeName("GetHero")
+    fun getHero(nth: Int): CScriptHeroList
+
+    @get:NativeName("GetPotato")
+    val potato: String
+
+    @get:NativeName("GetPotato2")
+    @set:NativeName("SetPotato2")
+    var potato2: String
+
+    val potato3: String
+}

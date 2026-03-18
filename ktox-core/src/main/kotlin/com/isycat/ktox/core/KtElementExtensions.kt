@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -11,14 +12,18 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /**
  * Returns the 1-based Kotlin source line number of this PSI element by
@@ -168,6 +173,27 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 val inferredType = inferReturnTypeFromMethodCall(prop, this)
                 if (inferredType != null) return inferredType
             }
+        } else if (current is KtFunctionLiteral) {
+            // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
+            for (param in current.valueParameters) {
+                if (param.name == varName) {
+                    val typeRef = param.typeReference
+                    if (typeRef != null) return typeRef.text.cleanType()
+                }
+            }
+            // Implicit 'it': infer element type by walking the dot-call chain backwards.
+            // Handles chains of arbitrary length.  Runs when the lambda has no explicit
+            // parameters (Kotlin's implicit `it`) OR when the single explicit parameter is
+            // named `it` but has no type annotation (e.g. `{ it -> it.prop }`).
+            val isImplicitIt = varName == "it" && current.valueParameters.isEmpty()
+            val isExplicitItNoType = varName == "it" &&
+                current.valueParameters.size == 1 &&
+                current.valueParameters[0].name == "it" &&
+                current.valueParameters[0].typeReference == null
+            if (isImplicitIt || isExplicitItNoType) {
+                val inferred = inferImplicitItType(current)
+                if (inferred != null) return inferred
+            }
         } else if (current is KtNamedFunction) {
             for (param in current.valueParameters) {
                 if (param.name == varName) {
@@ -222,10 +248,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
  * 2. Resolving the receiver type's FQN from the containing file's imports.
  * 3. Querying classpath reflection for the method's return type.
  *
+ * A trailing `!!` on the initializer (e.g. `val x = receiver.method(args)!!`) is stripped
+ * before inspection so that not-null assertions do not prevent type inference.
+ *
  * Returns the simple class name of the return type, or `null` when it cannot be resolved.
  */
 private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpression): String? {
-    val dotExpr = prop.initializer as? KtDotQualifiedExpression ?: return null
+    // Strip any trailing !! (not-null assertion) before inspecting the initializer structure.
+    val dotExpr = stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression ?: return null
     val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
     val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
     val receiverName = (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
@@ -277,10 +307,113 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
     return null
 }
 
+/**
+ * When [literal] is a lambda with no explicit parameters (using Kotlin's implicit `it`),
+ * infers the element type by walking the dot-call chain that feeds into the enclosing call
+ * expression backwards, looking for a `.map { ... as T }` (or `.mapNotNull { ... as T }`)
+ * that establishes the element type via a type cast.
+ *
+ * The traversal recurses through the receiver chain and therefore handles chains of
+ * arbitrary length.
+ */
+private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
+    val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
+    val callExpr: KtCallExpression = when (val p = lambdaExpr.parent) {
+        is KtLambdaArgument -> p.parent as? KtCallExpression
+        is KtValueArgumentList -> p.parent as? KtCallExpression
+        else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
+    } ?: return null
+    val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
+    val fromCast = findElementTypeInChain(dotExpr.receiverExpression)
+    if (fromCast != null) return fromCast
+    // Fallback: infer element type from the return type of the receiver function call.
+    // Handles `getActivePlayers().forEach {}` where getActivePlayers() returns List<PlayerController>.
+    return inferElementTypeFromCallReceiver(dotExpr.receiverExpression, literal)
+}
+
+/**
+ * Recursively walks a dot-call chain backwards (receiver → receiver → …) and returns
+ * the element type as soon as a `.something { it as T }` cast is found.
+ * Returns `null` if the chain is exhausted without finding a type cast.
+ *
+ * Supports arbitrarily long chains.
+ */
+private fun findElementTypeInChain(expr: KtExpression): String? {
+    if (expr !is KtDotQualifiedExpression) return null
+    val selector = expr.selectorExpression as? KtCallExpression
+        ?: return findElementTypeInChain(expr.receiverExpression)
+    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        ?: (selector.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
+    if (lambda != null) {
+        val body = lambda.functionLiteral.bodyExpression
+        if (body != null && body.statements.size == 1) {
+            val stmt = body.statements.first()
+            if (stmt is KtBinaryExpressionWithTypeRHS) {
+                val op = stmt.operationReference.text
+                if (op == "as" || op == "as?") {
+                    return stmt.right?.text?.cleanType()
+                }
+            }
+        }
+    }
+    return findElementTypeInChain(expr.receiverExpression)
+}
+
+/**
+ * Infers the element type of the collection produced by [receiver] by looking up
+ * the return type of the called function in the source files and extracting the
+ * generic type argument.
+ *
+ * Handles simple cases like `getActivePlayers()` where the source function has an
+ * explicit return type of `List<PlayerController>` — returns `PlayerController`.
+ */
+private fun inferElementTypeFromCallReceiver(receiver: KtExpression, context: KtExpression): String? {
+    // Handle direct function call: getActivePlayers()
+    val funcName = when (receiver) {
+        is KtCallExpression -> (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        is KtDotQualifiedExpression -> {
+            // Handle dotted call as last step: foo.getActivePlayers()
+            (receiver.selectorExpression as? KtCallExpression)
+                ?.calleeExpression
+                ?.let { (it as? KtNameReferenceExpression)?.getReferencedName() }
+        }
+        else -> null
+    } ?: return null
+
+    val file = context.containingKtFile
+    val allFiles = (file as? KtFile)?.let { (it as? KtFileTranspiler)?.allFiles } ?: emptyList()
+    for (f in (if (allFiles.isNotEmpty()) allFiles else listOf(file))) {
+        val func = f.declarations.filterIsInstance<KtNamedFunction>().find { it.name == funcName }
+            ?: continue
+        val returnTypeText = func.typeReference?.text ?: continue
+        val elementType = extractCollectionElementType(returnTypeText) ?: continue
+        return elementType
+    }
+    return null
+}
+
+/**
+ * Extracts the element type `T` from a collection type like `List<T>`, `Set<T>`, etc.
+ * Returns null for non-collection types or types without a type argument.
+ */
+private fun extractCollectionElementType(typeText: String): String? {
+    val openAngle = typeText.indexOf('<')
+    val closeAngle = typeText.lastIndexOf('>')
+    if (openAngle < 0 || closeAngle <= openAngle) return null
+    val baseName = typeText.substring(0, openAngle).trim()
+    val collectionBases = setOf(
+        "List", "MutableList", "Collection", "MutableCollection",
+        "Iterable", "Sequence", "Set", "MutableSet",
+    )
+    if (baseName !in collectionBases) return null
+    return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
+}
+
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
-    val init = prop.initializer
+    // Strip !! (not-null assertion) before inspecting the initializer kind.
+    val init = stripNotNullAssertions(prop.initializer)
     if (init is KtCallExpression) {
         val callee = init.calleeExpression
         if (callee is KtNameReferenceExpression) {
@@ -288,6 +421,19 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
         }
     }
     return null
+}
+
+/**
+ * Strips any chain of `!!` (not-null assertion) postfix operators from [expr],
+ * returning the innermost non-`!!` expression.  Returns [expr] unchanged when
+ * the expression is not a `!!` postfix.
+ */
+private fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
+    var e = expr
+    while (e is KtPostfixExpression && e.operationReference.text == "!!") {
+        e = e.baseExpression
+    }
+    return e
 }
 
 /**
