@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
@@ -247,10 +248,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
  * 2. Resolving the receiver type's FQN from the containing file's imports.
  * 3. Querying classpath reflection for the method's return type.
  *
+ * A trailing `!!` on the initializer (e.g. `val x = receiver.method(args)!!`) is stripped
+ * before inspection so that not-null assertions do not prevent type inference.
+ *
  * Returns the simple class name of the return type, or `null` when it cannot be resolved.
  */
 private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpression): String? {
-    val dotExpr = prop.initializer as? KtDotQualifiedExpression ?: return null
+    // Strip any trailing !! (not-null assertion) before inspecting the initializer structure.
+    val dotExpr = stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression ?: return null
     val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
     val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
     val receiverName = (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
@@ -353,7 +358,8 @@ private fun findElementTypeInChain(expr: KtExpression): String? {
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
-    val init = prop.initializer
+    // Strip !! (not-null assertion) before inspecting the initializer kind.
+    val init = stripNotNullAssertions(prop.initializer)
     if (init is KtCallExpression) {
         val callee = init.calleeExpression
         if (callee is KtNameReferenceExpression) {
@@ -361,6 +367,19 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
         }
     }
     return null
+}
+
+/**
+ * Strips any chain of `!!` (not-null assertion) postfix operators from [expr],
+ * returning the innermost non-`!!` expression.  Returns [expr] unchanged when
+ * the expression is not a `!!` postfix.
+ */
+private fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
+    var e = expr
+    while (e is KtPostfixExpression && e.operationReference.text == "!!") {
+        e = e.baseExpression
+    }
+    return e
 }
 
 /**

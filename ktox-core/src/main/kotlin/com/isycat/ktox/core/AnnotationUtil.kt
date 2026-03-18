@@ -430,9 +430,9 @@ fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
         // Class not found on the classpath.  Only treat it as a typealias when the callee
         // was explicitly imported — this prevents source-defined classes (Counter, Animal,
         // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
-        val isExplicitlyImported = file.importDirectives.any { import ->
-            !import.isAllUnder &&
-                import.importedFqName?.shortName()?.asString() == callee
+        val isExplicitlyImported = file.importDirectives.any { importDirective ->
+            !importDirective.isAllUnder &&
+                importDirective.importedFqName?.shortName()?.asString() == callee
         }
         if (!isExplicitlyImported) return false
         // Explicit import that does not resolve to any class on the classpath → typealias.
@@ -457,7 +457,8 @@ fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String):
     // forNameOrPropertyType handles both direct classes AND top-level properties.
     val clazz = forNameOrPropertyType(className) ?: return null
     return try {
-        val method = clazz.methods.firstOrNull { it.name == methodName } ?: return null
+        // Match exact name OR the value-class-mangled name (e.g. `getPlayer-A9Ka7jM`).
+        val method = clazz.methods.firstOrNull { it.name == methodName || it.name.startsWith("$methodName-") } ?: return null
         val returnType = method.returnType
         if (returnType == Void.TYPE || returnType == Any::class.java) return null
         // Return the canonical name (e.g. "com.example.Foo") so that subsequent

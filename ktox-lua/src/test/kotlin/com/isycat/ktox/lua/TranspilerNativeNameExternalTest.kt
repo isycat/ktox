@@ -377,4 +377,48 @@ class TranspilerNativeNameExternalTest {
             main()
         """.trimIndent())
     }
+
+    @Test
+    fun `NativeName on property of inferred-type variable from bang-bang initializer`() {
+        // player0's type is NOT explicitly annotated — it must be inferred from
+        // PlayerResource.getPlayer(...)!! whose return type is PlayerController.
+        val lua = transpileSource(
+            """
+            fun test(playerId: Int) {
+                val player0 = PlayerResource.getPlayer(PlayerID(playerId))!!
+                val p0Team = player0.team
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("player0:GetTeam()"), "Should resolve GetTeam() via inferred type, got:\n$lua")
+        assertFalse(lua.contains("player0.team"), "Should not emit field access for team, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on property via bang-bang receiver uses native name`() {
+        // player0 has explicit type PlayerController; the !! at the call site still needs
+        // to not prevent NativeName resolution.
+        val lua = transpileSource(
+            """
+            fun test(player0: PlayerController?) {
+                val t = player0!!.team
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("player0:GetTeam()"), "Should resolve GetTeam() through !! receiver, got:\n$lua")
+        assertFalse(lua.contains("player0.team"), "Should not emit field access for team, got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName on property via safe-call bang-bang receiver uses native name`() {
+        // player0 has explicit type PlayerController?; player0?.team!! must still use GetTeam()
+        val lua = transpileSource(
+            """
+            fun test(player0: PlayerController?) {
+                val t = player0?.team!!
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains(":GetTeam()"), "Should resolve GetTeam() through ?.!! receiver, got:\n$lua")
+    }
 }

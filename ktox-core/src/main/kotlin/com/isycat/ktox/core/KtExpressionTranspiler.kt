@@ -385,6 +385,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun getReceiverFqn(receiver: KtExpression?): String? {
         if (receiver == null) return null
 
+        // Strip !! (not-null assertion) — it does not change the receiver type.
+        if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {
+            return getReceiverFqn(receiver.baseExpression)
+        }
+
         // Handle chained qualified access: `a.b` or `a?.b` — resolve FQN of `a`, then look
         // up the return type of `b`'s property getter on that type. This enables resolving
         // NativeName on the *next* level, e.g. `it.assignedHero.isAlive` where we need the
