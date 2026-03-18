@@ -324,7 +324,11 @@ private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
         else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
     } ?: return null
     val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
-    return findElementTypeInChain(dotExpr.receiverExpression)
+    val fromCast = findElementTypeInChain(dotExpr.receiverExpression)
+    if (fromCast != null) return fromCast
+    // Fallback: infer element type from the return type of the receiver function call.
+    // Handles `getActivePlayers().forEach {}` where getActivePlayers() returns List<PlayerController>.
+    return inferElementTypeFromCallReceiver(dotExpr.receiverExpression, literal)
 }
 
 /**
@@ -353,6 +357,56 @@ private fun findElementTypeInChain(expr: KtExpression): String? {
         }
     }
     return findElementTypeInChain(expr.receiverExpression)
+}
+
+/**
+ * Infers the element type of the collection produced by [receiver] by looking up
+ * the return type of the called function in the source files and extracting the
+ * generic type argument.
+ *
+ * Handles simple cases like `getActivePlayers()` where the source function has an
+ * explicit return type of `List<PlayerController>` — returns `PlayerController`.
+ */
+private fun inferElementTypeFromCallReceiver(receiver: KtExpression, context: KtExpression): String? {
+    // Handle direct function call: getActivePlayers()
+    val funcName = when (receiver) {
+        is KtCallExpression -> (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        is KtDotQualifiedExpression -> {
+            // Handle dotted call as last step: foo.getActivePlayers()
+            (receiver.selectorExpression as? KtCallExpression)
+                ?.calleeExpression
+                ?.let { (it as? KtNameReferenceExpression)?.getReferencedName() }
+        }
+        else -> null
+    } ?: return null
+
+    val file = context.containingKtFile
+    val allFiles = (file as? KtFile)?.let { (it as? KtFileTranspiler)?.allFiles } ?: emptyList()
+    for (f in (if (allFiles.isNotEmpty()) allFiles else listOf(file))) {
+        val func = f.declarations.filterIsInstance<KtNamedFunction>().find { it.name == funcName }
+            ?: continue
+        val returnTypeText = func.typeReference?.text ?: continue
+        val elementType = extractCollectionElementType(returnTypeText) ?: continue
+        return elementType
+    }
+    return null
+}
+
+/**
+ * Extracts the element type `T` from a collection type like `List<T>`, `Set<T>`, etc.
+ * Returns null for non-collection types or types without a type argument.
+ */
+private fun extractCollectionElementType(typeText: String): String? {
+    val openAngle = typeText.indexOf('<')
+    val closeAngle = typeText.lastIndexOf('>')
+    if (openAngle < 0 || closeAngle <= openAngle) return null
+    val baseName = typeText.substring(0, openAngle).trim()
+    val collectionBases = setOf(
+        "List", "MutableList", "Collection", "MutableCollection",
+        "Iterable", "Sequence", "Set", "MutableSet",
+    )
+    if (baseName !in collectionBases) return null
+    return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
 }
 
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
