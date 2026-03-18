@@ -6,7 +6,9 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.Directory
 import org.gradle.api.provider.Provider
+import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.TaskProvider
 
 /**
  * Root orchestration Gradle plugin for multi-project Dota 2 addon builds.
@@ -65,6 +67,7 @@ class DotaAddonPlugin : Plugin<Project> {
             task.outputFile.convention(
                 stagedVscriptsDir.map { it.file("addon_game_mode.lua") }
             )
+            // luaEntryPoint is wired lazily in afterEvaluate via configureLua
         }
 
         val buildAddon = project.tasks.register("buildAddon") { task ->
@@ -82,14 +85,18 @@ class DotaAddonPlugin : Plugin<Project> {
             }
         }
 
+        // Both sync tasks explicitly depend on buildAddon so Gradle knows that
+        // the staged directories are fully populated before the Sync runs.
         val syncLua = project.tasks.register("syncLuaToDota", Sync::class.java) { task ->
             task.from(stagedVscriptsDir)
             task.into(effectiveVscriptsDir)
+            task.dependsOn(buildAddon)
         }
 
         val syncPanorama = project.tasks.register("syncPanoramaToDota", Sync::class.java) { task ->
             task.from(stagedContentDir)
             task.into(effectiveContentDir)
+            task.dependsOn(buildAddon)
         }
 
         project.tasks.register("syncAddon") { task ->
@@ -105,19 +112,28 @@ class DotaAddonPlugin : Plugin<Project> {
             task.dependsOn(buildAddon)
         }
 
-        // afterEvaluate ensures the user's dotaAddon { } block has already run, so
-        // luaEnabled / panoramaEnabled / luaProjectPath / panoramaProjectPath reflect
-        // the final configured values rather than the defaults.
+        // afterEvaluate fires after the root project's build script, which means dotaAddon { }
+        // has run and ext.luaEnabled / ext.generateRootAddonLuaFile reflect user-set values.
+        // NOTE: child project build scripts have NOT yet run here, so we only perform SET
+        // operations (apply plugin, set lazy conventions) rather than reading child extension values.
         project.afterEvaluate {
-            configureLua(project, ext, stagedVscriptsDir)
+            configureLua(project, ext, stagedVscriptsDir, generateRootAddonLua)
             configurePanorama(project, ext, stagedContentDir)
+        }
+
+        // projectsEvaluated fires after ALL projects (including child projects) have been
+        // configured, so child extension values (e.g. kotlinToLua.luaEntryPoint) are final.
+        // Use this hook for eager validation only.
+        project.gradle.projectsEvaluated {
+            validateAddonConfig(project, ext)
         }
     }
 
     private fun configureLua(
         root: Project,
         ext: DotaAddonExtension,
-        stagedVscriptsDir: Provider<Directory>
+        stagedVscriptsDir: Provider<Directory>,
+        generateRootAddonLua: TaskProvider<GenerateRootAddonLuaTask>
     ) {
         if (!ext.luaEnabled.get()) return
 
@@ -127,6 +143,14 @@ class DotaAddonPlugin : Plugin<Project> {
 
         val luaExt = luaProject.extensions.getByType(KotlinToLuaExtension::class.java)
         luaExt.outputDirectory.convention(stagedVscriptsDir)
+
+        if (ext.generateRootAddonLuaFile.get()) {
+            // Wire luaEntryPoint lazily — the Provider chain resolves at task execution time,
+            // after the child project's build script has set the actual value.
+            generateRootAddonLua.configure { task ->
+                task.luaEntryPoint.convention(luaExt.luaEntryPoint)
+            }
+        }
     }
 
     private fun configurePanorama(
@@ -142,5 +166,39 @@ class DotaAddonPlugin : Plugin<Project> {
 
         val panoExt = panoProject.extensions.getByType(KtoxPanoramaExtension::class.java)
         panoExt.outputDirectory.convention(stagedContentDir)
+    }
+
+    private fun validateAddonConfig(root: Project, ext: DotaAddonExtension) {
+        if (!ext.luaEnabled.get() || !ext.generateRootAddonLuaFile.get()) return
+
+        val luaProject = root.project(ext.luaProjectPath.get())
+        val luaExt = luaProject.extensions.getByType(KotlinToLuaExtension::class.java)
+
+        // Validate: luaEntryPoint must be configured when generateRootAddonLuaFile = true.
+        val entryPoint = luaExt.luaEntryPoint.getOrElse("")
+        if (entryPoint.isBlank()) {
+            error(
+                "dotaAddon.generateRootAddonLuaFile = true requires " +
+                    "kotlinToLua.luaEntryPoint to be configured in project '${luaProject.path}'. " +
+                    "Either set luaEntryPoint or set generateRootAddonLuaFile = false."
+            )
+        }
+
+        // Validate: if addon_game_mode.kt exists in the source tree, the transpiler will
+        // already produce addon_game_mode.lua, which would conflict with the generated file.
+        val sourceSets = luaProject.extensions.findByType(SourceSetContainer::class.java)
+        val hasConflict = sourceSets
+            ?.findByName("main")
+            ?.allSource
+            ?.files
+            ?.any { it.name == "addon_game_mode.kt" }
+            ?: false
+        if (hasConflict) {
+            error(
+                "addon_game_mode.kt exists in project '${luaProject.path}' sources but " +
+                    "dotaAddon.generateRootAddonLuaFile = true. " +
+                    "Set generateRootAddonLuaFile = false to use the transpiled file instead."
+            )
+        }
     }
 }
