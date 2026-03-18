@@ -7,4 +7,4 @@ pluginManagement {
 // than attempting to fetch a published artifact from Maven Central.
 includeBuild("..")
 
-rootProject.name = "ktox-dota-example"
+rootProject.name = "ktox-dota-lua-example"
