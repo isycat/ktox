@@ -1,0 +1,144 @@
+package com.isycat.ktox.panorama
+
+import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
+import org.gradle.api.Plugin
+import org.gradle.api.Project
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Sync
+
+/**
+ * Gradle plugin that adds Kotlin-to-Panorama JS transpilation support for Dota 2 addon UI.
+ *
+ * Wraps [com.isycat.ktox.js.targets.v8.V8JsPlugin] and exposes a dedicated
+ * [KtoxPanoramaExtension] DSL.
+ *
+ * ## Source layout
+ * Source files live inside the panorama sub-project. The `/custom_game` sub-path is
+ * appended automatically on the output side — sources do not replicate it:
+ *
+ * ```
+ * src/main/
+ *   kotlin/           ← Kotlin source transpiled to JS scripts/custom_game/
+ *   layout/           ← Panorama XML layout files  → layout/custom_game/
+ *   styles/           ← Panorama CSS/Sass files    → styles/custom_game/
+ * ```
+ *
+ * ## Output layout (default when used via [com.isycat.ktox.dota.DotaAddonPlugin])
+ * All three output types are written into the root project's `content/` tree and gitignored:
+ *
+ * ```
+ * <root>/content/panorama/
+ *   scripts/custom_game/  ← transpiled JS
+ *   layout/custom_game/   ← copied layout XML
+ *   styles/custom_game/   ← copied CSS/Sass output
+ * ```
+ *
+ * Plugin id: `com.isycat.ktox-panorama`
+ */
+class KtoxPanoramaPlugin : Plugin<Project> {
+    override fun apply(project: Project) {
+        project.pluginManager.apply("com.isycat.ktox.js.v8")
+
+        val ext = project.extensions.create("ktoxPanorama", KtoxPanoramaExtension::class.java)
+
+        ext.outputDirectory.convention(project.layout.buildDirectory.dir("generated/panorama/scripts/custom_game"))
+        ext.layoutSourceDir.convention(project.layout.projectDirectory.dir("src/main/layout"))
+        ext.stylesSourceDir.convention(project.layout.projectDirectory.dir("src/main/styles"))
+        ext.layoutOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/layout/custom_game"))
+        ext.stylesOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/styles/custom_game"))
+
+        // copyPanoramaLayout: Sync layout source → layoutOutputDir.
+        // Sync so that deleted source files are also removed from the destination.
+        val copyLayout =
+            project.tasks.register("copyPanoramaLayout", Sync::class.java) { task ->
+                task.from(ext.layoutSourceDir)
+                task.into(ext.layoutOutputDir)
+                task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
+            }
+
+        // copyPanoramaStyles: Sync styles source → stylesOutputDir.
+        val copyStyles =
+            project.tasks.register("copyPanoramaStyles", Sync::class.java) { task ->
+                task.from(ext.stylesSourceDir)
+                task.into(ext.stylesOutputDir)
+                task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
+            }
+
+        // Wire copy tasks into the assemble lifecycle task.
+        // Use plugins.withId("base") so the wiring is deferred until `base` is applied —
+        // this avoids "task not found" errors when the plugin is applied cross-project
+        // before the target project's own build script has run.
+        project.plugins.withId("base") {
+            project.tasks.named("assemble") { task ->
+                task.dependsOn(copyLayout, copyStyles)
+            }
+        }
+
+        project.afterEvaluate {
+            val v8Ext = project.extensions.getByType(KotlinToV8JsExtension::class.java)
+            v8Ext.outputDirectory.convention(ext.outputDirectory)
+            v8Ext.rootNamespace.convention(ext.rootNamespace)
+        }
+    }
+}
+
+/** Extension DSL exposed as `ktoxPanorama { }` in the consumer build script. */
+abstract class KtoxPanoramaExtension {
+    /**
+     * Directory where generated Panorama JS files are written.
+     * Defaults to `<buildDir>/generated/panorama/scripts/custom_game`.
+     *
+     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * redirected to `<rootProject>/content/panorama/scripts/custom_game/`.
+     */
+    abstract val outputDirectory: DirectoryProperty
+
+    /**
+     * Source directory for Panorama XML layout files.
+     * Defaults to `src/main/layout` in the panorama project directory.
+     *
+     * Files here are copied verbatim into [layoutOutputDir] (which appends `/custom_game`).
+     * Do not include a `custom_game` sub-directory in source — the plugin adds it.
+     */
+    abstract val layoutSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for Panorama layout files.
+     * Defaults to `<buildDir>/generated/panorama/layout/custom_game`.
+     *
+     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * redirected to `<rootProject>/content/panorama/layout/custom_game/`.
+     */
+    abstract val layoutOutputDir: DirectoryProperty
+
+    /**
+     * Source directory for Panorama CSS/Sass style files.
+     * Defaults to `src/main/styles` in the panorama project directory.
+     *
+     * Files here are copied verbatim into [stylesOutputDir] (which appends `/custom_game`).
+     * Do not include a `custom_game` sub-directory in source — the plugin adds it.
+     */
+    abstract val stylesSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for Panorama style files.
+     * Defaults to `<buildDir>/generated/panorama/styles/custom_game`.
+     *
+     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * redirected to `<rootProject>/content/panorama/styles/custom_game/`.
+     */
+    abstract val stylesOutputDir: DirectoryProperty
+
+    /**
+     * Root package namespace for the Panorama project. When set, this prefix is stripped
+     * from output file paths so generated JS is relative to the project root.
+     *
+     * Example: `rootNamespace.set("com.example.myaddon.panorama")`
+     */
+    abstract val rootNamespace: Property<String>
+
+    init {
+        rootNamespace.convention("")
+    }
+}

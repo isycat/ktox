@@ -15,6 +15,8 @@
 !gradle/wrapper/gradle-wrapper.jar
 !example/gradle/wrapper/gradle-wrapper.jar
 !cpp-example/gradle/wrapper/gradle-wrapper.jar
+!dota-lua-example/gradle/wrapper/gradle-wrapper.jar
+!ktox-dota-example/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear
@@ -38,6 +40,10 @@ build/
 .idea/
 *.iml
 .DS_Store
+
+# ktox-dota placeholder sync targets (created when contentDir/vscriptsDir not configured)
+content-dir-not-configured/
+vscripts-dir-not-configured/
 
 # Include important files
 !.github/

@@ -59,5 +59,9 @@ gradlePlugin {
             id = "com.isycat.ktox.lua"
             implementationClass = "com.isycat.ktox.lua.KotlinToLuaPlugin"
         }
+        create("kotlinToLuaHyphen") {
+            id = "com.isycat.ktox-lua"
+            implementationClass = "com.isycat.ktox.lua.KotlinToLuaPlugin"
+        }
     }
 }
