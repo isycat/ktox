@@ -189,6 +189,8 @@ object KotlinMetadata {
             "mapIndexed",
             "filter",
             "filterIndexed",
+            "filterNotNull",
+            "mapNotNull",
             "flatMap",
             "flatten",
             "fold",

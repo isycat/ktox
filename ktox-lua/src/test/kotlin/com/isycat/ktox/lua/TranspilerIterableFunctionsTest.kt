@@ -106,7 +106,7 @@ class TranspilerIterableFunctionsTest {
     }
 
     // -------------------------------------------------------------------------
-    // filter / filterIndexed
+    // filter / filterIndexed / filterNotNull
     // -------------------------------------------------------------------------
 
     @Test
@@ -128,6 +128,26 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, "ktox_filterIndexed(t, function(i, v)")
+    }
+
+    @Test
+    fun `filterNotNull emits ktox_filterNotNull`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int?>): List<Int> = t.filterNotNull()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_filterNotNull(t)")
+    }
+
+    @Test
+    fun `mapNotNull emits ktox_mapNotNull`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>): List<String> = t.mapNotNull { if (it > 0) it.toString() else null }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_mapNotNull(t, function(it)")
     }
 
     // -------------------------------------------------------------------------
