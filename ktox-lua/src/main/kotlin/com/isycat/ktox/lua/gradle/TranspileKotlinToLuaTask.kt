@@ -238,7 +238,8 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         }
 
         // Write the consolidated source mapping file only when explicitly enabled
-        // and only during a full rebuild (incremental runs append to the existing map).
+        // and only during a full rebuild (incremental runs leave the existing file
+        // untouched — it may be stale for deleted/renamed files until the next full rebuild).
         if (writeMappingsYaml.get() && !inputChanges.isIncremental) {
             writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
         }
