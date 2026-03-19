@@ -105,14 +105,43 @@ abstract class DevAddonTask : DefaultTask() {
 
     @TaskAction
     fun watch() {
+        // Resolve all Gradle-backed file collections HERE, on the task-action thread, while
+        // it holds the exclusive configuration-resolution lock.  Daemon threads must NOT call
+        // .files on a ConfigurableFileCollection that is backed by a project configuration
+        // (e.g. compileClasspath) — doing so off-thread throws
+        //   DefaultConfiguration$IllegalResolutionException:
+        //   "Resolution of the configuration was attempted without an exclusive lock."
+        val resolvedLuaClasspath: Set<File> =
+            if (luaEnabled.getOrElse(false)) luaClasspath.files else emptySet()
+        val resolvedLuaSourceDirs: List<File> =
+            if (luaEnabled.getOrElse(false))
+                luaSourceDirectories.files.filter { it.isDirectory }
+            else
+                emptyList()
+        val resolvedPanoramaClasspath: Set<File> =
+            if (panoramaEnabled.getOrElse(false)) panoramaClasspath.files else emptySet()
+        val resolvedPanoramaSourceDirs: List<File> =
+            if (panoramaEnabled.getOrElse(false))
+                panoramaSourceDirectories.files.filter { it.isDirectory }
+            else
+                emptyList()
+
         val threads = mutableListOf<Thread>()
 
         if (luaEnabled.getOrElse(false)) {
-            threads += Thread(::runLuaWatcher, "ktox-dev-lua").also { it.isDaemon = true }
+            threads +=
+                Thread(
+                    { runLuaWatcher(resolvedLuaClasspath, resolvedLuaSourceDirs) },
+                    "ktox-dev-lua",
+                ).also { it.isDaemon = true }
         }
 
         if (panoramaEnabled.getOrElse(false)) {
-            threads += Thread(::runPanoramaWatcher, "ktox-dev-panorama").also { it.isDaemon = true }
+            threads +=
+                Thread(
+                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaSourceDirs) },
+                    "ktox-dev-panorama",
+                ).also { it.isDaemon = true }
         }
 
         if (threads.isEmpty()) {
@@ -133,17 +162,20 @@ abstract class DevAddonTask : DefaultTask() {
 
     // ── Lua watcher ────────────────────────────────────────────────────────
 
-    private fun runLuaWatcher() {
-        val sourceDirs = luaSourceDirectories.files.filter { it.isDirectory }
-        val session = KotlinToLuaWatchSession(
-            classpath = luaClasspath.files,
-            sourceDirs = sourceDirs,
-            rootNamespace = luaRootNamespace.getOrElse(""),
-            skipRequirePackages = luaSkipRequirePackages.getOrElse(emptySet()),
-            outDir = luaOutputDirectory.get().asFile,
-            copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
-            logger = logger,
-        )
+    private fun runLuaWatcher(
+        classpath: Set<File>,
+        sourceDirs: List<File>,
+    ) {
+        val session =
+            KotlinToLuaWatchSession(
+                classpath = classpath,
+                sourceDirs = sourceDirs,
+                rootNamespace = luaRootNamespace.getOrElse(""),
+                skipRequirePackages = luaSkipRequirePackages.getOrElse(emptySet()),
+                outDir = luaOutputDirectory.get().asFile,
+                copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
+                logger = logger,
+            )
 
         session.use {
             logger.lifecycle("[ktox devAddon] Lua: running initial full transpile\u2026")
@@ -165,22 +197,25 @@ abstract class DevAddonTask : DefaultTask() {
 
     // ── Panorama / JS watcher ──────────────────────────────────────────────
 
-    private fun runPanoramaWatcher() {
+    private fun runPanoramaWatcher(
+        classpath: Set<File>,
+        sourceDirs: List<File>,
+    ) {
         if (!panoramaOutputDirectory.isPresent) {
             logger.warn("[ktox devAddon] Panorama: outputDirectory not configured \u2014 skipping.")
             return
         }
 
-        val sourceDirs = panoramaSourceDirectories.files.filter { it.isDirectory }
-        val session = KotlinToJsWatchSession(
-            classpath = panoramaClasspath.files,
-            sourceDirs = sourceDirs,
-            rootNamespace = panoramaRootNamespace.getOrElse(""),
-            skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
-            outDir = panoramaOutputDirectory.get().asFile,
-            useV8 = true,
-            logger = logger,
-        )
+        val session =
+            KotlinToJsWatchSession(
+                classpath = classpath,
+                sourceDirs = sourceDirs,
+                rootNamespace = panoramaRootNamespace.getOrElse(""),
+                skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
+                outDir = panoramaOutputDirectory.get().asFile,
+                useV8 = true,
+                logger = logger,
+            )
 
         session.use {
             logger.lifecycle("[ktox devAddon] Panorama: running initial full transpile\u2026")
