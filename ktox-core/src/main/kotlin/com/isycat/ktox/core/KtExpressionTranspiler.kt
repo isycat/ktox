@@ -191,6 +191,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtBreakExpression -> inlineOrOther { transpileBreak(e, context) }
             is KtContinueExpression -> inlineOrOther { transpileContinue(e, context) }
             is KtTryExpression -> inlineOrOther { transpileTry(e, context) }
+            is KtNamedFunction -> inlineOrOther { context.transpileDefault(e) }
+            is KtClass -> inlineOrOther { context.transpileDefault(e) }
             else -> transpileOther(e, context)
         }
     }

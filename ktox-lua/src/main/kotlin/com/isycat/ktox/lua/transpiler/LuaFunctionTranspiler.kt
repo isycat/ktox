@@ -146,6 +146,25 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     }
                 }
             }
+        } else if (element.isLocal) {
+            // Local (nested) function: must be `local function` to stay block-scoped in Lua
+            when (val body = element.bodyExpression) {
+                is KtBlockExpression -> {
+                    writer.beginBlock("local function $kotlinName($params)")
+                    emitBlock(body)
+                    writer.endBlock()
+                }
+
+                null -> {
+                    writer.line("local function $kotlinName($params) end")
+                }
+
+                else -> {
+                    writer.beginBlock("local function $kotlinName($params)")
+                    emitExpressionBody(body)
+                    writer.endBlock()
+                }
+            }
         } else {
             // Standard top-level function
             when (val body = element.bodyExpression) {
