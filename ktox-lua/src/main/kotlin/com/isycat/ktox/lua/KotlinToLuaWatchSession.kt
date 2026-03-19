@@ -141,6 +141,7 @@ class KotlinToLuaWatchSession(
                     symbolIndex,
                     relativePath,
                     allParsedFiles,
+                    logger = { msg -> logger?.lifecycle(msg) },
                 ).transpileWithMapping()
             }
             logger?.lifecycle("[ktox dev] Lua:     LuaFileTranspiler = ${System.currentTimeMillis() - tLua}ms  (allFiles=${allParsedFiles.size})")
