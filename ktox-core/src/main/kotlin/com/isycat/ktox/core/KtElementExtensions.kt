@@ -224,11 +224,9 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
     }
     // Fallback: search anywhere in the project files for declarations (symbol resolution)
     val file = this.containingKtFile
-    val allFiles = (file as? KtFile)?.let { (it as? KtFileTranspiler)?.allFiles } ?: emptyList<KtFile>()
-    
     // Check all files in the project context
-    for (f in (if (allFiles.isNotEmpty()) allFiles else listOf(file))) {
-        for (decl in (f as KtFile).declarations) {
+    for (f in listOf(file)) {
+        for (decl in f.declarations) {
             if (decl is KtProperty && decl.name == varName) {
                 val type = resolveTypeFromProperty(decl)
                 if (type != null) return type
@@ -381,8 +379,7 @@ private fun inferElementTypeFromCallReceiver(receiver: KtExpression, context: Kt
     } ?: return null
 
     val file = context.containingKtFile
-    val allFiles = (file as? KtFile)?.let { (it as? KtFileTranspiler)?.allFiles } ?: emptyList()
-    for (f in (if (allFiles.isNotEmpty()) allFiles else listOf(file))) {
+    for (f in listOf(file)) {
         val func = f.declarations.filterIsInstance<KtNamedFunction>().find { it.name == funcName }
             ?: continue
         val returnTypeText = func.typeReference?.text ?: continue

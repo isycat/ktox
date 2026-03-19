@@ -48,3 +48,7 @@ vscripts-dir-not-configured/
 # Include important files
 !.github/
 !.editorconfig
+
+# Kotlin module files
+*.kotlin_module
+META-INF/

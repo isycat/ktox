@@ -22,7 +22,7 @@ object CppClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
-        val expr = context.expressionTranspiler as? CppExpressionTranspiler
+        val expr = context.expressionTranspiler
 
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
         val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
@@ -161,9 +161,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 writer.beginBlock(ctorHeader)
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
-                    if (expr != null) {
-                        expr.transpileBlock(blockBody, context)
-                    }
+                    expr.transpileBlock(blockBody, context)
                 }
                 writer.endBlock()
             } else {
@@ -215,7 +213,7 @@ object CppClassTranspiler : KtClassTranspiler {
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
-                                val code = expr?.asExpression(body2, context)?.replace(Regex("\\bfield\\b"), backingFieldName) ?: body2.text
+                                val code = expr.asExpression(body2, context).replace(Regex("\\bfield\\b"), backingFieldName)
                                 writer.line("return $code;")
                                 writer.endBlock()
                             }
@@ -232,7 +230,7 @@ object CppClassTranspiler : KtClassTranspiler {
                             val lazyBody = lazyLambda?.bodyExpression
                             writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
                             writer.beginBlock("if (!__${pName}_lazy.has_value())")
-                            if (lazyBody != null && expr != null) {
+                            if (lazyBody != null) {
                                 val stmts = lazyBody.statements
                                 if (stmts.size == 1) {
                                     writer.line("__${pName}_lazy = ${expr.asExpression(stmts[0], context)};")
@@ -255,7 +253,7 @@ object CppClassTranspiler : KtClassTranspiler {
                                 transpileBodyWithField(setterBody, backingFieldName, expr, context, writer)
                                 writer.endBlock()
                             } else {
-                                val code = expr?.asExpression(setterBody, context)?.replace(Regex("\\bfield\\b"), backingFieldName) ?: setterBody.text
+                                val code = expr.asExpression(setterBody, context).replace(Regex("\\bfield\\b"), backingFieldName)
                                 writer.beginBlock("void set${pName.replaceFirstChar { it.uppercaseChar() }}($pType $paramName)")
                                 writer.line("$code;")
                                 writer.endBlock()
@@ -282,7 +280,7 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.endBlock(";")
 
         // Emit free operator overloads for `operator fun` methods
-        if (body != null && expr != null) {
+        if (body != null) {
             emitOperatorOverloads(name, cls, fileTranspiler, expr, writer, context)
         }
 
@@ -388,7 +386,7 @@ object CppClassTranspiler : KtClassTranspiler {
         writer: CppWriter,
     ) {
         if (expr == null) return
-        val innerWriter = writer.createInnerWriter() as CppWriter
+        val innerWriter = writer.createInnerWriter()
         val innerExpr = expr.makeInner(innerWriter)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         innerExpr.transpileBlock(body, innerCtx)

@@ -63,7 +63,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 // standard infix notation to avoid invalid C++ function-call syntax.
                 if (op.any { it.isLetter() || it == '_' }) {
                     val fileTranspiler = expr.fileTranspilerRef
-                    val operatorOverloadClasses = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
+                    val operatorOverloadClasses = fileTranspiler.operatorOverloadClasses
                     val varType = when (val lhs = e.left) {
                         is KtNameReferenceExpression -> lhs.resolveLocalVariableType(lhs.getReferencedName())
                         is KtThisExpression -> "this"

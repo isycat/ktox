@@ -56,7 +56,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
         } == true
 
         if (isLazyDelegate) {
-            val lazyExpr = delegate!!.expression ?: return
+            val lazyExpr = delegate.expression ?: return
             val lazyLambda = (lazyExpr as? KtCallExpression)
                 ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
                 ?: (lazyExpr as? KtCallExpression)

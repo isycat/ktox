@@ -375,7 +375,10 @@ abstract class KtFileTranspiler(
     ) = (
         (element as? KtAnnotated)
             ?.let { findTranspilerOverride(it) }
-            ?.let { it.first as KClass<TR> }
+            ?.let {
+                @Suppress("UNCHECKED_CAST")
+                it.first as KClass<TR>
+            }
             ?: defaultTranspilerInterface
     ).let {
         getTranspiler(it) ?: throw IllegalStateException("No transpiler found for $it")
@@ -478,12 +481,12 @@ abstract class KtFileTranspiler(
             for (decl in f.declarations) {
                 val declName = (decl as? KtNamedDeclaration)?.name ?: continue
                 val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
-                if (fqn == name) return decl as? KtNamedDeclaration
+                if (fqn == name) return decl
                 if (decl is KtClassOrObject) {
                     for (member in decl.declarations) {
                         val memberName = (member as? KtNamedDeclaration)?.name ?: continue
                         val memberFqn = "$fqn.$memberName"
-                        if (memberFqn == name) return member as? KtNamedDeclaration
+                        if (memberFqn == name) return member
                     }
                     for (param in decl.primaryConstructorParameters) {
                         val paramName = param.name ?: continue

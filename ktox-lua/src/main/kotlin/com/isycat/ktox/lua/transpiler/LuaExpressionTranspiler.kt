@@ -762,18 +762,17 @@ class LuaExpressionTranspiler(
                         if (thisType != null) {
                             // Check if thisType has a property with the same name as the reference
                             val hasProperty =
-                                ownerClass?.declarations?.any {
+                                ownerClass.declarations.any {
                                     it is KtProperty &&
                                         it.name == arrayExpr.getReferencedName()
                                 }
-                                    ?: false
                             if (hasProperty) {
                                 // We need to find the type of that property.
                                 // For simplicity in this transpiler, we'll try to resolve it from the class body.
                                 ownerClass
-                                    ?.declarations
-                                    ?.filterIsInstance<KtProperty>()
-                                    ?.find { it.name == arrayExpr.getReferencedName() }
+                                    .declarations
+                                    .filterIsInstance<KtProperty>()
+                                    .find { it.name == arrayExpr.getReferencedName() }
                                     ?.let { prop ->
                                         val typeText =
                                             prop.typeReference?.text
