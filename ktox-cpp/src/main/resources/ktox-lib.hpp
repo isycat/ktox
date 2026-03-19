@@ -448,6 +448,30 @@ C filterIndexed(const C& container, F predicate) {
     return result;
 }
 
+// filterNotNull: removes nullopt values from a container of optional<T>
+template<typename C>
+auto filterNotNull(const C& container) {
+    using T = typename C::value_type::value_type;
+    std::vector<T> result;
+    for (const auto& item : container) {
+        if (item.has_value()) result.emplace_back(*item);
+    }
+    return result;
+}
+
+// mapNotNull: maps each element with block and keeps only non-nullopt results
+template<typename C, typename F>
+auto mapNotNull(const C& container, F block) {
+    using OptT = std::decay_t<decltype(block(*container.begin()))>;
+    using T = typename OptT::value_type;
+    std::vector<T> result;
+    for (const auto& item : container) {
+        auto v = block(item);
+        if (v.has_value()) result.emplace_back(std::move(*v));
+    }
+    return result;
+}
+
 // groupBy: group elements by key selector
 template<typename C, typename F>
 auto groupBy(const C& container, F keySelector) {

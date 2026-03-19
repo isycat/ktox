@@ -627,6 +627,8 @@ class JsExpressionTranspiler(
             "forEach" -> "$receiver.forEach(${lambdaStr("it")})"
             "map" -> "$receiver.map(${lambdaStr("it", implicitReturn = true)})"
             "filter" -> "$receiver.filter(${lambdaStr("it", implicitReturn = true)})"
+            "filterNotNull" -> "$receiver.filter((it) => it != null)"
+            "mapNotNull" -> "$receiver.map(${lambdaStr("it", implicitReturn = true)}).filter((it) => it != null)"
             "any" -> if (trailingLambda != null) "$receiver.some(${lambdaStr("it", implicitReturn = true)})" else "$receiver.length > 0"
             "all" -> "$receiver.every(${lambdaStr("it", implicitReturn = true)})"
             "none" -> if (trailingLambda != null) "!$receiver.some(${lambdaStr("it", implicitReturn = true)})" else "$receiver.length === 0"
