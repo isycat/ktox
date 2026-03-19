@@ -4,5 +4,5 @@ plugins {
 
 dotaAddon {
     projectName = "ktoxtest" // [optional] overrides value of project name (ktox-dota-example)
-    generateRootAddonLuaFile = false
+    generateRootAddonLuaFile = false // [optional] we have addon_game_mode.kt
 }
