@@ -130,4 +130,52 @@ class TranspilerPackageAndFunctionTest {
         val occurrences = lua.split(expectedMainCall).size - 1
         assertTrue(occurrences >= 2, "Should contain 'main()' at least twice (definition and call), but found $occurrences")
     }
+
+    @Test
+    fun `nested function inside top-level function emitted as local function`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun inner(x: Int): Int {
+                    return x + 1
+                }
+                inner(42)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local function inner(x)")
+        assertContains(lua, "return x + 1")
+        assertContains(lua, "inner(42)")
+        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested function")
+    }
+
+    @Test
+    fun `nested function with expression body emitted as local function`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun double(x: Int) = x * 2
+                double(5)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local function double(x)")
+        assertContains(lua, "return x * 2")
+        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested function")
+    }
+
+    @Test
+    fun `nested class inside function is generated`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                data class Point(val x: Int, val y: Int)
+                val p = Point(1, 2)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "Point = {}")
+        assertContains(lua, "Point:new(1, 2)")
+        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested class")
+    }
 }
