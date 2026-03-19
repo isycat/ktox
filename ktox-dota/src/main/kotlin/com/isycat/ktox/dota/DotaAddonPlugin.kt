@@ -47,8 +47,8 @@ import java.io.File
  * - `syncAddonIncremental`      : incremental transpile (only changed files) + sync — fast alternative to `syncAddon`
  * - `syncLuaToDotaIncremental`  : incremental Lua transpile + sync to vscripts dir
  * - `syncContentToDotaIncremental`: incremental Panorama/JS transpile + sync to content dir
- * - `devAddon`                  : blocking watch task — full initial transpile then re-transpiles only changed files
- *                                 without restarting Gradle; Lua and Panorama run on separate threads
+ * - `dev`                        : blocking watch task — full initial transpile + sync, then re-transpiles and
+ *                                   syncs only changed files on each save; Lua and Panorama run on separate threads
  *
  * ## Minimal usage
  * ```kotlin
@@ -173,14 +173,14 @@ class DotaAddonPlugin : Plugin<Project> {
             )
         }
 
-        // devAddon is registered lazily so its configuration action runs only when the
+        // dev is registered lazily so its configuration action runs only when the
         // task is actually in the execution graph — by that time every project (including
         // child projects) has been fully evaluated and their extensions are available.
-        project.tasks.register("devAddon", DevAddonTask::class.java) { task ->
+        project.tasks.register("dev", DevAddonTask::class.java) { task ->
             task.group = "build"
             task.description =
-                "Watches Lua and Panorama source files and re-transpiles on every change " +
-                    "without restarting Gradle."
+                "Watches Lua and Panorama source files and re-transpiles + syncs on every " +
+                    "change without restarting Gradle."
 
             task.luaEnabled.convention(ext.luaEnabled)
             task.panoramaEnabled.convention(ext.panoramaEnabled)
@@ -191,8 +191,14 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.findByName("main")
                     ?.let { mainSS ->
                         task.luaSourceDirectories.from(mainSS.allSource.srcDirs)
-                        task.luaClasspath.from(mainSS.compileClasspath)
                     }
+                // Wire the compile classpath directly from the named configuration so that
+                // the @get:Classpath annotation causes Gradle to resolve it on the task
+                // execution thread (which holds the exclusive resolution lock) before the
+                // task action runs.
+                task.luaCompileClasspath.from(
+                    luaProject.configurations.named("compileClasspath"),
+                )
                 luaProject.extensions.findByType(KotlinToLuaExtension::class.java)
                     ?.let { luaExt ->
                         task.luaOutputDirectory.convention(luaExt.outputDirectory)
@@ -200,6 +206,7 @@ class DotaAddonPlugin : Plugin<Project> {
                         task.luaSkipRequirePackages.convention(luaExt.skipRequirePackages)
                         task.luaCopyKtoxLib.convention(luaExt.copyKtoxLib)
                     }
+                task.luaSyncDir.convention(effectiveVscriptsDir)
             }
 
             if (ext.panoramaEnabled.get()) {
@@ -208,8 +215,11 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.findByName("main")
                     ?.let { mainSS ->
                         task.panoramaSourceDirectories.from(mainSS.allSource.srcDirs)
-                        task.panoramaClasspath.from(mainSS.compileClasspath)
                     }
+                // Same rationale as luaCompileClasspath above.
+                task.panoramaCompileClasspath.from(
+                    panoProject.configurations.named("compileClasspath"),
+                )
                 panoProject.extensions.findByType(KtoxPanoramaExtension::class.java)
                     ?.let { panoExt ->
                         task.panoramaOutputDirectory.convention(panoExt.outputDirectory)
@@ -219,6 +229,8 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.let { v8Ext ->
                         task.panoramaSkipImportPackages.convention(v8Ext.skipImportPackages)
                     }
+                task.addonContentDir.convention(ext.addonContentDir)
+                task.contentSyncDir.convention(effectiveContentDir)
             }
         }
 

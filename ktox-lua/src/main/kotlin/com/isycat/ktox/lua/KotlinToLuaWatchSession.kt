@@ -7,7 +7,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
 /**
- * Long-lived watch session for the `devAddon` live build.
+ * Long-lived watch session for the `dev` live build.
  *
  * Maintains an in-memory cache of parsed [KtFile] instances for every Kotlin source file.
  * When a file changes **only that file is re-parsed**; all other PSI trees are reused from
@@ -91,11 +91,18 @@ class KotlinToLuaWatchSession(
     fun onFileDeleted(file: File) {
         fileCache.remove(file.absolutePath)
         symbolIndex = buildIndexFromCache()
-        val outFile = File(outDir, resolveRelativePath(file).removeSuffix(".kt") + ".lua")
+        val outFile = outputFileFor(file)
         if (outFile.exists() && !outFile.delete()) {
-            logger?.warn("[ktox devAddon] Lua: could not delete stale output ${outFile.absolutePath}")
+            logger?.warn("[ktox dev] Lua: could not delete stale output ${outFile.absolutePath}")
         }
     }
+
+    /**
+     * Returns the output [File] that [onFileChanged] / [onFileDeleted] would write/delete for
+     * the given [sourceFile].  The file may or may not exist on disk.
+     */
+    fun outputFileFor(sourceFile: File): File =
+        File(outDir, resolveRelativePath(sourceFile).removeSuffix(".kt") + ".lua")
 
     override fun close() = transpiler.close()
 
@@ -132,7 +139,7 @@ class KotlinToLuaWatchSession(
                 outFile.writeText(result.content)
             }
         } catch (e: Exception) {
-            logger?.warn("[ktox devAddon] Lua: failed to transpile ${file.name}: ${e.message}")
+            logger?.warn("[ktox dev] Lua: failed to transpile ${file.name}: ${e.message}")
         }
     }
 
