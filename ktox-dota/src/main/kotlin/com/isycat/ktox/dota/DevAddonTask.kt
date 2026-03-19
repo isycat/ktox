@@ -7,6 +7,7 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
+import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
@@ -27,9 +28,9 @@ import java.util.concurrent.TimeUnit
  * ## How it works
  *
  * On first execution the task performs a full transpile of both the Lua and the
- * Panorama/JS source trees **in parallel** (each on its own daemon thread), then
- * watches both source trees continuously for changes and blocks until the process
- * is interrupted (Ctrl-C).
+ * Panorama/JS source trees **in parallel** (each on its own daemon thread), syncs
+ * the outputs to the live Dota addon directories, then watches both source trees
+ * continuously for changes and blocks until the process is interrupted (Ctrl-C).
  *
  * ## Why it is fast
  *
@@ -46,9 +47,9 @@ import java.util.concurrent.TimeUnit
  * - The Gradle JVM and the Kotlin PSI environment stay **alive between recompiles**;
  *   there is zero Gradle startup or classpath-loading overhead per change.
  *
- * Task id: `devAddon`
+ * Task id: `dev`
  */
-@DisableCachingByDefault(because = "devAddon is a blocking watch task — it must never be cached or skipped")
+@DisableCachingByDefault(because = "dev is a blocking watch task — it must never be cached or skipped")
 abstract class DevAddonTask : DefaultTask() {
 
     init {
@@ -65,8 +66,14 @@ abstract class DevAddonTask : DefaultTask() {
     @get:Internal
     abstract val luaSourceDirectories: ConfigurableFileCollection
 
-    @get:Internal
-    abstract val luaClasspath: ConfigurableFileCollection
+    /**
+     * Compile classpath for the Lua sub-project.  Declared as `@Classpath` so that
+     * Gradle resolves the underlying configuration during input fingerprinting (on the
+     * Gradle execution thread, which holds the exclusive resolution lock) before this
+     * task's action runs.  The task action can then safely read `.files` from any thread.
+     */
+    @get:Classpath
+    abstract val luaCompileClasspath: ConfigurableFileCollection
 
     @get:Internal
     abstract val luaOutputDirectory: DirectoryProperty
@@ -80,6 +87,14 @@ abstract class DevAddonTask : DefaultTask() {
     @get:Internal
     abstract val luaCopyKtoxLib: Property<Boolean>
 
+    /**
+     * Live Dota vscripts directory (`game/dota_addons/<name>/scripts/vscripts/`).
+     * When present, Lua outputs are mirrored here after every initial build and hot-path
+     * transpile so the running game sees changes immediately.
+     */
+    @get:Internal
+    abstract val luaSyncDir: DirectoryProperty
+
     // ── Panorama / JS configuration ────────────────────────────────────────
 
     /** When `false`, Panorama/JS watching/transpilation is skipped. */
@@ -89,8 +104,12 @@ abstract class DevAddonTask : DefaultTask() {
     @get:Internal
     abstract val panoramaSourceDirectories: ConfigurableFileCollection
 
-    @get:Internal
-    abstract val panoramaClasspath: ConfigurableFileCollection
+    /**
+     * Compile classpath for the Panorama sub-project.  See [luaCompileClasspath] for
+     * the rationale behind the `@Classpath` annotation.
+     */
+    @get:Classpath
+    abstract val panoramaCompileClasspath: ConfigurableFileCollection
 
     @get:Internal
     abstract val panoramaOutputDirectory: DirectoryProperty
@@ -101,25 +120,41 @@ abstract class DevAddonTask : DefaultTask() {
     @get:Internal
     abstract val panoramaSkipImportPackages: SetProperty<String>
 
+    /**
+     * Root project content directory — the single source of truth for all addon content
+     * (committed static assets + gitignored generated panorama outputs).
+     *
+     * Used to compute relative paths when mirroring individual transpiled files from
+     * [panoramaOutputDirectory] (which lives inside this directory) into [contentSyncDir].
+     */
+    @get:Internal
+    abstract val addonContentDir: DirectoryProperty
+
+    /**
+     * Live Dota addon content directory (`content/dota_addons/<name>/`).
+     * When present, the entire [addonContentDir] is mirrored here after the initial build
+     * and individual changed files are mirrored on every hot-path transpile.
+     */
+    @get:Internal
+    abstract val contentSyncDir: DirectoryProperty
+
     // ── Task action ────────────────────────────────────────────────────────
 
     @TaskAction
     fun watch() {
-        // Resolve all Gradle-backed file collections HERE, on the task-action thread, while
-        // it holds the exclusive configuration-resolution lock.  Daemon threads must NOT call
-        // .files on a ConfigurableFileCollection that is backed by a project configuration
-        // (e.g. compileClasspath) — doing so off-thread throws
-        //   DefaultConfiguration$IllegalResolutionException:
-        //   "Resolution of the configuration was attempted without an exclusive lock."
+        // @get:Classpath properties are resolved by Gradle during input fingerprinting
+        // before this task action runs, so .files is safe to call here on the task thread.
+        // We snapshot them into plain Set<File> before spawning daemon threads so the
+        // threads never need to touch Gradle state.
         val resolvedLuaClasspath: Set<File> =
-            if (luaEnabled.getOrElse(false)) luaClasspath.files else emptySet()
+            if (luaEnabled.getOrElse(false)) luaCompileClasspath.files else emptySet()
         val resolvedLuaSourceDirs: List<File> =
             if (luaEnabled.getOrElse(false))
                 luaSourceDirectories.files.filter { it.isDirectory }
             else
                 emptyList()
         val resolvedPanoramaClasspath: Set<File> =
-            if (panoramaEnabled.getOrElse(false)) panoramaClasspath.files else emptySet()
+            if (panoramaEnabled.getOrElse(false)) panoramaCompileClasspath.files else emptySet()
         val resolvedPanoramaSourceDirs: List<File> =
             if (panoramaEnabled.getOrElse(false))
                 panoramaSourceDirectories.files.filter { it.isDirectory }
@@ -145,12 +180,12 @@ abstract class DevAddonTask : DefaultTask() {
         }
 
         if (threads.isEmpty()) {
-            logger.warn("[ktox devAddon] Neither Lua nor Panorama is enabled — nothing to watch.")
+            logger.warn("[ktox dev] Neither Lua nor Panorama is enabled — nothing to watch.")
             return
         }
 
         threads.forEach { it.start() }
-        logger.lifecycle("[ktox devAddon] Watching for changes. Press Ctrl-C to stop.")
+        logger.lifecycle("[ktox dev] Watching for changes. Press Ctrl-C to stop.")
 
         try {
             threads.forEach { it.join() }
@@ -166,30 +201,52 @@ abstract class DevAddonTask : DefaultTask() {
         classpath: Set<File>,
         sourceDirs: List<File>,
     ) {
+        val luaOutDir = luaOutputDirectory.get().asFile
+        val syncDir = if (luaSyncDir.isPresent) luaSyncDir.get().asFile else null
+
         val session =
             KotlinToLuaWatchSession(
                 classpath = classpath,
                 sourceDirs = sourceDirs,
                 rootNamespace = luaRootNamespace.getOrElse(""),
                 skipRequirePackages = luaSkipRequirePackages.getOrElse(emptySet()),
-                outDir = luaOutputDirectory.get().asFile,
+                outDir = luaOutDir,
                 copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
                 logger = logger,
             )
 
         session.use {
-            logger.lifecycle("[ktox devAddon] Lua: running initial full transpile\u2026")
+            logger.lifecycle("[ktox dev] Lua: running initial full transpile\u2026")
             session.initialBuild()
-            logger.lifecycle("[ktox devAddon] Lua: initial build complete \u2014 watching for changes\u2026")
+            if (syncDir != null) {
+                syncDir.mkdirs()
+                luaOutDir.mirrorTo(syncDir)
+            }
+            logger.lifecycle("[ktox dev] Lua: initial build complete \u2014 watching for changes\u2026")
 
             watchBatched(sourceDirs) { changed, deleted ->
                 for (file in changed.filter { it.extension == "kt" }) {
+                    logger.lifecycle("[ktox dev] Lua: transpiling ${file.name}\u2026")
+                    val start = System.currentTimeMillis()
                     session.onFileChanged(file)
-                    logger.lifecycle("[ktox devAddon] Lua: re-transpiled ${file.name}")
+                    val elapsed = System.currentTimeMillis() - start
+                    logger.lifecycle("[ktox dev] Lua: re-transpiled ${file.name} in ${elapsed}ms")
+                    if (syncDir != null) {
+                        val outFile = session.outputFileFor(file)
+                        if (outFile.exists()) {
+                            val dest = File(syncDir, outFile.relativeTo(luaOutDir).path)
+                            dest.parentFile.mkdirs()
+                            outFile.copyTo(dest, overwrite = true)
+                        }
+                    }
                 }
                 for (file in deleted.filter { it.extension == "kt" }) {
+                    val outFile = session.outputFileFor(file)
                     session.onFileDeleted(file)
-                    logger.lifecycle("[ktox devAddon] Lua: removed output for deleted ${file.name}")
+                    logger.lifecycle("[ktox dev] Lua: removed output for deleted ${file.name}")
+                    if (syncDir != null) {
+                        File(syncDir, outFile.relativeTo(luaOutDir).path).delete()
+                    }
                 }
             }
         }
@@ -202,9 +259,13 @@ abstract class DevAddonTask : DefaultTask() {
         sourceDirs: List<File>,
     ) {
         if (!panoramaOutputDirectory.isPresent) {
-            logger.warn("[ktox devAddon] Panorama: outputDirectory not configured \u2014 skipping.")
+            logger.warn("[ktox dev] Panorama: outputDirectory not configured \u2014 skipping.")
             return
         }
+
+        val panoOutDir = panoramaOutputDirectory.get().asFile
+        val contentDir = if (addonContentDir.isPresent) addonContentDir.get().asFile else null
+        val syncDir = if (contentSyncDir.isPresent) contentSyncDir.get().asFile else null
 
         val session =
             KotlinToJsWatchSession(
@@ -212,25 +273,63 @@ abstract class DevAddonTask : DefaultTask() {
                 sourceDirs = sourceDirs,
                 rootNamespace = panoramaRootNamespace.getOrElse(""),
                 skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
-                outDir = panoramaOutputDirectory.get().asFile,
+                outDir = panoOutDir,
                 useV8 = true,
                 logger = logger,
             )
 
         session.use {
-            logger.lifecycle("[ktox devAddon] Panorama: running initial full transpile\u2026")
+            logger.lifecycle("[ktox dev] Panorama: running initial full transpile\u2026")
             session.initialBuild()
-            logger.lifecycle("[ktox devAddon] Panorama: initial build complete \u2014 watching for changes\u2026")
+            if (contentDir != null && syncDir != null) {
+                syncDir.mkdirs()
+                contentDir.mirrorTo(syncDir)
+            }
+            logger.lifecycle("[ktox dev] Panorama: initial build complete \u2014 watching for changes\u2026")
 
             watchBatched(sourceDirs) { changed, deleted ->
                 for (file in changed.filter { it.extension == "kt" }) {
+                    logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
+                    val start = System.currentTimeMillis()
                     session.onFileChanged(file)
-                    logger.lifecycle("[ktox devAddon] Panorama: re-transpiled ${file.name}")
+                    val elapsed = System.currentTimeMillis() - start
+                    logger.lifecycle("[ktox dev] Panorama: re-transpiled ${file.name} in ${elapsed}ms")
+                    if (contentDir != null && syncDir != null) {
+                        val outFile = session.outputFileFor(file)
+                        if (outFile.exists()) {
+                            val rel = outFile.relativeTo(contentDir)
+                            val dest = File(syncDir, rel.path)
+                            dest.parentFile.mkdirs()
+                            outFile.copyTo(dest, overwrite = true)
+                        }
+                    }
                 }
                 for (file in deleted.filter { it.extension == "kt" }) {
+                    val outFile = session.outputFileFor(file)
                     session.onFileDeleted(file)
-                    logger.lifecycle("[ktox devAddon] Panorama: removed output for deleted ${file.name}")
+                    logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                    if (contentDir != null && syncDir != null) {
+                        File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                    }
                 }
+            }
+        }
+    }
+
+    // ── Shared helpers ─────────────────────────────────────────────────────
+
+    /**
+     * Copies every file from `this` directory tree into [dest], preserving relative paths.
+     * Existing files in [dest] that are not present in `this` are left untouched (unlike
+     * a full Sync).  Suitable for the hot-path initial mirror and incremental file copies.
+     */
+    private fun File.mirrorTo(dest: File) {
+        walkTopDown().forEach { src ->
+            if (src.isFile) {
+                val rel = src.relativeTo(this)
+                val dst = File(dest, rel.path)
+                dst.parentFile.mkdirs()
+                src.copyTo(dst, overwrite = true)
             }
         }
     }

@@ -131,14 +131,15 @@ directory.
 
 ---
 
-### `devAddon` — live watch
+### `dev` — live watch
 
-**Blocking task.** Performs a full initial transpile and then watches both the Lua and Panorama
-source trees indefinitely, re-transpiling only the changed file on every save.  Press **Ctrl-C**
-to stop.
+**Blocking task.** Performs a full initial transpile, syncs all outputs to the live Dota addon
+directories, then watches both the Lua and Panorama source trees indefinitely.  On every save,
+only the changed file is re-transpiled and the new output is mirrored to the live directory
+immediately.  Press **Ctrl-C** to stop.
 
 ```
-./gradlew devAddon
+./gradlew dev
 ```
 
 #### Why it is fast
@@ -152,7 +153,7 @@ After the initial build, each file save goes through the following hot path:
 | `parseFile(changedFile)` — one file re-parsed from disk | ~5–20 ms |
 | `buildSymbolIndexFromParsed(cache)` — index rebuilt from in-memory PSI, **zero disk I/O** | ~1–5 ms |
 | `LuaFileTranspiler` / `V8JsFileTranspiler` — transpile the single changed file | ~5–30 ms |
-| `outFile.writeText(result)` | <1 ms |
+| `outFile.writeText(result)` + mirror to live addon dir | <1 ms |
 | **Total wall-clock** | **~60–100 ms** |
 
 Key design points that keep the hot path short:
@@ -162,10 +163,11 @@ Key design points that keep the hot path short:
 - The symbol index is rebuilt from the cached PSI with zero additional disk I/O.
 - Lua and Panorama watchers run on separate daemon threads and never block each other.
 - The Gradle JVM and the Kotlin PSI environment stay alive between changes — no startup cost.
-- Classpath and source directory file collections are resolved **once** on the Gradle task-action
-  thread (which holds the exclusive configuration lock) and then passed as plain `Set<File>`
-  values to the daemon threads.  This avoids the `IllegalResolutionException` that Gradle throws
-  when a `ConfigurableFileCollection` backed by a project configuration is resolved off-thread.
+- The `luaCompileClasspath` / `panoramaCompileClasspath` properties are declared `@Classpath`
+  so Gradle resolves the underlying configurations during input fingerprinting (on the execution
+  thread, which holds the exclusive resolution lock) before the task action runs.  The resolved
+  `Set<File>` values are then passed to daemon threads as plain data — no Gradle state is ever
+  accessed off-thread.
 
 #### Comparison
 
@@ -177,7 +179,7 @@ Key design points that keep the hot path short:
 |---|---|
 | `./gradlew syncAddon` (full build, cold Gradle) | 15–30 s |
 | `./gradlew syncAddonIncremental` (incremental, warm Gradle daemon) | 2–5 s |
-| `devAddon` hot path (one file changed) | **~60–100 ms** |
+| `dev` hot path (one file changed) | **~60–100 ms** |
 
 ---
 
@@ -215,5 +217,7 @@ syncAddonIncremental
        ├─ :panorama:copyPanoramaLayout
        └─ :panorama:copyPanoramaStyles
 
-devAddon  (blocking watch — no task dependencies, manages lifecycle internally)
+dev  (blocking watch — no task dependencies, manages lifecycle internally)
+     initial build: full transpile → sync all outputs to live addon dirs
+     hot path:      re-transpile changed file → mirror output to live addon dir
 ```
