@@ -3,10 +3,6 @@ plugins {
 }
 
 dotaAddon {
-    projectName = "ktoxtest"
-
-    generateRootAddonLuaFile = true
-
-    luaEnabled = true
-    panoramaEnabled = true
+    projectName = "ktoxtest" // [optional] overrides value of project name (ktox-dota-example)
+    generateRootAddonLuaFile = false
 }

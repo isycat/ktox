@@ -1,5 +1,8 @@
 package com.isycat.ktox.dota
 
+import com.isycat.ktox.dota.Constants.LUA_ENABLED_DEFAULT
+import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
+import com.isycat.ktox.dota.DevAddonTask.Companion.DEBOUNCE_MS
 import com.isycat.ktox.js.KotlinToJsWatchSession
 import com.isycat.ktox.lua.KotlinToLuaWatchSession
 import org.gradle.api.DefaultTask
@@ -51,7 +54,6 @@ import java.util.concurrent.TimeUnit
  */
 @DisableCachingByDefault(because = "dev is a blocking watch task — it must never be cached or skipped")
 abstract class DevAddonTask : DefaultTask() {
-
     init {
         // A watch task must always execute — it should never be considered up-to-date.
         outputs.upToDateWhen { false }
@@ -147,23 +149,32 @@ abstract class DevAddonTask : DefaultTask() {
         // We snapshot them into plain Set<File> before spawning daemon threads so the
         // threads never need to touch Gradle state.
         val resolvedLuaClasspath: Set<File> =
-            if (luaEnabled.getOrElse(false)) luaCompileClasspath.files else emptySet()
+            if (luaEnabled.getOrElse(LUA_ENABLED_DEFAULT)) luaCompileClasspath.files else emptySet()
         val resolvedLuaSourceDirs: List<File> =
-            if (luaEnabled.getOrElse(false))
+            if (luaEnabled.getOrElse(LUA_ENABLED_DEFAULT)) {
                 luaSourceDirectories.files.filter { it.isDirectory }
-            else
+            } else {
                 emptyList()
+            }
         val resolvedPanoramaClasspath: Set<File> =
-            if (panoramaEnabled.getOrElse(false)) panoramaCompileClasspath.files else emptySet()
+            if (panoramaEnabled.getOrElse(
+                    PANORAMA_ENABLED_DEFAULT,
+                )
+            ) {
+                panoramaCompileClasspath.files
+            } else {
+                emptySet()
+            }
         val resolvedPanoramaSourceDirs: List<File> =
-            if (panoramaEnabled.getOrElse(false))
+            if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
                 panoramaSourceDirectories.files.filter { it.isDirectory }
-            else
+            } else {
                 emptyList()
+            }
 
         val threads = mutableListOf<Thread>()
 
-        if (luaEnabled.getOrElse(false)) {
+        if (luaEnabled.getOrElse(LUA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
                     { runLuaWatcher(resolvedLuaClasspath, resolvedLuaSourceDirs) },
@@ -171,7 +182,7 @@ abstract class DevAddonTask : DefaultTask() {
                 ).also { it.isDaemon = true }
         }
 
-        if (panoramaEnabled.getOrElse(false)) {
+        if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
                     { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaSourceDirs) },
@@ -360,13 +371,22 @@ abstract class DevAddonTask : DefaultTask() {
 
         for (srcDir in sourceDirs) {
             if (!srcDir.isDirectory) continue
-            Files.walk(srcDir.toPath())
+            Files
+                .walk(srcDir.toPath())
                 .filter { Files.isDirectory(it) }
                 .forEach { register(it) }
         }
 
-        fun drainKey(key: WatchKey, changed: MutableSet<File>, deleted: MutableSet<File>) {
-            val dir = keyToDir[key] ?: run { key.reset(); return }
+        fun drainKey(
+            key: WatchKey,
+            changed: MutableSet<File>,
+            deleted: MutableSet<File>,
+        ) {
+            val dir =
+                keyToDir[key] ?: run {
+                    key.reset()
+                    return
+                }
             for (event in key.pollEvents()) {
                 if (event.kind() == OVERFLOW) continue
                 @Suppress("UNCHECKED_CAST")
@@ -377,8 +397,15 @@ abstract class DevAddonTask : DefaultTask() {
                     register(path)
                 }
                 when (event.kind()) {
-                    ENTRY_CREATE, ENTRY_MODIFY -> { changed.add(file); deleted.remove(file) }
-                    ENTRY_DELETE -> { deleted.add(file); changed.remove(file) }
+                    ENTRY_CREATE, ENTRY_MODIFY -> {
+                        changed.add(file)
+                        deleted.remove(file)
+                    }
+
+                    ENTRY_DELETE -> {
+                        deleted.add(file)
+                        changed.remove(file)
+                    }
                 }
             }
             key.reset()

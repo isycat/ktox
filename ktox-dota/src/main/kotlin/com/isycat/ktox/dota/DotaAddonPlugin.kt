@@ -2,6 +2,8 @@ package com.isycat.ktox.dota
 
 import com.isycat.dotahalp.steamutils.SteamLibraryLocator
 import com.isycat.dotahalp.steamutils.dir
+import com.isycat.ktox.dota.Constants.LUA_ENABLED_DEFAULT
+import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
 import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import com.isycat.ktox.lua.KotlinToLuaExtension
 import com.isycat.ktox.panorama.KtoxPanoramaExtension
@@ -66,6 +68,9 @@ class DotaAddonPlugin : Plugin<Project> {
 
         val ext = project.extensions.create("dotaAddon", DotaAddonExtension::class.java)
 
+        ext.luaEnabled.convention(LUA_ENABLED_DEFAULT)
+        ext.panoramaEnabled.convention(PANORAMA_ENABLED_DEFAULT)
+
         // projectName defaults to the project name; other defaults are set in DotaAddonExtension.init
         ext.projectName.convention(project.name)
 
@@ -108,6 +113,7 @@ class DotaAddonPlugin : Plugin<Project> {
         fun steamPath(path: (addonName: String) -> String): File? =
             steamLibrary?.dir(path(ext.projectName.get()))
                 ?: throw IllegalStateException("Steam library not found")
+
         val dotaContentDirProvider =
             project.provider {
                 steamPath { addon -> "steamapps/common/dota 2 beta/content/dota_addons/$addon" }
@@ -180,14 +186,15 @@ class DotaAddonPlugin : Plugin<Project> {
             task.group = "build"
             task.description =
                 "Watches Lua and Panorama source files and re-transpiles + syncs on every " +
-                    "change without restarting Gradle."
+                "change without restarting Gradle."
 
             task.luaEnabled.convention(ext.luaEnabled)
             task.panoramaEnabled.convention(ext.panoramaEnabled)
 
             if (ext.luaEnabled.get()) {
                 val luaProject = project.project(ext.luaProjectPath.get())
-                luaProject.extensions.findByType(SourceSetContainer::class.java)
+                luaProject.extensions
+                    .findByType(SourceSetContainer::class.java)
                     ?.findByName("main")
                     ?.let { mainSS ->
                         task.luaSourceDirectories.from(mainSS.allSource.srcDirs)
@@ -199,7 +206,8 @@ class DotaAddonPlugin : Plugin<Project> {
                 task.luaCompileClasspath.from(
                     luaProject.configurations.named("compileClasspath"),
                 )
-                luaProject.extensions.findByType(KotlinToLuaExtension::class.java)
+                luaProject.extensions
+                    .findByType(KotlinToLuaExtension::class.java)
                     ?.let { luaExt ->
                         task.luaOutputDirectory.convention(luaExt.outputDirectory)
                         task.luaRootNamespace.convention(luaExt.rootNamespace)
@@ -211,7 +219,8 @@ class DotaAddonPlugin : Plugin<Project> {
 
             if (ext.panoramaEnabled.get()) {
                 val panoProject = project.project(ext.panoramaProjectPath.get())
-                panoProject.extensions.findByType(SourceSetContainer::class.java)
+                panoProject.extensions
+                    .findByType(SourceSetContainer::class.java)
                     ?.findByName("main")
                     ?.let { mainSS ->
                         task.panoramaSourceDirectories.from(mainSS.allSource.srcDirs)
@@ -220,12 +229,14 @@ class DotaAddonPlugin : Plugin<Project> {
                 task.panoramaCompileClasspath.from(
                     panoProject.configurations.named("compileClasspath"),
                 )
-                panoProject.extensions.findByType(KtoxPanoramaExtension::class.java)
+                panoProject.extensions
+                    .findByType(KtoxPanoramaExtension::class.java)
                     ?.let { panoExt ->
                         task.panoramaOutputDirectory.convention(panoExt.outputDirectory)
                         task.panoramaRootNamespace.convention(panoExt.rootNamespace)
                     }
-                panoProject.extensions.findByType(KotlinToV8JsExtension::class.java)
+                panoProject.extensions
+                    .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->
                         task.panoramaSkipImportPackages.convention(v8Ext.skipImportPackages)
                     }
@@ -332,7 +343,7 @@ class DotaAddonPlugin : Plugin<Project> {
             task.group = "build"
             task.description =
                 "Incrementally transpile only changed Kotlin files (with full context) and " +
-                    "sync the outputs to the live Dota addon directories."
+                "sync the outputs to the live Dota addon directories."
             if (ext.luaEnabled.get()) task.dependsOn(syncLuaIncremental)
             if (ext.panoramaEnabled.get()) task.dependsOn(syncContentIncremental)
         }
