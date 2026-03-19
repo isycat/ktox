@@ -143,10 +143,17 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local function inner(x)")
-        assertContains(lua, "return x + 1")
-        assertContains(lua, "inner(42)")
-        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested function")
+        assertContains(
+            lua, """
+            function outer()
+                local function inner(x)
+                    return x + 1
+                end
+
+                inner(42)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -159,9 +166,17 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local function double(x)")
-        assertContains(lua, "return x * 2")
-        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested function")
+        assertContains(
+            lua, """
+            function outer()
+                local function double(x)
+                    return x * 2
+                end
+
+                double(5)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -174,9 +189,43 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "Point = {}")
-        assertContains(lua, "Point:new(1, 2)")
-        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested class")
+        assertContains(
+            lua, """
+            function outer()
+                Point = {}
+                Point.__index = Point
+
+                function Point:new(x, y)
+                    local self = setmetatable({}, Point)
+                    self.x = x
+                    self.y = y
+                    return self
+                end
+
+                function Point:equals(other)
+                    return self.x == other.x and self.y == other.y
+                end
+                Point.__eq = function(a, b) return a:equals(b) end
+                function Point:toString()
+                    return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+                end
+                Point.__tostring = function(a) return a:toString() end
+                function Point:copy(x, y)
+                    if x == nil then x = self.x end
+                    if y == nil then y = self.y end
+                    return Point:new(x, y)
+                end
+                function Point:component1()
+                    return self.x
+                end
+                function Point:component2()
+                    return self.y
+                end
+
+                local p = Point:new(1, 2)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -194,11 +243,20 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local function middle(x)")
-        assertContains(lua, "local function innermost(y)")
-        assertContains(lua, "return y * 2")
-        assertContains(lua, "return innermost(x) + 1")
-        assertContains(lua, "middle(10)")
-        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for triply nested functions")
+        assertContains(
+            lua, """
+            function outer()
+                local function middle(x)
+                    local function innermost(y)
+                        return y * 2
+                    end
+
+                    return innermost(x) + 1
+                end
+
+                middle(10)
+            end
+        """.trimIndent().trim()
+        )
     }
 }
