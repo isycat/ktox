@@ -5,6 +5,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import java.io.File
+import org.jetbrains.kotlin.psi.KtFile
 
 /**
  * Entry point for transpiling Kotlin source files to Lua.
@@ -49,6 +50,33 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
     }
 
     /**
+     * Transpile the pre-parsed [ktFile] and return the resulting Lua source as a string.
+     *
+     * Unlike the [File]-based overload this variant does **not** read or re-parse any
+     * files — callers are expected to have already parsed every file once and to reuse
+     * those [KtFile] instances across calls.
+     *
+     * @param allParsedFiles all [KtFile] instances in the project (pre-parsed by the caller).
+     */
+    fun transpile(
+        ktFile: KtFile,
+        skipRequirePackages: Set<String> = LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+        kotlinRelativePath: String = ktFile.name,
+        allParsedFiles: Collection<KtFile>,
+    ): String = withTranspilerClassLoader(classpathClassLoader) {
+        LuaFileTranspiler(
+            ktFile,
+            skipRequirePackages,
+            rootNamespace,
+            symbolIndex,
+            kotlinRelativePath,
+            allParsedFiles.toList(),
+        ).transpile()
+    }
+
+    /**
      * Like [transpile] but also returns the source mapping.
      *
      * @see LuaFileTranspiler.transpileWithMapping
@@ -74,6 +102,34 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         ).transpileWithMapping()
     }
 
+    /**
+     * Like the [File]-based [transpileWithMapping] but accepts a pre-parsed [KtFile] and
+     * a pre-parsed list of all project files — **no file I/O is performed**.
+     *
+     * Callers that need to transpile multiple files in the same build pass should parse all
+     * source files once (e.g. with [buildSymbolIndexFromParsed] or a simple loop over
+     * [parseFile]) and then call this overload for each file to avoid redundant parsing.
+     *
+     * @param allParsedFiles all [KtFile] instances in the project (pre-parsed by the caller).
+     */
+    fun transpileWithMapping(
+        ktFile: KtFile,
+        skipRequirePackages: Set<String> = LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+        kotlinRelativePath: String = ktFile.name,
+        allParsedFiles: Collection<KtFile>,
+    ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
+        LuaFileTranspiler(
+            ktFile,
+            skipRequirePackages,
+            rootNamespace,
+            symbolIndex,
+            kotlinRelativePath,
+            allParsedFiles.toList(),
+        ).transpileWithMapping()
+    }
+
     companion object {
         private val ORIGINAL_FILE_KEY = org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>("ORIGINAL_FILE")
     }
@@ -91,6 +147,24 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
+                libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
+            } catch (_: Exception) {
+                // Ignore parse failures; they'll be reported during transpilation.
+            }
+        }
+        return libs
+    }
+
+    /**
+     * Like [detectStdlibLibs] but operates on pre-parsed [KtFile] instances — no file I/O.
+     *
+     * Callers that have already parsed all source files (e.g. via [buildSymbolIndexFromParsed])
+     * should prefer this overload to avoid a second full parse pass.
+     */
+    fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
+        val libs = mutableSetOf<String>()
+        for (ktFile in parsedFiles) {
+            try {
                 libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
             } catch (_: Exception) {
                 // Ignore parse failures; they'll be reported during transpilation.
