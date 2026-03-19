@@ -178,4 +178,27 @@ class TranspilerPackageAndFunctionTest {
         assertContains(lua, "Point:new(1, 2)")
         assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for nested class")
     }
+
+    @Test
+    fun `triply nested function is generated at each level`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun middle(x: Int): Int {
+                    fun innermost(y: Int): Int {
+                        return y * 2
+                    }
+                    return innermost(x) + 1
+                }
+                middle(10)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local function middle(x)")
+        assertContains(lua, "local function innermost(y)")
+        assertContains(lua, "return y * 2")
+        assertContains(lua, "return innermost(x) + 1")
+        assertContains(lua, "middle(10)")
+        assertFalse(lua.contains("error(\"ktox:"), "must not emit unsupported-expression error for triply nested functions")
+    }
 }
