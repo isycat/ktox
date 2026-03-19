@@ -130,4 +130,133 @@ class TranspilerPackageAndFunctionTest {
         val occurrences = lua.split(expectedMainCall).size - 1
         assertTrue(occurrences >= 2, "Should contain 'main()' at least twice (definition and call), but found $occurrences")
     }
+
+    @Test
+    fun `nested function inside top-level function emitted as local function`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun inner(x: Int): Int {
+                    return x + 1
+                }
+                inner(42)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function outer()
+                local function inner(x)
+                    return x + 1
+                end
+
+                inner(42)
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `nested function with expression body emitted as local function`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun double(x: Int) = x * 2
+                double(5)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function outer()
+                local function double(x)
+                    return x * 2
+                end
+
+                double(5)
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `nested class inside function is generated`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                data class Point(val x: Int, val y: Int)
+                val p = Point(1, 2)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function outer()
+                Point = {}
+                Point.__index = Point
+
+                function Point:new(x, y)
+                    local self = setmetatable({}, Point)
+                    self.x = x
+                    self.y = y
+                    return self
+                end
+
+                function Point:equals(other)
+                    return self.x == other.x and self.y == other.y
+                end
+                Point.__eq = function(a, b) return a:equals(b) end
+                function Point:toString()
+                    return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+                end
+                Point.__tostring = function(a) return a:toString() end
+                function Point:copy(x, y)
+                    if x == nil then x = self.x end
+                    if y == nil then y = self.y end
+                    return Point:new(x, y)
+                end
+                function Point:component1()
+                    return self.x
+                end
+                function Point:component2()
+                    return self.y
+                end
+
+                local p = Point:new(1, 2)
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `triply nested function is generated at each level`() {
+        val lua = transpileSource(
+            """
+            fun outer() {
+                fun middle(x: Int): Int {
+                    fun innermost(y: Int): Int {
+                        return y * 2
+                    }
+                    return innermost(x) + 1
+                }
+                middle(10)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function outer()
+                local function middle(x)
+                    local function innermost(y)
+                        return y * 2
+                    end
+
+                    return innermost(x) + 1
+                end
+
+                middle(10)
+            end
+        """.trimIndent().trim()
+        )
+    }
 }
