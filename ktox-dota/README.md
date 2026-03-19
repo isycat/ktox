@@ -162,6 +162,10 @@ Key design points that keep the hot path short:
 - The symbol index is rebuilt from the cached PSI with zero additional disk I/O.
 - Lua and Panorama watchers run on separate daemon threads and never block each other.
 - The Gradle JVM and the Kotlin PSI environment stay alive between changes — no startup cost.
+- Classpath and source directory file collections are resolved **once** on the Gradle task-action
+  thread (which holds the exclusive configuration lock) and then passed as plain `Set<File>`
+  values to the daemon threads.  This avoids the `IllegalResolutionException` that Gradle throws
+  when a `ConfigurableFileCollection` backed by a project configuration is resolved off-thread.
 
 #### Comparison
 
