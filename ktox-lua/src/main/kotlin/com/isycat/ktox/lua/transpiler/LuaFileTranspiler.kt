@@ -49,6 +49,13 @@ class LuaFileTranspiler(
     private val symbolIndex: Map<String, String> = emptyMap(),
     private val kotlinRelativePath: String = file.name,
     allFiles: List<KtFile> = listOf(file),
+    /**
+     * Optional timing sink. When non-null, each sub-step inside [doTranspile] emits a
+     * line of the form `"  step = Nms"` so callers can see where time is actually spent.
+     * All messages are indented with six spaces to nest visually under the outer
+     * `LuaFileTranspiler = Xms` line already emitted by [KotlinToLuaWatchSession].
+     */
+    private val logger: ((String) -> Unit)? = null,
 ) : KtFileTranspiler(file, allFiles) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
@@ -211,7 +218,9 @@ class LuaFileTranspiler(
     fun transpileWithMapping(): TranspileResult = doTranspile()
 
     private fun doTranspile(): TranspileResult {
+        var t = System.currentTimeMillis()
         val stdlib = stdlibMappings
+        logger?.invoke("      stdlibMappings   = ${System.currentTimeMillis() - t}ms")
 
         val pkg = file.packageFqName.asString()
         if (pkg.isNotEmpty()) {
@@ -221,10 +230,15 @@ class LuaFileTranspiler(
             writer.line()
         }
 
+        t = System.currentTimeMillis()
         emitRequires()
+        logger?.invoke("      emitRequires     = ${System.currentTimeMillis() - t}ms")
 
         for (declaration in file.declarations) {
+            val name = (declaration as? KtNamedDeclaration)?.name ?: declaration::class.simpleName ?: "?"
+            t = System.currentTimeMillis()
             transpileElement(declaration)
+            logger?.invoke("      transpile[$name] = ${System.currentTimeMillis() - t}ms")
         }
 
         if (hasMain) {
@@ -233,6 +247,7 @@ class LuaFileTranspiler(
             writer.line("main()")
         }
 
+        t = System.currentTimeMillis()
         val lua = writer.toString()
 
         // Forward-fill the sparse mapping to achieve full output-line coverage.
@@ -258,6 +273,7 @@ class LuaFileTranspiler(
                 "${buildSourcemapTable(dense)}, " +
                 "\"$pkg\")"
         val finalContent = lua.replace(SOURCEMAP_PLACEHOLDER, sourcemapCall)
+        logger?.invoke("      sourcemap+writer = ${System.currentTimeMillis() - t}ms")
 
         return TranspileResult(finalContent, dense)
     }
