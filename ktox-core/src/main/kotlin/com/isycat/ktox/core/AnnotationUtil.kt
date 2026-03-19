@@ -12,12 +12,37 @@ import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.net.URLClassLoader
 import java.util.jar.JarFile
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.reflect.KClass
 import java.io.File as JFile
 
 private const val NATIVE_NAME = "NativeName"
 private const val NATIVE_NAME_FQN = "com.isycat.ktox.annotations.NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
+
+/**
+ * Global negative cache for [forName]: class names whose [Class.forName] call has already
+ * been attempted and failed.  Keyed by raw class name string.
+ *
+ * Because the compile classpath is fixed for the lifetime of a Gradle daemon, a name that
+ * fails once will always fail, so it is safe to cache failures globally.  This eliminates
+ * repeated [ClassNotFoundException] / [NoClassDefFoundError] catches for every annotation
+ * encountered on every element during transpilation.
+ */
+private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+/**
+ * Global cache mapping `"<jar absolute path>#<package/slash/>"` to the list of
+ * top-level (non-inner) class names (FQN strings) in that package inside that JAR.
+ *
+ * [findTopLevelPropertyGetter] and [resolveTopLevelPropertyNativeName] open and enumerate
+ * every JAR in the classpath on **every** call — once per dot-expression receiver during
+ * transpilation.  With N JARs and M dot-expressions this produces N×M JAR opens.  Caching
+ * the entry list per (jar, package) pair reduces this to at most N×P opens where P is the
+ * number of distinct packages referenced (typically very small), and zero opens for any
+ * (jar, package) pair after the first pass.
+ */
+private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
 
 /**
  * Thread-local [ClassLoader] used by [resolveNativeNameFromClasspath],
@@ -50,12 +75,14 @@ fun <T> withTranspilerClassLoader(classLoader: ClassLoader, block: () -> T): T {
  * classpath) when available, falling back to the context class loader.
  */
 fun forName(className: String): Class<*>? {
+    if (className in forNameNegativeCache) return null
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     return try {
         Class.forName(className, false, cl)
     } catch (_: Throwable) {
         // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
         // dependency), and any other loading / verification failure.
+        forNameNegativeCache.add(className)
         null
     }
 }
@@ -110,57 +137,30 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
     val urlClassLoader = cl as? URLClassLoader ?: return null
 
-    for (url in urlClassLoader.urLs) {
-        val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
 
-        val classNames: List<String> = if (file.isFile) {
-            runCatching {
-                JarFile(file).use { jar ->
-                    val pkgSlash = pkg.replace('.', '/') + "/"
-                    jar.entries().toList()
-                        .filter { entry ->
-                            entry.name.startsWith(pkgSlash) &&
-                                entry.name.endsWith(".class") &&
-                                !entry.name.removePrefix(pkgSlash).contains('/') &&
-                                !entry.name.contains('$')
-                        }
-                        .map { "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
-                }
-            }.getOrDefault(emptyList())
-        } else if (file.isDirectory) {
-            val pkgDir = JFile(file, pkg.replace('.', '/'))
-            pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                ?.map { "$pkg.${it.name.removeSuffix(".class")}" }
-                ?: emptyList()
-        } else {
-            emptyList()
-        }
+        // Check real getter first (covers `@get:NativeName` use-site annotations).
+        val realGetter = runCatching {
+            candidate.methods.firstOrNull { m ->
+                m.name == getterName &&
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0
+            }
+        }.getOrNull()
+        if (realGetter != null) {
+            realGetter.nativeName()?.let { return it }
 
-        for (className in classNames) {
-            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-
-            // Check real getter first (covers `@get:NativeName` use-site annotations).
-            val realGetter = runCatching {
-                candidate.methods.firstOrNull { m ->
-                    m.name == getterName &&
-                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                        m.parameterCount == 0
+            // Also check the Kotlin synthetic $annotations method (generated when
+            // @NativeName is placed on the property without a use-site target, which
+            // stores the annotation in Kotlin metadata via a synthetic method).
+            val annotationsMethod = runCatching {
+                candidate.declaredMethods.firstOrNull { m ->
+                    m.name == annotationsMethodName &&
+                        java.lang.reflect.Modifier.isStatic(m.modifiers)
                 }
             }.getOrNull()
-            if (realGetter != null) {
-                realGetter.nativeName()?.let { return it }
-
-                // Also check the Kotlin synthetic $annotations method (generated when
-                // @NativeName is placed on the property without a use-site target, which
-                // stores the annotation in Kotlin metadata via a synthetic method).
-                val annotationsMethod = runCatching {
-                    candidate.declaredMethods.firstOrNull { m ->
-                        m.name == annotationsMethodName &&
-                            java.lang.reflect.Modifier.isStatic(m.modifiers)
-                    }
-                }.getOrNull()
-                annotationsMethod?.nativeName()?.let { return it }
-            }
+            annotationsMethod?.nativeName()?.let { return it }
         }
     }
     return null
@@ -180,51 +180,64 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
     val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-
     val urlClassLoader = cl as? URLClassLoader ?: return null
 
-    for (url in urlClassLoader.urLs) {
-        val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-
-        val classNames: List<String> = if (file.isFile) {
-            // Assume it's a JAR/ZIP
-            runCatching {
-                JarFile(file).use { jar ->
-                    val pkgSlash = pkg.replace('.', '/') + "/"
-                    jar.entries().toList()
-                        .filter { entry ->
-                            entry.name.startsWith(pkgSlash) &&
-                                entry.name.endsWith(".class") &&
-                                // direct children only (no sub-packages)
-                                !entry.name.removePrefix(pkgSlash).contains('/') &&
-                                // skip inner / anonymous classes
-                                !entry.name.contains('$')
-                        }
-                        .map { "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
-                }
-            }.getOrDefault(emptyList())
-        } else if (file.isDirectory) {
-            val pkgDir = JFile(file, pkg.replace('.', '/'))
-            pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                ?.map { "$pkg.${it.name.removeSuffix(".class")}" }
-                ?: emptyList()
-        } else {
-            emptyList()
-        }
-
-        for (className in classNames) {
-            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-            val getter = runCatching {
-                candidate.methods.firstOrNull { m ->
-                    m.name == getterName &&
-                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                        m.parameterCount == 0
-                }
-            }.getOrNull() ?: continue
-            return getter
-        }
+    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+        val getter = runCatching {
+            candidate.methods.firstOrNull { m ->
+                m.name == getterName &&
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0
+            }
+        }.getOrNull() ?: continue
+        return getter
     }
     return null
+}
+
+/**
+ * Returns the list of top-level (non-inner, non-anonymous) class FQNs in [pkg]
+ * across all JARs and directories on [cl]'s URL list.
+ *
+ * Results are cached in [jarPackageContentsCache] keyed by
+ * `"<absolute path>#<pkg/slash/>"` so each (JAR, package) pair is only enumerated
+ * once per Gradle daemon lifetime.  This prevents the N×M JAR-open explosion that
+ * occurred when both [findTopLevelPropertyGetter] and [resolveTopLevelPropertyNativeName]
+ * iterated every URL on every call.
+ */
+internal fun classpathClassesForPackage(cl: URLClassLoader, pkg: String): List<String> {
+    val pkgSlash = pkg.replace('.', '/') + "/"
+    val result = mutableListOf<String>()
+    for (url in cl.urLs) {
+        val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+        val cacheKey = "${file.absolutePath}#$pkgSlash"
+        val names = jarPackageContentsCache.getOrPut(cacheKey) {
+            if (file.isFile) {
+                runCatching {
+                    JarFile(file).use { jar ->
+                        jar.entries().toList()
+                            .filter { entry ->
+                                entry.name.startsWith(pkgSlash) &&
+                                    entry.name.endsWith(".class") &&
+                                    !entry.name.removePrefix(pkgSlash).contains('/') &&
+                                    !entry.name.contains('$')
+                            }
+                            .map { "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
+                    }
+                }.getOrDefault(emptyList())
+            } else if (file.isDirectory) {
+                val pkgDir = JFile(file, pkg.replace('.', '/'))
+                pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                    ?.map { "$pkg.${it.name.removeSuffix(".class")}" }
+                    ?: emptyList()
+            } else {
+                emptyList()
+            }
+        }
+        result.addAll(names)
+    }
+    return result
 }
 
 /**
