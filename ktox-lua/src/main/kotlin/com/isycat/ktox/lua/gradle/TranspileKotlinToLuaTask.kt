@@ -191,10 +191,22 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         val allMappings = mutableMapOf<String, Pair<String, List<Pair<Int, Int>>>>()
 
         transpiler.use {
+            // Parse ALL source files once up-front so the same KtFile instances can be
+            // reused for every subsequent step (symbol index, stdlib detection, transpilation).
+            // Without this cache each step re-reads and re-parses every file from disk,
+            // multiplying I/O by the number of steps — the dominant cost on incremental builds.
+            val tParse = System.currentTimeMillis()
+            val parsedFileCache = allKtFiles.associateWith { transpiler.parseFile(it) }
+            val allParsedList = parsedFileCache.values.toList()
+            logger.lifecycle(
+                "[ktox] Parsed ${parsedFileCache.size} files in " +
+                    "${System.currentTimeMillis() - tParse}ms",
+            )
+
             // Detect and copy ktox stdlib companion libs (only on full rebuild to avoid
             // redundant work; newly added imports will be present in the next full build).
             if (copyKtoxLib.get() && !inputChanges.isIncremental) {
-                val neededLibs = transpiler.detectStdlibLibs(allKtFiles)
+                val neededLibs = transpiler.detectStdlibLibs(allParsedList)
                 for (lib in neededLibs) {
                     val stream = this::class.java.classLoader.getResourceAsStream("$lib.lua")
                     if (stream != null) {
@@ -203,23 +215,32 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                 }
             }
 
-            // Always build the symbol index from ALL source files so that cross-file
-            // require() paths in the transpiled output remain correct even when only
-            // a subset of files is being re-transpiled.
+            // Build the symbol index from the already-parsed KtFile instances — no additional
+            // disk I/O.  This must cover ALL source files (not just filesToProcess) so that
+            // cross-file require() paths remain correct even during an incremental run.
             val tIndex = System.currentTimeMillis()
-            val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
-            logger.info(
-                "[ktox] Built symbol index from ${allKtFiles.size} files in " +
+            val symbolIndex = transpiler.buildSymbolIndexFromParsed(
+                parsedFileCache.entries.map { (f, ktf) -> f to ktf },
+                sourceDirectories.files,
+                rootPkg,
+            )
+            logger.lifecycle(
+                "[ktox] Built symbol index from ${parsedFileCache.size} files in " +
                     "${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
             )
 
-            filesToProcess.forEach { ktFile ->
+            filesToProcess.forEach { sourceFile ->
                 try {
-                    val pkg = transpiler.packageOf(ktFile)
+                    val ktFile = parsedFileCache[sourceFile]
+                    if (ktFile == null) {
+                        logger.warn("[ktox] Skipping ${sourceFile.name}: not found in parse cache")
+                        return@forEach
+                    }
+                    val pkg = ktFile.packageFqName.asString()
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+                    val relativePath = resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
                     val tFile = System.currentTimeMillis()
                     val result = transpiler.transpileWithMapping(
                         ktFile,
@@ -227,19 +248,19 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         rootPkg,
                         symbolIndex,
                         relativePath,
-                        allKtFiles,
+                        allParsedList,
                     )
-                    logger.info("[ktox] Transpiled ${ktFile.name} in ${System.currentTimeMillis() - tFile}ms")
+                    logger.lifecycle("[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms")
                     if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
                         outFile.parentFile?.mkdirs()
                         outFile.writeText(result.content)
                         allMappings[luaRelative] = relativePath to result.mapping
-                        logger.info("Transpiled ${ktFile.name} -> ${outFile.relativeTo(outDir)}")
+                        logger.info("Transpiled ${sourceFile.name} -> ${outFile.relativeTo(outDir)}")
                     }
                 } catch (e: Exception) {
-                    logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
+                    logger.warn("Failed to transpile ${sourceFile.absolutePath}: ${e.message}")
                 }
             }
         }
