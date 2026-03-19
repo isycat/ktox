@@ -703,4 +703,54 @@ class TranspilerIterableFunctionsTest {
         )
         assertContains(lua, "not ktox_contains(t, 3)")
     }
+
+    // -------------------------------------------------------------------------
+    // Range expressions (until / downTo as non-for-loop expressions)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `until as expression emits ktox_rangeUntil not keyword`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): List<Int> = (0 until n).toList()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_rangeUntil(0, n)")
+        assertFalse(lua.contains("until(0"), "must not emit Lua keyword 'until' as a function call")
+    }
+
+    @Test
+    fun `downTo as expression emits ktox_rangeDownTo`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): List<Int> = (n downTo 1).toList()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_rangeDownTo(n, 1)")
+    }
+
+    @Test
+    fun `until forEach chain does not emit Lua keyword until`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int) {
+                (0 until n).forEach { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_rangeUntil(0, n)")
+        assertFalse(lua.contains("until(0"), "must not emit Lua keyword 'until' as a function call")
+    }
+
+    @Test
+    fun `downTo forEach chain emits ktox_rangeDownTo`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int) {
+                (n downTo 1).forEach { println(it) }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_rangeDownTo(n, 1)")
+    }
 }

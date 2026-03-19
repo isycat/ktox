@@ -299,4 +299,42 @@ class JsBasicTranspilerTest {
         assertContains(js, "try {")
         assertContains(js, "catch (e)")
     }
+
+    @Test
+    fun `until as expression emits ktox_rangeUntil`() {
+        val js = transpileSource(
+            """
+            fun test(n: Int) {
+                val r = 0 until n
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "ktox_rangeUntil(0, n)")
+        assertFalse(js.contains("0 until n"), "must not emit Kotlin infix syntax in JS output")
+    }
+
+    @Test
+    fun `downTo as expression emits ktox_rangeDownTo`() {
+        val js = transpileSource(
+            """
+            fun test(n: Int) {
+                val r = n downTo 1
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "ktox_rangeDownTo(n, 1)")
+        assertFalse(js.contains("n downTo 1"), "must not emit Kotlin infix syntax in JS output")
+    }
+
+    @Test
+    fun `dotdot range as expression emits ktox_rangeTo`() {
+        val js = transpileSource(
+            """
+            fun test(n: Int) {
+                val r = 0..n
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "ktox_rangeTo(0, n)")
+    }
 }
