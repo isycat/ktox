@@ -14,7 +14,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
-        val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
+        val expr = context.expressionTranspiler
 
         // The function name is resolved by core (passed via the name parameter).
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).

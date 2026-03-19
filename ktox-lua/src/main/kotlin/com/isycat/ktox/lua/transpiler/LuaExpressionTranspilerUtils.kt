@@ -57,11 +57,6 @@ fun LuaExpressionTranspiler.singleExpression(
     return transpileExpression(e, context)
 }
 
-fun LuaExpressionTranspiler.transpileArgs(
-    e: KtCallExpression,
-    context: TranspilerContext,
-): String = (context.expressionTranspiler as LuaExpressionTranspiler).transpileArgs(e, context)
-
 fun LuaExpressionTranspiler.transpileExpression(
     e: KtExpression?,
     context: TranspilerContext,

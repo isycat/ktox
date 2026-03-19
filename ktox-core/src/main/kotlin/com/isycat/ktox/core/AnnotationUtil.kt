@@ -704,7 +704,7 @@ fun resolvePropertyAccess(
             return PropertyAccessInfo(nativeName, true)
         }
         val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)
-        if (nativeName != generalNativeName || generalNativeName == null) {
+        if (nativeName != generalNativeName) {
             return PropertyAccessInfo(nativeName, true)
         }
         return PropertyAccessInfo(nativeName, false)
@@ -768,8 +768,7 @@ fun <T : Any> classArgument(
 
     return try {
         @Suppress("UNCHECKED_CAST")
-        val cls = forName(fqn) ?: return null
-        cls.kotlin as KClass<out T>
+        (forName(fqn) ?: return null).kotlin as KClass<out T>
     } catch (e: Exception) {
         null
     }
