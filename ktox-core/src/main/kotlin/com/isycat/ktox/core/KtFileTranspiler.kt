@@ -415,7 +415,20 @@ abstract class KtFileTranspiler(
     }
 
     /**
-     * Resolves a Kotlin identifier [name] to its [KtNamedDeclaration] across all source files
+     * Per-instance cache for [resolveSymbol] results.
+     *
+     * The allFiles PSI tree and the compile classpath are both fixed for the lifetime of a
+     * single [KtFileTranspiler] instance, so the result for any given name is stable.
+     * Memoizing eliminates repeated PSI traversals and — critically — eliminates repeated
+     * JAR enumeration for symbols that appear more than once in the same source file
+     * (e.g. a commonly-called function or a frequently-referenced class name).
+     *
+     * Uses [java.util.Optional] as the map value so that a successful `null` result
+     * (symbol not found) can be distinguished from an absent entry.
+     */
+    private val resolveSymbolCache = HashMap<String, java.util.Optional<KtNamedDeclaration>>()
+
+    /**
      * in the current compilation unit.
      *
      * Resolution is two-pass:
@@ -431,8 +444,20 @@ abstract class KtFileTranspiler(
      * Lives in `KtFileTranspiler` (not in each language-module expression transpiler) so
      * that every language module — Lua, C++, Luau, JS, etc. — shares a single canonical
      * implementation and no duplicate traversal code exists in language modules.
+     *
+     * Results are memoized in [resolveSymbolCache] so that repeated lookups for the same
+     * name (common for frequently-called functions or widely-referenced class names) incur
+     * the PSI traversal and classpath JAR scan cost only once per transpiler instance.
      */
     fun resolveSymbol(name: String): KtNamedDeclaration? {
+        val cached = resolveSymbolCache[name]
+        if (cached != null) return cached.orElse(null)
+        val result = resolveSymbolUncached(name)
+        resolveSymbolCache[name] = java.util.Optional.ofNullable(result)
+        return result
+    }
+
+    private fun resolveSymbolUncached(name: String): KtNamedDeclaration? {
         // First pass: exact short-name match in all files (top-level or class members)
         for (f in allFiles) {
             for (decl in f.declarations) {
@@ -486,40 +511,41 @@ abstract class KtFileTranspiler(
                 // 1. Try Top-Level Function (ApiKt.foo)
                 // Also check every *Kt class in the package because we don't know the file name
                 val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-                val urls = when (cl) {
-                    is URLClassLoader -> cl.urLs.toList()
-                    else -> {
-                        System.getProperty("java.class.path")
-                            ?.split(JFile.pathSeparator)
-                            ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                            ?: emptyList()
+                val urlClassLoader = cl as? URLClassLoader
+                val ktClasses: List<String> = if (urlClassLoader != null) {
+                    classpathClassesForPackage(urlClassLoader, pkg)
+                        .filter { it.endsWith("Kt") }
+                } else {
+                    // Fallback: scan java.class.path entries directly (non-URLClassLoader daemon).
+                    val urls = System.getProperty("java.class.path")
+                        ?.split(JFile.pathSeparator)
+                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                        ?: emptyList()
+                    urls.flatMap { url ->
+                        val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
+                        val pkgSlash = pkg.replace('.', '/') + "/"
+                        if (root.isFile) {
+                            runCatching {
+                                JarFile(root).use { jar ->
+                                    jar.entries().toList()
+                                        .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
+                                        .map { if (pkg.isEmpty()) it.name.removeSuffix(".class") else "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
+                                }
+                            }.getOrDefault(emptyList())
+                        } else if (root.isDirectory) {
+                            val pkgDir = JFile(root, pkg.replace('.', '/'))
+                            pkgDir.listFiles { _, fileName -> fileName.endsWith("Kt.class") }
+                                ?.map { f -> if (pkg.isEmpty()) f.name.removeSuffix(".class") else "$pkg.${f.name.removeSuffix(".class")}" }
+                                ?: emptyList()
+                        } else emptyList()
                     }
                 }
-                
-                for (url in urls) {
-                    val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-                    val ktClasses = if (root.isFile) {
-                        runCatching {
-                            JarFile(root).use { jar ->
-                                val pkgSlash = pkg.replace('.', '/') + "/"
-                                jar.entries().toList()
-                                    .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                                    .map { it.name.removePrefix(pkgSlash).removeSuffix(".class") }
-                            }
-                        }.getOrDefault(emptyList())
-                    } else if (root.isDirectory) {
-                        val pkgDir = JFile(root, pkg.replace('.', '/'))
-                        pkgDir.listFiles { _, fileName -> fileName.endsWith("Kt.class") }
-                            ?.map { f -> f.name.removeSuffix(".class") } ?: emptyList()
-                    } else emptyList()
 
-                    for (ktClassName in ktClasses) {
-                        val fullKtClassName = if (pkg.isEmpty()) ktClassName else "$pkg.$ktClassName"
-                        val ktFileClass = forName(fullKtClassName) ?: continue
-                        val method = ktFileClass.methods.find { it.name == simpleName && Modifier.isStatic(it.modifiers) }
-                        if (method != null) {
-                            return createKtFunctionMock(method)
-                        }
+                for (fullKtClassName in ktClasses) {
+                    val ktFileClass = forName(fullKtClassName) ?: continue
+                    val method = ktFileClass.methods.find { it.name == simpleName && Modifier.isStatic(it.modifiers) }
+                    if (method != null) {
+                        return createKtFunctionMock(method)
                     }
                 }
 

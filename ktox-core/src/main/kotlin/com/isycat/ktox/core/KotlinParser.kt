@@ -146,6 +146,60 @@ open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable
         return index
     }
 
+    /**
+     * Like [buildSymbolIndex] but uses pre-parsed [KtFile] instances instead of reading
+     * from disk.  Pass this a snapshot of your file-to-KtFile cache; entries are never
+     * re-read from disk, which makes the call effectively zero-I/O.
+     *
+     * @param parsedFiles pairs of (source [File], already-parsed [KtFile]).  The [File]
+     *   is used purely for path computation; it does not need to exist on disk.
+     * @param sourceDirs  source-set root directories used to compute relative paths.
+     * @param rootNamespace package prefix to strip (empty = no stripping).
+     */
+    fun buildSymbolIndexFromParsed(
+        parsedFiles: Iterable<Pair<File, KtFile>>,
+        sourceDirs: Iterable<File>,
+        rootNamespace: String = "",
+    ): Map<String, String> {
+        val index = mutableMapOf<String, String>()
+        val rootPrefix =
+            if (rootNamespace.isNotEmpty()) {
+                rootNamespace.replace('.', '/') + "/"
+            } else {
+                ""
+            }
+        for ((file, ktFile) in parsedFiles) {
+            try {
+                val pkg = ktFile.packageFqName.asString()
+                val requirePath =
+                    run {
+                        val srcDir = sourceDirs.firstOrNull { file.startsWith(it) }
+                        val rel =
+                            if (srcDir != null) {
+                                file.relativeTo(srcDir).invariantSeparatorsPath
+                            } else {
+                                file.name
+                            }
+                        val stripped =
+                            if (rootPrefix.isNotEmpty() && rel.startsWith(rootPrefix)) {
+                                rel.removePrefix(rootPrefix)
+                            } else {
+                                rel
+                            }
+                        stripped.removeSuffix(".kt")
+                    }
+                for (decl in ktFile.declarations) {
+                    val name = (decl as? KtNamedDeclaration)?.name ?: continue
+                    val fqn = if (pkg.isEmpty()) name else "$pkg.$name"
+                    index[fqn] = requirePath
+                }
+            } catch (e: Exception) {
+                System.err.println("[ktox] Warning: failed to index ${file.name}: ${e.message}")
+            }
+        }
+        return index
+    }
+
     override fun close() {
         (classpathClassLoader as? URLClassLoader)?.close()
         Disposer.dispose(disposable)

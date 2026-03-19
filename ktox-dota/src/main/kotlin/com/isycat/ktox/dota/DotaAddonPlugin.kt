@@ -2,6 +2,7 @@ package com.isycat.ktox.dota
 
 import com.isycat.dotahalp.steamutils.SteamLibraryLocator
 import com.isycat.dotahalp.steamutils.dir
+import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import com.isycat.ktox.lua.KotlinToLuaExtension
 import com.isycat.ktox.panorama.KtoxPanoramaExtension
 import org.gradle.api.Plugin
@@ -41,8 +42,13 @@ import java.io.File
  * ```
  *
  * ## Sync layout
- * - `syncLuaToDota`     : `<build>/ktox-dota/scripts/vscripts/` → `game/dota_addons/<name>/scripts/vscripts/` (Sync)
- * - `syncContentToDota` : `<root>/content/`                     → `content/dota_addons/<name>/`              (Sync)
+ * - `syncLuaToDota`             : `<build>/ktox-dota/scripts/vscripts/` → `game/dota_addons/<name>/scripts/vscripts/` (Sync)
+ * - `syncContentToDota`         : `<root>/content/`                     → `content/dota_addons/<name>/`              (Sync)
+ * - `syncAddonIncremental`      : incremental transpile (only changed files) + sync — fast alternative to `syncAddon`
+ * - `syncLuaToDotaIncremental`  : incremental Lua transpile + sync to vscripts dir
+ * - `syncContentToDotaIncremental`: incremental Panorama/JS transpile + sync to content dir
+ * - `dev`                        : blocking watch task — full initial transpile + sync, then re-transpiles and
+ *                                   syncs only changed files on each save; Lua and Panorama run on separate threads
  *
  * ## Minimal usage
  * ```kotlin
@@ -157,6 +163,75 @@ class DotaAddonPlugin : Plugin<Project> {
         project.afterEvaluate {
             configureLua(project, ext, stagedVscriptsDir, generateRootAddonLua)
             configurePanorama(project, ext)
+            configureSyncAddonIncremental(
+                project,
+                ext,
+                stagedVscriptsDir,
+                generateRootAddonLua,
+                effectiveVscriptsDir,
+                effectiveContentDir,
+            )
+        }
+
+        // dev is registered lazily so its configuration action runs only when the
+        // task is actually in the execution graph — by that time every project (including
+        // child projects) has been fully evaluated and their extensions are available.
+        project.tasks.register("dev", DevAddonTask::class.java) { task ->
+            task.group = "build"
+            task.description =
+                "Watches Lua and Panorama source files and re-transpiles + syncs on every " +
+                    "change without restarting Gradle."
+
+            task.luaEnabled.convention(ext.luaEnabled)
+            task.panoramaEnabled.convention(ext.panoramaEnabled)
+
+            if (ext.luaEnabled.get()) {
+                val luaProject = project.project(ext.luaProjectPath.get())
+                luaProject.extensions.findByType(SourceSetContainer::class.java)
+                    ?.findByName("main")
+                    ?.let { mainSS ->
+                        task.luaSourceDirectories.from(mainSS.allSource.srcDirs)
+                    }
+                // Wire the compile classpath directly from the named configuration so that
+                // the @get:Classpath annotation causes Gradle to resolve it on the task
+                // execution thread (which holds the exclusive resolution lock) before the
+                // task action runs.
+                task.luaCompileClasspath.from(
+                    luaProject.configurations.named("compileClasspath"),
+                )
+                luaProject.extensions.findByType(KotlinToLuaExtension::class.java)
+                    ?.let { luaExt ->
+                        task.luaOutputDirectory.convention(luaExt.outputDirectory)
+                        task.luaRootNamespace.convention(luaExt.rootNamespace)
+                        task.luaSkipRequirePackages.convention(luaExt.skipRequirePackages)
+                        task.luaCopyKtoxLib.convention(luaExt.copyKtoxLib)
+                    }
+                task.luaSyncDir.convention(effectiveVscriptsDir)
+            }
+
+            if (ext.panoramaEnabled.get()) {
+                val panoProject = project.project(ext.panoramaProjectPath.get())
+                panoProject.extensions.findByType(SourceSetContainer::class.java)
+                    ?.findByName("main")
+                    ?.let { mainSS ->
+                        task.panoramaSourceDirectories.from(mainSS.allSource.srcDirs)
+                    }
+                // Same rationale as luaCompileClasspath above.
+                task.panoramaCompileClasspath.from(
+                    panoProject.configurations.named("compileClasspath"),
+                )
+                panoProject.extensions.findByType(KtoxPanoramaExtension::class.java)
+                    ?.let { panoExt ->
+                        task.panoramaOutputDirectory.convention(panoExt.outputDirectory)
+                        task.panoramaRootNamespace.convention(panoExt.rootNamespace)
+                    }
+                panoProject.extensions.findByType(KotlinToV8JsExtension::class.java)
+                    ?.let { v8Ext ->
+                        task.panoramaSkipImportPackages.convention(v8Ext.skipImportPackages)
+                    }
+                task.addonContentDir.convention(ext.addonContentDir)
+                task.contentSyncDir.convention(effectiveContentDir)
+            }
         }
 
         // projectsEvaluated fires after ALL projects (including child projects) have been
@@ -215,6 +290,52 @@ class DotaAddonPlugin : Plugin<Project> {
         panoExt.stylesOutputDir.convention(
             ext.addonContentDir.map { it.dir("panorama/styles/custom_game") },
         )
+    }
+
+    private fun configureSyncAddonIncremental(
+        root: Project,
+        ext: DotaAddonExtension,
+        stagedVscriptsDir: Provider<Directory>,
+        generateRootAddonLua: TaskProvider<GenerateRootAddonLuaTask>,
+        effectiveVscriptsDir: Provider<Directory>,
+        effectiveContentDir: Provider<Directory>,
+    ) {
+        // syncLuaToDotaIncremental: Sync staged vscripts (output of incremental Lua
+        // transpile) into the live Dota addon vscripts directory.
+        val syncLuaIncremental =
+            root.tasks.register("syncLuaToDotaIncremental", Sync::class.java) { task ->
+                task.from(stagedVscriptsDir)
+                task.into(effectiveVscriptsDir)
+                if (ext.luaEnabled.get()) {
+                    val luaProject = root.project(ext.luaProjectPath.get())
+                    task.dependsOn(luaProject.tasks.named("transpileKotlinToLua"))
+                    task.dependsOn(generateRootAddonLua)
+                }
+            }
+
+        // syncContentToDotaIncremental: Sync the root project's content/ dir (including
+        // panorama outputs already written there by transpileKotlinToV8Js and layout/style
+        // copy tasks) into the live Dota addon content directory.
+        val syncContentIncremental =
+            root.tasks.register("syncContentToDotaIncremental", Sync::class.java) { task ->
+                task.from(ext.addonContentDir)
+                task.into(effectiveContentDir)
+                if (ext.panoramaEnabled.get()) {
+                    val panoProject = root.project(ext.panoramaProjectPath.get())
+                    task.dependsOn(panoProject.tasks.named("transpileKotlinToV8Js"))
+                    task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
+                    task.dependsOn(panoProject.tasks.named("copyPanoramaStyles"))
+                }
+            }
+
+        root.tasks.register("syncAddonIncremental") { task ->
+            task.group = "build"
+            task.description =
+                "Incrementally transpile only changed Kotlin files (with full context) and " +
+                    "sync the outputs to the live Dota addon directories."
+            if (ext.luaEnabled.get()) task.dependsOn(syncLuaIncremental)
+            if (ext.panoramaEnabled.get()) task.dependsOn(syncContentIncremental)
+        }
     }
 
     private fun validateAddonConfig(
