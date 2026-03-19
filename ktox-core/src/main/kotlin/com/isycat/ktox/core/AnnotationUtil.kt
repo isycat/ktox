@@ -13,6 +13,7 @@ import java.lang.reflect.Method
 import java.net.URLClassLoader
 import java.util.jar.JarFile
 import java.util.concurrent.ConcurrentHashMap
+import java.util.Optional
 import kotlin.reflect.KClass
 import java.io.File as JFile
 
@@ -43,6 +44,48 @@ private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeyS
  * (jar, package) pair after the first pass.
  */
 private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
+
+/**
+ * Global cache for [resolveNativeNameFromClasspath] results.
+ *
+ * The (className, memberName, useSiteTarget) → nativeName mapping is entirely
+ * determined by the compile classpath, which is fixed for the lifetime of a Gradle
+ * daemon.  Without this cache, every dot-expression receiver in the source causes a
+ * [Class.getMethods] scan plus annotation inspection on every single transpile call.
+ *
+ * Uses [java.util.Optional] as the value type so that a cached `null` (no @NativeName)
+ * can be distinguished from an absent cache entry.
+ */
+private val resolveNativeNameFromClasspathCache:
+    ConcurrentHashMap<Triple<String, String?, String?>, java.util.Optional<String>> =
+    ConcurrentHashMap()
+
+/**
+ * Global cache for [resolveMethodReturnTypeFromClasspath] results.
+ *
+ * Called for every chained receiver in [KtExpressionTranspiler.getReceiverFqn]
+ * (e.g. `a.b.c` → two classpath lookups).  The classpath is fixed, so caching
+ * eliminates repeated [Class.getMethods] scans for the same (class, method) pair.
+ */
+private val resolveMethodReturnTypeCache:
+    ConcurrentHashMap<Pair<String, String>, java.util.Optional<String>> =
+    ConcurrentHashMap()
+
+/**
+ * Global cache for [existsOnClasspath] results (classpath-stable).
+ *
+ * [existsOnClasspath] is called by [resolveFqn] on every import in the file for every
+ * star-import package resolution.  Caching eliminates repeated JAR scans for the same FQN.
+ */
+private val existsOnClasspathCache: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap()
+
+/**
+ * Global cache for the per-FQN value-class / typealias check in [isValueClassOrTypealias].
+ *
+ * The class structure (whether a class has `constructor-impl`) is fixed by the classpath.
+ * Caching avoids re-loading and re-scanning the class on every constructor call site.
+ */
+private val isValueClassByFqnCache: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap()
 
 /**
  * Thread-local [ClassLoader] used by [resolveNativeNameFromClasspath],
@@ -207,7 +250,7 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
  * iterated every URL on every call.
  */
 internal fun classpathClassesForPackage(cl: URLClassLoader, pkg: String): List<String> {
-    val pkgSlash = pkg.replace('.', '/') + "/"
+    val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
     val result = mutableListOf<String>()
     for (url in cl.urLs) {
         val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
@@ -223,13 +266,19 @@ internal fun classpathClassesForPackage(cl: URLClassLoader, pkg: String): List<S
                                     !entry.name.removePrefix(pkgSlash).contains('/') &&
                                     !entry.name.contains('$')
                             }
-                            .map { "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
+                            .map { entry ->
+                                val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                            }
                     }
                 }.getOrDefault(emptyList())
             } else if (file.isDirectory) {
-                val pkgDir = JFile(file, pkg.replace('.', '/'))
+                val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
                 pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                    ?.map { "$pkg.${it.name.removeSuffix(".class")}" }
+                    ?.map { f ->
+                        val simpleName = f.name.removeSuffix(".class")
+                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                    }
                     ?: emptyList()
             } else {
                 emptyList()
@@ -318,6 +367,19 @@ fun AnnotatedElement.nativeName(useSiteTarget: String? = null): String? {
  * function or property.
  */
 fun resolveNativeNameFromClasspath(
+    className: String,
+    memberName: String? = null,
+    useSiteTarget: String? = null,
+): String? {
+    val key = Triple(className, memberName, useSiteTarget)
+    val cached = resolveNativeNameFromClasspathCache[key]
+    if (cached != null) return cached.orElse(null)
+    val result = resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget)
+    resolveNativeNameFromClasspathCache[key] = Optional.ofNullable(result)
+    return result
+}
+
+private fun resolveNativeNameFromClasspathUncached(
     className: String,
     memberName: String? = null,
     useSiteTarget: String? = null,
@@ -432,27 +494,32 @@ fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): St
 fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
     if (transpilerClassLoader.get() == null) return false
     val fqn = resolveFqn(callee, file) ?: return false
-    return try {
+    // Cache keyed by fqn: the class structure is determined by the classpath, which
+    // doesn't change during a dev session. The `isExplicitlyImported` check below
+    // depends on the file, but for a given fqn the answer is the same across files.
+    isValueClassByFqnCache[fqn]?.let { return it }
+    val result = try {
         val cls = forName(fqn)
         if (cls != null) {
-            // The class IS on the classpath — check if it's a Kotlin value/inline class.
-            return cls.methods.any { m ->
+            cls.methods.any { m ->
                 m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
             }
+        } else {
+            // Class not found on the classpath.  Only treat it as a typealias when the callee
+            // was explicitly imported — this prevents source-defined classes (Counter, Animal,
+            // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
+            val isExplicitlyImported = file.importDirectives.any { importDirective ->
+                !importDirective.isAllUnder &&
+                    importDirective.importedFqName?.shortName()?.asString() == callee
+            }
+            if (!isExplicitlyImported) false
+            else forNameOrPropertyType(fqn) == null
         }
-        // Class not found on the classpath.  Only treat it as a typealias when the callee
-        // was explicitly imported — this prevents source-defined classes (Counter, Animal,
-        // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
-        val isExplicitlyImported = file.importDirectives.any { importDirective ->
-            !importDirective.isAllUnder &&
-                importDirective.importedFqName?.shortName()?.asString() == callee
-        }
-        if (!isExplicitlyImported) return false
-        // Explicit import that does not resolve to any class on the classpath → typealias.
-        forNameOrPropertyType(fqn) == null
     } catch (_: Throwable) {
         false
     }
+    isValueClassByFqnCache[fqn] = result
+    return result
 }
 
 /**
@@ -467,6 +534,15 @@ fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
  * type is `void` or `Object` (too generic to be useful for type inference).
  */
 fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String): String? {
+    val key = className to methodName
+    val cached = resolveMethodReturnTypeCache[key]
+    if (cached != null) return cached.orElse(null)
+    val result = resolveMethodReturnTypeFromClasspathUncached(className, methodName)
+    resolveMethodReturnTypeCache[key] = Optional.ofNullable(result)
+    return result
+}
+
+private fun resolveMethodReturnTypeFromClasspathUncached(className: String, methodName: String): String? {
     // forNameOrPropertyType handles both direct classes AND top-level properties.
     val clazz = forNameOrPropertyType(className) ?: return null
     return try {
@@ -541,37 +617,42 @@ fun resolveNativeName(
 
             // 2. Try to resolve as a top-level function in a Kt file (compiled to XxxKt class)
             val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-            val urls = when (cl) {
-                is URLClassLoader -> cl.urLs.toList()
-                else -> {
-                    // For Java 9+ AppClassLoader, try to get from java.class.path
-                    System.getProperty("java.class.path")
-                        ?.split(JFile.pathSeparator)
-                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                        ?: emptyList()
-                }
-            }
-
-            for (url in urls) {
-                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-                val classFiles = if (root.isFile) {
-                    runCatching {
-                        JarFile(root).use { jar ->
-                            val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-                            jar.entries().toList()
-                                .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                                .map { it.name.removePrefix(pkgSlash).removeSuffix(".class") }
-                        }
-                    }.getOrDefault(emptyList())
-                } else if (root.isDirectory) {
-                    val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                    pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
-                        ?.map { it.name.removeSuffix(".class") } ?: emptyList()
-                } else emptyList()
-
-                for (ktClassName in classFiles) {
-                    val fullKtClassName = if (pkg.isEmpty()) ktClassName else "$pkg.$ktClassName"
+            if (cl is URLClassLoader) {
+                val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+                for (fullKtClassName in ktClasses) {
                     resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
+                }
+            } else {
+                // Fallback for non-URLClassLoader: use class.path system property.
+                val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
+                val urls = System.getProperty("java.class.path")
+                    ?.split(JFile.pathSeparator)
+                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                    ?: emptyList()
+                for (url in urls) {
+                    val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+                    val classFiles = if (root.isFile) {
+                        runCatching {
+                            JarFile(root).use { jar ->
+                                jar.entries().toList()
+                                    .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
+                                    .map { entry ->
+                                        val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                                    }
+                            }
+                        }.getOrDefault(emptyList())
+                    } else if (root.isDirectory) {
+                        val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
+                        pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
+                            ?.map { f ->
+                                val simpleName = f.name.removeSuffix(".class")
+                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                            } ?: emptyList()
+                    } else emptyList()
+                    for (fullKtClassName in classFiles) {
+                        resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
+                    }
                 }
             }
         }
@@ -734,6 +815,13 @@ fun resolveFqn(
 }
 
 private fun existsOnClasspath(fqn: String): Boolean {
+    existsOnClasspathCache[fqn]?.let { return it }
+    val result = existsOnClasspathUncached(fqn)
+    existsOnClasspathCache[fqn] = result
+    return result
+}
+
+private fun existsOnClasspathUncached(fqn: String): Boolean {
     // Check if it's a real class first
     if (forNameOrPropertyType(fqn) != null) return true
     
@@ -741,41 +829,44 @@ private fun existsOnClasspath(fqn: String): Boolean {
     val lastDot = fqn.lastIndexOf('.')
     val pkg = if (lastDot != -1) fqn.substring(0, lastDot) else ""
     val member = if (lastDot != -1) fqn.substring(lastDot + 1) else fqn
-    
+
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-    val urls = when (cl) {
-        is URLClassLoader -> cl.urLs.toList()
-        else -> {
-            System.getProperty("java.class.path")
-                ?.split(JFile.pathSeparator)
-                ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                ?: emptyList()
+    val ktClasses: List<String> = if (cl is URLClassLoader) {
+        classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+    } else {
+        val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
+        val urls = System.getProperty("java.class.path")
+            ?.split(JFile.pathSeparator)
+            ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+            ?: emptyList()
+        urls.flatMap { url ->
+            val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
+            if (root.isFile) {
+                runCatching {
+                    JarFile(root).use { jar ->
+                        jar.entries().toList()
+                            .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
+                            .map { entry ->
+                                val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                            }
+                    }
+                }.getOrDefault(emptyList())
+            } else if (root.isDirectory) {
+                val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
+                pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
+                    ?.map { f ->
+                        val simpleName = f.name.removeSuffix(".class")
+                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                    } ?: emptyList()
+            } else emptyList()
         }
     }
     
-    for (url in urls) {
-        val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-        val classFiles = if (root.isFile) {
-            runCatching {
-                JarFile(root).use { jar ->
-                    val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-                    jar.entries().toList()
-                        .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                        .map { it.name.removePrefix(pkgSlash).removeSuffix(".class") }
-                }
-            }.getOrDefault(emptyList())
-        } else if (root.isDirectory) {
-            val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-            pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
-                ?.map { it.name.removeSuffix(".class") } ?: emptyList()
-        } else emptyList()
-        
-        for (ktClass in classFiles) {
-            val fullKtClassName = if (pkg.isEmpty()) ktClass else "$pkg.$ktClass"
-            val clazz = forName(fullKtClassName) ?: continue
-            if (clazz.methods.any { it.name == member || it.name.startsWith("$member-") || it.name == "get${member.replaceFirstChar { it.uppercaseChar() }}" }) {
-                return true
-            }
+    for (fullKtClassName in ktClasses) {
+        val clazz = forName(fullKtClassName) ?: continue
+        if (clazz.methods.any { it.name == member || it.name.startsWith("$member-") || it.name == "get${member.replaceFirstChar { it.uppercaseChar() }}" }) {
+            return true
         }
     }
     
