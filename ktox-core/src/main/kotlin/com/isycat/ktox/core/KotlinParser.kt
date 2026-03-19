@@ -58,6 +58,9 @@ open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable
         }
     }
 
+    // KotlinCoreEnvironment.createForProduction is K1 API; we suppress OPT_IN_USAGE because
+    // PSI-based source parsing has no K2-native replacement yet.
+    @Suppress("OPT_IN_USAGE")
     private val env: KotlinCoreEnvironment =
         KotlinCoreEnvironment.createForProduction(
             disposable,

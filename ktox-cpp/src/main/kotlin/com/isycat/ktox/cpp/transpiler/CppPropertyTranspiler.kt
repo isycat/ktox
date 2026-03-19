@@ -58,7 +58,7 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
             (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
         } == true
         if (isLazyDelegate) {
-            val lazyExpr = delegate!!.expression
+            val lazyExpr = delegate.expression
             val lazyLambda = (lazyExpr as? KtCallExpression)
                 ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
                 ?: (lazyExpr as? KtCallExpression)
@@ -144,7 +144,7 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
             expr.transpileBlock(block, context)
             return
         }
-        val innerWriter = outerWriter.createInnerWriter() as CppWriter
+        val innerWriter = outerWriter.createInnerWriter()
         val innerExpr = expr.makeInner(innerWriter)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         innerExpr.transpileBlock(block, innerCtx)

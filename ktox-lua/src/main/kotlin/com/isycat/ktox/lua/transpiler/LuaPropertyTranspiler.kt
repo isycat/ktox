@@ -282,7 +282,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     val getterName =
                         nativePropName
                             ?: "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                    val body = getter!!.bodyExpression!!
+                    val body = getter.bodyExpression!!
                     if (body is KtBlockExpression) {
                         writer.beginBlock("function $className$separator$getterName()")
                         transpileBodyWithField(body, kotlinName, backingFieldRef, expressionTranspiler, ctx)
@@ -324,7 +324,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         val setterName =
                             nativePropName
                                 ?: "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
-                        val paramName = setter!!.parameter?.name ?: "value"
+                        val paramName = setter.parameter?.name ?: "value"
                         val body = setter.bodyExpression!!
                         if (body is KtBlockExpression) {
                             writer.beginBlock("function $className$separator$setterName($paramName)")
