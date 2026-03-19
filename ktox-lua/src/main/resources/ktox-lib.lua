@@ -247,6 +247,26 @@ function ktox_filterIndexed(t, fn)
     return r
 end
 
+-- filterNotNull: returns a new table with all nil values removed.
+function ktox_filterNotNull(t)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = t[i]
+        if v ~= nil then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- mapNotNull: maps each element with fn and returns a new table with nil results removed.
+function ktox_mapNotNull(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = fn(t[i])
+        if v ~= nil then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
 -- flatMap: maps each element to a table with fn, then flattens one level.
 function ktox_flatMap(t, fn)
     local r, n = {}, 0

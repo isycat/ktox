@@ -714,6 +714,11 @@ class CppExpressionTranspiler(
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::filter($receiver, $lambda)"
             }
+            "filterNotNull" -> "ktox::filterNotNull($receiver)"
+            "mapNotNull" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::mapNotNull($receiver, $lambda)"
+            }
             "any" -> {
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::any($receiver, $lambda)"

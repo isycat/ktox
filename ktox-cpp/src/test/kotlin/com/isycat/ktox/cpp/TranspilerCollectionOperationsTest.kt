@@ -116,7 +116,7 @@ class TranspilerCollectionOperationsTest {
     }
 
     // ------------------------------------------------------------------
-    // filter
+    // filter / filterNotNull / mapNotNull
     // ------------------------------------------------------------------
 
     @Test
@@ -137,6 +137,30 @@ class TranspilerCollectionOperationsTest {
             });
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun `filterNotNull maps to ktox-filterNotNull`() {
+        val cpp = transpileSource(
+            """
+            fun nonNulls(items: List<Int?>): List<Int> {
+                return items.filterNotNull()
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "ktox::filterNotNull(items)")
+    }
+
+    @Test
+    fun `mapNotNull maps to ktox-mapNotNull`() {
+        val cpp = transpileSource(
+            """
+            fun mapped(items: List<Int>): List<Int> {
+                return items.mapNotNull { if (it > 0) it else null }
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "ktox::mapNotNull(items, [&](auto& it) {")
     }
 
     // ------------------------------------------------------------------
