@@ -206,7 +206,12 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             // Always build the symbol index from ALL source files so that cross-file
             // require() paths in the transpiled output remain correct even when only
             // a subset of files is being re-transpiled.
+            val tIndex = System.currentTimeMillis()
             val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
+            logger.info(
+                "[ktox] Built symbol index from ${allKtFiles.size} files in " +
+                    "${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
+            )
 
             filesToProcess.forEach { ktFile ->
                 try {
@@ -215,6 +220,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         return@forEach
                     }
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+                    val tFile = System.currentTimeMillis()
                     val result = transpiler.transpileWithMapping(
                         ktFile,
                         skipPackages,
@@ -223,6 +229,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         relativePath,
                         allKtFiles,
                     )
+                    logger.info("[ktox] Transpiled ${ktFile.name} in ${System.currentTimeMillis() - tFile}ms")
                     if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)

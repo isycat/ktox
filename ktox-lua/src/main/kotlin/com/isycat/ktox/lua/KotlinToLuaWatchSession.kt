@@ -80,9 +80,19 @@ class KotlinToLuaWatchSession(
      * The symbol index is rebuilt from the cache (no disk reads for other files).
      */
     fun onFileChanged(file: File) {
+        logger?.info("[ktox dev] Lua:   cache size = ${fileCache.size} files")
+
+        val tParse = System.currentTimeMillis()
         fileCache[file.absolutePath] = file to transpiler.parseFile(file)
+        logger?.info("[ktox dev] Lua:   parseFile       = ${System.currentTimeMillis() - tParse}ms")
+
+        val tIndex = System.currentTimeMillis()
         symbolIndex = buildIndexFromCache()
+        logger?.info("[ktox dev] Lua:   buildSymbolIndex = ${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)")
+
+        val tTranspile = System.currentTimeMillis()
         transpileFile(file)
+        logger?.info("[ktox dev] Lua:   transpileFile   = ${System.currentTimeMillis() - tTranspile}ms")
     }
 
     /**
@@ -122,6 +132,7 @@ class KotlinToLuaWatchSession(
             val allParsedFiles = fileCache.values.map { it.second }
             val ktFile = fileCache[file.absolutePath]?.second ?: return
 
+            val tLua = System.currentTimeMillis()
             val result = withTranspilerClassLoader(transpiler.classpathClassLoader) {
                 LuaFileTranspiler(
                     ktFile,
@@ -132,11 +143,14 @@ class KotlinToLuaWatchSession(
                     allParsedFiles,
                 ).transpileWithMapping()
             }
+            logger?.info("[ktox dev] Lua:     LuaFileTranspiler = ${System.currentTimeMillis() - tLua}ms  (allFiles=${allParsedFiles.size})")
 
             if (result.content.isNotBlank()) {
+                val tWrite = System.currentTimeMillis()
                 val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(result.content)
+                logger?.info("[ktox dev] Lua:     writeText         = ${System.currentTimeMillis() - tWrite}ms  (${result.content.length} chars)")
             }
         } catch (e: Exception) {
             logger?.warn("[ktox dev] Lua: failed to transpile ${file.name}: ${e.message}")
