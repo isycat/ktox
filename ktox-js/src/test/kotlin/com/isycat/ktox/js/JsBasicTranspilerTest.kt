@@ -55,7 +55,13 @@ class JsBasicTranspilerTest {
             fun doNothing() {}
             """.trimIndent(),
         )
-        assertContains(js, "function doNothing()")
+        assertContains(
+            js,
+            """
+            function doNothing() {
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -105,7 +111,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "return null;")
+        assertContains(
+            js,
+            """
+            function foo() {
+                return null;
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("std::nullopt"), "null must not become std::nullopt")
         assertFalse(js.contains("nil"), "null must not become nil")
     }
@@ -149,7 +162,16 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "for (let i = 1; i <= n; i++)")
+        assertContains(
+            js,
+            """
+            function countUp(n) {
+                for (let i = 1; i <= n; i++) {
+                    println(i);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -163,7 +185,16 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "for (const item of items)")
+        assertContains(
+            js,
+            """
+            function printItems(items) {
+                for (const item of items) {
+                    println(item);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -200,7 +231,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "return a === b;")
+        assertContains(
+            js,
+            """
+            function isEqual(a, b) {
+                return a === b;
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("a == b"), "Kotlin == must map to JS ===")
     }
 
@@ -213,7 +251,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "return a !== b;")
+        assertContains(
+            js,
+            """
+            function notEqual(a, b) {
+                return a !== b;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -225,7 +270,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "`Hello, \${name}!`")
+        assertContains(
+            js,
+            """
+            function greet(name) {
+                return `Hello, ${'$'}{name}!`;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -237,7 +289,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "\"Hello\"")
+        assertContains(
+            js,
+            """
+            function hello() {
+                return "Hello";
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -268,7 +327,15 @@ class JsBasicTranspilerTest {
             fun foo() {}
             """.trimIndent(),
         )
-        assertContains(js, "// package: com.example")
+        assertContains(
+            js,
+            """
+            // package: com.example
+
+            function foo() {
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -280,7 +347,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "x ?? \"default\"")
+        assertContains(
+            js,
+            """
+            function getOrDefault(x) {
+                return x ?? "default";
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -296,8 +370,19 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "try {")
-        assertContains(js, "catch (e)")
+        assertContains(
+            js,
+            """
+            function safe() {
+                try {
+                    const x = 1;
+                }
+                catch (e) {
+                    println(e);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test

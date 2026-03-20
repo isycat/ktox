@@ -44,7 +44,14 @@ class JsNativeNameTest {
             """.trimIndent(),
         )
         // The call site should use the native name.
-        assertContains(js, "GameUI_ActivateGameUI()")
+        assertContains(
+            js,
+            """
+            function use() {
+                GameUI_ActivateGameUI();
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -62,7 +69,14 @@ class JsNativeNameTest {
             """.trimIndent(),
         )
         // The call site should use the native name.
-        assertContains(js, "GameUI_ActivateGameUI()")
+        assertContains(
+            js,
+            """
+            function use() {
+                GameUI_ActivateGameUI();
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -78,7 +92,14 @@ class JsNativeNameTest {
             """.trimIndent(),
         )
         // The declaration uses the native name.
-        assertContains(js, "function nativeGetHealth()")
+        assertContains(
+            js,
+            """
+            function nativeGetHealth() {
+                return 100;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -91,7 +112,16 @@ class JsNativeNameTest {
             class Hero(val health: Int)
             """.trimIndent(),
         )
-        assertContains(js, "class CDOTABaseNPC {")
+        assertContains(
+            js,
+            """
+            class CDOTABaseNPC {
+                constructor(health) {
+                    this.health = health;
+                }
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("class Hero"), "Original class name must not appear")
     }
 
@@ -110,7 +140,14 @@ class JsNativeNameTest {
             """.trimIndent(),
         )
         // Reference should be inlined as the literal value.
-        assertContains(js, "GameEvents.Subscribe")
+        assertContains(
+            js,
+            """
+            function use() {
+                const fn = GameEvents.Subscribe;
+            }
+            """.trimIndent(),
+        )
         // The `const gameEventsSubscribe = ...` declaration should NOT appear.
         assertFalse(js.contains("const gameEventsSubscribe"), "Declaration must be suppressed")
     }
@@ -128,7 +165,14 @@ class JsNativeNameTest {
             )
         }
         val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
-        assertContains(js, "b.GetHealth()")
+        assertContains(
+            js,
+            """
+            function test(b) {
+                const h = b.GetHealth();
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("b.health"), "Should not access field directly")
     }
 
@@ -145,7 +189,14 @@ class JsNativeNameTest {
             )
         }
         val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
-        assertContains(js, "b.SetHealth(200)")
+        assertContains(
+            js,
+            """
+            function test(b) {
+                b.SetHealth(200);
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("b.health"), "Should not assign field directly")
     }
 
@@ -162,7 +213,14 @@ class JsNativeNameTest {
             )
         }
         val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
-        assertContains(js, "b.SetHealth(b.GetHealth() + 25)")
+        assertContains(
+            js,
+            """
+            function test(b) {
+                b.SetHealth(b.GetHealth() + 25);
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("b.health"), "Should not access field directly in compound assign")
     }
 
@@ -182,10 +240,17 @@ class JsNativeNameTest {
             )
         }
         val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
-        assertContains(js, "h.GetPotato()")
-        assertContains(js, "h.GetPotato2()")
-        assertContains(js, "h.SetPotato2(\"new\")")
-        assertContains(js, "h.potato3")
+        assertContains(
+            js,
+            """
+            function test(h) {
+                const p = h.GetPotato();
+                const p2 = h.GetPotato2();
+                h.SetPotato2("new");
+                const p3 = h.potato3;
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
