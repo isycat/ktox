@@ -58,6 +58,14 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
         }
 
+        // Range constructors: produce iterable arrays via helper functions.
+        when (op) {
+            "..", "rangeTo" -> return "ktox_rangeTo($left, $right)"
+            "..<", "rangeUntil" -> return "ktox_rangeUntil($left, $right)"
+            "until" -> return "ktox_rangeUntil($left, $right)"
+            "downTo" -> return "ktox_rangeDownTo($left, $right)"
+        }
+
         return "$left $jsOp $right"
     }
 }

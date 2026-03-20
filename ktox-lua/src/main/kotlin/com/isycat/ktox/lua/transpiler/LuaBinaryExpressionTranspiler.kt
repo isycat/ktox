@@ -268,6 +268,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                 ?: "ktox_rangeUntil($left, $right)"
                         }
 
+                        KotlinInfix.UNTIL -> {
+                            "ktox_rangeUntil($left, $right)"
+                        }
+
+                        KotlinInfix.DOWN_TO -> {
+                            "ktox_rangeDownTo($left, $right)"
+                        }
+
                         KotlinInfix.STEP -> {
                             "$left, $right"
                         }

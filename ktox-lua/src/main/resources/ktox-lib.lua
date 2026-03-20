@@ -194,6 +194,26 @@ function ktox_isinstance(obj, cls)
 end
 
 -- -------------------------------------------------------------------------
+-- Range constructors
+-- -------------------------------------------------------------------------
+
+-- ktox_rangeUntil: builds an array of integers [start, stop) (exclusive upper bound).
+-- Equivalent to Kotlin's `start until stop`.
+function ktox_rangeUntil(start, stop)
+    local t, n = {}, 0
+    for i = start, stop - 1 do n = n + 1; t[n] = i end
+    return t
+end
+
+-- ktox_rangeDownTo: builds an array of integers [start, stop] in descending order.
+-- Equivalent to Kotlin's `start downTo stop`.
+function ktox_rangeDownTo(start, stop)
+    local t, n = {}, 0
+    for i = start, stop, -1 do n = n + 1; t[n] = i end
+    return t
+end
+
+-- -------------------------------------------------------------------------
 -- Iteration / side-effects
 -- -------------------------------------------------------------------------
 

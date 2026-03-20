@@ -160,6 +160,44 @@ class TranspilerCoverageTest {
         )
     }
 
+    @Test
+    fun `until as expression emits ktox range_until`() {
+        val cpp = transpileSource(
+            """
+            fun test(n: Int) {
+                val r = 0 until n
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            auto test(int32_t n) {
+                const auto r = ktox::range_until(0, n);
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `downTo as expression emits ktox range_down_to`() {
+        val cpp = transpileSource(
+            """
+            fun test(n: Int) {
+                val r = n downTo 1
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            auto test(int32_t n) {
+                const auto r = ktox::range_down_to(n, 1);
+            }
+            """.trimIndent(),
+        )
+    }
+
     // -------------------------------------------------------------------------
     // Item 2: Extension function receiver as first parameter
     // -------------------------------------------------------------------------
