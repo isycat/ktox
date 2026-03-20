@@ -72,8 +72,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_also(x, function(it)")
-        assertContains(lua, "return println(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                ktox_also(x, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -85,8 +93,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_also(x, function(item)")
-        assertContains(lua, "return println(item)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                ktox_also(x, function(item)
+                    return println(item)
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -98,7 +114,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_also(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                ktox_also(x, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -110,7 +135,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_safe_call(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                ktox_safe_call(x, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("x ~= nil and ktox_also(x"), "statement form should use ktox_safe_call, not double-eval pattern")
     }
 
@@ -124,7 +158,22 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_also(__t0, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                local result
+                do
+                    local __t0 = x
+                    local __t1 = (__t0 ~= nil) and ktox_also(__t0, function(it)
+                        return println(it)
+                    end) or nil
+                    result = __t1
+                end
+                return result
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("__t0:also"), "Scope function should use ktox_also, not :also")
     }
 
@@ -138,7 +187,17 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local result = ktox_also(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                local result = ktox_also(x, function(it)
+                    return println(it)
+                end)
+                return result
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -154,8 +213,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_let(x, function(it)")
-        assertContains(lua, "return it * 2")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_let(x, function(it)
+                    return it * 2
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -167,8 +234,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_let(x, function(n)")
-        assertContains(lua, "return n + 1")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_let(x, function(n)
+                    return n + 1
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -180,7 +255,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "x ~= nil and ktox_let(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_elvis(x ~= nil and ktox_let(x, function(it)
+                    return it * 2
+                end) or nil, 0)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -192,7 +276,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_safe_call(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                ktox_safe_call(x, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("x ~= nil and ktox_let(x"), "statement form should use ktox_safe_call, not double-eval pattern")
     }
 
@@ -206,8 +299,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        // Receiver should appear only once — inside ktox_safe_call, not in a duplicate nil check
-        assertContains(lua, "ktox_safe_call(getPlayer(id), function(player)")
+        assertContains(
+            lua,
+            """
+            function test(id)
+                ktox_safe_call(getPlayer(id), function(player)
+                    return println(player)
+                end)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("getPlayer(id) ~= nil"), "complex receiver must not be evaluated twice")
     }
 
@@ -221,7 +322,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_safe_call(box, function(self)")
+        assertContains(
+            lua,
+            """
+            function test(box)
+                ktox_safe_call(box, function(self)
+                    return value = 42
+                end)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("box ~= nil and"), "statement form should use ktox_safe_call, not double-eval pattern")
     }
 
@@ -238,8 +348,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_takeIf(x, function(it)")
-        assertContains(lua, "return it > 0")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_takeIf(x, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -251,8 +369,16 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_takeIf(x, function(n)")
-        assertContains(lua, "return n > 0")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_takeIf(x, function(n)
+                    return n > 0
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -264,6 +390,15 @@ class TranspilerScopeFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "x ~= nil and ktox_takeIf(x, function(it)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return x ~= nil and ktox_takeIf(x, function(it)
+                    return it > 0
+                end) or nil
+            end
+            """.trimIndent(),
+        )
     }
 }

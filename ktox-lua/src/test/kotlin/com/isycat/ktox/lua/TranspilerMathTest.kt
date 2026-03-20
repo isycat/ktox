@@ -79,7 +79,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = sqrt(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.sqrt(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.sqrt(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -90,7 +97,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = abs(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.abs(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.abs(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -101,8 +115,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = sin(cos(x))
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.sin(")
-        assertContains(lua, "ktox_math.cos(")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.sin(ktox_math.cos(x))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -114,8 +134,14 @@ class TranspilerMathTest {
             fun test(a: Int, b: Int): Int = max(a, min(a, b))
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.max(")
-        assertContains(lua, "ktox_math.min(")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return ktox_math.max(a, ktox_math.min(a, b))
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -130,7 +156,14 @@ class TranspilerMathTest {
             fun test(): Double = PI
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.PI")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_math.PI
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -141,7 +174,14 @@ class TranspilerMathTest {
             fun test(): Double = E
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.E")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_math.E
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -156,7 +196,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = sin(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.sin(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.sin(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -167,7 +214,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = cos(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.cos(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.cos(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -178,7 +232,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = tan(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.tan(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.tan(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -189,7 +250,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = asin(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.asin(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.asin(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -200,7 +268,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = acos(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.acos(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.acos(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -211,7 +286,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = atan(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.atan(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.atan(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -222,7 +304,14 @@ class TranspilerMathTest {
             fun test(y: Double, x: Double): Double = atan2(y, x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.atan2(y, x)")
+        assertContains(
+            lua,
+            """
+            function test(y, x)
+                return ktox_math.atan2(y, x)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -237,7 +326,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = sinh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.sinh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.sinh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -248,7 +344,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = cosh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.cosh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.cosh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -259,7 +362,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = tanh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.tanh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.tanh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -270,7 +380,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = asinh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.asinh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.asinh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -281,7 +398,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = acosh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.acosh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.acosh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -292,7 +416,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = atanh(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.atanh(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.atanh(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -307,7 +438,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = exp(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.exp(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.exp(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -318,7 +456,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = expm1(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.expm1(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.expm1(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -329,7 +474,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = ln(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.ln(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.ln(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -340,7 +492,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = ln1p(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.ln1p(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.ln1p(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -351,7 +510,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = log2(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.log2(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.log2(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -362,7 +528,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = log10(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.log10(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.log10(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -373,7 +546,14 @@ class TranspilerMathTest {
             fun test(x: Double, b: Double): Double = log(x, b)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.log(x, b)")
+        assertContains(
+            lua,
+            """
+            function test(x, b)
+                return ktox_math.log(x, b)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -388,7 +568,14 @@ class TranspilerMathTest {
             fun test(x: Double, n: Double): Double = pow(x, n)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.pow(x, n)")
+        assertContains(
+            lua,
+            """
+            function test(x, n)
+                return ktox_math.pow(x, n)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -399,7 +586,14 @@ class TranspilerMathTest {
             fun test(a: Double, b: Double): Double = hypot(a, b)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.hypot(a, b)")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return ktox_math.hypot(a, b)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -410,7 +604,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = sign(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.sign(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.sign(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -421,7 +622,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = truncate(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.truncate(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.truncate(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -432,7 +640,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = round(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.round(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.round(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -443,7 +658,14 @@ class TranspilerMathTest {
             fun test(x: Double): Int = roundToInt(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.roundToInt(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.roundToInt(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -454,7 +676,14 @@ class TranspilerMathTest {
             fun test(x: Double): Double = ceil(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.ceil(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.ceil(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -465,6 +694,13 @@ class TranspilerMathTest {
             fun test(x: Double): Double = floor(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.floor(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.floor(x)
+            end
+            """.trimIndent(),
+        )
     }
 }

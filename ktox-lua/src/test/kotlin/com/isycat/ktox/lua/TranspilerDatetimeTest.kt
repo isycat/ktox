@@ -79,7 +79,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = Clock.System.now()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Clock.System.now()")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.Clock.System.now()
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -94,7 +101,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = Instant.parse("2024-01-01T00:00:00Z")
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Instant.parse(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.Instant.parse("2024-01-01T00:00:00Z")
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -108,7 +122,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Instant.epochSeconds(")
+        assertContains(
+            lua,
+            """
+            function test(inst)
+                local i = inst
+                return ktox_datetime.Instant.epochSeconds(i)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -123,7 +145,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalDate(2024, 1, 15)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalDate.new(2024, 1, 15)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalDate.new(2024, 1, 15)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -134,7 +163,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalDate.parse("2024-01-15")
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalDate.parse(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalDate.parse("2024-01-15")
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -148,7 +184,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.date_year(")
+        assertContains(
+            lua,
+            """
+            function test(d)
+                local date = d
+                return ktox_datetime.date_year(date)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -162,7 +206,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.date_dayOfMonth(")
+        assertContains(
+            lua,
+            """
+            function test(d)
+                local date = d
+                return ktox_datetime.date_dayOfMonth(date)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -177,7 +229,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalDateTime(2024, 1, 15, 10, 30, 0)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalDateTime.new(2024, 1, 15, 10, 30, 0)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalDateTime.new(2024, 1, 15, 10, 30, 0)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -188,7 +247,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalDateTime.parse("2024-01-15T10:30:00")
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalDateTime.parse(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalDateTime.parse("2024-01-15T10:30:00")
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -202,7 +268,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.datetime_hour(")
+        assertContains(
+            lua,
+            """
+            function test(dt)
+                local ldt = dt
+                return ktox_datetime.datetime_hour(ldt)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -217,7 +291,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = TimeZone.UTC
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.TimeZone.UTC")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.TimeZone.UTC
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -228,7 +309,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = TimeZone.of("UTC+5")
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.TimeZone.of(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.TimeZone.of("UTC+5")
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -243,7 +331,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = DateTimeUnit.DAY
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DateTimeUnit.DAY")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DateTimeUnit.DAY
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -273,7 +368,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalTime(10, 30, 0)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalTime.new(10, 30, 0)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalTime.new(10, 30, 0)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -284,7 +386,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = LocalTime.parse("10:30:00")
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalTime.parse(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.LocalTime.parse("10:30:00")
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -299,7 +408,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = Instant.fromEpochSeconds(1000000)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Instant.fromEpochSeconds(1000000)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.Instant.fromEpochSeconds(1000000)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -310,7 +426,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = Instant.fromEpochMilliseconds(1000000000L)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Instant.fromEpochMilliseconds(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.Instant.fromEpochMilliseconds(1000000000)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -324,7 +447,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Instant.nanosecondsOfSecond(")
+        assertContains(
+            lua,
+            """
+            function test(inst)
+                local i = inst
+                return ktox_datetime.Instant.nanosecondsOfSecond(i)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -342,7 +473,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.date_monthNumber(")
+        assertContains(
+            lua,
+            """
+            function test(d)
+                local date = d
+                return ktox_datetime.date_monthNumber(date)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -356,7 +495,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.date_dayOfWeek(")
+        assertContains(
+            lua,
+            """
+            function test(d)
+                local date = d
+                return ktox_datetime.date_dayOfWeek(date)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -370,7 +517,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.date_dayOfYear(")
+        assertContains(
+            lua,
+            """
+            function test(d)
+                local date = d
+                return ktox_datetime.date_dayOfYear(date)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -381,7 +536,14 @@ class TranspilerDatetimeTest {
             fun test(epochDays: Int): Any = LocalDate.fromEpochDays(epochDays)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.LocalDate.fromEpochDays(epochDays)")
+        assertContains(
+            lua,
+            """
+            function test(epochDays)
+                return ktox_datetime.LocalDate.fromEpochDays(epochDays)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -399,7 +561,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.datetime_minute(")
+        assertContains(
+            lua,
+            """
+            function test(dt)
+                local ldt = dt
+                return ktox_datetime.datetime_minute(ldt)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -417,7 +587,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.datetime_nanosecond(ldt)")
+        assertContains(
+            lua,
+            """
+            function test(dt)
+                local ldt = dt
+                return ktox_datetime.datetime_nanosecond(ldt)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -431,7 +609,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.datetime_date(")
+        assertContains(
+            lua,
+            """
+            function test(dt)
+                local ldt = dt
+                return ktox_datetime.datetime_date(ldt)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -445,7 +631,15 @@ class TranspilerDatetimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.datetime_time(")
+        assertContains(
+            lua,
+            """
+            function test(dt)
+                local ldt = dt
+                return ktox_datetime.datetime_time(ldt)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -461,7 +655,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = Clock.System.todayIn(TimeZone.UTC)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.Clock.System.todayIn(")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.Clock.System.todayIn(ktox_datetime.TimeZone.UTC)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -476,7 +677,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = DatePeriod(1, 2, 3)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DatePeriod.new(1, 2, 3)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DatePeriod.new(1, 2, 3)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -487,7 +695,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = DateTimePeriod(1, 0, 0, 2, 30)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DateTimePeriod.new(1, 0, 0, 2, 30)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DateTimePeriod.new(1, 0, 0, 2, 30)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -502,7 +717,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = TimeZone.currentSystemDefault()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.TimeZone.currentSystemDefault()")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.TimeZone.currentSystemDefault()
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -517,7 +739,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = DateTimeUnit.MONTH
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DateTimeUnit.MONTH")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DateTimeUnit.MONTH
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -528,7 +757,14 @@ class TranspilerDatetimeTest {
             fun test(): Any = DateTimeUnit.YEAR
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DateTimeUnit.YEAR")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DateTimeUnit.YEAR
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -539,6 +775,13 @@ class TranspilerDatetimeTest {
             fun test(): Any = DateTimeUnit.WEEK
             """.trimIndent()
         )
-        assertContains(lua, "ktox_datetime.DateTimeUnit.WEEK")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_datetime.DateTimeUnit.WEEK
+            end
+            """.trimIndent(),
+        )
     }
 }

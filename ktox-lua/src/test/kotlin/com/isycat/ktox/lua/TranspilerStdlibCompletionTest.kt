@@ -43,7 +43,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double): Long = roundToLong(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.roundToLong(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.roundToLong(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -54,7 +61,14 @@ class TranspilerStdlibCompletionTest {
             fun test(): Double = INF
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.INF")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_math.INF
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -65,7 +79,14 @@ class TranspilerStdlibCompletionTest {
             fun test(): Double = NaN
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.NaN")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_math.NaN
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -76,7 +97,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double): Double = nextDown(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.nextDown(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.nextDown(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -87,7 +115,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double): Double = nextUp(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.nextUp(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.nextUp(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -98,7 +133,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double, s: Double): Double = withSign(x, s)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.withSign(x, s)")
+        assertContains(
+            lua,
+            """
+            function test(x, s)
+                return ktox_math.withSign(x, s)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -109,7 +151,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double, y: Double): Double = IEEErem(x, y)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.IEEErem(x, y)")
+        assertContains(
+            lua,
+            """
+            function test(x, y)
+                return ktox_math.IEEErem(x, y)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -120,7 +169,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.countOneBits()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.countOneBits(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.countOneBits(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -131,7 +187,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.rotateLeft(4)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.rotateLeft(n, 4)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.rotateLeft(n, 4)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -142,7 +205,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.takeHighestOneBit()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.takeHighestOneBit(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.takeHighestOneBit(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -157,7 +227,14 @@ class TranspilerStdlibCompletionTest {
             fun test(): Any = Random(42)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_random_new(42)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_random_new(42)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -168,7 +245,14 @@ class TranspilerStdlibCompletionTest {
             fun test(): Int = Random.Default.nextInt(10)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_random.Default.nextInt(10)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_random.Default.nextInt(10)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -179,7 +263,14 @@ class TranspilerStdlibCompletionTest {
             fun test(list: MutableList<Int>): MutableList<Int> = Random.shuffle(list)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_random.shuffle(list)")
+        assertContains(
+            lua,
+            """
+            function test(list)
+                return ktox_random.shuffle(list)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -211,7 +302,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.countLeadingZeroBits()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.countLeadingZeroBits(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.countLeadingZeroBits(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -222,7 +320,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.countTrailingZeroBits()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.countTrailingZeroBits(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.countTrailingZeroBits(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -233,7 +338,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.takeLowestOneBit()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.takeLowestOneBit(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.takeLowestOneBit(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -244,7 +356,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.rotateRight(4)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.rotateRight(n, 4)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.rotateRight(n, 4)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -259,7 +378,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double, to: Double): Double = nextTowards(x, to)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.nextTowards(x, to)")
+        assertContains(
+            lua,
+            """
+            function test(x, to)
+                return ktox_math.nextTowards(x, to)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -270,7 +396,14 @@ class TranspilerStdlibCompletionTest {
             fun test(x: Double): Double = ulp(x)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.ulp(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_math.ulp(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -285,7 +418,14 @@ class TranspilerStdlibCompletionTest {
             fun test(n: Int): Int = n.countOneBits()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_math.countOneBits(n)")
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_math.countOneBits(n)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
