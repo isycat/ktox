@@ -26,6 +26,7 @@ class KotlinToJsWatchSession(
     private val outDir: File,
     private val useV8: Boolean = true,
     private val logger: Logger? = null,
+    private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
 
     private val transpiler = KotlinToJsTranspiler(classpath, useV8 = useV8)

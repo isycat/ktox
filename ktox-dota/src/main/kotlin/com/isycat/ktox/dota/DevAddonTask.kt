@@ -232,7 +232,8 @@ abstract class DevAddonTask : DefaultTask() {
                 skipRequirePackages = luaSkipRequirePackages.getOrElse(emptySet()),
                 outDir = luaOutDir,
                 copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
-                logger = if (detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT)) logger else null,
+                logger = logger,
+                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
             )
 
         session.use {
@@ -295,7 +296,8 @@ abstract class DevAddonTask : DefaultTask() {
                 skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
                 outDir = panoOutDir,
                 useV8 = true,
-                logger = if (detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT)) logger else null,
+                logger = logger,
+                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
             )
 
         session.use {
