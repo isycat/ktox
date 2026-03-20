@@ -41,7 +41,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, b: Int): Int = a xor b
                 """.trimIndent(),
             )
-        assertContains(lua, "a ~ b")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return a ~ b
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("a xor b"), "infix xor must not appear in Lua output")
     }
 
@@ -121,7 +128,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, n: Int): Int = a shl n
                 """.trimIndent(),
             )
-        assertContains(lua, "a << n")
+        assertContains(
+            lua,
+            """
+            function test(a, n)
+                return a << n
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("shl("), "shl must be a Lua operator not a function call")
     }
 
@@ -133,7 +147,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, n: Int): Int = a shr n
                 """.trimIndent(),
             )
-        assertContains(lua, "a >> n")
+        assertContains(
+            lua,
+            """
+            function test(a, n)
+                return a >> n
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("shr("), "shr must be a Lua operator not a function call")
     }
 
@@ -145,12 +166,18 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, n: Int): Int = a ushr n
                 """.trimIndent(),
             )
-        assertContains(lua, "a >> n")
+        assertContains(
+            lua,
+            """
+            function test(a, n)
+                return a >> n
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
     // Infix zip
-    // -------------------------------------------------------------------------
 
     @Test
     fun `infix zip maps to ktox_zip`() {
@@ -160,7 +187,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: List<Int>, b: List<Int>) = a zip b
                 """.trimIndent(),
             )
-        assertContains(lua, "ktox_zip(a, b)")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return ktox_zip(a, b)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("a zip b"), "infix zip must not appear verbatim")
     }
 
@@ -176,7 +210,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String, pattern: String): Boolean = s matches pattern
                 """.trimIndent(),
             )
-        assertContains(lua, "ktox_matches(s, pattern)")
+        assertContains(
+            lua,
+            """
+            function test(s, pattern)
+                return ktox_matches(s, pattern)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s matches"), "infix matches must not appear verbatim")
     }
 
@@ -188,7 +229,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): Boolean = s.matches("hello".toRegex())
                 """.trimIndent(),
             )
-        assertContains(lua, "ktox_matches(s,")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return ktox_matches(s, "hello":toRegex())
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s:matches"), "s:matches must not appear in Lua output")
     }
 
@@ -227,7 +275,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, b: Int): Int = a myOp b
                 """.trimIndent(),
             )
-        assertContains(lua, "int_myOp(a, b)")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return int_myOp(a, b)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("a myOp b"), "custom infix must not appear verbatim")
     }
 
@@ -243,7 +298,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, b: Int) = a.to(b)
                 """.trimIndent(),
             )
-        assertContains(lua, "{a, b}")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return {a, b}
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
     }
 
@@ -255,7 +317,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(a: Int, b: Int) = a to b
                 """.trimIndent(),
             )
-        assertContains(lua, "{a, b}")
+        assertContains(
+            lua,
+            """
+            function test(a, b)
+                return {a, b}
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("a:to("), "a:to(b) must not appear in Lua output")
     }
 
@@ -275,8 +344,16 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "(function(self)")
-        assertContains(lua, "end)(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                (function(self)
+                    return println("hello")
+                end)(x)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("with("), "with(...) must not appear in Lua output")
     }
 
@@ -288,8 +365,16 @@ class TranspilerInfixAndExtensionTest {
                 fun test(x: Int): Int = with(x) { this + 1 }
                 """.trimIndent(),
             )
-        assertContains(lua, "(function(self)")
-        assertContains(lua, "end)(x)")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return (function(self)
+                    return self + 1
+                end)(x)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -304,7 +389,14 @@ class TranspilerInfixAndExtensionTest {
                 fun String.myExtension(): String = this + "!"
                 """.trimIndent(),
             )
-        assertContains(lua, "function string_myExtension(self)")
+        assertContains(
+            lua,
+            """
+            function string_myExtension(self)
+                return self .. "!"
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("function myExtension()"), "extension function must have self param")
     }
 
@@ -316,7 +408,14 @@ class TranspilerInfixAndExtensionTest {
                 fun String.repeat(n: Int): String = this + n.toString()
                 """.trimIndent(),
             )
-        assertContains(lua, "function string_repeat(self, n)")
+        assertContains(
+            lua,
+            """
+            function string_repeat(self, n)
+                return self + n:toString()
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -328,7 +427,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): String = s.myExt()
                 """.trimIndent(),
             )
-        assertContains(lua, "string_myExt(s)")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return string_myExt(s)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s:myExt("), "extension function call must not use colon syntax")
     }
 
@@ -341,7 +447,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): String = s.prefix("hello")
                 """.trimIndent(),
             )
-        assertContains(lua, """string_prefix(s, "hello")""")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return string_prefix(s, "hello")
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s:prefix("), "extension function call must not use colon syntax")
     }
 
@@ -359,7 +472,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__add = function(a, b) return a:plus(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -372,7 +492,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__sub = function(a, b) return a:minus(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -385,7 +512,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__mul = function(a, b) return a:times(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -398,7 +532,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__div = function(a, b) return a:div(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__div = function(a, b) return a:div(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -411,7 +552,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__mod = function(a, b) return a:rem(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__mod = function(a, b) return a:rem(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -424,7 +572,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__unm = function(a) return a:unaryMinus() end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -437,7 +592,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__eq = function(a, b) return a:equals(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -450,8 +612,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Magnitude.__lt = function(a, b) return a:compareTo(b) < 0 end")
-        assertContains(lua, "Magnitude.__le = function(a, b) return a:compareTo(b) <= 0 end")
+        assertContains(
+            lua,
+            """
+            Magnitude = {}
+            Magnitude.__index = Magnitude
+            Magnitude.__lt = function(a, b) return a:compareTo(b) < 0 end
+            Magnitude.__le = function(a, b) return a:compareTo(b) <= 0 end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -464,7 +633,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__tostring = function(a) return a:toString() end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -477,7 +653,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__eq = function(a, b) return a:equals(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -490,7 +673,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Multiplier.__call = function(a, ...) return a:invoke(...) end")
+        assertContains(
+            lua,
+            """
+            Multiplier = {}
+            Multiplier.__index = Multiplier
+            Multiplier.__call = function(a, ...) return a:invoke(...) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -503,9 +693,16 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Matrix.__index = function(obj, key)")
-        assertContains(lua, "rawget(Matrix, key)")
-        assertContains(lua, "obj:get(key)")
+        assertContains(
+            lua,
+            """
+            Matrix.__index = function(obj, key)
+                local v = rawget(Matrix, key)
+                if v ~= nil then return v end
+                return obj:get(key)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -519,7 +716,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Bag.__newindex = function(obj, k, v) obj:set(k, v) end")
+        assertContains(
+            lua,
+            """
+            Bag = {}
+            Bag.__index = Bag
+            Bag.__newindex = function(obj, k, v) obj:set(k, v) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -537,7 +741,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "cat:plusAssign(10)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local cat = CoolCat:new("Mittens")
+                cat:plusAssign(10)
+            end
+            """.trimIndent(),
+        )
         assertFalse(
             lua.contains("cat = ktox_plusAssign"),
             "object plusAssign must not re-assign via ktox helper",
@@ -561,13 +773,20 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
-        assertContains(lua, "Vec2.__sub = function(a, b) return a:minus(b) end")
-        assertContains(lua, "Vec2.__unm = function(a) return a:unaryMinus() end")
-        assertContains(lua, "Vec2.__eq = function(a, b) return a:equals(b) end")
-        assertContains(lua, "Vec2.__lt = function(a, b) return a:compareTo(b) < 0 end")
-        assertContains(lua, "Vec2.__le = function(a, b) return a:compareTo(b) <= 0 end")
-        assertContains(lua, "Vec2.__tostring = function(a) return a:toString() end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__add = function(a, b) return a:plus(b) end
+            Vec2.__sub = function(a, b) return a:minus(b) end
+            Vec2.__unm = function(a) return a:unaryMinus() end
+            Vec2.__eq = function(a, b) return a:equals(b) end
+            Vec2.__lt = function(a, b) return a:compareTo(b) < 0 end
+            Vec2.__le = function(a, b) return a:compareTo(b) <= 0 end
+            Vec2.__tostring = function(a) return a:toString() end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -596,9 +815,23 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // The metamethod should be emitted
-        assertContains(lua, "Vec2.__add = function(a, b) return a:plus(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__add = function(a, b) return a:plus(b) end
+            """.trimIndent(),
+        )
         // The actual plus method should also be present for direct method calls
-        assertContains(lua, "function Vec2:plus(other)")
+        assertContains(
+            lua,
+            """
+            function Vec2:plus(other)
+                return Vec2:new(self.x + other.x, self.y + other.y)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -614,7 +847,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full call expression must be present
-        assertContains(lua, "ktox_plus({1, 2}, {3, 4})")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_plus({1, 2}, {3, 4})
+            end
+            """.trimIndent(),
+        )
         // Raw Lua table arithmetic must not appear
         assertFalse(lua.contains("{1, 2} + {3, 4}"), "raw table + table must not appear")
         assertFalse(lua.contains("+ {3, 4}"), "raw + operator must not appear")
@@ -629,7 +869,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full call: list + scalar
-        assertContains(lua, "ktox_plus({1, 2}, 3)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_plus({1, 2}, 3)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("{1, 2} + 3"), "raw table + scalar must not appear")
     }
 
@@ -642,7 +889,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full call: list - scalar
-        assertContains(lua, "ktox_minus({1, 2, 3}, 2)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_minus({1, 2, 3}, 2)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("{1, 2, 3} - 2"), "raw table - scalar must not appear")
     }
 
@@ -655,8 +909,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full call: map + pair — the pair is parenthesised in the output
-        assertContains(lua, """ktox_mapPlus({["a"] = 1},""")
-        assertContains(lua, """"b", 2""") // the pair contents
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_mapPlus({["a"] = 1}, ({"b", 2}))
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("""["a"] = 1} +"""), "raw table + must not appear")
     }
 
@@ -669,7 +929,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full call: map - key
-        assertContains(lua, """ktox_minus({["a"] = 1, ["b"] = 2}, "a")""")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_minus({["a"] = 1, ["b"] = 2}, "a")
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("""} - "a""""), "raw table - must not appear")
     }
 
@@ -689,7 +956,15 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment statement: variable = ktox_plus(variable, rhs)
-        assertContains(lua, "list = ktox_plus(list, {3, 4})")
+        assertContains(
+            lua,
+            """
+            function test()
+                local list = {1, 2}
+                list = ktox_plus(list, {3, 4})
+            end
+            """.trimIndent(),
+        )
         // Neither raw Kotlin syntax nor partial Lua arithmetic must appear
         assertFalse(lua.contains("list += "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("list + {"), "raw table + must not appear")
@@ -707,11 +982,17 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment: variable = ktox_plusAssign(variable, scalar)
-        assertContains(lua, "list = ktox_plusAssign(list, 3)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local list = {1, 2}
+                list = ktox_plusAssign(list, 3)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("list += "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("list + 3"), "raw arithmetic must not appear")
-        // Variable initialisation must still be emitted correctly
-        assertContains(lua, "local list = {1, 2}")
     }
 
     @Test
@@ -726,10 +1007,17 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment: variable = ktox_minusAssign(variable, scalar)
-        assertContains(lua, "list = ktox_minusAssign(list, 2)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local list = {1, 2, 3}
+                list = ktox_minusAssign(list, 2)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("list -= "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("list - 2"), "raw arithmetic must not appear")
-        assertContains(lua, "local list = {1, 2, 3}")
     }
 
     @Test
@@ -744,10 +1032,17 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment: variable = ktox_mapPlus(variable, pair-table)
-        assertContains(lua, """m = ktox_mapPlus(m, {"b", 2})""")
+        assertContains(
+            lua,
+            """
+            function test()
+                local m = {["a"] = 1}
+                m = ktox_mapPlus(m, {"b", 2})
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m += "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("m + {"), "raw table + must not appear")
-        assertContains(lua, """local m = {["a"] = 1}""")
     }
 
     @Test
@@ -762,7 +1057,15 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment: variable = ktox_mapPlus(variable, rhs-map-table)
-        assertContains(lua, """m = ktox_mapPlus(m, {["b"] = 2})""")
+        assertContains(
+            lua,
+            """
+            function test()
+                local m = {["a"] = 1}
+                m = ktox_mapPlus(m, {["b"] = 2})
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m += "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("m + {"), "raw table + must not appear")
     }
@@ -779,10 +1082,17 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment: variable = ktox_minusAssign(variable, key)
-        assertContains(lua, """m = ktox_minusAssign(m, "a")""")
+        assertContains(
+            lua,
+            """
+            function test()
+                local m = {["a"] = 1, ["b"] = 2}
+                m = ktox_minusAssign(m, "a")
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m -= "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("""m - "a""""), "raw arithmetic must not appear")
-        assertContains(lua, """local m = {["a"] = 1, ["b"] = 2}""")
     }
 
     @Test
@@ -797,9 +1107,15 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment statement
-        assertContains(lua, "x = ktox_plusAssign(x, 5)")
-        // Original local declaration must still be correct
-        assertContains(lua, "local x = 0")
+        assertContains(
+            lua,
+            """
+            function test()
+                local x = 0
+                x = ktox_plusAssign(x, 5)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("x += "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("x + 5"), "raw arithmetic must not appear")
     }
@@ -816,8 +1132,15 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Full re-assignment statement
-        assertContains(lua, "x = ktox_minusAssign(x, 3)")
-        assertContains(lua, "local x = 10")
+        assertContains(
+            lua,
+            """
+            function test()
+                local x = 10
+                x = ktox_minusAssign(x, 3)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("x -= "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("x - 3"), "raw arithmetic must not appear")
     }
@@ -836,10 +1159,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Function signature must use `self` (not a class method or global variable)
-        assertContains(lua, "function string_wordCount(self)")
-        // Body must delegate to the split helper and take the # length
-        assertContains(lua, "return #(ktox_split(self, \" \"))")
-        assertContains(lua, "end")
+        assertContains(
+            lua,
+            """
+            function string_wordCount(self)
+                return #(ktox_split(self, " "))
+            end
+            """.trimIndent(),
+        )
         // Must NOT appear as a global variable assignment
         assertFalse(
             lua.contains("wordCount ="),
@@ -863,7 +1190,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Call site: return String_wordCount(s)  — receiver passed as argument, no field access
-        assertContains(lua, "return string_wordCount(s)")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return string_wordCount(s)
+            end
+            """.trimIndent(),
+        )
         // Must NOT emit a Lua field access
         assertFalse(lua.contains("s.wordCount"), "extension property access must not be a field access")
         // Must NOT emit colon-call syntax
@@ -883,11 +1217,23 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Getter function definition
-        assertContains(lua, "function string_lastChar(self)")
-        // Body must be emitted (uses substring helper)
-        assertContains(lua, "ktox_substring(self, #(self) - 1)")
+        assertContains(
+            lua,
+            """
+            function string_lastChar(self)
+                return ktox_substring(self, #(self) - 1)
+            end
+            """.trimIndent(),
+        )
         // Call site: return string_lastChar(s)
-        assertContains(lua, "return string_lastChar(s)")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return string_lastChar(s)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s.lastChar"), "extension property access must not be a field access")
     }
 
@@ -902,9 +1248,23 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Getter function signature
-        assertContains(lua, "function list_secondOrNull(self)")
+        assertContains(
+            lua,
+            """
+            function list_secondOrNull(self)
+                return (#(self) >= 2 and self[1] or nil)
+            end
+            """.trimIndent(),
+        )
         // Call site must be a plain function call with receiver as first arg
-        assertContains(lua, "return list_secondOrNull(t)")
+        assertContains(
+            lua,
+            """
+            function test(t)
+                return list_secondOrNull(t)
+            end
+            """.trimIndent(),
+        )
         assertFalse(
             lua.contains("t.secondOrNull"),
             "extension property must be called as a function, not a field",
@@ -928,7 +1288,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Must be defined as a class method, not a global function
-        assertContains(lua, "function CoolCat:printName()")
+        assertContains(
+            lua,
+            """
+            function CoolCat:printName()
+                return println(self.name)
+            end
+            """.trimIndent(),
+        )
         // Must NOT be defined as a global function with explicit self
         assertFalse(
             lua.contains("function printName(self)"),
@@ -947,7 +1314,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Call site must use colon syntax like a regular method call
-        assertContains(lua, "cat:printName()")
+        assertContains(
+            lua,
+            """
+            function test(cat)
+                return cat:printName()
+            end
+            """.trimIndent(),
+        )
         // Must NOT use the old global-function-with-receiver style
         assertFalse(lua.contains("printName(cat)"), "class extension call must not pass receiver as argument")
     }
@@ -963,7 +1337,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Must be defined as a class method (colon style)
-        assertContains(lua, "function CoolCat:greeting()")
+        assertContains(
+            lua,
+            """
+            function CoolCat:greeting()
+                return "Hello, " .. self.name .. "!"
+            end
+            """.trimIndent(),
+        )
         // Must NOT be a global function with explicit self
         assertFalse(
             lua.contains("function greeting(self)"),
@@ -983,7 +1364,14 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // Call site: cat:greeting()
-        assertContains(lua, "cat:greeting()")
+        assertContains(
+            lua,
+            """
+            function test(cat)
+                return cat:greeting()
+            end
+            """.trimIndent(),
+        )
         // Must NOT use field access
         assertFalse(
             lua.contains("cat.greeting"),
@@ -1009,7 +1397,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "c:minusAssign(3)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local c = Counter:new(10)
+                c:minusAssign(3)
+            end
+            """.trimIndent(),
+        )
         assertFalse(
             lua.contains("c = ktox_minusAssign"),
             "object minusAssign must not re-assign via ktox helper",
@@ -1030,7 +1426,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "s:timesAssign(4)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local s = Scaler:new(2)
+                s:timesAssign(4)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s = s * 4"), "object timesAssign must not emit raw Lua multiplication")
     }
 
@@ -1048,7 +1452,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "f:divAssign(3)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local f = Fraction:new(12)
+                f:divAssign(3)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f = f / 3"), "object divAssign must not emit raw Lua division")
     }
 
@@ -1066,7 +1478,15 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "m:remAssign(5)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local m = Modular:new(17)
+                m:remAssign(5)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m = m % 5"), "object remAssign must not emit raw Lua modulo")
     }
 
@@ -1092,11 +1512,19 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "v:plusAssign(1)")
-        assertContains(lua, "v:minusAssign(2)")
-        assertContains(lua, "v:timesAssign(3)")
-        assertContains(lua, "v:divAssign(4)")
-        assertContains(lua, "v:remAssign(5)")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local v = Vec:new(10)
+                v:plusAssign(1)
+                v:minusAssign(2)
+                v:timesAssign(3)
+                v:divAssign(4)
+                v:remAssign(5)
+            end
+            """.trimIndent(),
+        )
         // None of the raw re-assignment patterns must appear
         assertFalse(lua.contains("v = ktox_plusAssign"), "plusAssign overload must not use ktox helper")
         assertFalse(lua.contains("v = ktox_minusAssign"), "minusAssign overload must not use ktox helper")
@@ -1121,11 +1549,19 @@ class TranspilerInfixAndExtensionTest {
                 """.trimIndent(),
             )
         // No operator overloads → default scalar behaviour
-        assertContains(lua, "x = ktox_plusAssign(x, 1)")
-        assertContains(lua, "x = ktox_minusAssign(x, 2)")
-        assertContains(lua, "x = x * 3")
-        assertContains(lua, "x = x / 4")
-        assertContains(lua, "x = x % 5")
+        assertContains(
+            lua,
+            """
+            function demo()
+                local x = 10
+                x = ktox_plusAssign(x, 1)
+                x = ktox_minusAssign(x, 2)
+                x = x * 3
+                x = x / 4
+                x = x % 5
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -1142,7 +1578,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__mul = function(a, b) return a:times(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__mul = function(a, b) return a:times(b) end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -1155,7 +1598,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, "Vec2.__mod = function(a, b) return a:rem(b) end")
+        assertContains(
+            lua,
+            """
+            Vec2 = {}
+            Vec2.__index = Vec2
+            Vec2.__mod = function(a, b) return a:rem(b) end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -1173,7 +1623,20 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, """type(x) == "string"""")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return (function()
+                    if type(x) == "string" then
+                        return "string"
+                    else
+                        return "other"
+                    end
+                end)()
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("is String"), "Kotlin is-check must not appear verbatim in Lua")
     }
 
@@ -1188,7 +1651,20 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, """type(x) == "number"""")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return (function()
+                    if type(x) == "number" then
+                        return "int"
+                    else
+                        return "other"
+                    end
+                end)()
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("is Int"), "Kotlin is Int must not appear verbatim in Lua")
     }
 
@@ -1203,7 +1679,20 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        assertContains(lua, """type(x) == "boolean"""")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return (function()
+                    if type(x) == "boolean" then
+                        return "bool"
+                    else
+                        return "other"
+                    end
+                end)()
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("is Boolean"), "Kotlin is Boolean must not appear verbatim in Lua")
     }
 
@@ -1219,7 +1708,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(list: List<Int>): Int = list.size
                 """.trimIndent(),
             )
-        assertContains(lua, "#(list)")
+        assertContains(
+            lua,
+            """
+            function test(list)
+                return #(list)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("list.size"), "size must map to # not a field access")
     }
 
@@ -1231,7 +1727,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): Int = s.length
                 """.trimIndent(),
             )
-        assertContains(lua, "#(s)")
+        assertContains(
+            lua,
+            """
+            function test(s)
+                return #(s)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("s.length"), "length must map to # not a field access")
     }
 
@@ -1243,7 +1746,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(m: Map<String, Int>): Set<String> = m.keys
                 """.trimIndent(),
             )
-        assertContains(lua, "ktox_keys(m)")
+        assertContains(
+            lua,
+            """
+            function test(m)
+                return ktox_keys(m)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m.keys"), "keys must route to ktox_keys not a field access")
     }
 
@@ -1255,7 +1765,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(m: Map<String, Int>): Collection<Int> = m.values
                 """.trimIndent(),
             )
-        assertContains(lua, "ktox_values(m)")
+        assertContains(
+            lua,
+            """
+            function test(m)
+                return ktox_values(m)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("m.values"), "values must route to ktox_values not a field access")
     }
 
@@ -1267,7 +1784,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(p: Pair<Int, Int>): Int = p.first
                 """.trimIndent(),
             )
-        assertContains(lua, "p[1]")
+        assertContains(
+            lua,
+            """
+            function test(p)
+                return p[1]
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("p.first"), "Pair.first must map to index [1] not a field access")
     }
 
@@ -1279,7 +1803,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(p: Pair<Int, Int>): Int = p.second
                 """.trimIndent(),
             )
-        assertContains(lua, "p[2]")
+        assertContains(
+            lua,
+            """
+            function test(p)
+                return p[2]
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("p.second"), "Pair.second must map to index [2] not a field access")
     }
 }
