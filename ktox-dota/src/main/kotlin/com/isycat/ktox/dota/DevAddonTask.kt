@@ -1,5 +1,6 @@
 package com.isycat.ktox.dota
 
+import com.isycat.ktox.dota.Constants.DETAILED_PERFORMANCE_LOGGING_DEFAULT
 import com.isycat.ktox.dota.Constants.LUA_ENABLED_DEFAULT
 import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
 import com.isycat.ktox.dota.DevAddonTask.Companion.DEBOUNCE_MS
@@ -140,6 +141,14 @@ abstract class DevAddonTask : DefaultTask() {
     @get:Internal
     abstract val contentSyncDir: DirectoryProperty
 
+    /**
+     * When `true`, detailed per-phase timing logs are emitted during hot-path transpilation
+     * (parse time, symbol-index rebuild time, file-write time, etc.).
+     * Defaults to `false` — only the start/trigger and stop+elapsed statements are logged.
+     */
+    @get:Internal
+    abstract val detailedPerformanceLogging: Property<Boolean>
+
     // ── Task action ────────────────────────────────────────────────────────
 
     @TaskAction
@@ -223,7 +232,7 @@ abstract class DevAddonTask : DefaultTask() {
                 skipRequirePackages = luaSkipRequirePackages.getOrElse(emptySet()),
                 outDir = luaOutDir,
                 copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
-                logger = logger,
+                logger = if (detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT)) logger else null,
             )
 
         session.use {
@@ -286,7 +295,7 @@ abstract class DevAddonTask : DefaultTask() {
                 skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
                 outDir = panoOutDir,
                 useV8 = true,
-                logger = logger,
+                logger = if (detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT)) logger else null,
             )
 
         session.use {

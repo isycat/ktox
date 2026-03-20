@@ -190,6 +190,7 @@ class DotaAddonPlugin : Plugin<Project> {
 
             task.luaEnabled.convention(ext.luaEnabled)
             task.panoramaEnabled.convention(ext.panoramaEnabled)
+            task.detailedPerformanceLogging.convention(ext.detailedPerformanceLogging)
 
             if (ext.luaEnabled.get()) {
                 val luaProject = project.project(ext.luaProjectPath.get())
