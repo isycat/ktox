@@ -42,8 +42,14 @@ class TranspilerMapFunctionsTest {
             fun test(): Map<String, Int> = mapOf("a" to 1, "b" to 2)
             """.trimIndent()
         )
-        assertContains(lua, """["a"] = 1""")
-        assertContains(lua, """["b"] = 2""")
+        assertContains(
+            lua,
+            """
+            function test()
+                return {["a"] = 1, ["b"] = 2}
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("mapOf("), "mapOf must not appear in Lua output")
     }
 
