@@ -61,11 +61,19 @@ abstract class DotaAddonExtension {
     /** Gradle project path for the Panorama sub-project. Defaults to `":panorama"`. */
     abstract val panoramaProjectPath: Property<String>
 
+    /**
+     * When `true`, the `dev` task emits detailed per-phase timing logs during hot-path
+     * transpilation (parse time, symbol-index rebuild time, file-write time, etc.).
+     * Defaults to `false` — only the start/trigger and stop+elapsed statements are logged.
+     */
+    abstract val detailedPerformanceLogging: Property<Boolean>
+
     init {
         generateRootAddonLuaFile.convention(true)
         luaEnabled.convention(true)
         panoramaEnabled.convention(true)
         luaProjectPath.convention(":lua")
         panoramaProjectPath.convention(":panorama")
+        detailedPerformanceLogging.convention(false)
     }
 }
