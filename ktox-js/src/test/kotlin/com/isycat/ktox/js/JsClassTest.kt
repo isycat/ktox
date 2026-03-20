@@ -45,9 +45,12 @@ class JsClassTest {
                 constructor(count = 0) {
                     this.count = count;
                 }
+                increment() {
+                    count++;
+                }
+            }
             """.trimIndent(),
         )
-        assertContains(js, "increment()")
     }
 
     @Test
@@ -58,9 +61,26 @@ class JsClassTest {
             class Dog(name: String) : Animal(name)
             """.trimIndent(),
         )
-        assertContains(js, "class Animal {")
-        assertContains(js, "class Dog extends Animal {")
-        assertContains(js, "super(name)")
+        assertContains(
+            js,
+            """
+            class Animal {
+                constructor(name) {
+                    this.name = name;
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class Dog extends Animal {
+                constructor(name) {
+                    super(name);
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -72,7 +92,7 @@ class JsClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "// interface Printable")
+        assertContains(js, "// interface Printable (not emitted; JS has no interface runtime representation)")
         assertFalse(js.contains("class Printable"), "interfaces must not emit class declarations")
     }
 
@@ -85,10 +105,16 @@ class JsClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "const Color = Object.freeze({")
-        assertContains(js, "RED: \"RED\"")
-        assertContains(js, "GREEN: \"GREEN\"")
-        assertContains(js, "BLUE: \"BLUE\"")
+        assertContains(
+            js,
+            """
+            const Color = Object.freeze({
+                RED: "RED",
+                GREEN: "GREEN",
+                BLUE: "BLUE",
+            });
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -98,7 +124,13 @@ class JsClassTest {
             class Empty
             """.trimIndent(),
         )
-        assertContains(js, "class Empty {")
+        assertContains(
+            js,
+            """
+            class Empty {
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -112,10 +144,19 @@ class JsClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "class Person {")
-        assertContains(js, "constructor(name)")
-        assertContains(js, "this.name = name;")
-        assertContains(js, "greet()")
+        assertContains(
+            js,
+            """
+            class Person {
+                constructor(name) {
+                    this.name = name;
+                }
+                greet() {
+                    return "Hello, " + name;
+                }
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test

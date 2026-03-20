@@ -45,15 +45,24 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local r")
-        assertContains(lua, "do")
-        assertContains(lua, "local __t0 = aaa")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil""")
-        assertContains(lua, "if __t2 ~= nil then")
-        assertContains(lua, "r = __t2")
-        assertContains(lua, """r = "nothing!"""")
-        assertContains(lua, "end")
+        assertContains(
+            lua,
+            """
+            function test()
+                local r
+                do
+                    local __t0 = aaa
+                    local __t1 = (__t0 ~= nil) and __t0.bbb or nil
+                    local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil
+                    if __t2 ~= nil then
+                        r = __t2
+                    else
+                        r = "nothing!"
+                    end
+                end
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -65,12 +74,20 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local r")
-        assertContains(lua, "do")
-        assertContains(lua, "local __t0 = a")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.b or nil")
-        assertContains(lua, "local __t2 = (__t1 ~= nil) and __t1.c or nil")
-        assertContains(lua, "r = __t2")
+        assertContains(
+            lua,
+            """
+            function test()
+                local r
+                do
+                    local __t0 = a
+                    local __t1 = (__t0 ~= nil) and __t0.b or nil
+                    local __t2 = (__t1 ~= nil) and __t1.c or nil
+                    r = __t2
+                end
+            end
+            """.trimIndent(),
+        )
         // No if/else: no elvis
         assertFalse(lua.contains("if __t2 ~= nil"), "no elvis should produce no if block")
     }
@@ -84,12 +101,24 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local __t0 = a")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0:b() or nil")
-        assertContains(lua, "local __t2 = (__t1 ~= nil) and __t1.c or nil")
-        assertContains(lua, "if __t2 ~= nil then")
-        assertContains(lua, "r = __t2")
-        assertContains(lua, "r = 0")
+        assertContains(
+            lua,
+            """
+            function test()
+                local r
+                do
+                    local __t0 = a
+                    local __t1 = (__t0 ~= nil) and __t0:b() or nil
+                    local __t2 = (__t1 ~= nil) and __t1.c or nil
+                    if __t2 ~= nil then
+                        r = __t2
+                    else
+                        r = 0
+                    end
+                end
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -101,10 +130,20 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local __t0 = getThing()")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.name or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "x", "y") or nil""")
-        assertContains(lua, "r = __t2")
+        assertContains(
+            lua,
+            """
+            function test()
+                local r
+                do
+                    local __t0 = getThing()
+                    local __t1 = (__t0 ~= nil) and __t0.name or nil
+                    local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "x", "y") or nil
+                    r = __t2
+                end
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -116,11 +155,23 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local __t0 = (aaa + bbb)")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0:toString() or nil")
-        assertContains(lua, "if __t1 ~= nil then")
-        assertContains(lua, "r = __t1")
-        assertContains(lua, """r = "?"""")
+        assertContains(
+            lua,
+            """
+            function test()
+                local r
+                do
+                    local __t0 = (aaa + bbb)
+                    local __t1 = (__t0 ~= nil) and __t0:toString() or nil
+                    if __t1 ~= nil then
+                        r = __t1
+                    else
+                        r = "?"
+                    end
+                end
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -132,12 +183,22 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "do")
-        assertContains(lua, "local __t0 = aaa")
-        assertContains(lua, "local __t1 = (__t0 ~= nil) and __t0.bbb or nil")
-        assertContains(lua, """local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil""")
-        assertContains(lua, "if __t2 ~= nil then")
-        assertContains(lua, "print(__t2)")
-        assertContains(lua, """print("nothing!")""")
+        assertContains(
+            lua,
+            """
+            function test()
+                do
+                    local __t0 = aaa
+                    local __t1 = (__t0 ~= nil) and __t0.bbb or nil
+                    local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil
+                    if __t2 ~= nil then
+                        print(__t2)
+                    else
+                        print("nothing!")
+                    end
+                end
+            end
+            """.trimIndent(),
+        )
     }
 }

@@ -107,8 +107,19 @@ class JsV8PanoramaTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "class PanoramaPanel {")
-        assertContains(js, "constructor(id)")
+        assertContains(
+            js,
+            """
+            class PanoramaPanel {
+                constructor(id) {
+                    this.id = id;
+                }
+                activate() {
+                    println(id);
+                }
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("import "), "V8 target must not emit import statements")
     }
 }

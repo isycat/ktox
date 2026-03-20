@@ -79,7 +79,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.seconds(5).inWholeMilliseconds
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.seconds(5)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeMilliseconds(ktox_time.Duration.seconds(5))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -90,7 +97,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.milliseconds(500).inWholeMilliseconds
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.milliseconds(500)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeMilliseconds(ktox_time.Duration.milliseconds(500))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -101,7 +115,14 @@ class TranspilerTimeTest {
             fun test(): Any = TimeSource.Monotonic.markNow()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.TimeSource.Monotonic.markNow()")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.TimeSource.Monotonic.markNow()
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -126,7 +147,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeMilliseconds(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.seconds(5)
+                return ktox_time.Duration.inWholeMilliseconds(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -140,7 +169,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeSeconds(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.minutes(1)
+                return ktox_time.Duration.inWholeSeconds(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -155,7 +192,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.nanoseconds(1000).inWholeNanoseconds
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.nanoseconds(1000)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeNanoseconds(ktox_time.Duration.nanoseconds(1000))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -166,7 +210,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.microseconds(100).inWholeNanoseconds
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.microseconds(100)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeNanoseconds(ktox_time.Duration.microseconds(100))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -177,7 +228,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.minutes(2).inWholeSeconds
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.minutes(2)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeSeconds(ktox_time.Duration.minutes(2))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -188,7 +246,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.hours(1).inWholeMinutes
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.hours(1)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeMinutes(ktox_time.Duration.hours(1))
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -199,7 +264,14 @@ class TranspilerTimeTest {
             fun test(): Long = Duration.days(7).inWholeHours
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.days(7)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_time.Duration.inWholeHours(ktox_time.Duration.days(7))
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -217,7 +289,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeNanoseconds(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.seconds(1)
+                return ktox_time.Duration.inWholeNanoseconds(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -231,7 +311,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeMicroseconds(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.seconds(1)
+                return ktox_time.Duration.inWholeMicroseconds(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -245,7 +333,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeMinutes(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.hours(2)
+                return ktox_time.Duration.inWholeMinutes(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -259,7 +355,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeHours(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.days(1)
+                return ktox_time.Duration.inWholeHours(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -273,7 +377,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inWholeDays(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.hours(48)
+                return ktox_time.Duration.inWholeDays(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -287,7 +399,15 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.Duration.inSeconds(d)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local d = ktox_time.Duration.milliseconds(1500)
+                return ktox_time.Duration.inSeconds(d)
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -305,6 +425,14 @@ class TranspilerTimeTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_time.timeMark_elapsedNow(mark)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local mark = ktox_time.TimeSource.Monotonic.markNow()
+                return ktox_time.timeMark_elapsedNow(mark)
+            end
+            """.trimIndent(),
+        )
     }
 }

@@ -39,7 +39,15 @@ class JsNamedArgumentsTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "foo(1, 2, 3)", message = "Should reorder named args: $js")
+        assertContains(
+            js,
+            """
+            function test() {
+                foo(1, 2, 3);
+            }
+            """.trimIndent(),
+            message = "Should reorder named args: $js",
+        )
     }
 
     @Test
@@ -54,7 +62,15 @@ class JsNamedArgumentsTest {
             """.trimIndent(),
         )
         // Person("Bob", 25) — name first, age second (matches declaration order)
-        assertContains(js, """Person("Bob", 25)""", message = "Should reorder constructor named args: $js")
+        assertContains(
+            js,
+            """
+            function test() {
+                const p = new Person("Bob", 25);
+            }
+            """.trimIndent(),
+            message = "Should reorder constructor named args: $js",
+        )
     }
 
     @Test
@@ -68,6 +84,14 @@ class JsNamedArgumentsTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "bar(10, 20)", message = "Positional args should be unchanged: $js")
+        assertContains(
+            js,
+            """
+            function test() {
+                bar(10, 20);
+            }
+            """.trimIndent(),
+            message = "Positional args should be unchanged: $js",
+        )
     }
 }
