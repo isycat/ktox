@@ -49,7 +49,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "ktox_elvis(x, \"default\")")
+        assertContains(
+            lua,
+            """
+            function test(x)
+                return ktox_elvis(x, "default")
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("x ~= nil and x or"), "must not emit fragile ternary pattern")
     }
 
@@ -62,7 +69,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "ktox_elvis(getFoo(), \"fallback\")")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_elvis(getFoo(), "fallback")
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -79,12 +93,23 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        // Should emit a lazy closure pattern
-        assertContains(lua, "__expensive_value")
-        assertContains(lua, "__expensive_init")
-        assertContains(lua, "local function expensive()")
-        assertContains(lua, "if not __expensive_init then")
-        assertContains(lua, "computeIt()")
+        assertContains(
+            lua,
+            """
+            function test()
+                local __expensive_value = nil
+                local __expensive_init = false
+                local function expensive()
+                    if not __expensive_init then
+                        __expensive_value = computeIt()
+                        __expensive_init = true
+                    end
+                    return __expensive_value
+                end
+                return expensive()
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -96,11 +121,23 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "__expensive_lazy")
-        assertContains(lua, "function Foo:getExpensive()")
-        assertContains(lua, "self.__expensive_lazy == nil")
-        assertContains(lua, "self.__expensive_lazy = computeIt()")
-        assertContains(lua, "return self.__expensive_lazy")
+        assertContains(
+            lua,
+            """
+            function Foo:new()
+                local self = setmetatable({}, Foo)
+                self.__expensive_lazy = nil
+                return self
+            end
+
+            function Foo:getExpensive()
+                if self.__expensive_lazy == nil then
+                    self.__expensive_lazy = computeIt()
+                end
+                return self.__expensive_lazy
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -112,7 +149,16 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "self.__expensive_lazy = nil")
+        assertContains(
+            lua,
+            """
+            function Foo:new()
+                local self = setmetatable({}, Foo)
+                self.__expensive_lazy = nil
+                return self
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -129,7 +175,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "return self.width * 2")
+        assertContains(
+            lua,
+            """
+            function Box:getWidth()
+                return self.width * 2
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -142,7 +195,14 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "self.width = value / 2")
+        assertContains(
+            lua,
+            """
+            function Box:setWidth(value)
+                self.width = value / 2
+            end
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -168,7 +228,14 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        assertContains(lua, "f:getComputed()")
+        assertContains(
+            lua,
+            """
+            function test(f)
+                return f:getComputed()
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f.computed"), "direct field access must not be emitted for property with getter")
     }
 
@@ -197,7 +264,14 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        assertContains(lua, "f:getCounter()")
+        assertContains(
+            lua,
+            """
+            function test(f)
+                return f:getCounter()
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f.counter"), "direct field access must not be emitted for property with getter")
     }
 
@@ -228,7 +302,14 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        assertContains(lua, "f:setCounter(5)")
+        assertContains(
+            lua,
+            """
+            function test(f)
+                f:setCounter(5)
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f.counter = "), "direct assignment must not be emitted for property with setter")
     }
 
@@ -251,7 +332,14 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        assertContains(lua, "f.plainProp")
+        assertContains(
+            lua,
+            """
+            function test(f)
+                return f.plainProp
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f:getPlainProp()"), "no getter function should be called on a plain property")
     }
 
@@ -276,7 +364,14 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        assertContains(lua, "f.plainProp = \"world\"")
+        assertContains(
+            lua,
+            """
+            function test(f)
+                f.plainProp = "world"
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("f:setPlainProp("), "no setter function should be called on a plain property")
     }
 
@@ -292,15 +387,24 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
-        // The backing field must be initialised even though @get:NativeName is present.
-        assertContains(lua, "self.name = \"Entity\"")
-        // The native getter should read from the backing field.
+        // The backing field must be initialised and native getter/setter emitted.
         assertContains(
-            lua, """
+            lua,
+            """
+            function Entity:new()
+                local self = setmetatable({}, Entity)
+                self.name = "Entity"
+                return self
+            end
+
             function Entity:GetName()
                 return self.name
             end
-            """.trimIndent().trim(),
+
+            function Entity:SetName(value)
+                self.name = value
+            end
+            """.trimIndent(),
         )
     }
 
@@ -322,8 +426,18 @@ class TranspilerPropertiesAndFunctionsTest {
         // No backing field initialisation — y is unbacked.
         assertFalse(lua.contains("self.y"), "unbacked property must not appear in constructor")
         // Getter and setter must be emitted.
-        assertContains(lua, "function Foo:getY()")
-        assertContains(lua, "function Foo:setY(value)")
+        assertContains(
+            lua,
+            """
+            function Foo:getY()
+                return 0
+            end
+
+            function Foo:setY(value)
+                println(value)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -361,12 +475,20 @@ class TranspilerPropertiesAndFunctionsTest {
             )
         }
         val lua = transpiler.transpile(callFile, allSourceFiles = listOf(defFile, callFile))
-        // Properties with custom getter/setter → function calls
-        assertContains(lua, "obj:getComputedVal()")
-        assertContains(lua, "obj:getCounter()")
-        assertContains(lua, "obj:setCounter(5)")
-        // Plain property → direct field access
-        assertContains(lua, "obj.plainProp")
+        // Properties with custom getter/setter → function calls; plain property → direct field access
+        assertContains(
+            lua,
+            """
+            function test(obj)
+                local v = obj:getComputedVal()
+                local c = obj:getCounter()
+                obj:setCounter(5)
+                local p = obj.plainProp
+                obj.plainProp = "world"
+                return v + c
+            end
+            """.trimIndent(),
+        )
         assertFalse(lua.contains("obj:getPlainProp()"))
         assertFalse(lua.contains("obj.computedVal"), "direct field access must not be emitted for getter property")
         assertFalse(lua.contains("obj.counter"), "direct field access must not be emitted for getter/setter property")

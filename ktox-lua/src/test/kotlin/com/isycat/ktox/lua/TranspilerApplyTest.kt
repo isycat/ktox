@@ -45,8 +45,16 @@ class TranspilerApplyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_apply(box, function(self)")
-        assertContains(lua, "self.value = 42")
+        assertContains(
+            lua,
+            """
+            function test(box)
+                return ktox_apply(box, function(self)
+                    return self.value = 42
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -59,7 +67,16 @@ class TranspilerApplyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_apply(c, function(self)")
+        assertContains(
+            lua,
+            """
+            function test(c)
+                return ktox_apply(c, function(self)
+                    return count = 0
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -72,9 +89,16 @@ class TranspilerApplyTest {
             }
             """.trimIndent()
         )
-        // ktox_apply should wrap the constructor call
-        assertContains(lua, "ktox_apply(")
-        assertContains(lua, "function(self)")
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_apply(Box:new(1), function(self)
+                    return self.value = 99
+                end)
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -88,8 +112,17 @@ class TranspilerApplyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "local box = ktox_apply(")
-        assertContains(lua, "function(self)")
+        assertContains(
+            lua,
+            """
+            function test()
+                local box = ktox_apply(Box:new(0), function(self)
+                    return self.value = 7
+                end)
+                return box
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -102,8 +135,16 @@ class TranspilerApplyTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_apply(box, function(self)")
-        assertContains(lua, "~= nil")
+        assertContains(
+            lua,
+            """
+            function test(box)
+                return box ~= nil and ktox_apply(box, function(self)
+                    return self.value = 1
+                end) or nil
+            end
+            """.trimIndent(),
+        )
     }
 
     @Test
