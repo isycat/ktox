@@ -124,6 +124,22 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaSkipImportPackages: SetProperty<String>
 
     /**
+     * Source directory for Panorama layout files (plain `.xml` and `.dota.xml.kts`).
+     * When present, the watcher also monitors this directory and re-runs
+     * `compileDotaXmlKts` on changes to `.dota.xml.kts` files.
+     */
+    @get:Internal
+    abstract val panoramaLayoutSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for compiled Panorama layout XML.
+     * Used to locate the compiled `.xml` when mirroring a changed `.dota.xml.kts` file
+     * into [contentSyncDir].
+     */
+    @get:Internal
+    abstract val panoramaLayoutOutputDir: DirectoryProperty
+
+    /**
      * Root project content directory — the single source of truth for all addon content
      * (committed static assets + gitignored generated panorama outputs).
      *
@@ -287,6 +303,10 @@ abstract class DevAddonTask : DefaultTask() {
         val panoOutDir = panoramaOutputDirectory.get().asFile
         val contentDir = if (addonContentDir.isPresent) addonContentDir.get().asFile else null
         val syncDir = if (contentSyncDir.isPresent) contentSyncDir.get().asFile else null
+        val layoutSrcDir =
+            if (panoramaLayoutSourceDir.isPresent) panoramaLayoutSourceDir.get().asFile else null
+        val layoutOutDir =
+            if (panoramaLayoutOutputDir.isPresent) panoramaLayoutOutputDir.get().asFile else null
 
         val session =
             KotlinToJsWatchSession(
@@ -309,7 +329,16 @@ abstract class DevAddonTask : DefaultTask() {
             }
             logger.lifecycle("[ktox dev] Panorama: initial build complete \u2014 watching for changes\u2026")
 
-            watchBatched(sourceDirs) { changed, deleted ->
+            // Watch both the Kotlin source dirs (for .kt transpilation) and the layout
+            // source dir (for .dota.xml.kts compilation), if configured.
+            val allWatchDirs =
+                if (layoutSrcDir != null && layoutSrcDir.isDirectory) {
+                    sourceDirs + layoutSrcDir
+                } else {
+                    sourceDirs
+                }
+
+            watchBatched(allWatchDirs) { changed, deleted ->
                 for (file in changed.filter { it.extension == "kt" }) {
                     logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
                     val start = System.currentTimeMillis()
@@ -334,7 +363,74 @@ abstract class DevAddonTask : DefaultTask() {
                         File(syncDir, outFile.relativeTo(contentDir).path).delete()
                     }
                 }
+
+                // Handle .dota.xml.kts layout script changes.
+                if (layoutSrcDir != null && layoutOutDir != null) {
+                    for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
+                        logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
+                        val start = System.currentTimeMillis()
+                        compileDotaXmlKtsFile(file, layoutSrcDir, layoutOutDir, contentDir, syncDir)
+                        val elapsed = System.currentTimeMillis() - start
+                        logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
+                    }
+                    for (file in deleted.filter { it.name.endsWith(".dota.xml.kts") }) {
+                        val outputName = file.name.removeSuffix(".dota.xml.kts") + ".xml"
+                        val relParent = file.relativeTo(layoutSrcDir).parentFile
+                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                        val outFile = File(outSubDir, outputName)
+                        outFile.delete()
+                        logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    /**
+     * Compiles a single `.dota.xml.kts` layout script and writes the resulting `.xml` file.
+     * Uses [XMLUtils][com.isycat.ktox.panorama.XMLUtils] from `Dota-panorama-layout-dsl`
+     * via reflection, mirroring the same logic as [CompileDotaXmlKtsTask].
+     */
+    private fun compileDotaXmlKtsFile(
+        ktsFile: File,
+        layoutSrcDir: File,
+        layoutOutDir: File,
+        contentDir: File?,
+        syncDir: File?,
+    ) {
+        val xmlUtilsClass =
+            runCatching { Class.forName("com.isycat.ktox.panorama.XMLUtils") }.getOrElse {
+                logger.warn("[ktox dev] Panorama: XMLUtils not found \u2014 skipping ${ktsFile.name}. $it")
+                return
+            }
+        val method =
+            xmlUtilsClass.methods.firstOrNull { it.name == "toXmlString" && it.parameterCount == 1 }
+                ?: run {
+                    logger.warn("[ktox dev] Panorama: XMLUtils.toXmlString not found \u2014 skipping ${ktsFile.name}")
+                    return
+                }
+
+        val xmlString =
+            runCatching { method.invoke(null, ktsFile) as String }.getOrElse {
+                logger.error("[ktox dev] Panorama: failed to compile ${ktsFile.name}: ${it.cause ?: it}")
+                return
+            }
+
+        val outputName = ktsFile.name.removeSuffix(".dota.xml.kts") + ".xml"
+        val relParent = ktsFile.relativeTo(layoutSrcDir).parentFile
+        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+        outSubDir.mkdirs()
+        val outFile = File(outSubDir, outputName)
+        outFile.writeText(xmlString)
+
+        if (contentDir != null && syncDir != null && outFile.exists()) {
+            val rel = outFile.relativeTo(contentDir)
+            val dest = File(syncDir, rel.path)
+            dest.parentFile.mkdirs()
+            outFile.copyTo(dest, overwrite = true)
         }
     }
 

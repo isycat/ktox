@@ -235,6 +235,8 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.let { panoExt ->
                         task.panoramaOutputDirectory.convention(panoExt.outputDirectory)
                         task.panoramaRootNamespace.convention(panoExt.rootNamespace)
+                        task.panoramaLayoutSourceDir.convention(panoExt.layoutSourceDir)
+                        task.panoramaLayoutOutputDir.convention(panoExt.layoutOutputDir)
                     }
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
@@ -336,6 +338,7 @@ class DotaAddonPlugin : Plugin<Project> {
                     val panoProject = root.project(ext.panoramaProjectPath.get())
                     task.dependsOn(panoProject.tasks.named("transpileKotlinToV8Js"))
                     task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
+                    task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
                     task.dependsOn(panoProject.tasks.named("copyPanoramaStyles"))
                 }
             }

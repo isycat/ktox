@@ -49,11 +49,37 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         ext.layoutOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/layout/custom_game"))
         ext.stylesOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/styles/custom_game"))
 
+        // dotaXmlDslClasspath: resolvable configuration that provides XMLUtils and the
+        // Kotlin Scripting runtime from com.isycat.ktox:Dota-panorama-layout-dsl.
+        // Resolved lazily — only when compileDotaXmlKts actually executes.
+        val dslClasspathConfig =
+            project.configurations.create("dotaXmlDslClasspath") {
+                it.isCanBeResolved = true
+                it.isCanBeConsumed = false
+                it.isVisible = false
+                it.description =
+                    "Classpath for com.isycat.ktox:Dota-panorama-layout-dsl used by compileDotaXmlKts."
+            }
+        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:Dota-panorama-layout-dsl:0.0.12")
+
+        // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
+        // Panorama XML into layoutOutputDir alongside the plain .xml layout files.
+        val compileDotaXmlKts =
+            project.tasks.register("compileDotaXmlKts", CompileDotaXmlKtsTask::class.java) { task ->
+                task.sourceDir.convention(ext.layoutSourceDir)
+                task.outputDir.convention(ext.layoutOutputDir)
+                task.dslClasspath.from(dslClasspathConfig)
+                task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
+            }
+
         // copyPanoramaLayout: Sync layout source → layoutOutputDir.
         // Sync so that deleted source files are also removed from the destination.
+        // .dota.xml.kts files are excluded here — they are handled by compileDotaXmlKts.
         val copyLayout =
             project.tasks.register("copyPanoramaLayout", Sync::class.java) { task ->
-                task.from(ext.layoutSourceDir)
+                task.from(ext.layoutSourceDir) { spec ->
+                    spec.exclude("**/*.dota.xml.kts")
+                }
                 task.into(ext.layoutOutputDir)
                 task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
             }
@@ -84,13 +110,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
             }
 
-        // Wire copy tasks into the assemble lifecycle task.
+        // Wire copy/compile tasks into the assemble lifecycle task.
         // Use plugins.withId("base") so the wiring is deferred until `base` is applied —
         // this avoids "task not found" errors when the plugin is applied cross-project
         // before the target project's own build script has run.
         project.plugins.withId("base") {
             project.tasks.named("assemble") { task ->
-                task.dependsOn(copyLayout, copyStyles)
+                task.dependsOn(copyLayout, copyStyles, compileDotaXmlKts)
             }
         }
 
