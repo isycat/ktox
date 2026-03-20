@@ -309,7 +309,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "ktox_rangeUntil(0, n)")
+        assertContains(
+            js,
+            """
+            function test(n) {
+                const r = ktox_rangeUntil(0, n);
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("0 until n"), "must not emit Kotlin infix syntax in JS output")
     }
 
@@ -322,7 +329,14 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "ktox_rangeDownTo(n, 1)")
+        assertContains(
+            js,
+            """
+            function test(n) {
+                const r = ktox_rangeDownTo(n, 1);
+            }
+            """.trimIndent(),
+        )
         assertFalse(js.contains("n downTo 1"), "must not emit Kotlin infix syntax in JS output")
     }
 
@@ -335,6 +349,13 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "ktox_rangeTo(0, n)")
+        assertContains(
+            js,
+            """
+            function test(n) {
+                const r = ktox_rangeTo(0, n);
+            }
+            """.trimIndent(),
+        )
     }
 }

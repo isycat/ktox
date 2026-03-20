@@ -715,7 +715,13 @@ class TranspilerIterableFunctionsTest {
             fun test(n: Int): List<Int> = (0 until n).toList()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_rangeUntil(0, n)")
+        assertContains(
+            lua, """
+            function test(n)
+                return ktox_toList((ktox_rangeUntil(0, n)))
+            end
+        """.trimIndent().trim()
+        )
         assertFalse(lua.contains("until(0"), "must not emit Lua keyword 'until' as a function call")
     }
 
@@ -726,7 +732,13 @@ class TranspilerIterableFunctionsTest {
             fun test(n: Int): List<Int> = (n downTo 1).toList()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_rangeDownTo(n, 1)")
+        assertContains(
+            lua, """
+            function test(n)
+                return ktox_toList((ktox_rangeDownTo(n, 1)))
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -738,7 +750,15 @@ class TranspilerIterableFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_rangeUntil(0, n)")
+        assertContains(
+            lua, """
+            function test(n)
+                ktox_forEach((ktox_rangeUntil(0, n)), function(it)
+                    return println(it)
+                end)
+            end
+        """.trimIndent().trim()
+        )
         assertFalse(lua.contains("until(0"), "must not emit Lua keyword 'until' as a function call")
     }
 
@@ -751,6 +771,14 @@ class TranspilerIterableFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_rangeDownTo(n, 1)")
+        assertContains(
+            lua, """
+            function test(n)
+                ktox_forEach((ktox_rangeDownTo(n, 1)), function(it)
+                    return println(it)
+                end)
+            end
+        """.trimIndent().trim()
+        )
     }
 }

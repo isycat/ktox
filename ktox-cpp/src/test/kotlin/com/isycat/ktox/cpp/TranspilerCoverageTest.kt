@@ -169,7 +169,14 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::range_until(0, n)")
+        assertContains(
+            cpp,
+            """
+            auto test(int32_t n) {
+                const auto r = ktox::range_until(0, n);
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test
@@ -181,7 +188,14 @@ class TranspilerCoverageTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "ktox::range_down_to(n, 1)")
+        assertContains(
+            cpp,
+            """
+            auto test(int32_t n) {
+                const auto r = ktox::range_down_to(n, 1);
+            }
+            """.trimIndent(),
+        )
     }
 
     // -------------------------------------------------------------------------
