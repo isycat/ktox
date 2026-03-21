@@ -62,6 +62,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             }
         project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:Dota-panorama-layout-dsl:0.0.12")
 
+        // Also add the DSL library to compileOnly so that IntelliJ can resolve DSL symbols
+        // and provide code completions inside *.dota.xml.kts files without requiring
+        // consumers to declare the dependency manually in their build scripts.
+        project.plugins.withId("java") {
+            project.dependencies.add("compileOnly", "com.isycat.ktox:Dota-panorama-layout-dsl:0.0.12")
+        }
+
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
         // Panorama XML into layoutOutputDir alongside the plain .xml layout files.
         val compileDotaXmlKts =
