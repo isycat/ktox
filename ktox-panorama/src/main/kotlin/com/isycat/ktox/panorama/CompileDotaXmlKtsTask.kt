@@ -111,95 +111,120 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val urls = classpath.map { it.toURI().toURL() }.toTypedArray()
             val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
 
-            // ── Scripting host ─────────────────────────────────────────────────────────
-            // kotlin.script.experimental.jvmhost.BasicJvmScriptingHost (no-arg constructor)
-            val hostClass =
-                runCatching {
-                    loader.loadClass("kotlin.script.experimental.jvmhost.BasicJvmScriptingHost")
-                }.getOrElse {
-                    error(
-                        "BasicJvmScriptingHost not found — ensure com.isycat.ktox:dota-panorama-layout-dsl " +
-                            "and its kotlin-scripting-jvm-host transitive dep are on dotaXmlDslClasspath. Cause: $it",
-                    )
-                }
-            val host = hostClass.getDeclaredConstructor().newInstance()
+            // Set the thread context classloader for the entire setup phase so that any
+            // static initializers triggered by loadClass() / getField("INSTANCE") — in
+            // particular PanoramaScript*Configuration.INSTANCE, which configure the
+            // compilation classpath via dependenciesFromClassloader / dependenciesFromCurrentContext
+            // at class-load time — see the correct URLClassLoader rather than the Gradle
+            // build classloader.
+            val prevCtxLoader = Thread.currentThread().contextClassLoader
+            Thread.currentThread().contextClassLoader = loader
 
-            // ── Script configurations ──────────────────────────────────────────────────
-            // com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration.INSTANCE
-            val compClass =
-                loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration")
-            val compConfig = compClass.getField("INSTANCE").get(null)
+            val host: Any
+            val evalMethod: java.lang.reflect.Method
+            val fileScriptSourceCtor: java.lang.reflect.Constructor<*>
+            val compConfig: Any
+            val evalConfig: Any
+            val successClass: Class<*>
+            val successGetValue: java.lang.reflect.Method
+            val getReports: java.lang.reflect.Method
+            val getReturnValue: java.lang.reflect.Method
+            val getScriptInstance: java.lang.reflect.Method
+            val getCollected: java.lang.reflect.Method
+            val toXmlString: java.lang.reflect.Method
 
-            // com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration.INSTANCE
-            val evalCfgClass =
-                loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
-            val evalConfig = evalCfgClass.getField("INSTANCE").get(null)
-
-            // ── eval method ────────────────────────────────────────────────────────────
-            // BasicScriptingHost.eval(SourceCode, ScriptCompilationConfiguration, ScriptEvaluationConfiguration)
-            val sourceCodeClass = loader.loadClass("kotlin.script.experimental.api.SourceCode")
-            val compilConfigClass =
-                loader.loadClass("kotlin.script.experimental.api.ScriptCompilationConfiguration")
-            val evalConfigClass =
-                loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfiguration")
-            val evalMethod =
-                hostClass.getMethod("eval", sourceCodeClass, compilConfigClass, evalConfigClass)
-
-            // ── FileScriptSource: SourceCode wrapper for a File ───────────────────────
-            val fileScriptSourceClass =
-                loader.loadClass("kotlin.script.experimental.host.FileScriptSource")
-            // Constructor: FileScriptSource(file: File, preloadedText: String? = null)
-            val fileScriptSourceCtor =
-                fileScriptSourceClass.getConstructor(File::class.java, String::class.java)
-
-            // ── Result accessors ───────────────────────────────────────────────────────
-            val successClass =
-                loader.loadClass("kotlin.script.experimental.api.ResultWithDiagnostics\$Success")
-            val successGetValue = successClass.getMethod("getValue")
-            val getReports =
-                loader
-                    .loadClass("kotlin.script.experimental.api.ResultWithDiagnostics")
-                    .getMethod("getReports")
-
-            val evaluationResultClass =
-                loader.loadClass("kotlin.script.experimental.api.EvaluationResult")
-            val getReturnValue = evaluationResultClass.getMethod("getReturnValue")
-
-            // ResultValue.getScriptInstance() — defined on the abstract base class
-            val resultValueClass = loader.loadClass("kotlin.script.experimental.api.ResultValue")
-            val getScriptInstance = resultValueClass.getMethod("getScriptInstance")
-
-            // ── DotaPanoramaScript.getCollected() ──────────────────────────────────────
-            val scriptClass =
-                loader.loadClass("com.isycat.dota.panorama.dsl.DotaPanoramaScript")
-            val getCollected = scriptClass.getMethod("getCollected")
-
-            // ── XmlUtils.toXmlString(DslNode<*>) ──────────────────────────────────────
-            // Kotlin top-level extension fun in XmlUtils.kt → compiled as XmlUtilsKt in JVM
-            val xmlUtilsClass =
-                runCatching { loader.loadClass("com.isycat.ktox.panorama.dsl.XmlUtilsKt") }
-                    .getOrElse {
+            try {
+                // ── Scripting host ─────────────────────────────────────────────────────
+                // kotlin.script.experimental.jvmhost.BasicJvmScriptingHost (no-arg ctor)
+                val hostClass =
+                    runCatching {
+                        loader.loadClass("kotlin.script.experimental.jvmhost.BasicJvmScriptingHost")
+                    }.getOrElse {
                         error(
-                            "com.isycat.ktox.panorama.dsl.XmlUtilsKt not found — check " +
-                                "panorama-layout-kts is a transitive dep of dota-panorama-layout-dsl. Cause: $it",
+                            "BasicJvmScriptingHost not found — ensure com.isycat.ktox:dota-panorama-layout-dsl " +
+                                "and its kotlin-scripting-jvm-host transitive dep are on dotaXmlDslClasspath. Cause: $it",
                         )
                     }
-            val dslNodeClass = loader.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
-            val toXmlString =
-                xmlUtilsClass.methods.firstOrNull {
-                    it.name == "toXmlString" &&
-                        it.parameterCount == 1 &&
-                        it.parameterTypes[0].isAssignableFrom(dslNodeClass)
-                }
-                    ?: error(
-                        "XmlUtils.toXmlString(DslNode<*>) not found in XmlUtilsKt — " +
-                            "check dota-panorama-layout-dsl version.",
-                    )
+                host = hostClass.getDeclaredConstructor().newInstance()
+
+                // ── Script configurations ──────────────────────────────────────────────
+                // Accessed here (while context classloader == loader) so that their static
+                // init blocks run with the correct URLClassLoader context and pick up the
+                // DSL JARs for dependenciesFromClassloader / dependenciesFromCurrentContext.
+                val compClass =
+                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration")
+                compConfig = compClass.getField("INSTANCE").get(null)
+
+                val evalCfgClass =
+                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
+                evalConfig = evalCfgClass.getField("INSTANCE").get(null)
+
+                // ── eval method ────────────────────────────────────────────────────────
+                val sourceCodeClass = loader.loadClass("kotlin.script.experimental.api.SourceCode")
+                val compilConfigClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptCompilationConfiguration")
+                val evalConfigClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfiguration")
+                evalMethod =
+                    hostClass.getMethod("eval", sourceCodeClass, compilConfigClass, evalConfigClass)
+
+                // ── FileScriptSource ───────────────────────────────────────────────────
+                val fileScriptSourceClass =
+                    loader.loadClass("kotlin.script.experimental.host.FileScriptSource")
+                fileScriptSourceCtor =
+                    fileScriptSourceClass.getConstructor(File::class.java, String::class.java)
+
+                // ── Result accessors ───────────────────────────────────────────────────
+                successClass =
+                    loader.loadClass("kotlin.script.experimental.api.ResultWithDiagnostics\$Success")
+                successGetValue = successClass.getMethod("getValue")
+                getReports =
+                    loader
+                        .loadClass("kotlin.script.experimental.api.ResultWithDiagnostics")
+                        .getMethod("getReports")
+
+                val evaluationResultClass =
+                    loader.loadClass("kotlin.script.experimental.api.EvaluationResult")
+                getReturnValue = evaluationResultClass.getMethod("getReturnValue")
+
+                val resultValueClass = loader.loadClass("kotlin.script.experimental.api.ResultValue")
+                getScriptInstance = resultValueClass.getMethod("getScriptInstance")
+
+                // ── DotaPanoramaScript.getCollected() ──────────────────────────────────
+                val scriptClass =
+                    loader.loadClass("com.isycat.dota.panorama.dsl.DotaPanoramaScript")
+                getCollected = scriptClass.getMethod("getCollected")
+
+                // ── XmlUtils.toXmlString(DslNode<*>) ──────────────────────────────────
+                // Kotlin top-level extension fun in XmlUtils.kt → JVM class XmlUtilsKt
+                val xmlUtilsClass =
+                    runCatching { loader.loadClass("com.isycat.ktox.panorama.dsl.XmlUtilsKt") }
+                        .getOrElse {
+                            error(
+                                "com.isycat.ktox.panorama.dsl.XmlUtilsKt not found — check " +
+                                    "panorama-layout-kts is a transitive dep of dota-panorama-layout-dsl. Cause: $it",
+                            )
+                        }
+                val dslNodeClass = loader.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
+                toXmlString =
+                    xmlUtilsClass.methods.firstOrNull {
+                        it.name == "toXmlString" &&
+                            it.parameterCount == 1 &&
+                            it.parameterTypes[0].isAssignableFrom(dslNodeClass)
+                    }
+                        ?: error(
+                            "XmlUtils.toXmlString(DslNode<*>) not found in XmlUtilsKt — " +
+                                "check dota-panorama-layout-dsl version.",
+                        )
+            } finally {
+                Thread.currentThread().contextClassLoader = prevCtxLoader
+            }
 
             return { file ->
-                // Set the thread context classloader so the Kotlin scripting compiler can find
-                // its own classes (some parts of the compiler use getContextClassLoader()).
-                val prevCtxLoader = Thread.currentThread().contextClassLoader
+                // Restore the DSL URLClassLoader as the context classloader for the duration
+                // of the eval() call.  The Kotlin scripting compiler uses getContextClassLoader()
+                // in several places when resolving compiler plug-ins and script dependencies.
+                val prevEvalCtxLoader = Thread.currentThread().contextClassLoader
                 Thread.currentThread().contextClassLoader = loader
                 try {
                     val scriptSource = fileScriptSourceCtor.newInstance(file, null)
@@ -231,7 +256,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         toXmlString.invoke(null, node) as String
                     }
                 } finally {
-                    Thread.currentThread().contextClassLoader = prevCtxLoader
+                    Thread.currentThread().contextClassLoader = prevEvalCtxLoader
                 }
             }
         }
