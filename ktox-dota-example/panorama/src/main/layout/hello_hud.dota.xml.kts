@@ -13,6 +13,7 @@ root {
     snippets {
         snippet(name = "UnitCardWrapper") {
             unitCardWrapperCardPanel()
+            unitCardWrapperCardPanel2()
         }
 
         snippet(name = "UnitCardContents") {
