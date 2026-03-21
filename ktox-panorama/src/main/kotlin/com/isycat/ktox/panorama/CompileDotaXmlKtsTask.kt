@@ -91,17 +91,36 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
     companion object {
         /**
          * Builds a `(File) -> String` evaluator that:
-         * 1. Evaluates a `.dota.xml.kts` Kotlin script via `BasicJvmScriptingHost` using
-         *    `PanoramaScriptCompilationConfiguration` and `PanoramaScriptEvaluationConfiguration`
-         *    from `com.isycat.ktox:dota-panorama-layout-dsl`.
-         * 2. Obtains the `DotaPanoramaScript` instance from the evaluation result.
-         * 3. Calls `getCollected()` to get the list of top-level `DslNode` objects populated
-         *    by the script.
-         * 4. Serializes each `DslNode` to XML via `XmlUtils.toXmlString()` (Kotlin top-level
-         *    extension function in `com.isycat.ktox.panorama.dsl`) and joins the results.
+         * 1. Evaluates a `.dota.xml.kts` Kotlin script via `BasicJvmScriptingHost` with
+         *    `PanoramaScriptCompilationConfiguration.INSTANCE` (compilation) and an augmented
+         *    evaluation configuration that provides a `DotaPanoramaScript` instance as the
+         *    implicit receiver required by the compiled script class.
+         * 2. Extracts the script's return value (the top-level `root` instance) from
+         *    `EvaluationResult.returnValue.value`.
+         * 3. Looks up the corresponding `DslNode` in `DslContext.identityMap`.
+         * 4. Serializes the `DslNode` to XML via `XmlUtils.toXmlString()` (Kotlin top-level
+         *    extension function compiled as `XmlUtilsKt` in JVM).
          *
-         * `DslContext` is thread-local, so evaluating scripts on separate threads is safe.
-         * Each new `root {}` call in the script resets the context via `DslContext.clear()`.
+         * **How DSL results are collected:**
+         * `root {}` calls `DslContext.clear()` then `push()/pop()` around its builder block.
+         * After the block, it registers itself into `DslContext.identityMap`.
+         * `DslContext.current()` (the stack peek) is therefore empty after `root {}` returns,
+         * so `DotaPanoramaScript.getCollected()` always returns an empty list.
+         * The correct retrieval path is: script return value → identityMap lookup → DslNode.
+         *
+         * **Why a `DotaPanoramaScript` scope instance is needed:**
+         * `PanoramaScriptCompilationConfiguration` declares
+         * `implicitReceivers(DotaPanoramaScope::class)`.  The Kotlin compiler therefore
+         * generates a script class whose constructor takes one `DotaPanoramaScope` argument.
+         * `PanoramaScriptEvaluationConfiguration.INSTANCE` does not supply this receiver, so
+         * the evaluation would fail with "wrong number of arguments: 0 expected: 1".
+         * We create a fresh `DotaPanoramaScript()` instance (which implements `DotaPanoramaScope`)
+         * and pass it as the implicit receiver in the evaluation configuration.
+         *
+         * **Thread-safety:**
+         * `DslContext` is a thread-local singleton.  The scope instance is stateless (all DSL
+         * state lives in `DslContext`).  Sequential file evaluations on the same thread are clean
+         * because each `root {}` calls `DslContext.clear()` before building its tree.
          *
          * A [URLClassLoader] child of the current classloader is used so that the DSL library
          * classes are loaded fresh from [classpath] while still sharing the JDK and Kotlin
@@ -113,10 +132,9 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
             // Set the thread context classloader for the entire setup phase so that any
             // static initializers triggered by loadClass() / getField("INSTANCE") — in
-            // particular PanoramaScript*Configuration.INSTANCE, which configure the
-            // compilation classpath via dependenciesFromClassloader / dependenciesFromCurrentContext
-            // at class-load time — see the correct URLClassLoader rather than the Gradle
-            // build classloader.
+            // particular PanoramaScriptCompilationConfiguration.INSTANCE, which calls
+            // dependenciesFromClassloader / dependenciesFromCurrentContext at class-load time —
+            // see the correct URLClassLoader rather than the Gradle build classloader.
             val prevCtxLoader = Thread.currentThread().contextClassLoader
             Thread.currentThread().contextClassLoader = loader
 
@@ -124,18 +142,20 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val evalMethod: java.lang.reflect.Method
             val fileScriptSourceCtor: java.lang.reflect.Constructor<*>
             val compConfig: Any
-            val evalConfig: Any
+            val perFileEvalConfig: Any
             val successClass: Class<*>
             val successGetValue: java.lang.reflect.Method
             val getReports: java.lang.reflect.Method
             val getReturnValue: java.lang.reflect.Method
-            val getScriptInstance: java.lang.reflect.Method
-            val getCollected: java.lang.reflect.Method
+            val resultValueValueClass: Class<*>
+            val getValueMethod: java.lang.reflect.Method
+            @Suppress("LocalVariableName")
+            val identityMapThreadLocal: ThreadLocal<*>
             val toXmlString: java.lang.reflect.Method
+            val dslNodeClass: Class<*>
 
             try {
                 // ── Scripting host ─────────────────────────────────────────────────────
-                // kotlin.script.experimental.jvmhost.BasicJvmScriptingHost (no-arg ctor)
                 val hostClass =
                     runCatching {
                         loader.loadClass("kotlin.script.experimental.jvmhost.BasicJvmScriptingHost")
@@ -147,17 +167,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     }
                 host = hostClass.getDeclaredConstructor().newInstance()
 
-                // ── Script configurations ──────────────────────────────────────────────
-                // Accessed here (while context classloader == loader) so that their static
-                // init blocks run with the correct URLClassLoader context and pick up the
-                // DSL JARs for dependenciesFromClassloader / dependenciesFromCurrentContext.
+                // ── Compilation configuration ──────────────────────────────────────────
                 val compClass =
                     loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration")
                 compConfig = compClass.getField("INSTANCE").get(null)
-
-                val evalCfgClass =
-                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
-                evalConfig = evalCfgClass.getField("INSTANCE").get(null)
 
                 // ── eval method ────────────────────────────────────────────────────────
                 val sourceCodeClass = loader.loadClass("kotlin.script.experimental.api.SourceCode")
@@ -187,16 +200,80 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     loader.loadClass("kotlin.script.experimental.api.EvaluationResult")
                 getReturnValue = evaluationResultClass.getMethod("getReturnValue")
 
-                val resultValueClass = loader.loadClass("kotlin.script.experimental.api.ResultValue")
-                getScriptInstance = resultValueClass.getMethod("getScriptInstance")
+                // ResultValue.Value.getValue() returns the script's last expression value
+                // (the top-level `root` instance when the script ends with `root { ... }`).
+                resultValueValueClass =
+                    loader.loadClass("kotlin.script.experimental.api.ResultValue\$Value")
+                getValueMethod = resultValueValueClass.getMethod("getValue")
 
-                // ── DotaPanoramaScript.getCollected() ──────────────────────────────────
+                // ── DslContext.identityMap ─────────────────────────────────────────────
+                // Maps each DSL element instance (root, Panel, Label, …) → its DslNode.
+                // After root{} returns, this is the only place root's DslNode is reachable.
+                val dslContextClass =
+                    loader.loadClass("com.isycat.ktox.panorama.dsl.DslContext")
+                val dslContextInstance = dslContextClass.getField("INSTANCE").get(null)
+                @Suppress("UNCHECKED_CAST")
+                identityMapThreadLocal =
+                    dslContextClass
+                        .getMethod("getIdentityMap")
+                        .invoke(dslContextInstance) as ThreadLocal<*>
+
+                // ── DotaPanoramaScript scope + augmented eval config ───────────────────
+                // PanoramaScriptCompilationConfiguration declares implicitReceivers(DotaPanoramaScope::class).
+                // The compiled script class constructor takes one DotaPanoramaScope argument.
+                // PanoramaScriptEvaluationConfiguration.INSTANCE does not supply it; we do.
                 val scriptClass =
                     loader.loadClass("com.isycat.dota.panorama.dsl.DotaPanoramaScript")
-                getCollected = scriptClass.getMethod("getCollected")
+                val scope = scriptClass.getDeclaredConstructor().newInstance()
+
+                val baseEvalCfgClass =
+                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
+                val baseEvalConfig = baseEvalCfgClass.getField("INSTANCE").get(null)
+
+                val evalConfigBuilderClass =
+                    loader.loadClass(
+                        "kotlin.script.experimental.api.ScriptEvaluationConfiguration\$Builder",
+                    )
+                val propertiesBuilderClass =
+                    loader.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Builder")
+                val keyClass =
+                    loader.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Key")
+                val builderInvokeMethod =
+                    propertiesBuilderClass.getMethod("invoke", keyClass, Any::class.java)
+
+                val evalKtClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationKt")
+                val evalKeysClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfigurationKeys")
+                val getImplicitReceiversMethod =
+                    evalKtClass.getMethod("getImplicitReceivers", evalKeysClass)
+                // Builder implements ScriptEvaluationConfigurationKeys — use a temp instance
+                val tempBuilder =
+                    evalConfigBuilderClass
+                        .getConstructor(Iterable::class.java)
+                        .newInstance(emptyList<Any>())
+                val implicitReceiversConfigKey = getImplicitReceiversMethod.invoke(null, tempBuilder)
+
+                val unitInstance = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
+                val function1Class = loader.loadClass("kotlin.jvm.functions.Function1")
+                val scopeList = listOf(scope)
+
+                // Proxy: Function1<ScriptEvaluationConfiguration.Builder, Unit>
+                val builderSetterProxy =
+                    java.lang.reflect.Proxy.newProxyInstance(
+                        loader,
+                        arrayOf(function1Class),
+                    ) { _, _, args ->
+                        builderInvokeMethod.invoke(args[0], implicitReceiversConfigKey, scopeList)
+                        unitInstance
+                    }
+
+                val evalCfgCtor =
+                    evalConfigClass.getConstructor(Iterable::class.java, function1Class)
+                perFileEvalConfig =
+                    evalCfgCtor.newInstance(listOf(baseEvalConfig), builderSetterProxy)
 
                 // ── XmlUtils.toXmlString(DslNode<*>) ──────────────────────────────────
-                // Kotlin top-level extension fun in XmlUtils.kt → JVM class XmlUtilsKt
                 val xmlUtilsClass =
                     runCatching { loader.loadClass("com.isycat.ktox.panorama.dsl.XmlUtilsKt") }
                         .getOrElse {
@@ -205,7 +282,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                                     "panorama-layout-kts is a transitive dep of dota-panorama-layout-dsl. Cause: $it",
                             )
                         }
-                val dslNodeClass = loader.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
+                dslNodeClass = loader.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
                 toXmlString =
                     xmlUtilsClass.methods.firstOrNull {
                         it.name == "toXmlString" &&
@@ -222,13 +299,13 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
             return { file ->
                 // Restore the DSL URLClassLoader as the context classloader for the duration
-                // of the eval() call.  The Kotlin scripting compiler uses getContextClassLoader()
+                // of the eval() call — the Kotlin scripting compiler uses getContextClassLoader()
                 // in several places when resolving compiler plug-ins and script dependencies.
                 val prevEvalCtxLoader = Thread.currentThread().contextClassLoader
                 Thread.currentThread().contextClassLoader = loader
                 try {
                     val scriptSource = fileScriptSourceCtor.newInstance(file, null)
-                    val result = evalMethod.invoke(host, scriptSource, compConfig, evalConfig)
+                    val result = evalMethod.invoke(host, scriptSource, compConfig, perFileEvalConfig)
 
                     if (!successClass.isInstance(result)) {
                         @Suppress("UNCHECKED_CAST")
@@ -238,23 +315,34 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
                     val evalResult = successGetValue.invoke(result)
                     val returnValue = getReturnValue.invoke(evalResult)
-                    val scriptInstance =
-                        getScriptInstance.invoke(returnValue)
-                            ?: error("Script instance is null for ${file.name} — script may have failed silently")
 
-                    @Suppress("UNCHECKED_CAST")
-                    val collected = getCollected.invoke(scriptInstance) as List<*>
-
-                    if (collected.isEmpty()) {
+                    // The script's last expression is the root {} constructor call.
+                    // Its value is the `root` instance stored as ResultValue.Value.value.
+                    if (!resultValueValueClass.isInstance(returnValue)) {
                         error(
-                            "No DSL nodes collected from ${file.name} — " +
-                                "ensure the script body contains at least one top-level root { } block.",
+                            "Script ${file.name} did not produce a value result — " +
+                                "ensure the script body ends with a top-level root { } expression.",
                         )
                     }
+                    val rootElement = getValueMethod.invoke(returnValue)
 
-                    collected.joinToString("\n") { node ->
-                        toXmlString.invoke(null, node) as String
+                    // After root{} returns, its DslNode lives only in DslContext.identityMap.
+                    @Suppress("UNCHECKED_CAST")
+                    val identityMap = identityMapThreadLocal.get() as? Map<*, *>
+                        ?: error("DslContext.identityMap is null for ${file.name} — DslContext was not initialized")
+
+                    val rootDslNode =
+                        identityMap[rootElement]
+                            ?: error(
+                                "root DslNode not found in DslContext.identityMap for ${file.name} — " +
+                                    "ensure the script body ends with a top-level root { } expression.",
+                            )
+
+                    if (!dslNodeClass.isInstance(rootDslNode)) {
+                        error("Unexpected type in DslContext.identityMap for ${file.name}: ${rootDslNode.javaClass}")
                     }
+
+                    toXmlString.invoke(null, rootDslNode) as String
                 } finally {
                     Thread.currentThread().contextClassLoader = prevEvalCtxLoader
                 }
