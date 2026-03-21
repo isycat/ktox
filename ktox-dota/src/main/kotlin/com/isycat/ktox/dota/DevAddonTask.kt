@@ -141,7 +141,7 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaLayoutOutputDir: DirectoryProperty
 
     /**
-     * Classpath of `com.isycat.ktox:Dota-panorama-layout-dsl` (and its transitive deps).
+     * Classpath of `com.isycat.ktox:dota-panorama-layout-dsl` (and its transitive deps).
      * Resolved from the `dotaXmlDslClasspath` configuration of the panorama sub-project.
      * Declared as `@Classpath` so Gradle resolves it during input fingerprinting (on the
      * Gradle execution thread) before this task's action runs — allowing the action to

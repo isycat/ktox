@@ -17,7 +17,7 @@ import java.net.URLClassLoader
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
  *
  * Each `.dota.xml.kts` file in [sourceDir] is evaluated using [XMLUtils][dslClasspath] from
- * `com.isycat.ktox:Dota-panorama-layout-dsl`, which evaluates the script and serializes the
+ * `com.isycat.ktox:dota-panorama-layout-dsl`, which evaluates the script and serializes the
  * DSL result to a Dota 2 Panorama XML layout string.  The resulting `.xml` file is written to
  * [outputDir] at the same relative path, with the `.dota.xml.kts` extension replaced by `.xml`.
  *
@@ -37,7 +37,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
     abstract val outputDir: DirectoryProperty
 
     /**
-     * Classpath of the `com.isycat.ktox:Dota-panorama-layout-dsl` library (and its
+     * Classpath of the `com.isycat.ktox:dota-panorama-layout-dsl` library (and its
      * transitive deps).  Resolved from the `dotaXmlDslClasspath` configuration created by
      * [KtoxPanoramaPlugin] in the consuming project.
      *
@@ -96,7 +96,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val xmlUtilsClass =
                 runCatching { loader.loadClass("com.isycat.ktox.panorama.XMLUtils") }.getOrElse {
                     error(
-                        "XMLUtils class not found — ensure com.isycat.ktox:Dota-panorama-layout-dsl is " +
+                        "XMLUtils class not found — ensure com.isycat.ktox:dota-panorama-layout-dsl is " +
                             "on the dotaXmlDslClasspath. Cause: $it",
                     )
                 }
@@ -105,7 +105,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     .firstOrNull { m -> m.name == "toXmlString" && m.parameterCount == 1 }
                     ?: error(
                         "XMLUtils.toXmlString(File) not found in ${xmlUtilsClass.name} — " +
-                            "check Dota-panorama-layout-dsl version.",
+                            "check dota-panorama-layout-dsl version.",
                     )
 
             return { file -> method.invoke(null, file) as String }

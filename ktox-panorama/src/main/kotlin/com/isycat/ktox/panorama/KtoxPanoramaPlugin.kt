@@ -50,7 +50,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         ext.stylesOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/styles/custom_game"))
 
         // dotaXmlDslClasspath: resolvable configuration that provides XMLUtils and the
-        // Kotlin Scripting runtime from com.isycat.ktox:Dota-panorama-layout-dsl.
+        // Kotlin Scripting runtime from com.isycat.ktox:dota-panorama-layout-dsl.
         // Resolved lazily — only when compileDotaXmlKts actually executes.
         val dslClasspathConfig =
             project.configurations.create("dotaXmlDslClasspath") {
@@ -58,15 +58,15 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 it.isCanBeConsumed = false
                 it.isVisible = false
                 it.description =
-                    "Classpath for com.isycat.ktox:Dota-panorama-layout-dsl used by compileDotaXmlKts."
+                    "Classpath for com.isycat.ktox:dota-panorama-layout-dsl used by compileDotaXmlKts."
             }
-        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:Dota-panorama-layout-dsl:0.0.12")
+        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:0.0.12")
 
         // Also add the DSL library to compileOnly so that IntelliJ can resolve DSL symbols
         // and provide code completions inside *.dota.xml.kts files without requiring
         // consumers to declare the dependency manually in their build scripts.
         project.plugins.withId("java") {
-            project.dependencies.add("compileOnly", "com.isycat.ktox:Dota-panorama-layout-dsl:0.0.12")
+            project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:0.0.12")
         }
 
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
@@ -94,7 +94,8 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // compilePanoramaSass: Compile .sass/.scss files from stylesSourceDir to an intermediate
         // directory using the io.freefair.sass-java plugin's SassCompile task type.
         project.pluginManager.apply("io.freefair.sass-java")
-        val sassCompiledDir = project.layout.buildDirectory.dir("generated/panorama/sass-compiled/custom_game")
+        val sassCompiledDir =
+            project.layout.buildDirectory.dir("generated/panorama/sass-compiled/custom_game")
         val compileSass =
             project.tasks.register("compilePanoramaSass", SassCompile::class.java) { task ->
                 task.source(ext.stylesSourceDir)
