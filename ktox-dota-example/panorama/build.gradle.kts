@@ -1,17 +1,12 @@
-import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
-
 plugins {
-    kotlin("jvm") version "2.3.10"
+    kotlin("jvm")
     id("com.isycat.ktox-panorama")
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
+    val dotaTypesVersion: String by project
     compileOnly("com.isycat:ktox-js")
-    implementation("com.isycat.dota:panorama-types:0.0.12")
+    implementation("com.isycat.dota:panorama-types:$dotaTypesVersion")
 }
 
 ktoxPanorama {

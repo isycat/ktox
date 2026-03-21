@@ -1,11 +1,13 @@
 package com.isycat.ktox.panorama
 
+import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import io.freefair.gradle.plugins.sass.SassCompile
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
 
 /**
@@ -65,11 +67,16 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             }
         project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
 
-        // Also add the DSL library to compileOnly so that IntelliJ can resolve DSL symbols
-        // and provide code completions inside *.dota.xml.kts files without requiring
-        // consumers to declare the dependency manually in their build scripts.
+        // Also add the DSL library and its layout-kts base to compileOnly so that IntelliJ
+        // can resolve DSL symbols and provide code completions inside *.dota.xml.kts files,
+        // and so that helper .kt files in src/main/kotlin or src/main/layout can use DSL types
+        // (Panel, Label, etc. inherit BasePanoramaScope from panorama-layout-kts).
+        //
+        // panorama-layout-kts is NOT pulled in at compile time through dota-panorama-layout-dsl
+        // or panorama-types (both only expose it in the runtimeElements variant).
         project.plugins.withId("java") {
             project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
+            project.dependencies.add("compileOnly", "com.isycat.ktox:panorama-layout-kts:$DSL_VERSION")
         }
 
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
@@ -80,7 +87,51 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.outputDir.convention(ext.layoutOutputDir)
                 task.dslClasspath.from(dslClasspathConfig)
                 task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
+
+                // ── Benchmark timing ──────────────────────────────────────────────────
+                var startMs = 0L
+                task.doFirst { startMs = System.currentTimeMillis() }
+                task.doLast { t ->
+                    t.logger.lifecycle(
+                        "[ktox benchmark] compileDotaXmlKts: ${System.currentTimeMillis() - startMs}ms",
+                    )
+                }
             }
+
+        // Wire compiled project classes to compileDotaXmlKts so that .dota.xml.kts scripts
+        // can import helpers defined in src/main/kotlin and src/main/layout.
+        project.plugins.withId("java") {
+            val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
+            val mainSourceSet = sourceSets.getByName("main")
+
+            // Include the layout source directory in the Kotlin compilation so that .kt
+            // files placed alongside .dota.xml.kts scripts are compiled and importable.
+            // Use the Kotlin source set extension (addded by the Kotlin Gradle plugin) so
+            // that KotlinCompile sees the extra sources.
+            @Suppress("UNCHECKED_CAST")
+            val kotlinSrcDirSet =
+                mainSourceSet.extensions.findByName("kotlin")
+                    as? org.gradle.api.file.SourceDirectorySet
+            kotlinSrcDirSet?.srcDir(ext.layoutSourceDir)
+
+            compileDotaXmlKts.configure { task ->
+                // Compiled classes from the project's main source set are needed so that
+                // the Kotlin script compiler can resolve imported symbols.
+                task.scriptExtraClasspath.from(mainSourceSet.output.classesDirs)
+                task.dependsOn("compileKotlin")
+            }
+        }
+
+        // Benchmark timing for transpileKotlinToV8Js (panorama JS transpilation).
+        project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
+            var startMs = 0L
+            task.doFirst { startMs = System.currentTimeMillis() }
+            task.doLast { t ->
+                t.logger.lifecycle(
+                    "[ktox benchmark] transpileKotlinToV8Js: ${System.currentTimeMillis() - startMs}ms",
+                )
+            }
+        }
 
         // copyPanoramaLayout: Sync layout source → layoutOutputDir.
         // Sync so that deleted source files are also removed from the destination.

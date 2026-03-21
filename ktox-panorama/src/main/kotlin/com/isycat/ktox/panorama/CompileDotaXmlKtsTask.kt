@@ -12,6 +12,7 @@ import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
 import java.net.URLClassLoader
+import java.net.URL
 
 /**
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
@@ -54,6 +55,16 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
     @get:Classpath
     abstract val dslClasspath: ConfigurableFileCollection
 
+    /**
+     * Compiled class directories and JARs from the consuming project's main source set.
+     * Added to the URLClassLoader so that `.dota.xml.kts` scripts can import functions and
+     * classes defined in the project's `src/main/kotlin` and `src/main/layout` directories.
+     *
+     * Wired by [KtoxPanoramaPlugin] from `sourceSets.main.output.classesDirs`.
+     */
+    @get:Classpath
+    abstract val scriptExtraClasspath: ConfigurableFileCollection
+
     @TaskAction
     fun compile() {
         val srcDir = sourceDir.get().asFile
@@ -69,7 +80,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
         outDir.mkdirs()
 
-        val scriptEvaluator = resolveXmlUtilsMethod(dslClasspath.files)
+        val scriptEvaluator = resolveXmlUtilsMethod(dslClasspath.files, scriptExtraClasspath.files)
 
         for (ktsFile in ktsFiles) {
             val xmlString =
@@ -126,8 +137,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
          * classes are loaded fresh from [classpath] while still sharing the JDK and Kotlin
          * runtime with the Gradle build.
          */
-        fun resolveXmlUtilsMethod(classpath: Set<File>): (File) -> String {
-            val urls = classpath.map { it.toURI().toURL() }.toTypedArray()
+        fun resolveXmlUtilsMethod(classpath: Set<File>, extraClasspath: Set<File> = emptySet()): (File) -> String {
+            val urls: Array<URL> = (classpath + extraClasspath)
+                .filter { it.exists() }
+                .map { it.toURI().toURL() }.toTypedArray()
             val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
 
             // Set the thread context classloader for the entire setup phase so that any
@@ -153,6 +166,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val identityMapThreadLocal: ThreadLocal<*>
             val toXmlString: java.lang.reflect.Method
             val dslNodeClass: Class<*>
+            val getSeverityMethod: java.lang.reflect.Method
+            val renderMethod: java.lang.reflect.Method
+            val severityDebug: Any
+            val severityInfo: Any
 
             try {
                 // ── Scripting host ─────────────────────────────────────────────────────
@@ -195,6 +212,26 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     loader
                         .loadClass("kotlin.script.experimental.api.ResultWithDiagnostics")
                         .getMethod("getReports")
+
+                // ── ScriptDiagnostic severity filtering ───────────────────────────────
+                // Used to suppress DEBUG/INFO noise (JDK module loading, JVM setup) and
+                // only surface WARNING/ERROR/FATAL messages to the user.
+                val scriptDiagnosticClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptDiagnostic")
+                getSeverityMethod = scriptDiagnosticClass.getMethod("getSeverity")
+                // render(withSeverity=true, withLocation=true, withException=true, withStackTrace=false)
+                renderMethod =
+                    scriptDiagnosticClass.getMethod(
+                        "render",
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                        Boolean::class.javaPrimitiveType!!,
+                    )
+                val severityClass =
+                    loader.loadClass("kotlin.script.experimental.api.ScriptDiagnostic\$Severity")
+                severityDebug = severityClass.getField("DEBUG").get(null)
+                severityInfo = severityClass.getField("INFO").get(null)
 
                 val evaluationResultClass =
                     loader.loadClass("kotlin.script.experimental.api.EvaluationResult")
@@ -309,8 +346,20 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
                     if (!successClass.isInstance(result)) {
                         @Suppress("UNCHECKED_CAST")
-                        val reports = getReports.invoke(result) as List<*>
-                        error("Script evaluation failed for ${file.name}: ${reports.joinToString("\n")}")
+                        val allReports = getReports.invoke(result) as List<*>
+                        // Filter to WARNING/ERROR/FATAL — skip DEBUG/INFO noise (JDK module
+                        // loading messages, JVM setup details, etc.).
+                        val significant = allReports.filter { report ->
+                            if (report == null) return@filter false
+                            val sev = getSeverityMethod.invoke(report)
+                            sev != severityDebug && sev != severityInfo
+                        }
+                        val reportText =
+                            (significant.ifEmpty { allReports }).joinToString("\n") { report ->
+                                if (report == null) "null"
+                                else renderMethod.invoke(report, true, true, true, false) as String
+                            }
+                        error("Failed to compile ${file.name}:\n$reportText")
                     }
 
                     val evalResult = successGetValue.invoke(result)
