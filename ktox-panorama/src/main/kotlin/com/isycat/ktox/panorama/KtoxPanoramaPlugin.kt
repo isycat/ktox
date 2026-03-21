@@ -9,6 +9,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
+import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 /**
  * Gradle plugin that adds Kotlin-to-Panorama JS transpilation support for Dota 2 addon UI.
@@ -104,15 +105,15 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             val sourceSets = project.extensions.getByType(SourceSetContainer::class.java)
             val mainSourceSet = sourceSets.getByName("main")
 
-            // Include the layout source directory in the Kotlin compilation so that .kt
-            // files placed alongside .dota.xml.kts scripts are compiled and importable.
-            // Use the Kotlin source set extension (addded by the Kotlin Gradle plugin) so
-            // that KotlinCompile sees the extra sources.
-            @Suppress("UNCHECKED_CAST")
-            val kotlinSrcDirSet =
-                mainSourceSet.extensions.findByName("kotlin")
-                    as? org.gradle.api.file.SourceDirectorySet
-            kotlinSrcDirSet?.srcDir(ext.layoutSourceDir)
+            // Add layout/kotlin sources to the Kotlin compile source set so that helper .kt
+            // files placed under src/main/layout/kotlin are compiled and available to scripts.
+            // In KGP 2.x (K2), modifying the Java source set's "kotlin" extension is no longer
+            // sufficient; we must add the directory through KotlinJvmProjectExtension instead.
+            project.extensions.findByType(KotlinJvmProjectExtension::class.java)
+                ?.sourceSets
+                ?.findByName("main")
+                ?.kotlin
+                ?.srcDir(ext.layoutSourceDir.map { it.dir("kotlin") })
 
             compileDotaXmlKts.configure { task ->
                 // Compiled classes from the project's main source set are needed so that
@@ -140,6 +141,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             project.tasks.register("copyPanoramaLayout", Sync::class.java) { task ->
                 task.from(ext.layoutSourceDir) { spec ->
                     spec.exclude("**/*.dota.xml.kts")
+                    spec.exclude("**/*.kt")
                 }
                 task.into(ext.layoutOutputDir)
                 task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
