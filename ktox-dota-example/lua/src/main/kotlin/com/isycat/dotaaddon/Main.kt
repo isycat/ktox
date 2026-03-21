@@ -15,9 +15,7 @@ fun getActivePlayers(): List<PlayerController> =
     (0..PlayerResource.playerCount)
         .filter { PlayerResource.isValidPlayer(it) }
         .map { PlayerID(it) }
-        .map { PlayerResource.getPlayer(it) }
-        .filter { it != null }
-        .map { it as PlayerController }
+        .mapNotNull { PlayerResource.getPlayer(it) }
         .filter { it.isPlayer }
         .filter { it.isAlive }
         .filter { it.assignedHero.isAlive }
