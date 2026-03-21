@@ -11,7 +11,6 @@ repositories {
 
 dependencies {
     implementation("com.isycat.dota:lua-types:0.0.12")
-    implementation("com.isycat:ktox-annotations:0.1.0")
     compileOnly("com.isycat:ktox-lua")
 }
 
