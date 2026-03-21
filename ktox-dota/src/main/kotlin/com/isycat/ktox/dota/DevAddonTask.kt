@@ -347,7 +347,7 @@ abstract class DevAddonTask : DefaultTask() {
             }
             logger.lifecycle("[ktox dev] Panorama: initial build complete \u2014 watching for changes\u2026")
 
-            // Resolve XMLUtils.toXmlString(File) once per watcher session using the DSL
+            // Resolve XmlUtils.toXmlString(DslNode<*>) once per watcher session using the DSL
             // library JARs from dotaXmlDslClasspath.  Null when the DSL classpath is empty
             // or the class/method cannot be found — .dota.xml.kts hot reload is silently
             // skipped in that case.
@@ -356,7 +356,7 @@ abstract class DevAddonTask : DefaultTask() {
                     runCatching { CompileDotaXmlKtsTask.resolveXmlUtilsMethod(dslClasspath) }
                         .getOrElse { e ->
                             logger.warn(
-                                "[ktox dev] Panorama: XMLUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
+                                "[ktox dev] Panorama: XmlUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
                             )
                             null
                         }
@@ -428,8 +428,10 @@ abstract class DevAddonTask : DefaultTask() {
      * Compiles a single `.dota.xml.kts` layout script and writes the resulting `.xml` file,
      * then mirrors it to [syncDir] if configured.
      *
-     * [toXmlString] is the pre-resolved `XMLUtils.toXmlString(File)` method obtained via
-     * [CompileDotaXmlKtsTask.resolveXmlUtilsMethod].  When `null` (DSL classpath unavailable),
+     * [toXmlString] is the pre-resolved script evaluator obtained via
+     * [CompileDotaXmlKtsTask.resolveXmlUtilsMethod] — it evaluates the `.dota.xml.kts` script
+     * with the Kotlin scripting host and serializes the collected `DslNode` tree to XML via
+     * `XmlUtils.toXmlString(DslNode<*>)`.  When `null` (DSL classpath unavailable),
      * this function logs a warning and returns without writing any output.
      */
     private fun compileDotaXmlKtsFile(
