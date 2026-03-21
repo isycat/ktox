@@ -6,6 +6,7 @@ import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
 import com.isycat.ktox.dota.DevAddonTask.Companion.DEBOUNCE_MS
 import com.isycat.ktox.js.KotlinToJsWatchSession
 import com.isycat.ktox.lua.KotlinToLuaWatchSession
+import com.isycat.ktox.panorama.CompileDotaXmlKtsTask
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -140,6 +141,16 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaLayoutOutputDir: DirectoryProperty
 
     /**
+     * Classpath of `com.isycat.ktox:Dota-panorama-layout-dsl` (and its transitive deps).
+     * Resolved from the `dotaXmlDslClasspath` configuration of the panorama sub-project.
+     * Declared as `@Classpath` so Gradle resolves it during input fingerprinting (on the
+     * Gradle execution thread) before this task's action runs — allowing the action to
+     * safely read `.files` from its daemon watcher thread.
+     */
+    @get:Classpath
+    abstract val panoramaDslClasspath: ConfigurableFileCollection
+
+    /**
      * Root project content directory — the single source of truth for all addon content
      * (committed static assets + gitignored generated panorama outputs).
      *
@@ -190,6 +201,12 @@ abstract class DevAddonTask : DefaultTask() {
             } else {
                 emptySet()
             }
+        val resolvedPanoramaDslClasspath: Set<File> =
+            if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
+                panoramaDslClasspath.files
+            } else {
+                emptySet()
+            }
         val resolvedPanoramaSourceDirs: List<File> =
             if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
                 panoramaSourceDirectories.files.filter { it.isDirectory }
@@ -210,7 +227,7 @@ abstract class DevAddonTask : DefaultTask() {
         if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
-                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaSourceDirs) },
+                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaDslClasspath, resolvedPanoramaSourceDirs) },
                     "ktox-dev-panorama",
                 ).also { it.isDaemon = true }
         }
@@ -293,6 +310,7 @@ abstract class DevAddonTask : DefaultTask() {
 
     private fun runPanoramaWatcher(
         classpath: Set<File>,
+        dslClasspath: Set<File>,
         sourceDirs: List<File>,
     ) {
         if (!panoramaOutputDirectory.isPresent) {
@@ -328,6 +346,23 @@ abstract class DevAddonTask : DefaultTask() {
                 contentDir.mirrorTo(syncDir)
             }
             logger.lifecycle("[ktox dev] Panorama: initial build complete \u2014 watching for changes\u2026")
+
+            // Resolve XMLUtils.toXmlString(File) once per watcher session using the DSL
+            // library JARs from dotaXmlDslClasspath.  Null when the DSL classpath is empty
+            // or the class/method cannot be found — .dota.xml.kts hot reload is silently
+            // skipped in that case.
+            val toXmlString: ((File) -> String)? =
+                if (layoutSrcDir != null && layoutOutDir != null && dslClasspath.isNotEmpty()) {
+                    runCatching { CompileDotaXmlKtsTask.resolveXmlUtilsMethod(dslClasspath) }
+                        .getOrElse { e ->
+                            logger.warn(
+                                "[ktox dev] Panorama: XMLUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
+                            )
+                            null
+                        }
+                } else {
+                    null
+                }
 
             // Watch both the Kotlin source dirs (for .kt transpilation) and the layout
             // source dir (for .dota.xml.kts compilation), if configured.
@@ -369,7 +404,7 @@ abstract class DevAddonTask : DefaultTask() {
                     for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
                         logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
                         val start = System.currentTimeMillis()
-                        compileDotaXmlKtsFile(file, layoutSrcDir, layoutOutDir, contentDir, syncDir)
+                        compileDotaXmlKtsFile(file, layoutSrcDir, layoutOutDir, contentDir, syncDir, toXmlString)
                         val elapsed = System.currentTimeMillis() - start
                         logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
                     }
@@ -390,9 +425,12 @@ abstract class DevAddonTask : DefaultTask() {
     }
 
     /**
-     * Compiles a single `.dota.xml.kts` layout script and writes the resulting `.xml` file.
-     * Uses [XMLUtils][com.isycat.ktox.panorama.XMLUtils] from `Dota-panorama-layout-dsl`
-     * via reflection, mirroring the same logic as [CompileDotaXmlKtsTask].
+     * Compiles a single `.dota.xml.kts` layout script and writes the resulting `.xml` file,
+     * then mirrors it to [syncDir] if configured.
+     *
+     * [toXmlString] is the pre-resolved `XMLUtils.toXmlString(File)` method obtained via
+     * [CompileDotaXmlKtsTask.resolveXmlUtilsMethod].  When `null` (DSL classpath unavailable),
+     * this function logs a warning and returns without writing any output.
      */
     private fun compileDotaXmlKtsFile(
         ktsFile: File,
@@ -400,21 +438,15 @@ abstract class DevAddonTask : DefaultTask() {
         layoutOutDir: File,
         contentDir: File?,
         syncDir: File?,
+        toXmlString: ((File) -> String)?,
     ) {
-        val xmlUtilsClass =
-            runCatching { Class.forName("com.isycat.ktox.panorama.XMLUtils") }.getOrElse {
-                logger.warn("[ktox dev] Panorama: XMLUtils not found \u2014 skipping ${ktsFile.name}. $it")
-                return
-            }
-        val method =
-            xmlUtilsClass.methods.firstOrNull { it.name == "toXmlString" && it.parameterCount == 1 }
-                ?: run {
-                    logger.warn("[ktox dev] Panorama: XMLUtils.toXmlString not found \u2014 skipping ${ktsFile.name}")
-                    return
-                }
+        if (toXmlString == null) {
+            logger.warn("[ktox dev] Panorama: DSL classpath not available \u2014 skipping ${ktsFile.name}")
+            return
+        }
 
         val xmlString =
-            runCatching { method.invoke(null, ktsFile) as String }.getOrElse {
+            runCatching { toXmlString(ktsFile) }.getOrElse {
                 logger.error("[ktox dev] Panorama: failed to compile ${ktsFile.name}: ${it.cause ?: it}")
                 return
             }

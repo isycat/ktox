@@ -238,6 +238,11 @@ class DotaAddonPlugin : Plugin<Project> {
                         task.panoramaLayoutSourceDir.convention(panoExt.layoutSourceDir)
                         task.panoramaLayoutOutputDir.convention(panoExt.layoutOutputDir)
                     }
+                // Wire the DSL classpath so that .dota.xml.kts hot-path recompile uses
+                // the correct URLClassLoader rather than the plugin's own classloader.
+                task.panoramaDslClasspath.from(
+                    panoProject.configurations.named("dotaXmlDslClasspath"),
+                )
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->
