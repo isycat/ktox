@@ -1,6 +1,8 @@
 package com.isycat.dotaaddon.panorama
 
-import com.isycat.dota.panorama.*
+import com.isycat.dota.panorama.Button
+import com.isycat.dota.panorama.Label
+import com.isycat.dota.panorama.Panel
 
 fun unitCardWrapperCardPanel2() =
     Panel(classes = "UnitCardZXC", hittest = false) {
