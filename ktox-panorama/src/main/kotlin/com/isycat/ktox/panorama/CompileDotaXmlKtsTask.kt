@@ -1,6 +1,7 @@
 package com.isycat.ktox.panorama
 
 import org.gradle.api.DefaultTask
+import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.CacheableTask
@@ -83,10 +84,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
         val scriptEvaluator = resolveXmlUtilsMethod(dslClasspath.files, scriptExtraClasspath.files)
 
         for (ktsFile in ktsFiles) {
-            val xmlString =
-                runCatching { scriptEvaluator(ktsFile) }.getOrElse {
-                    error("Failed to compile ${ktsFile.name}: ${it.cause ?: it}")
-                }
+            val xmlString = scriptEvaluator(ktsFile)
 
             // Strip ".dota.xml.kts" → "<basename>.xml"
             val outputName = ktsFile.name.removeSuffix(".dota.xml.kts") + ".xml"
@@ -348,18 +346,27 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         @Suppress("UNCHECKED_CAST")
                         val allReports = getReports.invoke(result) as List<*>
                         // Filter to WARNING/ERROR/FATAL — skip DEBUG/INFO noise (JDK module
-                        // loading messages, JVM setup details, etc.).
+                        // loading messages, JVM setup details, etc.) and the obsolete
+                        // -Xcontext-receivers deprecation warning that comes from the DSL
+                        // library's PanoramaScriptCompilationConfiguration.  That flag is
+                        // in the library's own compiler args; we can't change it here, but
+                        // we can suppress the noisy diagnostic until the library is updated.
                         val significant = allReports.filter { report ->
                             if (report == null) return@filter false
                             val sev = getSeverityMethod.invoke(report)
-                            sev != severityDebug && sev != severityInfo
+                            if (sev == severityDebug || sev == severityInfo) return@filter false
+                            val rendered = renderMethod.invoke(report, false, false, false, false) as String
+                            val isContextReceiversWarning = rendered.contains("Xcontext-receivers") ||
+                                rendered.contains("context receivers")
+                            !isContextReceiversWarning
                         }
                         val reportText =
                             (significant.ifEmpty { allReports }).joinToString("\n") { report ->
                                 if (report == null) "null"
-                                else renderMethod.invoke(report, true, true, true, false) as String
+                                // withSeverity=true, withLocation=true, withException=true, withStackTrace=true
+                                else renderMethod.invoke(report, true, true, true, true) as String
                             }
-                        error("Failed to compile ${file.name}:\n$reportText")
+                        throw GradleException("Failed to compile ${file.name}:\n$reportText")
                     }
 
                     val evalResult = successGetValue.invoke(result)
@@ -368,7 +375,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     // The script's last expression is the root {} constructor call.
                     // Its value is the `root` instance stored as ResultValue.Value.value.
                     if (!resultValueValueClass.isInstance(returnValue)) {
-                        error(
+                        throw GradleException(
                             "Script ${file.name} did not produce a value result — " +
                                 "ensure the script body ends with a top-level root { } expression.",
                         )
@@ -378,17 +385,17 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     // After root{} returns, its DslNode lives only in DslContext.identityMap.
                     @Suppress("UNCHECKED_CAST")
                     val identityMap = identityMapThreadLocal.get() as? Map<*, *>
-                        ?: error("DslContext.identityMap is null for ${file.name} — DslContext was not initialized")
+                        ?: throw GradleException("DslContext.identityMap is null for ${file.name} — DslContext was not initialized")
 
                     val rootDslNode =
                         identityMap[rootElement]
-                            ?: error(
+                            ?: throw GradleException(
                                 "root DslNode not found in DslContext.identityMap for ${file.name} — " +
                                     "ensure the script body ends with a top-level root { } expression.",
                             )
 
                     if (!dslNodeClass.isInstance(rootDslNode)) {
-                        error("Unexpected type in DslContext.identityMap for ${file.name}: ${rootDslNode.javaClass}")
+                        throw GradleException("Unexpected type in DslContext.identityMap for ${file.name}: ${rootDslNode.javaClass}")
                     }
 
                     toXmlString.invoke(null, rootDslNode) as String

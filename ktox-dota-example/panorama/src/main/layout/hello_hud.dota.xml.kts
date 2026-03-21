@@ -1,4 +1,5 @@
 import com.isycat.dotaaddon.panorama.unitCardWrapperCardPanel
+import com.isycat.dotaaddon.panorama.unitCardWrapperCardPanel2
 
 root {
     scripts {
