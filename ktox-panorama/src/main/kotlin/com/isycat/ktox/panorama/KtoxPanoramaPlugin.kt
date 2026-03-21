@@ -38,6 +38,9 @@ import org.gradle.api.tasks.Sync
  * Plugin id: `com.isycat.ktox-panorama`
  */
 class KtoxPanoramaPlugin : Plugin<Project> {
+    // com.isycat.ktox:dota-panorama-layout-dsl:0.0.12
+    private val DSL_VERSION = "0.0.12"
+
     override fun apply(project: Project) {
         project.pluginManager.apply("com.isycat.ktox.js.v8")
 
@@ -60,13 +63,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 it.description =
                     "Classpath for com.isycat.ktox:dota-panorama-layout-dsl used by compileDotaXmlKts."
             }
-        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:0.0.12")
+        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
 
         // Also add the DSL library to compileOnly so that IntelliJ can resolve DSL symbols
         // and provide code completions inside *.dota.xml.kts files without requiring
         // consumers to declare the dependency manually in their build scripts.
         project.plugins.withId("java") {
-            project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:0.0.12")
+            project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
         }
 
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
