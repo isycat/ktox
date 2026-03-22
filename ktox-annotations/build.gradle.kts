@@ -12,11 +12,11 @@ mavenCentralPublishing {
     groupId = "com.isycat"
     name = "ktox Annotations"
     description = "Annotations for Kotlin-to-X transpilers"
-    url = "https://github.com/isycat/KotlinToLua"
+    url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
         name = "Apache-2.0"
-        url = "https://github.com/isycat/KotlinToLua"
+        url = "https://github.com/isycat/ktox/blob/main/ktox-annotations/LICENSE"
     }
 }
 

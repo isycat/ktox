@@ -1,7 +1,7 @@
 site_name: ktox-cpp
 site_description: Kotlin-to-C++ transpiler — Language Coverage Reference
 site_url: https://isycat.github.io/ktox-cpp-docs/
-repo_url: https://github.com/isycat/KotlinToLua
+repo_url: https://github.com/isycat/ktox
 #repo_name: GitHub
 
 theme:
