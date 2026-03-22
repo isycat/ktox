@@ -67,7 +67,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             project.configurations.create("dotaXmlDslClasspath") {
                 it.isCanBeResolved = true
                 it.isCanBeConsumed = false
-                it.isVisible = false
+                // it.isVisible = false // Deprecated; does nothing
                 it.description =
                     "Classpath for com.isycat.ktox:dota-panorama-layout-dsl used by compileDotaXmlKts."
             }
