@@ -52,6 +52,14 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
+            // ── Benchmark timing ──────────────────────────────────────────────────────
+            var startMs = 0L
+            task.doFirst { startMs = System.currentTimeMillis() }
+            task.doLast { t ->
+                t.logger.lifecycle(
+                    "[ktox benchmark] transpileKotlinToLua: ${System.currentTimeMillis() - startMs}ms",
+                )
+            }
         }
 
         project.tasks.register("runLua", RunLuaTask::class.java) { task ->

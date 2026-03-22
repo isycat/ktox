@@ -8,7 +8,8 @@ repositories {
 }
 
 dependencies {
-    implementation("com.isycat.dota:lua-types:0.0.9")
+    val dotaLuaTypesVersion: String by project
+    implementation("com.isycat.dota:lua-types:$dotaLuaTypesVersion")
     implementation("com.isycat:ktox-annotations:0.1.0")
     compileOnly("com.isycat:ktox-lua")
 }
