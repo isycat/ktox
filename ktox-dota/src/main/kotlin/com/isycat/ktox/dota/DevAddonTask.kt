@@ -357,6 +357,10 @@ abstract class DevAddonTask : DefaultTask() {
         scriptExtraClasspath: Set<File>,
         sourceDirs: List<File>,
     ) {
+        fun String.isSass() = this in setOf("scss", "sass")
+
+        fun String.isSassOrCss() = this in setOf("css", "scss", "sass")
+
         if (!panoramaOutputDirectory.isPresent) {
             logger.warn("[ktox dev] Panorama: outputDirectory not configured \u2014 skipping.")
             return
@@ -560,7 +564,7 @@ abstract class DevAddonTask : DefaultTask() {
                         }
                         if (compileSassFile != null) {
                             for (file in changed.filter {
-                                (it.extension == "sass" || it.extension == "scss") &&
+                                it.extension.isSass() &&
                                     it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
                             }) {
                                 logger.lifecycle("[ktox dev] Panorama: compiling style ${file.name}\u2026")
@@ -595,26 +599,21 @@ abstract class DevAddonTask : DefaultTask() {
                                     }
                             }
                         }
-                        for (file in deleted.filter {
-                            (it.extension == "css" || it.extension == "sass" || it.extension == "scss") &&
-                                it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
-                        }) {
-                            val rel = file.relativeTo(stylesSrcDir)
-                            val outName =
-                                if (file.extension == "css") {
-                                    rel.path
-                                } else {
-                                    File(rel.parent ?: ".", file.nameWithoutExtension + ".css").path
+                        deleted
+                            .filter { it.extension.isSassOrCss() }
+                            .filter { it.canonicalPath.startsWith(stylesSrcDir.canonicalPath) }
+                            .filter { it.extension != "map" }
+                            .map { it.relativeTo(stylesSrcDir) }
+                            .forEach { rel ->
+                                val outFile = File(stylesOutDir, rel.path)
+                                outFile.delete()
+                                logger.lifecycle(
+                                    "[ktox dev] Panorama: removed style output for deleted ${rel.name}",
+                                )
+                                if (contentDir != null && syncDir != null) {
+                                    File(syncDir, outFile.relativeTo(contentDir).path).delete()
                                 }
-                            val outFile = File(stylesOutDir, outName)
-                            outFile.delete()
-                            logger.lifecycle(
-                                "[ktox dev] Panorama: removed style output for deleted ${file.name}",
-                            )
-                            if (contentDir != null && syncDir != null) {
-                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
                             }
-                        }
                     }
                 }
             } finally {

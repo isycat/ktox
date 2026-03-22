@@ -173,7 +173,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             project.tasks.register("copyPanoramaStyles", Sync::class.java) { task ->
                 // Copy plain CSS files (skip sass/scss — those are handled by compilePanoramaSass).
                 task.from(ext.stylesSourceDir) { spec ->
-                    spec.exclude("**/*.sass", "**/*.scss")
+                    spec.exclude("**/*.sass", "**/*.scss", "**/*.css.map")
                 }
                 // Include compiled CSS produced by compilePanoramaSass.
                 task.from(compileSass.flatMap { it.destinationDir })
