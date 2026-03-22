@@ -1,4 +1,4 @@
-name: Deploy lua docs
+name: Deploy cpp docs
 
 on:
     push:
