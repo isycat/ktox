@@ -15,7 +15,7 @@ root {
     snippets {
         snippet(name = "UnitCardWrapper") {
             unitCardWrapperCardPanel()
-            // for real this better work now okay
+            // for real this better work now okaaaaay
             unitCardWrapperCardPanel2()
         }
 

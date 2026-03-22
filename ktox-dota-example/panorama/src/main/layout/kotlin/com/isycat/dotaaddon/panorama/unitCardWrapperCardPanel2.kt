@@ -5,7 +5,7 @@ import com.isycat.dota.panorama.Label
 import com.isycat.dota.panorama.Panel
 
 fun unitCardWrapperCardPanel2() =
-    Panel(classes = "UnitCardZXC", hittest = false) {
+    Panel(classes = "UnitCardZXCTWO", hittest = false) {
         Panel(classes = "CardTransformWrapper", id = "CardTransformWrapperX", hittest = false) {
             Label(id = "CardQuantity", hittest = false)
             Button(classes = "ShopItem", id = "ShopItemX")
