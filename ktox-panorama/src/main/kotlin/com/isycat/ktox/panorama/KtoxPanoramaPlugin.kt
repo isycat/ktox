@@ -175,8 +175,10 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.from(ext.stylesSourceDir) { spec ->
                     spec.exclude("**/*.sass", "**/*.scss", "**/*.css.map")
                 }
-                // Include compiled CSS produced by compilePanoramaSass.
-                task.from(compileSass.flatMap { it.destinationDir })
+                // Include compiled CSS produced by compilePanoramaSass (skip source maps).
+                task.from(compileSass.flatMap { it.destinationDir }) { spec ->
+                    spec.exclude("**/*.css.map")
+                }
                 task.into(ext.stylesOutputDir)
                 task.dependsOn(compileSass)
                 task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
