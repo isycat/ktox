@@ -48,11 +48,17 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
         val ext = project.extensions.create("ktoxPanorama", KtoxPanoramaExtension::class.java)
 
-        ext.outputDirectory.convention(project.layout.buildDirectory.dir("generated/panorama/scripts/custom_game"))
+        ext.outputDirectory.convention(
+            project.layout.buildDirectory.dir("generated/panorama/scripts/custom_game"),
+        )
         ext.layoutSourceDir.convention(project.layout.projectDirectory.dir("src/main/layout"))
         ext.stylesSourceDir.convention(project.layout.projectDirectory.dir("src/main/styles"))
-        ext.layoutOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/layout/custom_game"))
-        ext.stylesOutputDir.convention(project.layout.buildDirectory.dir("generated/panorama/styles/custom_game"))
+        ext.layoutOutputDir.convention(
+            project.layout.buildDirectory.dir("generated/panorama/layout/custom_game"),
+        )
+        ext.stylesOutputDir.convention(
+            project.layout.buildDirectory.dir("generated/panorama/styles/custom_game"),
+        )
 
         // dotaXmlDslClasspath: resolvable configuration that provides XMLUtils and the
         // Kotlin Scripting runtime from com.isycat.ktox:dota-panorama-layout-dsl.
@@ -65,7 +71,10 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 it.description =
                     "Classpath for com.isycat.ktox:dota-panorama-layout-dsl used by compileDotaXmlKts."
             }
-        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:$dslVersion")
+        project.dependencies.add(
+            "dotaXmlDslClasspath",
+            "com.isycat.ktox:dota-panorama-layout-dsl:$dslVersion",
+        )
 
         // Also add the DSL library and its layout-kts base to compileOnly so that IntelliJ
         // can resolve DSL symbols and provide code completions inside *.dota.xml.kts files,
@@ -86,7 +95,12 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.sourceDir.convention(ext.layoutSourceDir)
                 task.outputDir.convention(ext.layoutOutputDir)
                 task.dslClasspath.from(dslClasspathConfig)
-                task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
+                task.onlyIf {
+                    ext.layoutSourceDir
+                        .get()
+                        .asFile
+                        .exists()
+                }
 
                 // ── Benchmark timing ──────────────────────────────────────────────────
                 var startMs = 0L
@@ -152,7 +166,12 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.into(ext.layoutOutputDir)
                 task.includeEmptyDirs = false
                 task.preserve { p -> p.include("**/*.xml") }
-                task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
+                task.onlyIf {
+                    ext.layoutSourceDir
+                        .get()
+                        .asFile
+                        .exists()
+                }
             }
 
         // compilePanoramaSass: Compile .sass/.scss files from stylesSourceDir to an intermediate
@@ -181,7 +200,12 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 }
                 task.into(ext.stylesOutputDir)
                 task.dependsOn(compileSass)
-                task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
+                task.onlyIf {
+                    ext.stylesSourceDir
+                        .get()
+                        .asFile
+                        .exists()
+                }
             }
 
         // compileDotaXmlKts must always run AFTER copyPanoramaLayout so that the Sync task
@@ -212,7 +236,7 @@ abstract class KtoxPanoramaExtension {
      * Directory where generated Panorama JS files are written.
      * Defaults to `<buildDir>/generated/panorama/scripts/custom_game`.
      *
-     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * When consumed via DotaAddonPlugin, this is automatically
      * redirected to `<rootProject>/content/panorama/scripts/custom_game/`.
      */
     abstract val outputDirectory: DirectoryProperty
@@ -230,7 +254,7 @@ abstract class KtoxPanoramaExtension {
      * Destination directory for Panorama layout files.
      * Defaults to `<buildDir>/generated/panorama/layout/custom_game`.
      *
-     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * When consumed via DotaAddonPlugin, this is automatically
      * redirected to `<rootProject>/content/panorama/layout/custom_game/`.
      */
     abstract val layoutOutputDir: DirectoryProperty
@@ -248,7 +272,7 @@ abstract class KtoxPanoramaExtension {
      * Destination directory for Panorama style files.
      * Defaults to `<buildDir>/generated/panorama/styles/custom_game`.
      *
-     * When consumed via [com.isycat.ktox.dota.DotaAddonPlugin], this is automatically
+     * When consumed via DotaAddonPlugin, this is automatically
      * redirected to `<rootProject>/content/panorama/styles/custom_game/`.
      */
     abstract val stylesOutputDir: DirectoryProperty
