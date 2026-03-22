@@ -41,10 +41,9 @@ import org.gradle.api.tasks.Sync
  * Plugin id: `com.isycat.ktox-panorama`
  */
 class KtoxPanoramaPlugin : Plugin<Project> {
-    // com.isycat.ktox:dota-panorama-layout-dsl:0.0.12
-    private val DSL_VERSION = "0.0.12"
-
     override fun apply(project: Project) {
+        val dslVersion = project.findProperty("dotaTypesVersion") as? String ?: "0.0.12"
+
         project.pluginManager.apply("com.isycat.ktox.js.v8")
 
         val ext = project.extensions.create("ktoxPanorama", KtoxPanoramaExtension::class.java)
@@ -66,7 +65,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 it.description =
                     "Classpath for com.isycat.ktox:dota-panorama-layout-dsl used by compileDotaXmlKts."
             }
-        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
+        project.dependencies.add("dotaXmlDslClasspath", "com.isycat.ktox:dota-panorama-layout-dsl:$dslVersion")
 
         // Also add the DSL library and its layout-kts base to compileOnly so that IntelliJ
         // can resolve DSL symbols and provide code completions inside *.dota.xml.kts files,
@@ -76,8 +75,8 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // panorama-layout-kts is NOT pulled in at compile time through dota-panorama-layout-dsl
         // or panorama-types (both only expose it in the runtimeElements variant).
         project.plugins.withId("java") {
-            project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:$DSL_VERSION")
-            project.dependencies.add("compileOnly", "com.isycat.ktox:panorama-layout-kts:$DSL_VERSION")
+            project.dependencies.add("compileOnly", "com.isycat.ktox:dota-panorama-layout-dsl:$dslVersion")
+            project.dependencies.add("compileOnly", "com.isycat.ktox:panorama-layout-kts:$dslVersion")
         }
 
         // compileDotaXmlKts: Evaluate *.dota.xml.kts DSL scripts and write the resulting
@@ -123,6 +122,9 @@ class KtoxPanoramaPlugin : Plugin<Project> {
             }
         }
 
+        // compileDotaXmlKts must always run AFTER copyPanoramaLayout — this is enforced
+        // below (after copyLayout is registered) via mustRunAfter.
+
         // Benchmark timing for transpileKotlinToV8Js (panorama JS transpilation).
         project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
             var startMs = 0L
@@ -136,14 +138,20 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
         // copyPanoramaLayout: Sync layout source → layoutOutputDir.
         // Sync so that deleted source files are also removed from the destination.
-        // .dota.xml.kts files are excluded here — they are handled by compileDotaXmlKts.
+        // .dota.xml.kts and .kt files are excluded — they are handled by compileDotaXmlKts.
+        // Compiled XML files (produced by compileDotaXmlKts) are preserved so the Sync
+        // task does not delete them.  compileDotaXmlKts is ordered to run after this task
+        // via mustRunAfter, ensuring compiled XMLs are always (re)generated after the Sync.
         val copyLayout =
             project.tasks.register("copyPanoramaLayout", Sync::class.java) { task ->
                 task.from(ext.layoutSourceDir) { spec ->
                     spec.exclude("**/*.dota.xml.kts")
                     spec.exclude("**/*.kt")
+                    spec.exclude("kotlin/**")
                 }
                 task.into(ext.layoutOutputDir)
+                task.includeEmptyDirs = false
+                task.preserve { p -> p.include("**/*.xml") }
                 task.onlyIf { ext.layoutSourceDir.get().asFile.exists() }
             }
 
@@ -173,6 +181,10 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.dependsOn(compileSass)
                 task.onlyIf { ext.stylesSourceDir.get().asFile.exists() }
             }
+
+        // compileDotaXmlKts must always run AFTER copyPanoramaLayout so that the Sync task
+        // cannot delete compiled XML outputs that were generated in a previous run.
+        compileDotaXmlKts.configure { task -> task.mustRunAfter(copyLayout) }
 
         // Wire copy/compile tasks into the assemble lifecycle task.
         // Use plugins.withId("base") so the wiring is deferred until `base` is applied —
