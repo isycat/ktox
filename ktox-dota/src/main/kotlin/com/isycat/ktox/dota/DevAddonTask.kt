@@ -6,6 +6,7 @@ import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
 import com.isycat.ktox.dota.DevAddonTask.Companion.DEBOUNCE_MS
 import com.isycat.ktox.js.KotlinToJsWatchSession
 import com.isycat.ktox.lua.KotlinToLuaWatchSession
+import com.isycat.ktox.panorama.CompileDotaXmlKtsTask
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -124,6 +125,59 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaSkipImportPackages: SetProperty<String>
 
     /**
+     * Source directory for Panorama layout files (plain `.xml` and `.dota.xml.kts`).
+     * When present, the watcher also monitors this directory and re-runs
+     * `compileDotaXmlKts` on changes to `.dota.xml.kts` files.
+     */
+    @get:Internal
+    abstract val panoramaLayoutSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for compiled Panorama layout XML.
+     * Used to locate the compiled `.xml` when mirroring a changed `.dota.xml.kts` file
+     * into [contentSyncDir].
+     */
+    @get:Internal
+    abstract val panoramaLayoutOutputDir: DirectoryProperty
+
+    /**
+     * Classpath of `com.isycat.ktox:dota-panorama-layout-dsl` (and its transitive deps).
+     * Resolved from the `dotaXmlDslClasspath` configuration of the panorama sub-project.
+     * Declared as `@Classpath` so Gradle resolves it during input fingerprinting (on the
+     * Gradle execution thread) before this task's action runs — allowing the action to
+     * safely read `.files` from its daemon watcher thread.
+     */
+    @get:Classpath
+    abstract val panoramaDslClasspath: ConfigurableFileCollection
+
+    /**
+     * Compiled class output directories for the panorama sub-project (output of
+     * `compileKotlin`).  Added to the URLClassLoader used by the `.dota.xml.kts` script
+     * compiler so that scripts can import helpers defined in `src/main/kotlin`.
+     *
+     * Declared as `@Classpath` so Gradle resolves the underlying file collection on the
+     * task execution thread before the daemon watcher threads start.
+     */
+    @get:Classpath
+    abstract val panoramaScriptExtraClasspath: ConfigurableFileCollection
+
+    /**
+     * Source directory for Panorama CSS/Sass style files.
+     * When present, the watcher also monitors this directory and copies/compiles
+     * changed style files directly to [panoramaStylesOutputDir].
+     */
+    @get:Internal
+    abstract val panoramaStylesSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for compiled Panorama style files.
+     * Used when mirroring a changed style file from [panoramaStylesSourceDir]
+     * into [contentSyncDir].
+     */
+    @get:Internal
+    abstract val panoramaStylesOutputDir: DirectoryProperty
+
+    /**
      * Root project content directory — the single source of truth for all addon content
      * (committed static assets + gitignored generated panorama outputs).
      *
@@ -174,6 +228,18 @@ abstract class DevAddonTask : DefaultTask() {
             } else {
                 emptySet()
             }
+        val resolvedPanoramaDslClasspath: Set<File> =
+            if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
+                panoramaDslClasspath.files
+            } else {
+                emptySet()
+            }
+        val resolvedPanoramaScriptExtraClasspath: Set<File> =
+            if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
+                panoramaScriptExtraClasspath.files
+            } else {
+                emptySet()
+            }
         val resolvedPanoramaSourceDirs: List<File> =
             if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
                 panoramaSourceDirectories.files.filter { it.isDirectory }
@@ -194,7 +260,14 @@ abstract class DevAddonTask : DefaultTask() {
         if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
-                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaSourceDirs) },
+                    {
+                        runPanoramaWatcher(
+                            resolvedPanoramaClasspath,
+                            resolvedPanoramaDslClasspath,
+                            resolvedPanoramaScriptExtraClasspath,
+                            resolvedPanoramaSourceDirs,
+                        )
+                    },
                     "ktox-dev-panorama",
                 ).also { it.isDaemon = true }
         }
@@ -233,7 +306,10 @@ abstract class DevAddonTask : DefaultTask() {
                 outDir = luaOutDir,
                 copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
                 logger = logger,
-                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
+                detailedPerformanceLogging =
+                    detailedPerformanceLogging.getOrElse(
+                        DETAILED_PERFORMANCE_LOGGING_DEFAULT,
+                    ),
             )
 
         session.use {
@@ -277,8 +353,14 @@ abstract class DevAddonTask : DefaultTask() {
 
     private fun runPanoramaWatcher(
         classpath: Set<File>,
+        dslClasspath: Set<File>,
+        scriptExtraClasspath: Set<File>,
         sourceDirs: List<File>,
     ) {
+        fun String.isSass() = this in setOf("scss", "sass")
+
+        fun String.isSassOrCss() = this in setOf("css", "scss", "sass")
+
         if (!panoramaOutputDirectory.isPresent) {
             logger.warn("[ktox dev] Panorama: outputDirectory not configured \u2014 skipping.")
             return
@@ -287,6 +369,14 @@ abstract class DevAddonTask : DefaultTask() {
         val panoOutDir = panoramaOutputDirectory.get().asFile
         val contentDir = if (addonContentDir.isPresent) addonContentDir.get().asFile else null
         val syncDir = if (contentSyncDir.isPresent) contentSyncDir.get().asFile else null
+        val layoutSrcDir =
+            if (panoramaLayoutSourceDir.isPresent) panoramaLayoutSourceDir.get().asFile else null
+        val layoutOutDir =
+            if (panoramaLayoutOutputDir.isPresent) panoramaLayoutOutputDir.get().asFile else null
+        val stylesSrcDir =
+            if (panoramaStylesSourceDir.isPresent) panoramaStylesSourceDir.get().asFile else null
+        val stylesOutDir =
+            if (panoramaStylesOutputDir.isPresent) panoramaStylesOutputDir.get().asFile else null
 
         val session =
             KotlinToJsWatchSession(
@@ -297,7 +387,10 @@ abstract class DevAddonTask : DefaultTask() {
                 outDir = panoOutDir,
                 useV8 = true,
                 logger = logger,
-                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
+                detailedPerformanceLogging =
+                    detailedPerformanceLogging.getOrElse(
+                        DETAILED_PERFORMANCE_LOGGING_DEFAULT,
+                    ),
             )
 
         session.use {
@@ -309,32 +402,267 @@ abstract class DevAddonTask : DefaultTask() {
             }
             logger.lifecycle("[ktox dev] Panorama: initial build complete \u2014 watching for changes\u2026")
 
-            watchBatched(sourceDirs) { changed, deleted ->
-                for (file in changed.filter { it.extension == "kt" }) {
-                    logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
-                    val start = System.currentTimeMillis()
-                    session.onFileChanged(file)
-                    val elapsed = System.currentTimeMillis() - start
-                    logger.lifecycle("[ktox dev] Panorama: re-transpiled ${file.name} in ${elapsed}ms")
-                    if (contentDir != null && syncDir != null) {
-                        val outFile = session.outputFileFor(file)
-                        if (outFile.exists()) {
-                            val rel = outFile.relativeTo(contentDir)
-                            val dest = File(syncDir, rel.path)
-                            dest.parentFile.mkdirs()
-                            outFile.copyTo(dest, overwrite = true)
+            // Resolve XmlUtils.toXmlString(DslNode<*>) once per watcher session using the DSL
+            // library JARs from dotaXmlDslClasspath.  Null when the DSL classpath is empty
+            // or the class/method cannot be found — .dota.xml.kts hot reload is silently
+            // skipped in that case.
+            val toXmlString: ((File) -> String)? =
+                if (layoutSrcDir != null && layoutOutDir != null && dslClasspath.isNotEmpty()) {
+                    runCatching {
+                        CompileDotaXmlKtsTask.resolveXmlUtilsMethod(
+                            dslClasspath,
+                            scriptExtraClasspath,
+                        )
+                    }.getOrElse { e ->
+                        logger.warn(
+                            "[ktox dev] Panorama: XmlUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
+                        )
+                        null
+                    }
+                } else {
+                    null
+                }
+
+            // Resolve the bundled Dart Sass compiler once per session so that .sass/.scss
+            // files are compiled inline on change.  Null when styles are not configured or
+            // the compiler is unavailable — SASS hot reload is silently skipped in that case.
+            val sassSession: Pair<AutoCloseable, (File) -> String>? =
+                if (stylesSrcDir != null && stylesOutDir != null) {
+                    runCatching { CompileDotaXmlKtsTask.resolveSassCompileFunction() }
+                        .getOrElse { e ->
+                            logger.warn(
+                                "[ktox dev] Panorama: Sass compiler unavailable \u2014 .sass/.scss hot reload disabled. $e",
+                            )
+                            null
+                        }
+                } else {
+                    null
+                }
+            val sassCompilerHandle: AutoCloseable? = sassSession?.first
+            val compileSassFile: ((File) -> String)? = sassSession?.second
+
+            // Watch the Kotlin source dirs (for .kt transpilation), the layout source dir
+            // (for .dota.xml.kts compilation), and the styles source dir, if configured.
+            val allWatchDirs =
+                buildList {
+                    addAll(sourceDirs)
+                    if (layoutSrcDir != null && layoutSrcDir.isDirectory) add(layoutSrcDir)
+                    if (stylesSrcDir != null && stylesSrcDir.isDirectory &&
+                        stylesSrcDir.canonicalFile != layoutSrcDir?.canonicalFile
+                    ) {
+                        add(stylesSrcDir)
+                    }
+                }
+
+            try {
+                watchBatched(allWatchDirs) { changed, deleted ->
+                    for (file in changed.filter { it.extension == "kt" }) {
+                        logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
+                        val start = System.currentTimeMillis()
+                        session.onFileChanged(file)
+                        val elapsed = System.currentTimeMillis() - start
+                        logger.lifecycle("[ktox dev] Panorama: re-transpiled ${file.name} in ${elapsed}ms")
+                        if (contentDir != null && syncDir != null) {
+                            val outFile = session.outputFileFor(file)
+                            if (outFile.exists()) {
+                                val rel = outFile.relativeTo(contentDir)
+                                val dest = File(syncDir, rel.path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
                         }
                     }
-                }
-                for (file in deleted.filter { it.extension == "kt" }) {
-                    val outFile = session.outputFileFor(file)
-                    session.onFileDeleted(file)
-                    logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
-                    if (contentDir != null && syncDir != null) {
-                        File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                    for (file in deleted.filter { it.extension == "kt" }) {
+                        val outFile = session.outputFileFor(file)
+                        session.onFileDeleted(file)
+                        logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                        }
+                    }
+
+                    // Handle layout source directory changes (.dota.xml.kts and plain .xml).
+                    if (layoutSrcDir != null && layoutOutDir != null) {
+                        for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
+                            logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
+                            val start = System.currentTimeMillis()
+                            compileDotaXmlKtsFile(
+                                file,
+                                layoutSrcDir,
+                                layoutOutDir,
+                                contentDir,
+                                syncDir,
+                                toXmlString,
+                            )
+                            val elapsed = System.currentTimeMillis() - start
+                            logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
+                        }
+                        for (file in deleted.filter { it.name.endsWith(".dota.xml.kts") }) {
+                            val outputName = file.name.removeSuffix(".dota.xml.kts") + ".xml"
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            val outFile = File(outSubDir, outputName)
+                            outFile.delete()
+                            logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            }
+                        }
+
+                        // Handle plain .xml layout file changes.
+                        for (file in changed.filter {
+                            it.name.endsWith(".xml") &&
+                                !it.name.endsWith(".dota.xml.kts")
+                        }) {
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            outSubDir.mkdirs()
+                            val outFile = File(outSubDir, file.name)
+                            file.copyTo(outFile, overwrite = true)
+                            logger.lifecycle("[ktox dev] Panorama: copied layout ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                val rel = outFile.relativeTo(contentDir)
+                                val dest = File(syncDir, rel.path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
+                        }
+                        for (file in deleted.filter {
+                            it.name.endsWith(".xml") &&
+                                !it.name.endsWith(".dota.xml.kts")
+                        }) {
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            val outFile = File(outSubDir, file.name)
+                            outFile.delete()
+                            logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            }
+                        }
+                    }
+
+                    // Handle styles source directory changes (.css copied directly;
+                    // .sass/.scss compiled via the Dart Sass embedded host).
+                    if (stylesSrcDir != null && stylesOutDir != null) {
+                        for (file in changed.filter {
+                            it.extension == "css" && it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                        }) {
+                            val rel = file.relativeTo(stylesSrcDir)
+                            val outFile = File(stylesOutDir, rel.path)
+                            outFile.parentFile.mkdirs()
+                            file.copyTo(outFile, overwrite = true)
+                            logger.lifecycle("[ktox dev] Panorama: copied style ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
+                        }
+                        if (compileSassFile != null) {
+                            for (file in changed.filter {
+                                it.extension.isSass() &&
+                                    it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                            }) {
+                                logger.lifecycle("[ktox dev] Panorama: compiling style ${file.name}\u2026")
+                                val start = System.currentTimeMillis()
+                                val relParent = file.relativeTo(stylesSrcDir).parentFile
+                                val outSubDir =
+                                    if (relParent != null) {
+                                        File(
+                                            stylesOutDir,
+                                            relParent.path,
+                                        )
+                                    } else {
+                                        stylesOutDir
+                                    }
+                                outSubDir.mkdirs()
+                                val outFile = File(outSubDir, file.nameWithoutExtension + ".css")
+                                runCatching { outFile.writeText(compileSassFile(file)) }
+                                    .onSuccess {
+                                        val elapsed = System.currentTimeMillis() - start
+                                        logger.lifecycle(
+                                            "[ktox dev] Panorama: compiled ${file.name} in ${elapsed}ms",
+                                        )
+                                        if (contentDir != null && syncDir != null) {
+                                            val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                                            dest.parentFile.mkdirs()
+                                            outFile.copyTo(dest, overwrite = true)
+                                        }
+                                    }.onFailure { e ->
+                                        logger.error(
+                                            "[ktox dev] Panorama: failed to compile ${file.name}: $e",
+                                        )
+                                    }
+                            }
+                        }
+                        deleted
+                            .filter { it.extension.isSassOrCss() }
+                            .filter { it.canonicalPath.startsWith(stylesSrcDir.canonicalPath) }
+                            .filter { it.extension != "map" }
+                            .map { it.relativeTo(stylesSrcDir) }
+                            .forEach { rel ->
+                                val outFile = File(stylesOutDir, rel.path)
+                                outFile.delete()
+                                logger.lifecycle(
+                                    "[ktox dev] Panorama: removed style output for deleted ${rel.name}",
+                                )
+                                if (contentDir != null && syncDir != null) {
+                                    File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                                }
+                            }
                     }
                 }
+            } finally {
+                sassCompilerHandle?.close()
             }
+        }
+    }
+
+    /**
+     * Compiles a single `.dota.xml.kts` layout script and writes the resulting `.xml` file,
+     * then mirrors it to [syncDir] if configured.
+     *
+     * [toXmlString] is the pre-resolved script evaluator obtained via
+     * [CompileDotaXmlKtsTask.resolveXmlUtilsMethod] — it evaluates the `.dota.xml.kts` script
+     * with the Kotlin scripting host and serializes the collected `DslNode` tree to XML via
+     * `XmlUtils.toXmlString(DslNode<*>)`.  When `null` (DSL classpath unavailable),
+     * this function logs a warning and returns without writing any output.
+     */
+    private fun compileDotaXmlKtsFile(
+        ktsFile: File,
+        layoutSrcDir: File,
+        layoutOutDir: File,
+        contentDir: File?,
+        syncDir: File?,
+        toXmlString: ((File) -> String)?,
+    ) {
+        if (toXmlString == null) {
+            logger.warn("[ktox dev] Panorama: DSL classpath not available \u2014 skipping ${ktsFile.name}")
+            return
+        }
+
+        val xmlString =
+            runCatching { toXmlString(ktsFile) }.getOrElse {
+                logger.error("[ktox dev] Panorama: failed to compile ${ktsFile.name}: ${it.cause ?: it}")
+                return
+            }
+
+        val outputName = ktsFile.name.removeSuffix(".dota.xml.kts") + ".xml"
+        val relParent = ktsFile.relativeTo(layoutSrcDir).parentFile
+        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+        outSubDir.mkdirs()
+        val outFile = File(outSubDir, outputName)
+        outFile.writeText(xmlString)
+
+        if (contentDir != null && syncDir != null && outFile.exists()) {
+            val rel = outFile.relativeTo(contentDir)
+            val dest = File(syncDir, rel.path)
+            dest.parentFile.mkdirs()
+            outFile.copyTo(dest, overwrite = true)
         }
     }
 

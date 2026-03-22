@@ -235,7 +235,29 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.let { panoExt ->
                         task.panoramaOutputDirectory.convention(panoExt.outputDirectory)
                         task.panoramaRootNamespace.convention(panoExt.rootNamespace)
+                        task.panoramaLayoutSourceDir.convention(panoExt.layoutSourceDir)
+                        task.panoramaLayoutOutputDir.convention(panoExt.layoutOutputDir)
+                        task.panoramaStylesSourceDir.convention(panoExt.stylesSourceDir)
+                        task.panoramaStylesOutputDir.convention(panoExt.stylesOutputDir)
                     }
+                // Wire the DSL classpath so that .dota.xml.kts hot-path recompile uses
+                // the correct URLClassLoader rather than the plugin's own classloader.
+                task.panoramaDslClasspath.from(
+                    panoProject.configurations.named("dotaXmlDslClasspath"),
+                )
+                // Wire the project's compiled class directories so that .dota.xml.kts
+                // scripts can resolve imported helpers from the panorama project's
+                // src/main/kotlin.  We also depend on compileDotaXmlKts (which depends on
+                // compileKotlin) to ensure the class files exist before watching starts.
+                panoProject.extensions
+                    .findByType(SourceSetContainer::class.java)
+                    ?.findByName("main")
+                    ?.let { mainSS ->
+                        task.panoramaScriptExtraClasspath.from(mainSS.output.classesDirs)
+                    }
+                task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
+                task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
+                task.dependsOn(panoProject.tasks.named("copyPanoramaStyles"))
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->
@@ -336,6 +358,7 @@ class DotaAddonPlugin : Plugin<Project> {
                     val panoProject = root.project(ext.panoramaProjectPath.get())
                     task.dependsOn(panoProject.tasks.named("transpileKotlinToV8Js"))
                     task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
+                    task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
                     task.dependsOn(panoProject.tasks.named("copyPanoramaStyles"))
                 }
             }
