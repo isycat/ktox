@@ -162,6 +162,22 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaScriptExtraClasspath: ConfigurableFileCollection
 
     /**
+     * Source directory for Panorama CSS/Sass style files.
+     * When present, the watcher also monitors this directory and copies/compiles
+     * changed style files directly to [panoramaStylesOutputDir].
+     */
+    @get:Internal
+    abstract val panoramaStylesSourceDir: DirectoryProperty
+
+    /**
+     * Destination directory for compiled Panorama style files.
+     * Used when mirroring a changed style file from [panoramaStylesSourceDir]
+     * into [contentSyncDir].
+     */
+    @get:Internal
+    abstract val panoramaStylesOutputDir: DirectoryProperty
+
+    /**
      * Root project content directory — the single source of truth for all addon content
      * (committed static assets + gitignored generated panorama outputs).
      *
@@ -343,6 +359,10 @@ abstract class DevAddonTask : DefaultTask() {
             if (panoramaLayoutSourceDir.isPresent) panoramaLayoutSourceDir.get().asFile else null
         val layoutOutDir =
             if (panoramaLayoutOutputDir.isPresent) panoramaLayoutOutputDir.get().asFile else null
+        val stylesSrcDir =
+            if (panoramaStylesSourceDir.isPresent) panoramaStylesSourceDir.get().asFile else null
+        val stylesOutDir =
+            if (panoramaStylesOutputDir.isPresent) panoramaStylesOutputDir.get().asFile else null
 
         val session =
             KotlinToJsWatchSession(
@@ -382,16 +402,38 @@ abstract class DevAddonTask : DefaultTask() {
                     null
                 }
 
-            // Watch both the Kotlin source dirs (for .kt transpilation) and the layout
-            // source dir (for .dota.xml.kts compilation), if configured.
-            val allWatchDirs =
-                if (layoutSrcDir != null && layoutSrcDir.isDirectory) {
-                    sourceDirs + layoutSrcDir
+            // Resolve the bundled Dart Sass compiler once per session so that .sass/.scss
+            // files are compiled inline on change.  Null when styles are not configured or
+            // the compiler is unavailable — SASS hot reload is silently skipped in that case.
+            val sassSession: Pair<AutoCloseable, (File) -> String>? =
+                if (stylesSrcDir != null && stylesOutDir != null) {
+                    runCatching { CompileDotaXmlKtsTask.resolveSassCompileFunction() }
+                        .getOrElse { e ->
+                            logger.warn(
+                                "[ktox dev] Panorama: Sass compiler unavailable \u2014 .sass/.scss hot reload disabled. $e",
+                            )
+                            null
+                        }
                 } else {
-                    sourceDirs
+                    null
                 }
+            val sassCompilerHandle: AutoCloseable? = sassSession?.first
+            val compileSassFile: ((File) -> String)? = sassSession?.second
 
-            watchBatched(allWatchDirs) { changed, deleted ->
+            // Watch the Kotlin source dirs (for .kt transpilation), the layout source dir
+            // (for .dota.xml.kts compilation), and the styles source dir, if configured.
+            val allWatchDirs = buildList {
+                addAll(sourceDirs)
+                if (layoutSrcDir != null && layoutSrcDir.isDirectory) add(layoutSrcDir)
+                if (stylesSrcDir != null && stylesSrcDir.isDirectory &&
+                    stylesSrcDir.canonicalFile != layoutSrcDir?.canonicalFile
+                ) {
+                    add(stylesSrcDir)
+                }
+            }
+
+            try {
+                watchBatched(allWatchDirs) { changed, deleted ->
                 for (file in changed.filter { it.extension == "kt" }) {
                     logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
                     val start = System.currentTimeMillis()
@@ -464,6 +506,68 @@ abstract class DevAddonTask : DefaultTask() {
                         }
                     }
                 }
+
+                // Handle styles source directory changes (.css copied directly;
+                // .sass/.scss compiled via the Dart Sass embedded host).
+                if (stylesSrcDir != null && stylesOutDir != null) {
+                    for (file in changed.filter {
+                        it.extension == "css" && it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                    }) {
+                        val rel = file.relativeTo(stylesSrcDir)
+                        val outFile = File(stylesOutDir, rel.path)
+                        outFile.parentFile.mkdirs()
+                        file.copyTo(outFile, overwrite = true)
+                        logger.lifecycle("[ktox dev] Panorama: copied style ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                            dest.parentFile.mkdirs()
+                            outFile.copyTo(dest, overwrite = true)
+                        }
+                    }
+                    if (compileSassFile != null) {
+                        for (file in changed.filter {
+                            (it.extension == "sass" || it.extension == "scss") &&
+                                it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                        }) {
+                            logger.lifecycle("[ktox dev] Panorama: compiling style ${file.name}\u2026")
+                            val start = System.currentTimeMillis()
+                            val relParent = file.relativeTo(stylesSrcDir).parentFile
+                            val outSubDir = if (relParent != null) File(stylesOutDir, relParent.path) else stylesOutDir
+                            outSubDir.mkdirs()
+                            val outFile = File(outSubDir, file.nameWithoutExtension + ".css")
+                            runCatching { outFile.writeText(compileSassFile(file)) }
+                                .onSuccess {
+                                    val elapsed = System.currentTimeMillis() - start
+                                    logger.lifecycle("[ktox dev] Panorama: compiled ${file.name} in ${elapsed}ms")
+                                    if (contentDir != null && syncDir != null) {
+                                        val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                                        dest.parentFile.mkdirs()
+                                        outFile.copyTo(dest, overwrite = true)
+                                    }
+                                }
+                                .onFailure { e ->
+                                    logger.error("[ktox dev] Panorama: failed to compile ${file.name}: $e")
+                                }
+                        }
+                    }
+                    for (file in deleted.filter {
+                        (it.extension == "css" || it.extension == "sass" || it.extension == "scss") &&
+                            it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                    }) {
+                        val rel = file.relativeTo(stylesSrcDir)
+                        val outName = if (file.extension == "css") rel.path
+                            else File(rel.parent ?: ".", file.nameWithoutExtension + ".css").path
+                        val outFile = File(stylesOutDir, outName)
+                        outFile.delete()
+                        logger.lifecycle("[ktox dev] Panorama: removed style output for deleted ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                        }
+                    }
+                }
+            }
+            } finally {
+                sassCompilerHandle?.close()
             }
         }
     }

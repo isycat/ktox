@@ -1,5 +1,6 @@
 package com.isycat.ktox.panorama
 
+import de.larsgrefer.sass.embedded.SassCompilerFactory
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.ConfigurableFileCollection
@@ -403,6 +404,25 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     Thread.currentThread().contextClassLoader = prevEvalCtxLoader
                 }
             }
+        }
+
+        /**
+         * Creates a bundled Dart Sass [SassCompiler] and returns it paired with a
+         * `(File) -> String` function that compiles a single `.sass` or `.scss` source
+         * file and returns the resulting CSS string.
+         *
+         * The [SassCompiler] wraps a long-lived Dart Sass subprocess and is
+         * [AutoCloseable]; callers **must** close the returned handle when the
+         * compilation session ends (e.g. in a `try/finally` block or via `use {}`).
+         *
+         * The compilation function may throw [de.larsgrefer.sass.embedded.SassCompilationFailedException]
+         * on a syntax error, or [java.io.IOException] if the subprocess is unavailable.
+         *
+         * @throws java.io.IOException if the bundled Dart Sass binary cannot be unpacked.
+         */
+        fun resolveSassCompileFunction(): Pair<AutoCloseable, (File) -> String> {
+            val compiler = SassCompilerFactory.bundled()
+            return Pair(compiler as AutoCloseable) { file: File -> compiler.compileFile(file).css }
         }
     }
 }

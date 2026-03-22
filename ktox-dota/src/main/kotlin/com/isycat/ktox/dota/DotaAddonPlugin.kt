@@ -237,6 +237,8 @@ class DotaAddonPlugin : Plugin<Project> {
                         task.panoramaRootNamespace.convention(panoExt.rootNamespace)
                         task.panoramaLayoutSourceDir.convention(panoExt.layoutSourceDir)
                         task.panoramaLayoutOutputDir.convention(panoExt.layoutOutputDir)
+                        task.panoramaStylesSourceDir.convention(panoExt.stylesSourceDir)
+                        task.panoramaStylesOutputDir.convention(panoExt.stylesOutputDir)
                     }
                 // Wire the DSL classpath so that .dota.xml.kts hot-path recompile uses
                 // the correct URLClassLoader rather than the plugin's own classloader.
@@ -255,6 +257,7 @@ class DotaAddonPlugin : Plugin<Project> {
                     }
                 task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
                 task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
+                task.dependsOn(panoProject.tasks.named("copyPanoramaStyles"))
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->

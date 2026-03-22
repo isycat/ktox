@@ -4,8 +4,8 @@ plugins {
 }
 
 dependencies {
-    val dotaTypesVersion: String by project
-    implementation("com.isycat.dota:lua-types:$dotaTypesVersion")
+    val dotaLuaTypesVersion: String by project
+    implementation("com.isycat.dota:lua-types:$dotaLuaTypesVersion")
     compileOnly("com.isycat:ktox-lua")
 }
 
