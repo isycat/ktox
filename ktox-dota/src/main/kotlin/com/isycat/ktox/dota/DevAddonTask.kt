@@ -417,7 +417,7 @@ abstract class DevAddonTask : DefaultTask() {
                     }
                 }
 
-                // Handle .dota.xml.kts layout script changes.
+                // Handle layout source directory changes (.dota.xml.kts and plain .xml).
                 if (layoutSrcDir != null && layoutOutDir != null) {
                     for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
                         logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
@@ -431,6 +431,32 @@ abstract class DevAddonTask : DefaultTask() {
                         val relParent = file.relativeTo(layoutSrcDir).parentFile
                         val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
                         val outFile = File(outSubDir, outputName)
+                        outFile.delete()
+                        logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                        }
+                    }
+
+                    // Handle plain .xml layout file changes.
+                    for (file in changed.filter { it.name.endsWith(".xml") && !it.name.endsWith(".dota.xml.kts") }) {
+                        val relParent = file.relativeTo(layoutSrcDir).parentFile
+                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                        outSubDir.mkdirs()
+                        val outFile = File(outSubDir, file.name)
+                        file.copyTo(outFile, overwrite = true)
+                        logger.lifecycle("[ktox dev] Panorama: copied layout ${file.name}")
+                        if (contentDir != null && syncDir != null) {
+                            val rel = outFile.relativeTo(contentDir)
+                            val dest = File(syncDir, rel.path)
+                            dest.parentFile.mkdirs()
+                            outFile.copyTo(dest, overwrite = true)
+                        }
+                    }
+                    for (file in deleted.filter { it.name.endsWith(".xml") && !it.name.endsWith(".dota.xml.kts") }) {
+                        val relParent = file.relativeTo(layoutSrcDir).parentFile
+                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                        val outFile = File(outSubDir, file.name)
                         outFile.delete()
                         logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
                         if (contentDir != null && syncDir != null) {

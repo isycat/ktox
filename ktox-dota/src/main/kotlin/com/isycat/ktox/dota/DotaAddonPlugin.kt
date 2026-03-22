@@ -254,6 +254,7 @@ class DotaAddonPlugin : Plugin<Project> {
                         task.panoramaScriptExtraClasspath.from(mainSS.output.classesDirs)
                     }
                 task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
+                task.dependsOn(panoProject.tasks.named("copyPanoramaLayout"))
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->
