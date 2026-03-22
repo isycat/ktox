@@ -260,7 +260,14 @@ abstract class DevAddonTask : DefaultTask() {
         if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
-                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaDslClasspath, resolvedPanoramaScriptExtraClasspath, resolvedPanoramaSourceDirs) },
+                    {
+                        runPanoramaWatcher(
+                            resolvedPanoramaClasspath,
+                            resolvedPanoramaDslClasspath,
+                            resolvedPanoramaScriptExtraClasspath,
+                            resolvedPanoramaSourceDirs,
+                        )
+                    },
                     "ktox-dev-panorama",
                 ).also { it.isDaemon = true }
         }
@@ -299,7 +306,10 @@ abstract class DevAddonTask : DefaultTask() {
                 outDir = luaOutDir,
                 copyKtoxLib = luaCopyKtoxLib.getOrElse(true),
                 logger = logger,
-                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
+                detailedPerformanceLogging =
+                    detailedPerformanceLogging.getOrElse(
+                        DETAILED_PERFORMANCE_LOGGING_DEFAULT,
+                    ),
             )
 
         session.use {
@@ -373,7 +383,10 @@ abstract class DevAddonTask : DefaultTask() {
                 outDir = panoOutDir,
                 useV8 = true,
                 logger = logger,
-                detailedPerformanceLogging = detailedPerformanceLogging.getOrElse(DETAILED_PERFORMANCE_LOGGING_DEFAULT),
+                detailedPerformanceLogging =
+                    detailedPerformanceLogging.getOrElse(
+                        DETAILED_PERFORMANCE_LOGGING_DEFAULT,
+                    ),
             )
 
         session.use {
@@ -391,13 +404,17 @@ abstract class DevAddonTask : DefaultTask() {
             // skipped in that case.
             val toXmlString: ((File) -> String)? =
                 if (layoutSrcDir != null && layoutOutDir != null && dslClasspath.isNotEmpty()) {
-                    runCatching { CompileDotaXmlKtsTask.resolveXmlUtilsMethod(dslClasspath, scriptExtraClasspath) }
-                        .getOrElse { e ->
-                            logger.warn(
-                                "[ktox dev] Panorama: XmlUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
-                            )
-                            null
-                        }
+                    runCatching {
+                        CompileDotaXmlKtsTask.resolveXmlUtilsMethod(
+                            dslClasspath,
+                            scriptExtraClasspath,
+                        )
+                    }.getOrElse { e ->
+                        logger.warn(
+                            "[ktox dev] Panorama: XmlUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",
+                        )
+                        null
+                    }
                 } else {
                     null
                 }
@@ -422,150 +439,184 @@ abstract class DevAddonTask : DefaultTask() {
 
             // Watch the Kotlin source dirs (for .kt transpilation), the layout source dir
             // (for .dota.xml.kts compilation), and the styles source dir, if configured.
-            val allWatchDirs = buildList {
-                addAll(sourceDirs)
-                if (layoutSrcDir != null && layoutSrcDir.isDirectory) add(layoutSrcDir)
-                if (stylesSrcDir != null && stylesSrcDir.isDirectory &&
-                    stylesSrcDir.canonicalFile != layoutSrcDir?.canonicalFile
-                ) {
-                    add(stylesSrcDir)
+            val allWatchDirs =
+                buildList {
+                    addAll(sourceDirs)
+                    if (layoutSrcDir != null && layoutSrcDir.isDirectory) add(layoutSrcDir)
+                    if (stylesSrcDir != null && stylesSrcDir.isDirectory &&
+                        stylesSrcDir.canonicalFile != layoutSrcDir?.canonicalFile
+                    ) {
+                        add(stylesSrcDir)
+                    }
                 }
-            }
 
             try {
                 watchBatched(allWatchDirs) { changed, deleted ->
-                for (file in changed.filter { it.extension == "kt" }) {
-                    logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
-                    val start = System.currentTimeMillis()
-                    session.onFileChanged(file)
-                    val elapsed = System.currentTimeMillis() - start
-                    logger.lifecycle("[ktox dev] Panorama: re-transpiled ${file.name} in ${elapsed}ms")
-                    if (contentDir != null && syncDir != null) {
-                        val outFile = session.outputFileFor(file)
-                        if (outFile.exists()) {
-                            val rel = outFile.relativeTo(contentDir)
-                            val dest = File(syncDir, rel.path)
-                            dest.parentFile.mkdirs()
-                            outFile.copyTo(dest, overwrite = true)
-                        }
-                    }
-                }
-                for (file in deleted.filter { it.extension == "kt" }) {
-                    val outFile = session.outputFileFor(file)
-                    session.onFileDeleted(file)
-                    logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
-                    if (contentDir != null && syncDir != null) {
-                        File(syncDir, outFile.relativeTo(contentDir).path).delete()
-                    }
-                }
-
-                // Handle layout source directory changes (.dota.xml.kts and plain .xml).
-                if (layoutSrcDir != null && layoutOutDir != null) {
-                    for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
-                        logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
+                    for (file in changed.filter { it.extension == "kt" }) {
+                        logger.lifecycle("[ktox dev] Panorama: transpiling ${file.name}\u2026")
                         val start = System.currentTimeMillis()
-                        compileDotaXmlKtsFile(file, layoutSrcDir, layoutOutDir, contentDir, syncDir, toXmlString)
+                        session.onFileChanged(file)
                         val elapsed = System.currentTimeMillis() - start
-                        logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
+                        logger.lifecycle("[ktox dev] Panorama: re-transpiled ${file.name} in ${elapsed}ms")
+                        if (contentDir != null && syncDir != null) {
+                            val outFile = session.outputFileFor(file)
+                            if (outFile.exists()) {
+                                val rel = outFile.relativeTo(contentDir)
+                                val dest = File(syncDir, rel.path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
+                        }
                     }
-                    for (file in deleted.filter { it.name.endsWith(".dota.xml.kts") }) {
-                        val outputName = file.name.removeSuffix(".dota.xml.kts") + ".xml"
-                        val relParent = file.relativeTo(layoutSrcDir).parentFile
-                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
-                        val outFile = File(outSubDir, outputName)
-                        outFile.delete()
+                    for (file in deleted.filter { it.extension == "kt" }) {
+                        val outFile = session.outputFileFor(file)
+                        session.onFileDeleted(file)
                         logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
                         if (contentDir != null && syncDir != null) {
                             File(syncDir, outFile.relativeTo(contentDir).path).delete()
                         }
                     }
 
-                    // Handle plain .xml layout file changes.
-                    for (file in changed.filter { it.name.endsWith(".xml") && !it.name.endsWith(".dota.xml.kts") }) {
-                        val relParent = file.relativeTo(layoutSrcDir).parentFile
-                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
-                        outSubDir.mkdirs()
-                        val outFile = File(outSubDir, file.name)
-                        file.copyTo(outFile, overwrite = true)
-                        logger.lifecycle("[ktox dev] Panorama: copied layout ${file.name}")
-                        if (contentDir != null && syncDir != null) {
-                            val rel = outFile.relativeTo(contentDir)
-                            val dest = File(syncDir, rel.path)
-                            dest.parentFile.mkdirs()
-                            outFile.copyTo(dest, overwrite = true)
+                    // Handle layout source directory changes (.dota.xml.kts and plain .xml).
+                    if (layoutSrcDir != null && layoutOutDir != null) {
+                        for (file in changed.filter { it.name.endsWith(".dota.xml.kts") }) {
+                            logger.lifecycle("[ktox dev] Panorama: recompiling layout ${file.name}\u2026")
+                            val start = System.currentTimeMillis()
+                            compileDotaXmlKtsFile(
+                                file,
+                                layoutSrcDir,
+                                layoutOutDir,
+                                contentDir,
+                                syncDir,
+                                toXmlString,
+                            )
+                            val elapsed = System.currentTimeMillis() - start
+                            logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
                         }
-                    }
-                    for (file in deleted.filter { it.name.endsWith(".xml") && !it.name.endsWith(".dota.xml.kts") }) {
-                        val relParent = file.relativeTo(layoutSrcDir).parentFile
-                        val outSubDir = if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
-                        val outFile = File(outSubDir, file.name)
-                        outFile.delete()
-                        logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
-                        if (contentDir != null && syncDir != null) {
-                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                        for (file in deleted.filter { it.name.endsWith(".dota.xml.kts") }) {
+                            val outputName = file.name.removeSuffix(".dota.xml.kts") + ".xml"
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            val outFile = File(outSubDir, outputName)
+                            outFile.delete()
+                            logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            }
                         }
-                    }
-                }
 
-                // Handle styles source directory changes (.css copied directly;
-                // .sass/.scss compiled via the Dart Sass embedded host).
-                if (stylesSrcDir != null && stylesOutDir != null) {
-                    for (file in changed.filter {
-                        it.extension == "css" && it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
-                    }) {
-                        val rel = file.relativeTo(stylesSrcDir)
-                        val outFile = File(stylesOutDir, rel.path)
-                        outFile.parentFile.mkdirs()
-                        file.copyTo(outFile, overwrite = true)
-                        logger.lifecycle("[ktox dev] Panorama: copied style ${file.name}")
-                        if (contentDir != null && syncDir != null) {
-                            val dest = File(syncDir, outFile.relativeTo(contentDir).path)
-                            dest.parentFile.mkdirs()
-                            outFile.copyTo(dest, overwrite = true)
-                        }
-                    }
-                    if (compileSassFile != null) {
+                        // Handle plain .xml layout file changes.
                         for (file in changed.filter {
-                            (it.extension == "sass" || it.extension == "scss") &&
+                            it.name.endsWith(".xml") &&
+                                !it.name.endsWith(".dota.xml.kts")
+                        }) {
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            outSubDir.mkdirs()
+                            val outFile = File(outSubDir, file.name)
+                            file.copyTo(outFile, overwrite = true)
+                            logger.lifecycle("[ktox dev] Panorama: copied layout ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                val rel = outFile.relativeTo(contentDir)
+                                val dest = File(syncDir, rel.path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
+                        }
+                        for (file in deleted.filter {
+                            it.name.endsWith(".xml") &&
+                                !it.name.endsWith(".dota.xml.kts")
+                        }) {
+                            val relParent = file.relativeTo(layoutSrcDir).parentFile
+                            val outSubDir =
+                                if (relParent != null) File(layoutOutDir, relParent.path) else layoutOutDir
+                            val outFile = File(outSubDir, file.name)
+                            outFile.delete()
+                            logger.lifecycle("[ktox dev] Panorama: removed output for deleted ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            }
+                        }
+                    }
+
+                    // Handle styles source directory changes (.css copied directly;
+                    // .sass/.scss compiled via the Dart Sass embedded host).
+                    if (stylesSrcDir != null && stylesOutDir != null) {
+                        for (file in changed.filter {
+                            it.extension == "css" && it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                        }) {
+                            val rel = file.relativeTo(stylesSrcDir)
+                            val outFile = File(stylesOutDir, rel.path)
+                            outFile.parentFile.mkdirs()
+                            file.copyTo(outFile, overwrite = true)
+                            logger.lifecycle("[ktox dev] Panorama: copied style ${file.name}")
+                            if (contentDir != null && syncDir != null) {
+                                val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                                dest.parentFile.mkdirs()
+                                outFile.copyTo(dest, overwrite = true)
+                            }
+                        }
+                        if (compileSassFile != null) {
+                            for (file in changed.filter {
+                                (it.extension == "sass" || it.extension == "scss") &&
+                                    it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
+                            }) {
+                                logger.lifecycle("[ktox dev] Panorama: compiling style ${file.name}\u2026")
+                                val start = System.currentTimeMillis()
+                                val relParent = file.relativeTo(stylesSrcDir).parentFile
+                                val outSubDir =
+                                    if (relParent != null) {
+                                        File(
+                                            stylesOutDir,
+                                            relParent.path,
+                                        )
+                                    } else {
+                                        stylesOutDir
+                                    }
+                                outSubDir.mkdirs()
+                                val outFile = File(outSubDir, file.nameWithoutExtension + ".css")
+                                runCatching { outFile.writeText(compileSassFile(file)) }
+                                    .onSuccess {
+                                        val elapsed = System.currentTimeMillis() - start
+                                        logger.lifecycle(
+                                            "[ktox dev] Panorama: compiled ${file.name} in ${elapsed}ms",
+                                        )
+                                        if (contentDir != null && syncDir != null) {
+                                            val dest = File(syncDir, outFile.relativeTo(contentDir).path)
+                                            dest.parentFile.mkdirs()
+                                            outFile.copyTo(dest, overwrite = true)
+                                        }
+                                    }.onFailure { e ->
+                                        logger.error(
+                                            "[ktox dev] Panorama: failed to compile ${file.name}: $e",
+                                        )
+                                    }
+                            }
+                        }
+                        for (file in deleted.filter {
+                            (it.extension == "css" || it.extension == "sass" || it.extension == "scss") &&
                                 it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
                         }) {
-                            logger.lifecycle("[ktox dev] Panorama: compiling style ${file.name}\u2026")
-                            val start = System.currentTimeMillis()
-                            val relParent = file.relativeTo(stylesSrcDir).parentFile
-                            val outSubDir = if (relParent != null) File(stylesOutDir, relParent.path) else stylesOutDir
-                            outSubDir.mkdirs()
-                            val outFile = File(outSubDir, file.nameWithoutExtension + ".css")
-                            runCatching { outFile.writeText(compileSassFile(file)) }
-                                .onSuccess {
-                                    val elapsed = System.currentTimeMillis() - start
-                                    logger.lifecycle("[ktox dev] Panorama: compiled ${file.name} in ${elapsed}ms")
-                                    if (contentDir != null && syncDir != null) {
-                                        val dest = File(syncDir, outFile.relativeTo(contentDir).path)
-                                        dest.parentFile.mkdirs()
-                                        outFile.copyTo(dest, overwrite = true)
-                                    }
+                            val rel = file.relativeTo(stylesSrcDir)
+                            val outName =
+                                if (file.extension == "css") {
+                                    rel.path
+                                } else {
+                                    File(rel.parent ?: ".", file.nameWithoutExtension + ".css").path
                                 }
-                                .onFailure { e ->
-                                    logger.error("[ktox dev] Panorama: failed to compile ${file.name}: $e")
-                                }
-                        }
-                    }
-                    for (file in deleted.filter {
-                        (it.extension == "css" || it.extension == "sass" || it.extension == "scss") &&
-                            it.canonicalPath.startsWith(stylesSrcDir.canonicalPath)
-                    }) {
-                        val rel = file.relativeTo(stylesSrcDir)
-                        val outName = if (file.extension == "css") rel.path
-                            else File(rel.parent ?: ".", file.nameWithoutExtension + ".css").path
-                        val outFile = File(stylesOutDir, outName)
-                        outFile.delete()
-                        logger.lifecycle("[ktox dev] Panorama: removed style output for deleted ${file.name}")
-                        if (contentDir != null && syncDir != null) {
-                            File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            val outFile = File(stylesOutDir, outName)
+                            outFile.delete()
+                            logger.lifecycle(
+                                "[ktox dev] Panorama: removed style output for deleted ${file.name}",
+                            )
+                            if (contentDir != null && syncDir != null) {
+                                File(syncDir, outFile.relativeTo(contentDir).path).delete()
+                            }
                         }
                     }
                 }
-            }
             } finally {
                 sassCompilerHandle?.close()
             }
