@@ -1,0 +1,31 @@
+#name: Deploy panorama docs
+# TODO:
+#    1. create ktox-panorama repo
+#    2. add deploy key to ktox-panorama
+#    3. add secret to ktox repo
+#on:
+#    push:
+#        tags:
+#            - "docs-panorama-*"
+#            - "docs-all-*"
+#
+#jobs:
+#    deploy:
+#        runs-on: ubuntu-latest
+#        steps:
+#            - uses: actions/checkout@v4
+#              with:
+#                  persist-credentials: false
+#
+#            - uses: actions/setup-python@v5
+#              with:
+#                  python-version: "3.x"
+#
+#            - run: pip install mkdocs-material
+#            - uses: webfactory/ssh-agent@v0.9.0
+#              with:
+#                  ssh-private-key: ${{ secrets.KTOX_PANORAMA_DEPLOY_KEY }}
+#            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
+#            - run: git remote add ktox-panorama git@github.com:isycat/ktox-panorama.git
+#            - working-directory: ktox-panorama-docs
+#              run: mkdocs gh-deploy --remote-name ktox-panorama --remote-branch gh-pages --force
