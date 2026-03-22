@@ -243,6 +243,17 @@ class DotaAddonPlugin : Plugin<Project> {
                 task.panoramaDslClasspath.from(
                     panoProject.configurations.named("dotaXmlDslClasspath"),
                 )
+                // Wire the project's compiled class directories so that .dota.xml.kts
+                // scripts can resolve imported helpers from the panorama project's
+                // src/main/kotlin.  We also depend on compileDotaXmlKts (which depends on
+                // compileKotlin) to ensure the class files exist before watching starts.
+                panoProject.extensions
+                    .findByType(SourceSetContainer::class.java)
+                    ?.findByName("main")
+                    ?.let { mainSS ->
+                        task.panoramaScriptExtraClasspath.from(mainSS.output.classesDirs)
+                    }
+                task.dependsOn(panoProject.tasks.named("compileDotaXmlKts"))
                 panoProject.extensions
                     .findByType(KotlinToV8JsExtension::class.java)
                     ?.let { v8Ext ->

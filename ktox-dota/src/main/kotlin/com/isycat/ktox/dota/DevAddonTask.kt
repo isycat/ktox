@@ -151,6 +151,17 @@ abstract class DevAddonTask : DefaultTask() {
     abstract val panoramaDslClasspath: ConfigurableFileCollection
 
     /**
+     * Compiled class output directories for the panorama sub-project (output of
+     * `compileKotlin`).  Added to the URLClassLoader used by the `.dota.xml.kts` script
+     * compiler so that scripts can import helpers defined in `src/main/kotlin`.
+     *
+     * Declared as `@Classpath` so Gradle resolves the underlying file collection on the
+     * task execution thread before the daemon watcher threads start.
+     */
+    @get:Classpath
+    abstract val panoramaScriptExtraClasspath: ConfigurableFileCollection
+
+    /**
      * Root project content directory — the single source of truth for all addon content
      * (committed static assets + gitignored generated panorama outputs).
      *
@@ -207,6 +218,12 @@ abstract class DevAddonTask : DefaultTask() {
             } else {
                 emptySet()
             }
+        val resolvedPanoramaScriptExtraClasspath: Set<File> =
+            if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
+                panoramaScriptExtraClasspath.files
+            } else {
+                emptySet()
+            }
         val resolvedPanoramaSourceDirs: List<File> =
             if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
                 panoramaSourceDirectories.files.filter { it.isDirectory }
@@ -227,7 +244,7 @@ abstract class DevAddonTask : DefaultTask() {
         if (panoramaEnabled.getOrElse(PANORAMA_ENABLED_DEFAULT)) {
             threads +=
                 Thread(
-                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaDslClasspath, resolvedPanoramaSourceDirs) },
+                    { runPanoramaWatcher(resolvedPanoramaClasspath, resolvedPanoramaDslClasspath, resolvedPanoramaScriptExtraClasspath, resolvedPanoramaSourceDirs) },
                     "ktox-dev-panorama",
                 ).also { it.isDaemon = true }
         }
@@ -311,6 +328,7 @@ abstract class DevAddonTask : DefaultTask() {
     private fun runPanoramaWatcher(
         classpath: Set<File>,
         dslClasspath: Set<File>,
+        scriptExtraClasspath: Set<File>,
         sourceDirs: List<File>,
     ) {
         if (!panoramaOutputDirectory.isPresent) {
@@ -353,7 +371,7 @@ abstract class DevAddonTask : DefaultTask() {
             // skipped in that case.
             val toXmlString: ((File) -> String)? =
                 if (layoutSrcDir != null && layoutOutDir != null && dslClasspath.isNotEmpty()) {
-                    runCatching { CompileDotaXmlKtsTask.resolveXmlUtilsMethod(dslClasspath) }
+                    runCatching { CompileDotaXmlKtsTask.resolveXmlUtilsMethod(dslClasspath, scriptExtraClasspath) }
                         .getOrElse { e ->
                             logger.warn(
                                 "[ktox dev] Panorama: XmlUtils unavailable \u2014 .dota.xml.kts hot reload disabled. $e",

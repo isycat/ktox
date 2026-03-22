@@ -6,10 +6,10 @@ import io.freefair.gradle.plugins.sass.SassCompile
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.SourceDirectorySet
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
-import org.jetbrains.kotlin.gradle.dsl.KotlinJvmProjectExtension
 
 /**
  * Gradle plugin that adds Kotlin-to-Panorama JS transpilation support for Dota 2 addon UI.
@@ -107,13 +107,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
             // Add layout/kotlin sources to the Kotlin compile source set so that helper .kt
             // files placed under src/main/layout/kotlin are compiled and available to scripts.
-            // In KGP 2.x (K2), modifying the Java source set's "kotlin" extension is no longer
-            // sufficient; we must add the directory through KotlinJvmProjectExtension instead.
-            project.extensions.findByType(KotlinJvmProjectExtension::class.java)
-                ?.sourceSets
-                ?.findByName("main")
-                ?.kotlin
-                ?.srcDir(ext.layoutSourceDir.map { it.dir("kotlin") })
+            // SourceDirectorySet is part of Gradle's core API (no KGP import needed), so this
+            // approach is safe across KGP versions and in composite-build plugin classloaders.
+            project.plugins.withId("org.jetbrains.kotlin.jvm") {
+                val kotlinSrcDirs =
+                    mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+                kotlinSrcDirs?.srcDir(ext.layoutSourceDir.map { it.dir("kotlin") })
+            }
 
             compileDotaXmlKts.configure { task ->
                 // Compiled classes from the project's main source set are needed so that
