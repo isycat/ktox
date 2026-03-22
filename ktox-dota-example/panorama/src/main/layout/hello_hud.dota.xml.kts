@@ -1,3 +1,4 @@
+import com.isycat.dota.panorama.*
 import com.isycat.dotaaddon.panorama.unitCardWrapperCardPanel
 import com.isycat.dotaaddon.panorama.unitCardWrapperCardPanel2
 
@@ -14,6 +15,7 @@ root {
     snippets {
         snippet(name = "UnitCardWrapper") {
             unitCardWrapperCardPanel()
+            // for real this better work now okay
             unitCardWrapperCardPanel2()
         }
 
