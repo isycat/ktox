@@ -1,0 +1,28 @@
+name: Deploy docs
+
+on:
+    push:
+        tags:
+            - "docs-lua-*"
+            - "docs-all-*"
+
+jobs:
+    deploy:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.x"
+
+            - run: pip install mkdocs-material
+            - uses: webfactory/ssh-agent@v0.9.0
+              with:
+                  ssh-private-key: ${{ secrets.KTOX_LUA_DEPLOY_KEY }}
+            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
+            - run: git remote add ktox-lua git@github.com:isycat/ktox-lua.git
+            - working-directory: ktox-lua-docs
+              run: mkdocs gh-deploy --remote-name ktox-lua --remote-branch gh-pages --force
