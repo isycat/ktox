@@ -1,13 +1,10 @@
-name: Deploy docs
+name: Deploy lua docs
 
 on:
     push:
         tags:
             - "docs-cpp-*"
             - "docs-all-*"
-
-permissions:
-    contents: read
 
 jobs:
     deploy:
@@ -22,20 +19,10 @@ jobs:
                   python-version: "3.x"
 
             - run: pip install mkdocs-material
-
-            - name: Start SSH agent
-              uses: webfactory/ssh-agent@v0.9.0
+            - uses: webfactory/ssh-agent@v0.9.0
               with:
                   ssh-private-key: ${{ secrets.KTOX_CPP_DEPLOY_KEY }}
-
-            - name: Trust GitHub host key
-              run: |
-                  mkdir -p ~/.ssh
-                  ssh-keyscan github.com >> ~/.ssh/known_hosts
-
-            - name: Add ktox-cpp remote
-              run: git remote add ktox-cpp git@github.com:isycat/ktox-cpp.git
-
-            - name: Deploy ktox-cpp docs
-              working-directory: ktox-cpp-docs
+            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
+            - run: git remote add ktox-cpp git@github.com:isycat/ktox-cpp.git
+            - working-directory: ktox-cpp-docs
               run: mkdocs gh-deploy --remote-name ktox-cpp --remote-branch gh-pages --force
