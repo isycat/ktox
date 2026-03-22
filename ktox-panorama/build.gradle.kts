@@ -11,12 +11,12 @@ mavenCentralPublishing {
     groupId = "com.isycat"
     artifactId = "ktox-panorama"
     name = "ktox Panorama"
-    description = "Kotlin-to-Panorama JS transpiler Gradle plugin for Dota 2 addon UI"
-    url = "https://github.com/isycat/KotlinToLua"
+    description = "Kotlin-to-Panorama transpiler Gradle plugin for Valve game UIs - JS (v8) and Sass"
+    url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
         name = "Apache-2.0"
-        url = "https://github.com/isycat/KotlinToLua"
+        url = "https://github.com/isycat/ktox/blob/main/ktox-panorama/LICENSE"
     }
 }
 

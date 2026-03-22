@@ -12,11 +12,11 @@ mavenCentralPublishing {
     artifactId = "ktox-cpp"
     name = "ktox C++"
     description = "Kotlin-to-C++ transpiler Gradle plugin"
-    url = "https://github.com/isycat/KotlinToLua"
+    url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
         name = "Apache-2.0"
-        url = "https://github.com/isycat/KotlinToLua"
+        url = "https://github.com/isycat/ktox/blob/main/ktox-cpp/LICENSE"
     }
 }
 

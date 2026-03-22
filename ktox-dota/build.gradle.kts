@@ -11,12 +11,12 @@ mavenCentralPublishing {
     groupId = "com.isycat"
     artifactId = "ktox-dota"
     name = "ktox Dota"
-    description = "Root orchestration Gradle plugin for multi-project Dota 2 addon builds"
-    url = "https://github.com/isycat/KotlinToLua"
+    description = "Kotlin Dota 2 addon/gamemode plugin: lua & panorama(JS, sass, dota.xml.kts)"
+    url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
         name = "Apache-2.0"
-        url = "https://github.com/isycat/KotlinToLua"
+        url = "https://github.com/isycat/ktox/blob/main/ktox-dota/LICENSE"
     }
 }
 
