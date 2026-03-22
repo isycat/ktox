@@ -1,0 +1,29 @@
+name: Deploy docs
+
+on:
+    push:
+        tags:
+            - "docs-cpp-*"
+            - "docs-all-*"
+
+permissions:
+    contents: read
+
+jobs:
+    deploy:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.x"
+
+            - run: pip install mkdocs-material
+
+            - name: Add ktox-cpp remote (with auth)
+              run: git remote add ktox-cpp https://x-access-token:${{ secrets.KTOX_CPP_DEPLOY_KEY }}@github.com/isycat/ktox-cpp.git
+
+            - name: Deploy ktox-cpp docs
+              working-directory: ktox-cpp-docs
+              run: mkdocs gh-deploy --remote-name ktox-cpp --remote-branch gh-pages --force
