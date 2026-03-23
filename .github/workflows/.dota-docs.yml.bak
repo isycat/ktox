@@ -29,5 +29,5 @@
 #                  ssh-private-key: ${{ secrets.KTOX_DOTA_DEPLOY_KEY }}
 #            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
 #            - run: git remote add ktox-dota git@github.com:isycat/ktox-dota.git
-#            - working-directory: ktox-dota-docs
+#            - working-directory: ktox-dota
 #              run: mkdocs gh-deploy --remote-name ktox-dota --remote-branch gh-pages --force

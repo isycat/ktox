@@ -29,5 +29,5 @@
 #                  ssh-private-key: ${{ secrets.KTOX_PANORAMA_DEPLOY_KEY }}
 #            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
 #            - run: git remote add ktox-panorama git@github.com:isycat/ktox-panorama.git
-#            - working-directory: ktox-panorama-docs
+#            - working-directory: ktox-panorama
 #              run: mkdocs gh-deploy --remote-name ktox-panorama --remote-branch gh-pages --force
