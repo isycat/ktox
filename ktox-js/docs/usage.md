@@ -42,4 +42,3 @@ By default, `ktox-js` generates ES6 modules with `import` and `export` statement
 When targeting Dota 2 Panorama or other embedded V8 environments where scripts are loaded inline:
 *   No `import` or `require` statements are emitted.
 *   Kotlin `package` declarations are emitted as comments.
-*   `dota.` and `panorama.` package imports are automatically ignored at runtime.

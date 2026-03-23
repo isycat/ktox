@@ -25,22 +25,24 @@ class JsV8PanoramaTest {
         tempDir = Files.createTempDirectory("ktox-js-v8-test").toFile()
     }
 
+    private val DOTA_SKIPS = setOf("com.isycat.dota.panorama.")
+
     @After
     fun tearDown() {
         transpiler.close()
         tempDir.deleteRecursively()
     }
 
-    private fun transpileSource(source: String): String {
+    private fun transpileSource(source: String, skipPackages: Set<String> = DOTA_SKIPS): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, allSourceFiles = listOf(file))
+        return transpiler.transpile(file, allSourceFiles = listOf(file), skipImportPackages = skipPackages)
     }
 
     @Test
     fun `v8 target emits no import statements for dota packages`() {
         val js = transpileSource(
             """
-            import dota.panorama.Panel
+            import com.isycat.dota.panorama.Panel
             
             fun onActivate() {
                 val panel = Panel()
@@ -55,7 +57,7 @@ class JsV8PanoramaTest {
     fun `v8 target emits no import for panorama packages`() {
         val js = transpileSource(
             """
-            import panorama.ui.Panel
+            import com.isycat.dota.panorama.ui.Panel
             
             fun setup() {}
             """.trimIndent(),
@@ -71,6 +73,7 @@ class JsV8PanoramaTest {
                 val panel = "some_panel"
             }
             """.trimIndent(),
+            skipPackages = emptySet(),
         )
         assertContains(
             js,
@@ -92,6 +95,7 @@ class JsV8PanoramaTest {
                 val items = listOf("a", "b")
             }
             """.trimIndent(),
+            skipPackages = emptySet(),
         )
         assertFalse(js.contains("import "), "V8 target must not emit import statements for stdlib")
     }
@@ -106,6 +110,7 @@ class JsV8PanoramaTest {
                 }
             }
             """.trimIndent(),
+            skipPackages = emptySet(),
         )
         assertContains(
             js,

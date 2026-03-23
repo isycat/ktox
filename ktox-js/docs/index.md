@@ -21,7 +21,7 @@ ktox-js allows you to write Kotlin code and transpile it to JavaScript, enabling
 *   **Null Safety:** Maps Kotlin's null-safety operators (`?.`, `?:`) to modern JS equivalents (`?.`, `??`).
 *   **Control Flow:** Supports `if`/`else`, `when` (as `if`/`else` chains or IIFEs), `while`, and `for` loops (over ranges or collections).
 *   **Named Arguments:** Automatically reorders named arguments at call sites to match the target function's parameter order.
-*   **Dota 2 Panorama Support:** A specialized V8 mode that suppresses `import`/`require` for inline script environments and provides seamless integration with Dota 2 globals.
+*   **Dota 2 Panorama Support:** A specialized V8 mode that suppresses `import`/`require` for inline script environments and provides seamless integration with engine globals.
 *   **Native Interop:** Powerful `@NativeName` and `@ReplaceReferencesWithLiteral` annotations to bridge Kotlin code with existing JS libraries and engine globals.
 
 ### Status & Support

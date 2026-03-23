@@ -47,8 +47,7 @@ object expansion, `init {}` block traversal, etc.) are handled entirely by `ktox
 | `com.isycat.ktox.js.v8` | `V8JsPlugin` | None (inline) | Dota 2 Panorama |
 
 Every sub-target is a thin subclass of `JsFileTranspiler` that overrides only what differs.
-For example, `V8JsFileTranspiler` simply sets `moduleSystem = JsModuleSystem.None` and extends
-the `skipImportPackages` set to include `dota.*` and `panorama.*`.
+For example, `V8JsFileTranspiler` simply sets `moduleSystem = JsModuleSystem.None`.
 
 ---
 
@@ -73,7 +72,7 @@ future version if needed.
 | `JsObjectTranspiler` | Object declarations → `Object.freeze({ ... })` |
 | `JsWhenTranspiler` | `when` → if/else chain or IIFE |
 | `JsWriter` | Indentation-aware string builder (brace-style blocks) |
-| `V8JsFileTranspiler` | V8/Panorama sub-target: no module imports, Dota packages skipped |
+| `V8JsFileTranspiler` | V8/Panorama sub-target: no module imports |
 
 ---
 

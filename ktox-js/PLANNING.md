@@ -118,8 +118,7 @@ val gameEventsSubscribe: (String, (Any) -> Unit) -> Int = TODO()
 
 `JsFileTranspiler` maintains a configurable `skipImportPackages` set (analogous to
 `DEFAULT_SKIP_INCLUDE_PACKAGES` in `CppFileTranspiler` and `DEFAULT_SKIP_REQUIRE_PACKAGES`
-in `LuaFileTranspiler`).  For V8/Panorama, all `dota.*` and `panorama.*` imports are
-skipped — the engine provides those objects globally.
+in `LuaFileTranspiler`).
 
 ---
 
@@ -136,9 +135,9 @@ open class JsFileTranspiler(file, allFiles, skipImportPackages, ...) : KtFileTra
 }
 
 // V8 (Dota 2 Panorama): older V8 version, specific global bindings
-class V8JsFileTranspiler(file, allFiles, ...) : JsFileTranspiler(file, allFiles, V8_SKIP_PACKAGES) {
+class V8JsFileTranspiler(file, allFiles, ...) : JsFileTranspiler(file, allFiles) {
     override val moduleSystem = JsModuleSystem.None  // No import system in Panorama
-    // V8-specific expression transpiler that knows about GameEvents, CustomUIManager, etc.
+    // V8-specific expression transpiler
 }
 ```
 
@@ -247,7 +246,7 @@ const name = person != null && person.address != null ? person.address.city : un
 ### No module system
 
 Panorama JS files are loaded as inline scripts; there is no `require()` or `import`.
-`V8JsFileTranspiler` sets `skipImportPackages` to skip everything and emits no import lines.
+`V8JsFileTranspiler` emits no import lines.
 
 ### Global bindings already provided by the engine
 
