@@ -66,10 +66,14 @@ When targeting the V8 engine (e.g., in Dota 2 Panorama), `ktox-js` provides spec
 *   **Engine Globals:** Use `@NativeName` and `@ReplaceReferencesWithLiteral` to interact with engine-provided globals without emitting declarations.
 *   **Global Access:** Since no modules are used, all top-level declarations are effectively global within the script's scope.
 
-To enable V8 mode in the Gradle plugin:
+To enable V8 mode, use the `com.isycat.ktox.js.v8` plugin:
 
 ```kotlin
-ktoxJs {
-    useV8 = true
+plugins {
+    id("com.isycat.ktox.js.v8") version "0.1.0"
+}
+
+kotlinToV8Js {
+    // V8-specific configuration
 }
 ```
