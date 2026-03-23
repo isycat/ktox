@@ -1,6 +1,7 @@
 name: Deploy cpp docs
 
 on:
+    workflow_dispatch:
     push:
         tags:
             - "docs-cpp-*"

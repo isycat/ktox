@@ -1,6 +1,7 @@
 name: Deploy ktox docs
 
 on:
+    workflow_dispatch:
     push:
         tags:
             - "docs-ktox-*"
