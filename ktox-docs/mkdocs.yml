@@ -1,0 +1,43 @@
+site_name: ktox
+site_description: ktox — Kotlin → {x} transpilers
+site_url: https://isycat.github.io/ktox/
+repo_url: https://github.com/isycat/ktox
+#repo_name: GitHub
+
+theme:
+  name: material
+#  custom_dir: docs/overrides
+  logo: assets/ktox.png
+  icon:
+    logo: assets/ktox.png
+  favicon: assets/favicon.png
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - toc.integrate
+    - toc.follow
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: slate
+      primary: black
+      accent: custom
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+
+extra_css:
+  - stylesheets/extra.css
+
+extra_javascript:
+  - javascript/extra.js
+
+nav:
+  - Home: index.md
