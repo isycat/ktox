@@ -1,33 +1,33 @@
-#name: Deploy js docs
+name: Deploy js docs
 # TODO:
 #    1. create ktox-js repo
 #    2. add deploy key to ktox-js
 #    3. add secret to ktox repo
-#on:
-#    push:
-#        tags:
-#            - "docs-js-*"
-#            - "docs-all-*"
-#- 'release-[0-9]+.[0-9]+.[0-9]+'
-#- 'release-[0-9]+.[0-9]+.[0-9]+[0-9A-Za-z]+'
-#
-#jobs:
-#    deploy:
-#        runs-on: ubuntu-latest
-#        steps:
-#            - uses: actions/checkout@v4
-#              with:
-#                  persist-credentials: false
-#
-#            - uses: actions/setup-python@v5
-#              with:
-#                  python-version: "3.x"
-#
-#            - run: pip install mkdocs-material
-#            - uses: webfactory/ssh-agent@v0.9.0
-#              with:
-#                  ssh-private-key: ${{ secrets.KTOX_JS_DEPLOY_KEY }}
-#            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
-#            - run: git remote add ktox-js git@github.com:isycat/ktox-js.git
-#            - working-directory: ktox-js-docs
-#              run: mkdocs gh-deploy --remote-name ktox-js --remote-branch gh-pages --force
+on:
+    push:
+        tags:
+            - "docs-js-*"
+            - "docs-all-*"
+            - 'release-[0-9]+.[0-9]+.[0-9]+'
+            - 'release-[0-9]+.[0-9]+.[0-9]+[0-9A-Za-z]+'
+
+jobs:
+    deploy:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  persist-credentials: false
+
+            - uses: actions/setup-python@v5
+              with:
+                  python-version: "3.x"
+
+            - run: pip install mkdocs-material
+            - uses: webfactory/ssh-agent@v0.9.0
+              with:
+                  ssh-private-key: ${{ secrets.KTOX_JS_DEPLOY_KEY }}
+            - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
+            - run: git remote add ktox-js git@github.com:isycat/ktox-js.git
+            - working-directory: ktox-js-docs
+              run: mkdocs gh-deploy --remote-name ktox-js --remote-branch gh-pages --force
