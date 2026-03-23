@@ -63,7 +63,7 @@ function use() {
 When targeting the V8 engine (e.g., in Dota 2 Panorama), `ktox-js` provides specialized behavior:
 
 *   **No Modules:** Emits code suitable for inline script loading by suppressing `import` and `require` statements.
-*   **Engine Globals:** Automatically skips imports for common engine packages like `dota.` and `panorama.`.
+*   **Engine Globals:** Use `@NativeName` and `@ReplaceReferencesWithLiteral` to interact with engine-provided globals without emitting declarations.
 *   **Global Access:** Since no modules are used, all top-level declarations are effectively global within the script's scope.
 
 To enable V8 mode in the Gradle plugin:

@@ -14,8 +14,7 @@ import org.gradle.api.tasks.SourceSetContainer
  *
  * Apply this plugin to a Kotlin project to automatically generate inline JavaScript output
  * from Kotlin source files.  Unlike the base [com.isycat.ktox.js.KotlinToJsPlugin], the V8
- * variant sets `moduleSystem = None` by default (no `import`/`require` statements) and skips
- * Dota/Panorama engine packages automatically.
+ * variant sets `moduleSystem = None` by default (no `import`/`require` statements).
  *
  * Plugin id: `com.isycat.ktox.js.v8`
  */
@@ -61,7 +60,7 @@ class V8JsPlugin : Plugin<Project> {
 abstract class KotlinToV8JsExtension {
     /**
      * Import FQN prefixes that should NOT generate an import statement.
-     * Defaults to [V8JsFileTranspiler.DEFAULT_V8_SKIP_PACKAGES].
+     * Defaults to an empty set.
      */
     abstract val skipImportPackages: SetProperty<String>
 
@@ -84,7 +83,7 @@ abstract class KotlinToV8JsExtension {
     abstract val outputDirectory: DirectoryProperty
 
     init {
-        skipImportPackages.convention(V8JsFileTranspiler.DEFAULT_V8_SKIP_PACKAGES)
+        skipImportPackages.convention(emptySet())
         rootNamespace.convention("")
         @Suppress("UNCHECKED_CAST")
         failOnKotlinErrors.convention(true)

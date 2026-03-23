@@ -33,8 +33,7 @@ class KotlinToJsTranspiler(
      */
     fun transpile(
         sourceFile: File,
-        skipImportPackages: Set<String> = if (useV8) V8JsFileTranspiler.DEFAULT_V8_SKIP_PACKAGES
-                                          else JsFileTranspiler.DEFAULT_SKIP_IMPORT_PACKAGES,
+        skipImportPackages: Set<String> = emptySet(),
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File>,
@@ -50,8 +49,7 @@ class KotlinToJsTranspiler(
      */
     fun transpileWithMapping(
         sourceFile: File,
-        skipImportPackages: Set<String> = if (useV8) V8JsFileTranspiler.DEFAULT_V8_SKIP_PACKAGES
-                                          else JsFileTranspiler.DEFAULT_SKIP_IMPORT_PACKAGES,
+        skipImportPackages: Set<String> = emptySet(),
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File> = listOf(sourceFile),

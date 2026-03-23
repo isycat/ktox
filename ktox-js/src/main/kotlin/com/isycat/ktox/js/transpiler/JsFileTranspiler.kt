@@ -45,6 +45,12 @@ open class JsFileTranspiler(
     /** The module system to use when emitting imports.  Defaults to ESModules. */
     open val moduleSystem: JsModuleSystem = JsModuleSystem.ESModules
 
+    /**
+     * Default set of import FQN prefixes that are skipped when generating import statements.
+     * Covers the Kotlin / Java standard libraries and the ktox annotation library.
+     */
+    protected open val defaultSkipImportPackages: Set<String> = DEFAULT_SKIP_IMPORT_PACKAGES
+
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
     /** Extension functions declared in this file: Kotlin name → JS function name. */
@@ -124,7 +130,7 @@ open class JsFileTranspiler(
         val included = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
-            if (skipImportPackages.any { fqn.startsWith(it) }) continue
+            if (skipImportPackages.any { fqn.startsWith(it) } || defaultSkipImportPackages.any { fqn.startsWith(it) }) continue
 
             val rawPath = symbolIndex[fqn] ?: run {
                 val p = fqn.replace('.', '/')
