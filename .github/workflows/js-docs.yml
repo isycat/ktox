@@ -1,9 +1,6 @@
 name: Deploy js docs
-# TODO:
-#    1. create ktox-js repo
-#    2. add deploy key to ktox-js
-#    3. add secret to ktox repo
 on:
+    workflow_dispatch:
     push:
         tags:
             - "docs-js-*"
