@@ -49,7 +49,7 @@ tasks.named<Test>("test") {
     useJUnit()
 }
 
-tasks.register<Exec>("serveDocs") {
+tasks.register<Exec>("docs") {
     description = "Serves the ktox-js documentation locally using mkdocs. Requires mkdocs to be installed."
     workingDir = projectDir
     commandLine("mkdocs", "serve")
