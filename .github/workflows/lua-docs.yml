@@ -24,5 +24,5 @@ jobs:
                   ssh-private-key: ${{ secrets.KTOX_LUA_DEPLOY_KEY }}
             - run: ssh-keyscan github.com >> ~/.ssh/known_hosts
             - run: git remote add ktox-lua git@github.com:isycat/ktox-lua.git
-            - working-directory: ktox-lua-docs
+            - working-directory: ktox-lua
               run: mkdocs gh-deploy --remote-name ktox-lua --remote-branch gh-pages --force
