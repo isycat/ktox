@@ -36,6 +36,12 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.register<Exec>("serveDocs") {
+    description = "Serves the ktox-dota documentation locally using mkdocs. Requires mkdocs to be installed."
+    workingDir = projectDir
+    commandLine("mkdocs", "serve")
+}
+
 gradlePlugin {
     plugins {
         create("dotaAddon") {

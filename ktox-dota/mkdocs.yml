@@ -1,0 +1,47 @@
+site_name: ktox-dota
+site_description: Kotlin Dota 2 addon/gamemode plugin — Lua, Panorama JS/Sass, dota.xml.kts
+site_url: https://isycat.github.io/ktox-dota/
+repo_url: https://github.com/isycat/ktox
+#repo_name: GitHub
+
+theme:
+  name: material
+  logo: assets/ktox.png
+  icon:
+    logo: assets/ktox.png
+  favicon: assets/favicon.png
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - toc.integrate
+    - toc.follow
+    - navigation.top
+    - search.highlight
+    - content.code.copy
+  palette:
+    - scheme: slate
+      primary: black
+      accent: custom
+
+markdown_extensions:
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - admonition
+  - pymdownx.details
+  - tables
+  - toc:
+      permalink: true
+
+extra_css:
+  - assets/extra.css
+
+extra_javascript:
+  - assets/extra.js
+
+nav:
+  - Home: index.md

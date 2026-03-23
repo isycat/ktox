@@ -53,6 +53,12 @@ tasks.named<Test>("test") {
     useJUnit()
 }
 
+tasks.register<Exec>("serveDocs") {
+    description = "Serves the ktox-lua documentation locally using mkdocs. Requires mkdocs to be installed."
+    workingDir = projectDir
+    commandLine("mkdocs", "serve")
+}
+
 gradlePlugin {
     plugins {
         create("kotlinToLua") {
