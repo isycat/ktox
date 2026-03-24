@@ -1,10 +1,15 @@
 name: Build
 
 on:
-#  push:
-#    branches: [ "main" ]
   pull_request:
-    branches: [ "**" ]
+    paths-ignore:
+      - "*.md"
+      - "**/LICENSE"
+      - "*.txt"
+      - ".editorconfig"
+      - ".gitignore"
+      - ".gitattributes"
+      - ".github/**"
 
 jobs:
   build:
@@ -14,26 +19,42 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
-      - name: Init only ktox-annotations submodule
+      - name: Get PR diff
+        id: diffcheck
         run: |
-            git submodule sync -- ktox-annotations
-            git submodule update --init --depth 1 -- ktox-annotations
+          git fetch origin "${{ github.base_ref }}" --depth=1
+          if git diff --quiet "origin/${{ github.base_ref }}"...HEAD; then
+          echo "empty=true" >> "$GITHUB_OUTPUT"
+          else
+          echo "empty=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check for changes
+        if: steps.diffcheck.outputs.empty == 'true'
+        run: exit 0
 
       - name: Set up JDK 21
+        if: steps.diffcheck.outputs.empty != 'true'
         uses: actions/setup-java@v4
         with:
           java-version: '21'
           distribution: 'temurin'
 
       - name: Build and test
+        if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew build
 
       - name: Build and test example
+        if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir example build
 
       - name: Build and test dota-lua-example
+        if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir dota-lua-example build
 
       - name: Build and run cpp-example
+        if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir cpp-example build runCpp
