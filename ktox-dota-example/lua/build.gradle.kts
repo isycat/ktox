@@ -1,6 +1,6 @@
 plugins {
     kotlin("jvm")
-    id("com.isycat.ktox-lua")
+    id("com.isycat.ktox.lua")
 }
 
 dependencies {

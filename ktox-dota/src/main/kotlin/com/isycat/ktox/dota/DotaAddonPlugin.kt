@@ -287,7 +287,7 @@ class DotaAddonPlugin : Plugin<Project> {
 
         val luaProject = root.project(ext.luaProjectPath.get())
 
-        luaProject.pluginManager.apply("com.isycat.ktox-lua")
+        luaProject.pluginManager.apply("com.isycat.ktox.lua")
 
         // Make @Dota2Class (and other ktox-dota annotations) available on the Kotlin
         // compile classpath of the Lua sub-project so that user source files can import
