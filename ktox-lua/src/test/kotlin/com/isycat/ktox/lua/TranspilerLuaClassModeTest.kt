@@ -129,6 +129,8 @@ class TranspilerLuaClassModeTest {
         )
         assertContains(
             lua, """
+            ---@class Animal
+            ---@field name string
             Animal = {}
             Animal.__index = Animal
 
@@ -139,6 +141,7 @@ class TranspilerLuaClassModeTest {
             end
 
 
+            ---@class Dog : Animal
             Dog = setmetatable({}, {__index = Animal})
             Dog.__index = Dog
 
@@ -173,6 +176,8 @@ class TranspilerLuaClassModeTest {
         )
         assertContains(
             lua, """
+            ---@class DamageTracker
+            ---@field total number
             DamageTracker = {}
             DamageTracker.__index = DamageTracker
 
@@ -182,10 +187,12 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            ---@param amount number
             function DamageTracker:add(amount)
                 self.total = self.total + amount
             end
 
+            ---@return number
             function DamageTracker:getTotal()
                 return self.total
             end
@@ -210,6 +217,9 @@ class TranspilerLuaClassModeTest {
         )
         assertContains(
             lua, """
+            ---@class Animal
+            ---@field name string
+            ---@field age number
             Animal = {}
             Animal.__index = Animal
 
@@ -221,6 +231,7 @@ class TranspilerLuaClassModeTest {
             end
 
 
+            ---@class Dog : Animal
             Dog = setmetatable({}, {__index = Animal})
             Dog.__index = Dog
 

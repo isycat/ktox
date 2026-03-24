@@ -127,6 +127,8 @@ class TranspilerDota2ClassTest {
             end
 
 
+            ---@class Tracker
+            ---@field total number
             Tracker = {}
             Tracker.__index = Tracker
 

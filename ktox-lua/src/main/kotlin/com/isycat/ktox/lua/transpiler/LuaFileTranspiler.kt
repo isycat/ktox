@@ -56,6 +56,15 @@ class LuaFileTranspiler(
      * `LuaFileTranspiler = Xms` line already emitted by [KotlinToLuaWatchSession].
      */
     private val logger: ((String) -> Unit)? = null,
+    /**
+     * When `true` (the default), LuaLS type annotation comments (e.g. `---@class`,
+     * `---@field`, `---@param`, `---@return`, `---@alias`) are emitted immediately
+     * before each declaration in the generated Lua output.
+     *
+     * Set to `false` to produce plain Lua without any LuaLS annotations (useful for CI
+     * environments where the annotations are not consumed).
+     */
+    val emitLuaLsAnnotations: Boolean = true,
 ) : KtFileTranspiler(file, allFiles) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
@@ -200,6 +209,39 @@ class LuaFileTranspiler(
                 "date" to "ktox_datetime.datetime_date",
                 "time" to "ktox_datetime.datetime_time",
             )
+
+        /**
+         * Maps a Kotlin type text (as it appears in source, e.g. `"String"`, `"Int?"`,
+         * `"List<Foo>"`) to the corresponding LuaLS type string.
+         *
+         * Nullable Kotlin types (trailing `?`) are mapped to the nullable LuaLS form
+         * (e.g. `"string?"`, `"number?"`).  Generic containers collapse to `table`.
+         * Unknown / user-defined types are returned as-is (Lua class name).
+         */
+        internal fun kotlinTypeToLuaLs(typeText: String?): String {
+            if (typeText == null) return "any"
+            val trimmed = typeText.trim()
+            val isNullable = trimmed.endsWith("?")
+            val base = trimmed.trimEnd('?').trim()
+            val baseName = base.substringBefore("<").trim()
+            val luaType = when (baseName) {
+                "String", "Char" -> "string"
+                "Int", "Long", "Short", "Byte", "Float", "Double", "Number" -> "number"
+                "Boolean" -> "boolean"
+                "Unit", "Nothing" -> "nil"
+                "Any" -> "any"
+                "List", "MutableList", "ArrayList",
+                "Set", "MutableSet", "HashSet", "LinkedHashSet",
+                "Collection", "Iterable", "Sequence",
+                "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
+                "ByteArray", "ShortArray", "BooleanArray", "CharArray",
+                "Map", "MutableMap", "HashMap", "LinkedHashMap" -> "table"
+                "Function0", "Function1", "Function2", "Function3",
+                "Function4", "Function5" -> "function"
+                else -> baseName
+            }
+            return if (isNullable) "$luaType?" else luaType
+        }
     }
 
     private val writer = LuaWriter()

@@ -383,6 +383,8 @@ class TranspilerRequireTest {
             """
             ktox_require("lua/Base")
             
+            ---@class PoTayToeHaver
+            ---@field poTayToe string
             PoTayToeHaver = {}
             PoTayToeHaver.__index = PoTayToeHaver
 
@@ -393,6 +395,8 @@ class TranspilerRequireTest {
             end
             
             
+            ---@param b Base
+            ---@param p PotatoHaver
             function test(b, p)
                 local h = b:GetHealth()
                 b:SetHealth(200)
@@ -437,6 +441,7 @@ class TranspilerRequireTest {
         assertContains(lua, """
             ktox_require("lua/Base")
             
+            ---@param b Base
             function test(b)
                 b:SetHealth(200)
             end
@@ -571,6 +576,7 @@ class TranspilerRequireTest {
         assertContains(lua, """
             ktox_require("game/CScriptHeroList")
 
+            ---@param heroList CScriptHeroList
             function useHeroList(heroList)
                 local hero = heroList:GetHero(0)
                 local p1 = hero:GetPotato()
