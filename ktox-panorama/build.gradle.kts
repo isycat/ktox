@@ -34,6 +34,12 @@ kotlin {
     jvmToolchain(21)
 }
 
+tasks.register<Exec>("docs") {
+    description = "Serves the ktox-panorama documentation locally using mkdocs. Requires mkdocs to be installed."
+    workingDir = projectDir
+    commandLine("python3", "-m", "mkdocs", "serve")
+}
+
 gradlePlugin {
     plugins {
         create("ktoxPanorama") {

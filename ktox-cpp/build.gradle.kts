@@ -43,6 +43,12 @@ tasks.named<Test>("test") {
     useJUnit()
 }
 
+tasks.register<Exec>("docs") {
+    description = "Serves the ktox-cpp documentation locally using mkdocs. Requires mkdocs to be installed."
+    workingDir = projectDir
+    commandLine("python3", "-m", "mkdocs", "serve")
+}
+
 gradlePlugin {
     plugins {
         create("kotlinToCpp") {
