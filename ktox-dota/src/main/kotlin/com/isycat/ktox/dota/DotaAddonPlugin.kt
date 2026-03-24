@@ -6,6 +6,7 @@ import com.isycat.ktox.dota.Constants.LUA_ENABLED_DEFAULT
 import com.isycat.ktox.dota.Constants.PANORAMA_ENABLED_DEFAULT
 import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import com.isycat.ktox.lua.KotlinToLuaExtension
+import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import com.isycat.ktox.panorama.KtoxPanoramaExtension
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -294,6 +295,11 @@ class DotaAddonPlugin : Plugin<Project> {
         // We add the plugin's own JAR/classes directory because it is guaranteed to be on
         // the classpath regardless of whether the build is a composite or a published
         // plugin — no hardcoded Maven coordinates required.
+        //
+        // We also ensure that ktox annotation imports (e.g. @Dota2Class) never generate
+        // Lua require() calls at transpile time, regardless of the user's skipRequirePackages
+        // configuration. This must run in luaProject.afterEvaluate so it fires after the
+        // user's build script has finished configuring skipRequirePackages.
         luaProject.afterEvaluate { lp ->
             lp.configurations.findByName("compileOnly")?.let { config ->
                 val pluginLocation =
@@ -301,6 +307,9 @@ class DotaAddonPlugin : Plugin<Project> {
                 config.dependencies.add(
                     lp.dependencies.create(lp.files(pluginLocation)),
                 )
+            }
+            lp.tasks.withType(TranspileKotlinToLuaTask::class.java).configureEach { task ->
+                task.skipRequirePackages.add("com.isycat.ktox.")
             }
         }
 
