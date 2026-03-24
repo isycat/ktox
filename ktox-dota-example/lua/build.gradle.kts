@@ -1,11 +1,9 @@
 plugins {
     kotlin("jvm")
-    id("com.isycat.ktox-lua")
+    id("com.isycat.ktox.lua")
 }
 
 dependencies {
-    val dotaLuaTypesVersion: String by project
-    implementation("com.isycat.dota:lua-types:$dotaLuaTypesVersion")
     compileOnly("com.isycat:ktox-lua")
 }
 
