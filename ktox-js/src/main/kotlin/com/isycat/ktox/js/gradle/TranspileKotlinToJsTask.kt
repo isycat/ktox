@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.gradle
 
+import com.isycat.ktox.core.ktoxLibrarySources
 import com.isycat.ktox.js.KotlinToJsTranspiler
 import com.isycat.ktox.js.transpiler.JsFileTranspiler
 import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
@@ -21,6 +22,9 @@ import org.gradle.work.DisableCachingByDefault
 import org.gradle.work.Incremental
 import org.gradle.work.InputChanges
 import java.io.File
+import java.net.URI
+import java.net.URL
+import java.util.jar.JarFile
 
 internal fun resolveRelativePath(
     file: File,
@@ -115,9 +119,52 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
             // subset of files is being re-transpiled.
             val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirectories.files, rootPkg)
 
+            // Scan classpath JARs for ktox JS library sources bundled by library projects.
+            // Only on full rebuild to avoid redundant I/O on incremental runs.
+            if (!inputChanges.isIncremental) {
+                copyKtoxJsLibrarySources(classpath.files, outDir)
+            }
+
             filesToProcess.forEach { ktFile ->
                 try {
                     val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+
+                    // Check for @KtoxLibrarySource file annotations.
+                    val parsedKtFile = transpiler.parseFile(ktFile)
+                    val librarySources = parsedKtFile.ktoxLibrarySources()
+                    if (librarySources.isNotEmpty()) {
+                        val jsSource = librarySources.firstOrNull { it.first == "js" }
+                        if (jsSource != null) {
+                            val outRelative = relativePath.removeSuffix(".kt") + ".js"
+                            val outFile = File(outDir, outRelative)
+                            val resolved = resolveLibrarySourceFile(
+                                source = jsSource.second,
+                                kotlinSourceFile = ktFile,
+                                classpath = classpath.files,
+                                downloadCacheDir = temporaryDir,
+                            )
+                            if (resolved != null) {
+                                outFile.parentFile?.mkdirs()
+                                resolved.copyTo(outFile, overwrite = true)
+                                logger.info(
+                                    "[ktox] Copied JS library source ${ktFile.name} " +
+                                        "-> ${outFile.relativeTo(outDir)}",
+                                )
+                            } else {
+                                logger.warn(
+                                    "[ktox] Could not resolve KtoxLibrarySource '${jsSource.second}' " +
+                                        "for ${ktFile.name}",
+                                )
+                            }
+                        } else {
+                            logger.info(
+                                "[ktox] Skipping ${ktFile.name}: @KtoxLibrarySource present " +
+                                    "but no 'js' target defined.",
+                            )
+                        }
+                        return@forEach
+                    }
+
                     val result = transpiler.transpileWithMapping(
                         ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles,
                     )
@@ -130,6 +177,91 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
                     }
                 } catch (e: Exception) {
                     logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
+                }
+            }
+        }
+    }
+
+    companion object {
+        /** Descriptor file name inside JARs published by ktox JS library projects. */
+        internal const val JS_LIBRARY_DESCRIPTOR = "META-INF/ktox-js-library.properties"
+
+        /**
+         * Scans all [classpath] JARs for the [JS_LIBRARY_DESCRIPTOR] and copies
+         * listed JS sources to [outputDir].
+         */
+        internal fun copyKtoxJsLibrarySources(
+            classpath: Iterable<File>,
+            outputDir: File,
+        ) {
+            for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
+                try {
+                    JarFile(jar).use { zipFile ->
+                        val descriptorEntry = zipFile.getEntry(JS_LIBRARY_DESCRIPTOR) ?: return@use
+                        val props = java.util.Properties()
+                        zipFile.getInputStream(descriptorEntry).use { props.load(it) }
+                        for ((outputPath, resourcePath) in props) {
+                            val entry = zipFile.getEntry(resourcePath as String) ?: continue
+                            val outFile = File(outputDir, outputPath as String)
+                            outFile.parentFile?.mkdirs()
+                            zipFile.getInputStream(entry).use { input ->
+                                outFile.outputStream().use { out -> input.copyTo(out) }
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                    // Malformed JARs should not break the build.
+                }
+            }
+        }
+
+        /**
+         * Resolves a `@KtoxLibrarySource` [source] specifier to a concrete [File].
+         * Supports `"classpath:<resource>"`, HTTP/HTTPS URLs, and relative paths.
+         * Returns `null` when the source cannot be resolved.
+         */
+        internal fun resolveLibrarySourceFile(
+            source: String,
+            kotlinSourceFile: File,
+            classpath: Iterable<File>,
+            downloadCacheDir: File,
+        ): File? {
+            return when {
+                source.startsWith("classpath:") -> {
+                    val resourcePath = source.removePrefix("classpath:")
+                    for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
+                        try {
+                            JarFile(jar).use { zipFile ->
+                                val entry = zipFile.getEntry(resourcePath) ?: return@use
+                                val tmp = File(downloadCacheDir, "ktox-lib-${resourcePath.replace('/', '_')}")
+                                tmp.parentFile?.mkdirs()
+                                zipFile.getInputStream(entry).use { input ->
+                                    tmp.outputStream().use { out -> input.copyTo(out) }
+                                }
+                                return tmp
+                            }
+                        } catch (_: Exception) {
+                            // Try next JAR.
+                        }
+                    }
+                    null
+                }
+                source.startsWith("http://") || source.startsWith("https://") -> {
+                    val fileName = source.substringAfterLast('/')
+                    val cacheFile = File(downloadCacheDir, "ktox-lib-download-$fileName")
+                    cacheFile.parentFile?.mkdirs()
+                    try {
+                        URI(source).toURL().openStream().use { input ->
+                            cacheFile.outputStream().use { out -> input.copyTo(out) }
+                        }
+                        cacheFile
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                else -> {
+                    val resolved = File(kotlinSourceFile.parentFile, source)
+                    if (resolved.exists()) resolved else null
                 }
             }
         }

@@ -20,6 +20,7 @@ import java.io.File as JFile
 private const val NATIVE_NAME = "NativeName"
 private const val NATIVE_NAME_FQN = "com.isycat.ktox.annotations.NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
+private const val KTOX_LIBRARY_SOURCE = "KtoxLibrarySource"
 
 /**
  * Global negative cache for [forName]: class names whose [Class.forName] call has already
@@ -883,4 +884,44 @@ fun enumArgument(
     val arg = entry.valueArguments.getOrNull(index) ?: return null
     val expression = arg.getArgumentExpression() ?: return null
     return expression.text.substringAfterLast('.')
+}
+
+/**
+ * Returns all `@KtoxLibrarySource` file annotations on this [KtFile].
+ *
+ * Each entry in the returned list is a `(language, source)` pair.  The list is
+ * empty when no such annotations are present.
+ *
+ * File-level annotations are held in [KtFile.fileAnnotationList]; this function
+ * reads each entry whose short name is `KtoxLibrarySource`, then extracts the
+ * `language` and `source` string arguments.
+ */
+fun KtFile.ktoxLibrarySources(): List<Pair<String, String>> {
+    val result = mutableListOf<Pair<String, String>>()
+    val entries = fileAnnotationList?.annotationEntries ?: return result
+    for (entry in entries) {
+        if (entry.shortName?.asString() != KTOX_LIBRARY_SOURCE) continue
+        val args = entry.valueArguments
+        // Support both positional (@KtoxLibrarySource("lua","path")) and
+        // named (@KtoxLibrarySource(language="lua", source="path")) forms.
+        var language: String? = null
+        var source: String? = null
+        for (arg in args) {
+            val name = arg.getArgumentName()?.asName?.asString()
+            val expr = arg.getArgumentExpression()
+            val value =
+                (expr as? KtStringTemplateExpression)
+                    ?.entries
+                    ?.firstOrNull()
+                    ?.text
+                    ?: continue
+            when (name) {
+                "language" -> language = value
+                "source" -> source = value
+                null -> if (language == null) language = value else if (source == null) source = value
+            }
+        }
+        if (language != null && source != null) result.add(language to source)
+    }
+    return result
 }
