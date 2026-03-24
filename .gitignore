@@ -52,3 +52,6 @@ vscripts-dir-not-configured/
 # Kotlin module files
 *.kotlin_module
 META-INF/
+# Allow ktox source library descriptors bundled in src/main/resources/META-INF/
+!**/src/main/resources/META-INF/
+!**/src/main/resources/META-INF/**
