@@ -46,7 +46,7 @@ tasks.named<Test>("test") {
 tasks.register<Exec>("docs") {
     description = "Serves the ktox-cpp documentation locally using mkdocs. Requires mkdocs to be installed."
     workingDir = projectDir
-    commandLine("mkdocs", "serve")
+    commandLine("python3", "-m", "mkdocs", "serve")
 }
 
 gradlePlugin {

@@ -39,7 +39,7 @@ kotlin {
 tasks.register<Exec>("docs") {
     description = "Serves the ktox-dota documentation locally using mkdocs. Requires mkdocs to be installed."
     workingDir = projectDir
-    commandLine("mkdocs", "serve")
+    commandLine("python3", "-m", "mkdocs", "serve")
 }
 
 gradlePlugin {
