@@ -4,9 +4,7 @@ plugins {
 }
 
 dependencies {
-    val dotaPanoramaTypesVersion: String by project
     compileOnly("com.isycat:ktox-js")
-    implementation("com.isycat.dota:panorama-types:$dotaPanoramaTypesVersion")
 }
 
 ktoxPanorama {
