@@ -146,6 +146,8 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function outer()
+                ---@param x number
+                ---@return number
                 local function inner(x)
                     return x + 1
                 end
@@ -169,6 +171,7 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function outer()
+                ---@param x number
                 local function double(x)
                     return x * 2
                 end
@@ -192,6 +195,9 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function outer()
+                ---@class Point
+                ---@field x number
+                ---@field y number
                 Point = {}
                 Point.__index = Point
 
@@ -246,7 +252,11 @@ class TranspilerPackageAndFunctionTest {
         assertContains(
             lua, """
             function outer()
+                ---@param x number
+                ---@return number
                 local function middle(x)
+                    ---@param y number
+                    ---@return number
                     local function innermost(y)
                         return y * 2
                     end

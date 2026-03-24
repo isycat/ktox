@@ -70,6 +70,8 @@ class TranspilerClassTest {
         )
         assertContains(
             lua, """
+            ---@class Greeter
+            ---@field greeting string
             Greeter = {}
             Greeter.__index = Greeter
 
@@ -79,6 +81,8 @@ class TranspilerClassTest {
                 return self
             end
 
+            ---@param name string
+            ---@return string
             function Greeter:greet(name)
                 return self.greeting + name
             end

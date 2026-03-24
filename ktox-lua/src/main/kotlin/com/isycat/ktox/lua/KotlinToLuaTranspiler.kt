@@ -34,6 +34,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
+        emitLuaLsAnnotations: Boolean = true,
     ): String = withTranspilerClassLoader(classpathClassLoader) {
         // Parse all files once so the same KtFile instances are used
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
@@ -46,6 +47,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
             symbolIndex,
             kotlinRelativePath,
             allParsedFiles,
+            emitLuaLsAnnotations = emitLuaLsAnnotations,
         ).transpile()
     }
 
@@ -65,6 +67,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = ktFile.name,
         allParsedFiles: Collection<KtFile>,
+        emitLuaLsAnnotations: Boolean = true,
     ): String = withTranspilerClassLoader(classpathClassLoader) {
         LuaFileTranspiler(
             ktFile,
@@ -73,6 +76,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
             symbolIndex,
             kotlinRelativePath,
             allParsedFiles.toList(),
+            emitLuaLsAnnotations = emitLuaLsAnnotations,
         ).transpile()
     }
 
@@ -88,6 +92,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
+        emitLuaLsAnnotations: Boolean = true,
     ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
         val allParsedFiles = allSourceFiles.map { parseFile(it) }
         val ktFile = allParsedFiles.find { it.name == sourceFile.name } ?: parseFile(sourceFile)
@@ -99,6 +104,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
             symbolIndex,
             kotlinRelativePath,
             allParsedFiles,
+            emitLuaLsAnnotations = emitLuaLsAnnotations,
         ).transpileWithMapping()
     }
 
@@ -119,6 +125,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = ktFile.name,
         allParsedFiles: Collection<KtFile>,
+        emitLuaLsAnnotations: Boolean = true,
     ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
         LuaFileTranspiler(
             ktFile,
@@ -127,6 +134,7 @@ class KotlinToLuaTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
             symbolIndex,
             kotlinRelativePath,
             allParsedFiles.toList(),
+            emitLuaLsAnnotations = emitLuaLsAnnotations,
         ).transpileWithMapping()
     }
 
