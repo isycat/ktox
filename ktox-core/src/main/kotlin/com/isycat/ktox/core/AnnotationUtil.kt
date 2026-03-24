@@ -901,27 +901,34 @@ fun KtFile.ktoxLibrarySources(): List<Pair<String, String>> {
     val entries = fileAnnotationList?.annotationEntries ?: return result
     for (entry in entries) {
         if (entry.shortName?.asString() != KTOX_LIBRARY_SOURCE) continue
-        val args = entry.valueArguments
         // Support both positional (@KtoxLibrarySource("lua","path")) and
         // named (@KtoxLibrarySource(language="lua", source="path")) forms.
-        var language: String? = null
-        var source: String? = null
-        for (arg in args) {
-            val name = arg.getArgumentName()?.asName?.asString()
-            val expr = arg.getArgumentExpression()
-            val value =
-                (expr as? KtStringTemplateExpression)
-                    ?.entries
-                    ?.firstOrNull()
-                    ?.text
-                    ?: continue
-            when (name) {
-                "language" -> language = value
-                "source" -> source = value
-                null -> if (language == null) language = value else if (source == null) source = value
-            }
-        }
+        val language = namedOrPositionalStringArg(entry, "language", position = 0)
+        val source = namedOrPositionalStringArg(entry, "source", position = 1)
         if (language != null && source != null) result.add(language to source)
     }
     return result
+}
+
+private fun namedOrPositionalStringArg(
+    entry: KtAnnotationEntry,
+    name: String,
+    position: Int,
+): String? {
+    // Try named argument first.
+    val named = entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == name }
+    if (named != null) {
+        return (named.getArgumentExpression() as? KtStringTemplateExpression)
+            ?.entries
+            ?.firstOrNull()
+            ?.text
+    }
+    // Fall back to positional argument at [position] when no name is given.
+    val positional = entry.valueArguments.getOrNull(position)
+        ?.takeIf { it.getArgumentName() == null }
+        ?: return null
+    return (positional.getArgumentExpression() as? KtStringTemplateExpression)
+        ?.entries
+        ?.firstOrNull()
+        ?.text
 }

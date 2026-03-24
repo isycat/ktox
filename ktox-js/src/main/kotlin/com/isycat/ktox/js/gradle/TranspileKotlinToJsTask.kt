@@ -209,8 +209,10 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
                             }
                         }
                     }
-                } catch (_: Exception) {
-                    // Malformed JARs should not break the build.
+                } catch (_: java.util.zip.ZipException) {
+                    // Malformed JARs should not break the build — skip them silently.
+                } catch (_: java.io.IOException) {
+                    // I/O failures reading a single JAR should not abort the overall build.
                 }
             }
         }
@@ -240,8 +242,10 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
                                 }
                                 return tmp
                             }
-                        } catch (_: Exception) {
-                            // Try next JAR.
+                        } catch (_: java.util.zip.ZipException) {
+                            // Malformed JAR — try the next one.
+                        } catch (_: java.io.IOException) {
+                            // I/O failure reading this JAR — try the next one.
                         }
                     }
                     null
@@ -255,7 +259,9 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
                             cacheFile.outputStream().use { out -> input.copyTo(out) }
                         }
                         cacheFile
-                    } catch (_: Exception) {
+                    } catch (_: java.net.MalformedURLException) {
+                        null
+                    } catch (_: java.io.IOException) {
                         null
                     }
                 }
