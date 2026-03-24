@@ -288,6 +288,22 @@ class DotaAddonPlugin : Plugin<Project> {
 
         luaProject.pluginManager.apply("com.isycat.ktox-lua")
 
+        // Make @Dota2Class (and other ktox-dota annotations) available on the Kotlin
+        // compile classpath of the Lua sub-project so that user source files can import
+        // and use @Dota2Class without a manual compileOnly dependency declaration.
+        // We add the plugin's own JAR/classes directory because it is guaranteed to be on
+        // the classpath regardless of whether the build is a composite or a published
+        // plugin — no hardcoded Maven coordinates required.
+        luaProject.afterEvaluate { lp ->
+            lp.configurations.findByName("compileOnly")?.let { config ->
+                val pluginLocation =
+                    DotaAddonPlugin::class.java.protectionDomain.codeSource.location
+                config.dependencies.add(
+                    lp.dependencies.create(lp.files(pluginLocation)),
+                )
+            }
+        }
+
         val luaExt = luaProject.extensions.getByType(KotlinToLuaExtension::class.java)
         luaExt.outputDirectory.convention(stagedVscriptsDir)
 
