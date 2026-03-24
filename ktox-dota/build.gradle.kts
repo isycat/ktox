@@ -25,15 +25,23 @@ repositories {
 }
 
 dependencies {
+    implementation(project(":ktox-core"))
     implementation(project(":ktox-lua"))
     implementation(project(":ktox-js"))
     implementation(project(":ktox-panorama"))
     implementation(gradleApi())
     implementation("com.isycat:steam-utils:0.0.2")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    testImplementation(kotlin("test"))
+    testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.named<Test>("test") {
+    useJUnit()
 }
 
 tasks.register<Exec>("docs") {
