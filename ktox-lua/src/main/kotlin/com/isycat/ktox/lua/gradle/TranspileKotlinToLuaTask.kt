@@ -128,6 +128,18 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val writeMappingsYaml: Property<Boolean>
 
+    /**
+     * When `true` (the default), LuaLS type annotation comments are emitted in the
+     * generated Lua output.  Controlled via the `kotlinToLua { emitLuaLsAnnotations }`
+     * Gradle DSL property.
+     *
+     * The system property `-Dktox.lua.emitLuaLsAnnotations=false` always takes
+     * precedence over this value and can be used to disable annotations globally
+     * without modifying build scripts (e.g. in CI pipelines).
+     */
+    @get:Input
+    abstract val emitLuaLsAnnotations: Property<Boolean>
+
     @TaskAction
     fun transpile(inputChanges: InputChanges) {
         val outDir = outputDirectory.get().asFile
@@ -242,6 +254,10 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     }
                     val relativePath = resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
                     val tFile = System.currentTimeMillis()
+                    // System property overrides the Gradle config for CI environments.
+                    val effectiveEmitAnnotations = System.getProperty("ktox.lua.emitLuaLsAnnotations")
+                        ?.let { it != "false" }
+                        ?: emitLuaLsAnnotations.get()
                     val result = transpiler.transpileWithMapping(
                         ktFile,
                         skipPackages,
@@ -249,6 +265,7 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         symbolIndex,
                         relativePath,
                         allParsedList,
+                        effectiveEmitAnnotations,
                     )
                     logger.lifecycle("[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms")
                     if (result.content.isNotBlank()) {

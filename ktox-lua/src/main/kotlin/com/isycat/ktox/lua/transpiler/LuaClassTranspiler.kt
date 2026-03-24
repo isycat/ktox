@@ -66,6 +66,39 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?.text
                 ?.substringBefore("(")
 
+        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+
+        // LuaLS @class annotation
+        if (emitAnnotations) {
+            if (superClass != null) {
+                writer.line("---@class $name : $superClass")
+            } else {
+                writer.line("---@class $name")
+            }
+            // @field for constructor params with val/var
+            val ctor = cls.primaryConstructor
+            val ctorParams = ctor?.valueParameters ?: emptyList()
+            for (param in ctorParams) {
+                if (param.hasValOrVar()) {
+                    val fieldName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
+                    val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(param.typeReference?.text)
+                    writer.line("---@field $fieldName $luaType")
+                }
+            }
+            // @field for non-lazy, non-getter member properties
+            cls.body?.declarations?.filterIsInstance<KtProperty>()?.forEach { prop ->
+                if (!prop.isLocal && prop.delegate?.expression?.let {
+                        (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
+                    } != true &&
+                    prop.getter?.bodyExpression == null
+                ) {
+                    val fieldName = resolveNativeName(prop, prop.name ?: "") ?: prop.name ?: return@forEach
+                    val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(prop.typeReference?.text)
+                    writer.line("---@field $fieldName $luaType")
+                }
+            }
+        }
+
         // Class table setup — global (no local) so the class can be required from other files
         if (superClass != null) {
             writer.line("$name = setmetatable({}, {__index = $superClass})")
@@ -280,6 +313,10 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+        if (emitAnnotations) {
+            writer.line("---@class $name")
+        }
         writer.line("-- Interface: $name")
         writer.line("local $name = {}")
         writer.line("$name.__index = $name")
@@ -315,6 +352,37 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+
+        if (emitAnnotations) {
+            // Build the list of entry values for the ---@alias annotation.
+            // We resolve native names to produce accurate string literal types.
+            val aliasValues = enum.body?.enumEntries?.mapNotNull { entry ->
+                val nativeName = entry.nativeName() ?: entry.name ?: return@mapNotNull null
+                val firstArgExpression =
+                    PsiTreeUtil
+                        .getChildOfType(entry, KtInitializerList::class.java)
+                        ?.children
+                        ?.filterIsInstance<KtSuperTypeCallEntry>()
+                        ?.firstOrNull()
+                        ?.valueArgumentList
+                        ?.arguments
+                        ?.firstOrNull()
+                        ?.getArgumentExpression()
+                if (firstArgExpression != null) {
+                    // Has a constructor arg — emit the expression as a literal type
+                    context.expression(firstArgExpression)
+                } else {
+                    // Default string value — emit as a quoted string literal type
+                    "\"$nativeName\""
+                }
+            } ?: emptyList()
+
+            if (aliasValues.isNotEmpty()) {
+                writer.line("---@alias $name ${aliasValues.joinToString(" | ")}")
+            }
+        }
+
         writer.line("local $name = {}")
         writer.line()
 

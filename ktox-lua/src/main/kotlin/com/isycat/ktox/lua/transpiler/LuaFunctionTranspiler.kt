@@ -59,6 +59,20 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val kotlinName = name
         val params = fileTranspiler.buildParamList(element)
         val receiverTypeRef = element.receiverTypeReference
+
+        // Emit LuaLS @param / @return annotations before the function declaration
+        if (fileTranspiler.emitLuaLsAnnotations) {
+            for (param in element.valueParameters) {
+                val paramName = if (param.isVarArg) "..." else param.name ?: "_"
+                val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(param.typeReference?.text)
+                writer.line("---@param $paramName $luaType")
+            }
+            val returnTypeText = element.typeReference?.text
+            if (returnTypeText != null && returnTypeText != "Unit") {
+                val returnType = LuaFileTranspiler.kotlinTypeToLuaLs(returnTypeText)
+                writer.line("---@return $returnType")
+            }
+        }
         val paramDefaults = fileTranspiler.buildParamDefaults(element, context)
 
         // Helper to emit default-param initializers at the start of a block body

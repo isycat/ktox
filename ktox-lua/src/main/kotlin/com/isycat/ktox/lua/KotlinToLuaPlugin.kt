@@ -50,6 +50,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
+            task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
             // ── Benchmark timing ──────────────────────────────────────────────────────
@@ -228,6 +229,24 @@ abstract class KotlinToLuaExtension {
      */
     abstract val writeMappingsYaml: Property<Boolean>
 
+    /**
+     * When `true` (the default), LuaLS type annotation comments (`---@class`,
+     * `---@field`, `---@param`, `---@return`, `---@alias`) are emitted in the
+     * generated Lua output to enable IDE type-checking via the Lua Language Server
+     * (https://luals.github.io/).
+     *
+     * Can be overridden on the command line via the system property
+     * `-Dktox.lua.emitLuaLsAnnotations=false` (e.g. for CI environments where
+     * the annotations are not consumed).
+     *
+     * ```kotlin
+     * kotlinToLua {
+     *     emitLuaLsAnnotations.set(false)
+     * }
+     * ```
+     */
+    abstract val emitLuaLsAnnotations: Property<Boolean>
+
     init {
         includePackages.convention(emptyList())
         skipRequirePackages.convention(LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
@@ -239,5 +258,7 @@ abstract class KotlinToLuaExtension {
         failOnKotlinErrors.convention(true)
         @Suppress("UNCHECKED_CAST")
         writeMappingsYaml.convention(false)
+        @Suppress("UNCHECKED_CAST")
+        emitLuaLsAnnotations.convention(true)
     }
 }
