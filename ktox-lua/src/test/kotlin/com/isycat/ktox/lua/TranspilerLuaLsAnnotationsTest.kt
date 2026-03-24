@@ -46,7 +46,13 @@ class TranspilerLuaLsAnnotationsTest {
     @Test
     fun `class emits @class annotation`() {
         val lua = transpileSource("class Foo")
-        assertContains(lua, "---@class Foo")
+        assertContains(
+            lua, """
+            ---@class Foo
+            Foo = {}
+            Foo.__index = Foo
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -74,7 +80,13 @@ class TranspilerLuaLsAnnotationsTest {
             """.trimIndent()
         )
         assertFalse(lua.contains("---@field greeting"), "Non-val/var ctor param should not produce @field")
-        assertContains(lua, "---@class Greeter")
+        assertContains(
+            lua, """
+            ---@class Greeter
+            Greeter = {}
+            Greeter.__index = Greeter
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -102,8 +114,21 @@ class TranspilerLuaLsAnnotationsTest {
             class Dog(name: String) : Animal(name)
             """.trimIndent()
         )
-        assertContains(lua, "---@class Animal")
-        assertContains(lua, "---@class Dog : Animal")
+        assertContains(
+            lua, """
+            ---@class Animal
+            ---@field name string
+            Animal = {}
+            Animal.__index = Animal
+        """.trimIndent().trim()
+        )
+        assertContains(
+            lua, """
+            ---@class Dog : Animal
+            Dog = setmetatable({}, {__index = Animal})
+            Dog.__index = Dog
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -115,7 +140,14 @@ class TranspilerLuaLsAnnotationsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "---@class Drawable")
+        assertContains(
+            lua, """
+            ---@class Drawable
+            -- Interface: Drawable
+            local Drawable = {}
+            Drawable.__index = Drawable
+        """.trimIndent().trim()
+        )
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -129,7 +161,12 @@ class TranspilerLuaLsAnnotationsTest {
             enum class Color { RED, GREEN, BLUE }
             """.trimIndent()
         )
-        assertContains(lua, """---@alias Color "RED" | "GREEN" | "BLUE"""")
+        assertContains(
+            lua, """
+            ---@alias Color "RED" | "GREEN" | "BLUE"
+            local Color = {}
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -143,7 +180,12 @@ class TranspilerLuaLsAnnotationsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """---@alias Flag "FLAG_IGNORES_FOO"""")
+        assertContains(
+            lua, """
+            ---@alias Flag "FLAG_IGNORES_FOO"
+            local Flag = {}
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -156,7 +198,12 @@ class TranspilerLuaLsAnnotationsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, """---@alias ErrorCode 0 | 404""")
+        assertContains(
+            lua, """
+            ---@alias ErrorCode 0 | 404
+            local ErrorCode = {}
+        """.trimIndent().trim()
+        )
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -184,12 +231,16 @@ class TranspilerLuaLsAnnotationsTest {
     fun `function without explicit return type omits @return`() {
         val lua = transpileSource(
             """
-            fun greet(name: String) {
-                println(name)
-            }
+            fun greet(name: String) {}
             """.trimIndent()
         )
-        assertContains(lua, "---@param name string")
+        assertContains(
+            lua, """
+            ---@param name string
+            function greet(name)
+            end
+        """.trimIndent().trim()
+        )
         assertFalse(lua.contains("---@return"), "No @return expected for Unit-returning function")
     }
 
@@ -229,7 +280,13 @@ class TranspilerLuaLsAnnotationsTest {
             fun findFirst(list: List<String>): String? = null
             """.trimIndent()
         )
-        assertContains(lua, "---@return string?")
+        assertContains(
+            lua, """
+            ---@param list table
+            ---@return string?
+            function findFirst(list)
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -239,7 +296,13 @@ class TranspilerLuaLsAnnotationsTest {
             fun sum(vararg nums: Int): Int = 0
             """.trimIndent()
         )
-        assertContains(lua, "---@param ... number")
+        assertContains(
+            lua, """
+            ---@param ... number
+            ---@return number
+            function sum(...)
+        """.trimIndent().trim()
+        )
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -249,31 +312,61 @@ class TranspilerLuaLsAnnotationsTest {
     @Test
     fun `kotlin string type maps to lua string`() {
         val lua = transpileSource("fun f(s: String) {}")
-        assertContains(lua, "---@param s string")
+        assertContains(
+            lua, """
+            ---@param s string
+            function f(s)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
     fun `kotlin int type maps to lua number`() {
         val lua = transpileSource("fun f(n: Int) {}")
-        assertContains(lua, "---@param n number")
+        assertContains(
+            lua, """
+            ---@param n number
+            function f(n)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
     fun `kotlin boolean type maps to lua boolean`() {
         val lua = transpileSource("fun f(b: Boolean) {}")
-        assertContains(lua, "---@param b boolean")
+        assertContains(
+            lua, """
+            ---@param b boolean
+            function f(b)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
     fun `kotlin list type maps to lua table`() {
         val lua = transpileSource("fun f(l: List<Int>) {}")
-        assertContains(lua, "---@param l table")
+        assertContains(
+            lua, """
+            ---@param l table
+            function f(l)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
     fun `kotlin map type maps to lua table`() {
         val lua = transpileSource("fun f(m: Map<String, Int>) {}")
-        assertContains(lua, "---@param m table")
+        assertContains(
+            lua, """
+            ---@param m table
+            function f(m)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -284,13 +377,25 @@ class TranspilerLuaLsAnnotationsTest {
             fun f(x: Foo) {}
             """.trimIndent()
         )
-        assertContains(lua, "---@param x Foo")
+        assertContains(
+            lua, """
+            ---@param x Foo
+            function f(x)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     @Test
     fun `nullable type emits question mark in annotation`() {
         val lua = transpileSource("fun f(s: String?) {}")
-        assertContains(lua, "---@param s string?")
+        assertContains(
+            lua, """
+            ---@param s string?
+            function f(s)
+            end
+        """.trimIndent().trim()
+        )
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -318,6 +423,11 @@ class TranspilerLuaLsAnnotationsTest {
     @Test
     fun `annotations disabled - class table still emitted`() {
         val lua = transpileSource("class Foo", emitAnnotations = false)
-        assertContains(lua, "Foo = {}")
+        assertContains(
+            lua, """
+            Foo = {}
+            Foo.__index = Foo
+        """.trimIndent().trim()
+        )
     }
 }
