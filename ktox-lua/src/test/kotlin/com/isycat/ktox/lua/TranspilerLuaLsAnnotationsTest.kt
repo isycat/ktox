@@ -50,7 +50,7 @@ class TranspilerLuaLsAnnotationsTest {
     }
 
     @Test
-    fun `class with constructor params emits @field for val_var params`() {
+    fun `class with constructor params emits @field for val or var params`() {
         val lua = transpileSource(
             """
             class Point(val x: Int, val y: Int)
@@ -67,7 +67,7 @@ class TranspilerLuaLsAnnotationsTest {
     }
 
     @Test
-    fun `non-val_var constructor params do not produce @field`() {
+    fun `non-val or non-var constructor params do not produce @field`() {
         val lua = transpileSource(
             """
             class Greeter(greeting: String)
