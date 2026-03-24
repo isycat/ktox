@@ -308,6 +308,15 @@ class DotaAddonPlugin : Plugin<Project> {
                     lp.dependencies.create(lp.files(pluginLocation)),
                 )
             }
+            if (ext.dotaLuaTypesVersion.isPresent) {
+                lp.configurations.findByName("implementation")?.let { config ->
+                    config.dependencies.add(
+                        lp.dependencies.create(
+                            "com.isycat.dota:lua-types:${ext.dotaLuaTypesVersion.get()}",
+                        ),
+                    )
+                }
+            }
             lp.tasks.withType(TranspileKotlinToLuaTask::class.java).configureEach { task ->
                 task.skipRequirePackages.add("com.isycat.ktox.")
             }
@@ -334,6 +343,18 @@ class DotaAddonPlugin : Plugin<Project> {
         val panoProject = root.project(ext.panoramaProjectPath.get())
 
         panoProject.pluginManager.apply("com.isycat.ktox-panorama")
+
+        panoProject.afterEvaluate { pp ->
+            if (ext.dotaPanoramaTypesVersion.isPresent) {
+                pp.configurations.findByName("implementation")?.let { config ->
+                    config.dependencies.add(
+                        pp.dependencies.create(
+                            "com.isycat.dota:panorama-types:${ext.dotaPanoramaTypesVersion.get()}",
+                        ),
+                    )
+                }
+            }
+        }
 
         val panoExt = panoProject.extensions.getByType(KtoxPanoramaExtension::class.java)
 

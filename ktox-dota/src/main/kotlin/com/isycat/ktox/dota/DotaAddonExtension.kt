@@ -68,6 +68,21 @@ abstract class DotaAddonExtension {
      */
     abstract val detailedPerformanceLogging: Property<Boolean>
 
+    /**
+     * Version of the `com.isycat.dota:lua-types` library to add as an `implementation`
+     * dependency to the Lua sub-project. When not set, the library is not added automatically
+     * and the Lua sub-project is responsible for declaring the dependency itself.
+     */
+    abstract val dotaLuaTypesVersion: Property<String>
+
+    /**
+     * Version of the `com.isycat.dota:panorama-types` library to add as an `implementation`
+     * dependency to the Panorama sub-project. When not set, the library is not added
+     * automatically and the Panorama sub-project is responsible for declaring the dependency
+     * itself.
+     */
+    abstract val dotaPanoramaTypesVersion: Property<String>
+
     init {
         generateRootAddonLuaFile.convention(true)
         luaEnabled.convention(true)
