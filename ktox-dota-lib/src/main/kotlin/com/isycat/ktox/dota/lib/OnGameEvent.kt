@@ -29,11 +29,12 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
  * }
  * ```
  */
-@Suppress("UNCHECKED_CAST")
-fun <T : GameEvent> onGameEvent(
+inline fun <reified T : GameEvent> onGameEvent(
     eventName: EventKey<T>,
     context: Any? = null,
-    listener: (T) -> Unit,
-) {
-    listenToGameEvent(eventName as String, listener as (GameEvent) -> Unit, context)
-}
+    crossinline listener: (T) -> Unit,
+) = listenToGameEvent(
+    eventName as Any as String, // this force doesn't work in kotlin; FIXME: replace with tostring support
+    { listener(it as T) },
+    context,
+)
