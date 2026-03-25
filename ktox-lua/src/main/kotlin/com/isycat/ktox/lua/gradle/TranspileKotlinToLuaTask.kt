@@ -26,7 +26,6 @@ import java.io.File
  */
 @DisableCachingByDefault
 abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
-
     override val languageType: LanguageType = LanguageType.LUA
     override val outputFileExtension: String = "lua"
 
@@ -80,7 +79,11 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
     @get:Input
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
-    override fun doTranspile(inputChanges: InputChanges, filesToProcess: Set<File>, filesToRemove: Set<File>) {
+    override fun doTranspile(
+        inputChanges: InputChanges,
+        filesToProcess: Set<File>,
+        filesToRemove: Set<File>,
+    ) {
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
 
@@ -92,7 +95,8 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
 
         // Delete output files for any removed Kotlin sources.
         for (removed in filesToRemove) {
-            val relativePath = KtoxTranspileTask.resolveRelativePath(removed, sourceDirectories.files, rootPkg)
+            val relativePath =
+                resolveRelativePath(removed, sourceDirectories.files, rootPkg)
             val luaFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
             if (luaFile.exists() && !luaFile.delete()) {
                 logger.warn("Failed to delete stale output file: ${luaFile.absolutePath}")
@@ -127,10 +131,8 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             val tParse = System.currentTimeMillis()
             val parsedFileCache = allKtFiles.associateWith { transpiler.parseFile(it) }
             val allParsedList = parsedFileCache.values.toList()
-            logger.lifecycle(
-                "[ktox] Parsed ${parsedFileCache.size} files in " +
-                    "${System.currentTimeMillis() - tParse}ms",
-            )
+            val duration = System.currentTimeMillis() - tParse
+            logger.lifecycle("[ktox] Parsed ${parsedFileCache.size} files in ${duration}ms")
 
             // Detect and copy ktox stdlib companion libs (only on full rebuild to avoid
             // redundant work; newly added imports will be present in the next full build).
@@ -148,11 +150,12 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             // disk I/O.  This must cover ALL source files (not just filesToProcess) so that
             // cross-file require() paths remain correct even during an incremental run.
             val tIndex = System.currentTimeMillis()
-            val symbolIndex = transpiler.buildSymbolIndexFromParsed(
-                parsedFileCache.entries.map { (f, ktf) -> f to ktf },
-                sourceDirectories.files,
-                rootPkg,
-            )
+            val symbolIndex =
+                transpiler.buildSymbolIndexFromParsed(
+                    parsedFileCache.entries.map { (f, ktf) -> f to ktf },
+                    sourceDirectories.files,
+                    rootPkg,
+                )
             logger.lifecycle(
                 "[ktox] Built symbol index from ${parsedFileCache.size} files in " +
                     "${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
@@ -170,22 +173,32 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
                         return@forEach
                     }
 
-                    val relativePath = KtoxTranspileTask.resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
+                    val relativePath =
+                        resolveRelativePath(
+                            sourceFile,
+                            sourceDirectories.files,
+                            rootPkg,
+                        )
                     val tFile = System.currentTimeMillis()
                     // System property overrides the Gradle config for CI environments.
-                    val effectiveEmitAnnotations = System.getProperty("ktox.lua.emitLuaLsAnnotations")
-                        ?.let { it != "false" }
-                        ?: emitLuaLsAnnotations.get()
-                    val result = transpiler.transpileWithMapping(
-                        ktFile,
-                        skipPackages,
-                        rootPkg,
-                        symbolIndex,
-                        relativePath,
-                        allParsedList,
-                        effectiveEmitAnnotations,
+                    val effectiveEmitAnnotations =
+                        System
+                            .getProperty("ktox.lua.emitLuaLsAnnotations")
+                            ?.let { it != "false" }
+                            ?: emitLuaLsAnnotations.get()
+                    val result =
+                        transpiler.transpileWithMapping(
+                            ktFile,
+                            skipPackages,
+                            rootPkg,
+                            symbolIndex,
+                            relativePath,
+                            allParsedList,
+                            effectiveEmitAnnotations,
+                        )
+                    logger.lifecycle(
+                        "[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms",
                     )
-                    logger.lifecycle("[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms")
                     if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
