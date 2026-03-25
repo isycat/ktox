@@ -26,27 +26,32 @@ object KtoxPluginSupport {
      * ```
      */
     fun wireKtoxLibraryResources(project: Project, transpileTaskName: String) {
-        // Set the default convention for libraryResourcesDirectory based on languageType.
-        project.tasks.withType(KtoxTranspileTask::class.java).named(transpileTaskName) { task ->
-            task.libraryResourcesDirectory.convention(
-                project.layout.buildDirectory.dir(
-                    "generated/${task.languageType.id}-library-resources",
-                ),
-            )
-        }
-
+        // In afterEvaluate: force-configure the transpile task to (a) set the default
+        // convention for libraryResourcesDirectory and (b) add that directory to the
+        // main source set's resources.  Both actions are placed inside the same
+        // .configure{} call so that:
+        //   1. The task's own registration action runs first — at that moment
+        //      mainSourceSet.resources does NOT yet include the library resources
+        //      directory, so any eager srcDirs evaluation in the registration action
+        //      cannot create a circular lazy-provider dependency.
+        //   2. This configure action runs immediately after, setting the convention
+        //      (so libraryResourcesDirectory.get() is safe from here on) and then
+        //      adding the directory to resources.
         project.afterEvaluate {
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
-            if (sourceSets != null) {
-                val mainSourceSet = sourceSets.findByName("main")
-                if (mainSourceSet != null) {
-                    val libResDir = project.tasks
-                        .withType(KtoxTranspileTask::class.java)
-                        .named(transpileTaskName)
-                        .flatMap { it.libraryResourcesDirectory }
-                    mainSourceSet.resources.srcDir(libResDir)
+            val mainSourceSet = sourceSets?.findByName("main")
+
+            project.tasks.withType(KtoxTranspileTask::class.java)
+                .named(transpileTaskName)
+                .configure { task ->
+                    task.libraryResourcesDirectory.convention(
+                        project.layout.buildDirectory.dir(
+                            "generated/${task.languageType.id}-library-resources",
+                        ),
+                    )
+                    mainSourceSet?.resources?.srcDir(task.libraryResourcesDirectory)
                 }
-            }
+
             project.tasks.matching { it.name == "processResources" }.configureEach { task ->
                 task.dependsOn(transpileTaskName)
             }

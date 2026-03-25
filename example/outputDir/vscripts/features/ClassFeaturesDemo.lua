@@ -1,8 +1,10 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-15"]=1,["16"]=17,["17-20"]=18,["21-115"]=22,["116"]=76,["117"]=77,["118"]=78,["119"]=79,["120-122"]=80}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-18"]=1,["19"]=17,["20-23"]=18,["24-135"]=22,["136"]=76,["137"]=77,["138"]=78,["139"]=79,["140-142"]=80}, "com.example.features")
 
+---@class Counter
+---@field count number
 Counter = {}
 Counter.__index = Counter
 
@@ -12,6 +14,7 @@ function Counter:new()
     return self
 end
 
+---@return number
 function Counter:increment()
     self.count = self.count + 1
     return self.count
@@ -21,11 +24,15 @@ function Counter:reset()
     self.count = 0
 end
 
+---@return number
 function Counter:readCount()
     return self.count
 end
 
 
+---@class Rectangle
+---@field w number
+---@field h number
 Rectangle = {}
 Rectangle.__index = Rectangle
 
@@ -45,6 +52,8 @@ function Rectangle:getPerimeter()
 end
 
 
+---@class Label
+---@field text string
 Label = {}
 Label.__index = Label
 
@@ -58,11 +67,13 @@ function Label:setText(v)
     self.text = v
 end
 
+---@return string
 function Label:readText()
     return self.text
 end
 
 
+---@class Describable
 -- Interface: Describable
 local Describable = {}
 Describable.__index = Describable
@@ -70,6 +81,9 @@ Describable.__index = Describable
 function Describable:describe() end
 function Describable:shortName() end
 
+---@class Product
+---@field name string
+---@field price number
 Product = {}
 Product.__index = Product
 
@@ -80,15 +94,18 @@ function Product:new(name, price)
     return self
 end
 
+---@return string
 function Product:describe()
     return tostring(self.name) .. ": " .. tostring(self.price)
 end
 
+---@return string
 function Product:shortName()
     return self.name
 end
 
 
+---@class ClassFeaturesDemo
 ClassFeaturesDemo = {}
 ClassFeaturesDemo.__index = ClassFeaturesDemo
 
@@ -98,6 +115,8 @@ function ClassFeaturesDemo:new()
 end
 
 
+---@param x any
+---@return string
 function demoTypeWhen(x)
     return (function()
         if type(x) == "string" then
@@ -112,6 +131,7 @@ function demoTypeWhen(x)
     end)()
 end
 
+---@return number
 function demoCounter()
     local c = Counter:new()
     c:increment()
