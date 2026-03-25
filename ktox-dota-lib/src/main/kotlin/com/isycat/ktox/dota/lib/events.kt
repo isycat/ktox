@@ -10,9 +10,11 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
 /**
  * Typed wrapper around the Dota 2 VScripts `ListenToGameEvent` API.
  *
- * Registers a strongly-typed listener for a game event identified by [eventName].
- * The [listener] receives the event table cast to the concrete [T] type so that
- * field accesses are type-safe at the Kotlin level.
+ * Registers a strongly-typed listener for a Dota game event.  The [eventName]
+ * is one of the typed [EventKey] constants defined in `com.isycat.dota.lua`
+ * (e.g. `PLAYER_CHAT`, `DEMO_STOP`).  Kotlin infers the concrete event type
+ * [T] from the key, so the [listener] lambda receives an already-typed event
+ * table — no manual casts required at the call site.
  *
  * This function is annotated with `@KtoxLibrarySource("lua")` (auto-transpile
  * mode): the `transpileKotlinToLua` task transpiles this file to Lua and
@@ -27,10 +29,11 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
  * }
  * ```
  */
+@Suppress("UNCHECKED_CAST")
 fun <T : GameEvent> onGameEvent(
     eventName: EventKey<T>,
     context: Any? = null,
     listener: (T) -> Unit,
 ) {
-    listenToGameEvent(eventName as Any as String, { e -> listener(e as T) }, context)
+    listenToGameEvent(eventName as String, listener as (GameEvent) -> Unit, context)
 }
