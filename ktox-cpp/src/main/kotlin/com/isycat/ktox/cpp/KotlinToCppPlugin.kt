@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp
 
+import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.cpp.gradle.CompileCppTask
 import com.isycat.ktox.cpp.gradle.RunCppTask
 import com.isycat.ktox.cpp.gradle.TranspileKotlinToCppTask
