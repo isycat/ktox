@@ -29,16 +29,11 @@ dependencies {
     api(project(":ktox-annotations"))
     testImplementation(project(":ktox-annotations"))
     implementation(gradleApi())
-    // NOTE: kotlin-compiler-embeddable must be `implementation` (not `compileOnly`).
-    // When this plugin is consumed via a Gradle composite build (includeBuild),
-    // each included build's plugins run in an ISOLATED classloader.  With
-    // `compileOnly` the JARs are absent from that classloader and the task
-    // action fails with NoClassDefFoundError at runtime.  Keeping `implementation`
-    // bundles the embeddable with the plugin and avoids the isolation problem.
-    // The "artifact present in build classpath" warning from the Kotlin Gradle
-    // Plugin is expected — this plugin intentionally uses internal compiler APIs
-    // for PSI-based source parsing.
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    // NOTE: kotlin-compiler-embeddable is scoped as `compileOnly` because the
+    // Kotlin Gradle Plugin already places the artifact on the build classpath at
+    // runtime. Bundling it again as `implementation` would trigger a
+    // duplicate-artifact warning (see https://kotl.in/gradle/internal-compiler-symbols).
+    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation("org.luaj:luaj-jse:3.0.1")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
