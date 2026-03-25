@@ -141,13 +141,15 @@
 
 .md-header__button.md-logo {
     padding: 0 !important;
+    margin: 0 0.2rem 0 0.2rem !important;
 }
 
 .md-header__button.md-logo img {
-    width: 40px !important;
-    height: 30px !important;
-    object-fit: cover;
-    object-position: 30%;
+    height: 2.2rem !important;
+    /*width: 40px !important;*/
+    /*height: 30px !important;*/
+    /*object-fit: cover;*/
+    /*object-position: 30%;*/
 }
 
 .md-header__title {
