@@ -1,9 +1,10 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/NullSafetyDemo.kt", {["1-16"]=1,["17"]=20,["18-20"]=21,["21-31"]=23,["32"]=24,["33"]=25,["34"]=26,["35-38"]=27,["39"]=33,["40-47"]=34,["48-55"]=37,["56-63"]=40,["64-71"]=43,["72-79"]=44,["80"]=47,["81-88"]=48,["89-91"]=50}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/NullSafetyDemo.kt", {["1-18"]=1,["19"]=20,["20-22"]=21,["23-33"]=23,["34"]=24,["35"]=25,["36"]=26,["37-41"]=27,["42"]=33,["43-50"]=34,["51-58"]=37,["59-66"]=40,["67-74"]=43,["75-82"]=44,["83"]=47,["84-91"]=48,["92-94"]=50}, "com.example.features")
 ktox_require("math/Calculator")
 
+---@class NullSafetyDemo
 NullSafetyDemo = {}
 NullSafetyDemo.__index = NullSafetyDemo
 
@@ -13,6 +14,7 @@ function NullSafetyDemo:new()
 end
 
 
+---@return number
 function demoNullSafety()
     local calc = nil
     if 1 > 0.0 then
@@ -35,6 +37,7 @@ function demoNullSafety()
     return resultA * resultB
 end
 
+---@return number
 function demoScopeFunctions()
     local base = 5
     local logged

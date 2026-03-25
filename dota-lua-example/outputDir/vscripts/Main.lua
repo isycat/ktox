@@ -1,8 +1,9 @@
 -- package: com.isycat.dota
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-26"]=1,["27"]=26,["28-32"]=28,["33-34"]=31,["35"]=34,["36"]=35,["37"]=36,["38"]=37,["39"]=38,["40-41"]=39,["42-82"]=42}, "com.isycat.dota")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "Main.kt", {["1-27"]=1,["28"]=26,["29-33"]=28,["34-35"]=31,["36"]=34,["37"]=35,["38"]=36,["39"]=37,["40"]=38,["41-42"]=39,["43-83"]=42}, "com.isycat.dota")
 
+---@return table
 function getActivePlayers()
     return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
         return PlayerResource:IsValidPlayer(it)

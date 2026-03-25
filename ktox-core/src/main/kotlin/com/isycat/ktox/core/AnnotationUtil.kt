@@ -20,6 +20,7 @@ import java.io.File as JFile
 private const val NATIVE_NAME = "NativeName"
 private const val NATIVE_NAME_FQN = "com.isycat.ktox.annotations.NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
+private const val KTOX_LIBRARY_SOURCE = "KtoxLibrarySource"
 
 /**
  * Global negative cache for [forName]: class names whose [Class.forName] call has already
@@ -883,4 +884,52 @@ fun enumArgument(
     val arg = entry.valueArguments.getOrNull(index) ?: return null
     val expression = arg.getArgumentExpression() ?: return null
     return expression.text.substringAfterLast('.')
+}
+
+/**
+ * Returns all `@KtoxLibrarySource` file annotations on this [KtFile].
+ *
+ * Each entry in the returned list is a `(language, source)` pair.  The list is
+ * empty when no such annotations are present.
+ *
+ * File-level annotations are held in [KtFile.fileAnnotationList]; this function
+ * reads each entry whose short name is `KtoxLibrarySource`, then extracts the
+ * `language` and `source` string arguments.
+ */
+fun KtFile.ktoxLibrarySources(): List<Pair<String, String>> {
+    val result = mutableListOf<Pair<String, String>>()
+    val entries = fileAnnotationList?.annotationEntries ?: return result
+    for (entry in entries) {
+        if (entry.shortName?.asString() != KTOX_LIBRARY_SOURCE) continue
+        // Support both positional (@KtoxLibrarySource("lua","path")) and
+        // named (@KtoxLibrarySource(language="lua", source="path")) forms.
+        val language = namedOrPositionalStringArg(entry, "language", position = 0) ?: continue
+        // `source` has a default of "" in the annotation; absent arg → auto-transpile mode.
+        val source = namedOrPositionalStringArg(entry, "source", position = 1) ?: ""
+        result.add(language to source)
+    }
+    return result
+}
+
+private fun namedOrPositionalStringArg(
+    entry: KtAnnotationEntry,
+    name: String,
+    position: Int,
+): String? {
+    // Try named argument first.
+    val named = entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == name }
+    if (named != null) {
+        return (named.getArgumentExpression() as? KtStringTemplateExpression)
+            ?.entries
+            ?.firstOrNull()
+            ?.text
+    }
+    // Fall back to positional argument at [position] when no name is given.
+    val positional = entry.valueArguments.getOrNull(position)
+        ?.takeIf { it.getArgumentName() == null }
+        ?: return null
+    return (positional.getArgumentExpression() as? KtStringTemplateExpression)
+        ?.entries
+        ?.firstOrNull()
+        ?.text
 }

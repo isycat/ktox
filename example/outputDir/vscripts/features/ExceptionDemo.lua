@@ -1,8 +1,10 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ExceptionDemo.kt", {["1-31"]=1,["32-36"]=15,["37-38"]=18,["39-42"]=20,["43"]=24,["44-49"]=25,["50-51"]=29,["52"]=31,["53-56"]=33,["57"]=37,["58-63"]=38,["64-65"]=42,["66-69"]=44,["70"]=48,["71-76"]=49,["77-78"]=53,["79-82"]=55,["83"]=59,["84-89"]=60,["90-91"]=64,["92-95"]=66,["96"]=70,["97-109"]=71,["110-111"]=80,["112-114"]=82}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ExceptionDemo.kt", {["1-34"]=1,["35-39"]=15,["40-41"]=18,["42-46"]=20,["47"]=24,["48-53"]=25,["54-55"]=29,["56"]=31,["57-61"]=33,["62"]=37,["63-68"]=38,["69-70"]=42,["71-75"]=44,["76"]=48,["77-82"]=49,["83-84"]=53,["85-89"]=55,["90"]=59,["91-96"]=60,["97-98"]=64,["99-103"]=66,["104"]=70,["105-117"]=71,["118-119"]=80,["120-122"]=82}, "com.example.features")
 
+---@class AppException
+---@field message string
 AppException = {}
 AppException.__index = AppException
 
@@ -28,6 +30,7 @@ function AppException:component1()
     return self.message
 end
 
+---@return string
 function demoThrowAndCatch()
     local __ok, __err = pcall(function()
         error(RuntimeException:new("something went wrong"))
@@ -39,6 +42,7 @@ function demoThrowAndCatch()
     return "no error"
 end
 
+---@return string
 function demoTryCatchFinally()
     local result = ""
     local __ok, __err = pcall(function()
@@ -53,6 +57,7 @@ function demoTryCatchFinally()
     return result
 end
 
+---@return string
 function demoTrySuccess()
     local result = "error"
     local __ok, __err = pcall(function()
@@ -66,6 +71,7 @@ function demoTrySuccess()
     return result
 end
 
+---@return number
 function demoTryWithNumericOp()
     local result = 0
     local __ok, __err = pcall(function()
@@ -79,6 +85,7 @@ function demoTryWithNumericOp()
     return result
 end
 
+---@return number
 function demoTryConversionError()
     local result = -1
     local __ok, __err = pcall(function()
@@ -92,6 +99,7 @@ function demoTryConversionError()
     return result
 end
 
+---@return string
 function demoNestedTryCatch()
     local log = ""
     local __ok, __err = pcall(function()

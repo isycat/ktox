@@ -1,8 +1,9 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ControlFlowDemo.kt", {["1-15"]=1,["16"]=17,["17"]=18,["18-19"]=19,["20"]=21,["21"]=22,["22-23"]=23,["24"]=26,["25-28"]=27,["29"]=32,["30"]=34,["31-32"]=35,["33"]=38,["34-35"]=39,["36"]=42,["37-38"]=43,["39"]=46,["40"]=47,["41"]=48,["42-43"]=49,["44-47"]=51,["48"]=55,["49"]=56,["50-52"]=57}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ControlFlowDemo.kt", {["1-17"]=1,["18"]=17,["19"]=18,["20-21"]=19,["22"]=21,["23"]=22,["24-25"]=23,["26"]=26,["27-31"]=27,["32"]=32,["33"]=34,["34-35"]=35,["36"]=38,["37-38"]=39,["39"]=42,["40-41"]=43,["42"]=46,["43"]=47,["44"]=48,["45-46"]=49,["47-51"]=51,["52"]=55,["53"]=56,["54-56"]=57}, "com.example.features")
 
+---@class ControlFlowDemo
 ControlFlowDemo = {}
 ControlFlowDemo.__index = ControlFlowDemo
 
@@ -12,6 +13,7 @@ function ControlFlowDemo:new()
 end
 
 
+---@return number
 function demoControlFlow()
     local sum = 0
     for i = 1, 5 do
@@ -25,6 +27,7 @@ function demoControlFlow()
     return result
 end
 
+---@return number
 function demoRanges()
     local total = 0
     for i = 0, 5 - 1 do
@@ -44,6 +47,7 @@ function demoRanges()
     return total
 end
 
+---@return string
 function demoStringTemplate()
     local lang = "Lua"
     local version = 5

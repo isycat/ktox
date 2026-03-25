@@ -1,8 +1,9 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-36"]=1,["37"]=28,["38"]=29,["39-40"]=30,["41-42"]=31,["43-44"]=32,["45-46"]=33,["47-78"]=35,["79"]=57,["80"]=58,["81-82"]=59,["83-84"]=60,["85-86"]=61,["87-88"]=62,["89-92"]=64,["93"]=69,["94"]=70,["95-96"]=71,["97-98"]=72,["99-100"]=73,["101-102"]=74,["103-105"]=76}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-43"]=1,["44"]=28,["45"]=29,["46-47"]=30,["48-49"]=31,["50-51"]=32,["52-53"]=33,["54-91"]=35,["92"]=57,["93"]=58,["94-95"]=59,["96-97"]=60,["98-99"]=61,["100-101"]=62,["102-107"]=64,["108"]=69,["109"]=70,["110-111"]=71,["112-113"]=72,["114-115"]=73,["116-117"]=74,["118-120"]=76}, "com.example.features")
 
+---@alias Color "RED" | "GREEN" | "BLUE"
 local Color = {}
 
 Color.RED = "RED"
@@ -11,11 +12,13 @@ Color.BLUE = "BLUE"
 
 ShapeRegistry = {}
 
+---@return string
 function ShapeRegistry.getDefaultColor()
     return "RED"
 end
 
 
+---@class Shapes
 Shapes = {}
 Shapes.__index = Shapes
 
@@ -25,14 +28,18 @@ function Shapes:new()
 end
 
 
+---@return Color
 function demoEnum()
     return Color.RED
 end
 
+---@return string
 function demoObject()
     return ShapeRegistry.getDefaultColor()
 end
 
+---@param n number
+---@return string
 function demoWhen(n)
     local result = "other"
     if n == 1 then
@@ -47,6 +54,8 @@ function demoWhen(n)
     return result
 end
 
+---@param n number
+---@return string
 function demoWhenV2(n)
     return (function()
         if n == 1 then
@@ -63,6 +72,8 @@ function demoWhenV2(n)
     end)()
 end
 
+---@param n number
+---@return string
 function demoWhenExpression(n)
     return (function()
         if n == 1 then
@@ -75,6 +86,8 @@ function demoWhenExpression(n)
     end)()
 end
 
+---@param x number
+---@return string
 function demoWhenNoSubject(x)
     local label = ""
     if x > 100 then
@@ -89,6 +102,8 @@ function demoWhenNoSubject(x)
     return label
 end
 
+---@param n number
+---@return string
 function demoWhenRange(n)
     local result = "unknown"
     if (n >= 1 and n <= 3) then

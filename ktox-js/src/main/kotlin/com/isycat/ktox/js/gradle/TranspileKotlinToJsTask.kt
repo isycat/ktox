@@ -1,72 +1,30 @@
 package com.isycat.ktox.js.gradle
 
+import com.isycat.ktox.annotations.LanguageType
+import com.isycat.ktox.core.gradle.KtoxTranspileTask
+import com.isycat.ktox.js.JS
 import com.isycat.ktox.js.KotlinToJsTranspiler
-import com.isycat.ktox.js.transpiler.JsFileTranspiler
-import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.Optional
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
-import org.gradle.work.ChangeType
 import org.gradle.work.DisableCachingByDefault
-import org.gradle.work.Incremental
 import org.gradle.work.InputChanges
 import java.io.File
 
-internal fun resolveRelativePath(
-    file: File,
-    sourceDirs: Iterable<File>,
-    rootNamespace: String = "",
-): String {
-    for (srcDir in sourceDirs) {
-        if (file.startsWith(srcDir)) {
-            val relative = file.relativeTo(srcDir).invariantSeparatorsPath
-            if (rootNamespace.isNotEmpty()) {
-                val prefix = rootNamespace.replace('.', '/') + "/"
-                if (relative.startsWith(prefix)) return relative.removePrefix(prefix)
-            }
-            return relative
-        }
-    }
-    return file.name
-}
-
 @DisableCachingByDefault(because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs")
-abstract class TranspileKotlinToJsTask : DefaultTask() {
+abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
 
-    @get:Incremental
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val sourceDirectories: ConfigurableFileCollection
-
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val classpath: ConfigurableFileCollection
-
-    @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
+    override val languageType: LanguageType = LanguageType.JS
+    override val outputFileExtension: String = "js"
 
     @get:Input
     abstract val skipImportPackages: SetProperty<String>
-
-    @get:Input
-    abstract val rootNamespace: Property<String>
 
     /** When `true`, use the V8 target file transpiler (no module imports). Defaults to `false`. */
     @get:Input
     abstract val useV8Target: Property<Boolean>
 
-    @TaskAction
-    fun transpile(inputChanges: InputChanges) {
+    override fun doTranspile(inputChanges: InputChanges, filesToProcess: Set<File>, filesToRemove: Set<File>) {
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
 
@@ -77,29 +35,8 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
         val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
         if (allKtFiles.isEmpty()) return
 
-        // Determine which files to process and which outputs to delete.
-        val filesToProcess: Set<File>
-        val filesToRemove: Set<File>
-        if (inputChanges.isIncremental) {
-            val changes = inputChanges.getFileChanges(sourceDirectories).toList()
-            filesToProcess =
-                changes
-                    .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
-                    .map { it.file }
-                    .toSet()
-            filesToRemove =
-                changes
-                    .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
-                    .map { it.file }
-                    .toSet()
-        } else {
-            filesToProcess = allKtFiles
-            filesToRemove = emptySet()
-        }
-
-        // Delete output files for any removed Kotlin sources.
         for (removed in filesToRemove) {
-            val relativePath = resolveRelativePath(removed, sourceDirectories.files, rootPkg)
+            val relativePath = KtoxTranspileTask.resolveRelativePath(removed, sourceDirectories.files, rootPkg)
             val jsFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
             if (jsFile.exists() && !jsFile.delete()) {
                 logger.warn("Failed to delete stale output file: ${jsFile.absolutePath}")
@@ -117,7 +54,7 @@ abstract class TranspileKotlinToJsTask : DefaultTask() {
 
             filesToProcess.forEach { ktFile ->
                 try {
-                    val relativePath = resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
+                    val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirectories.files, rootPkg)
                     val result = transpiler.transpileWithMapping(
                         ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles,
                     )

@@ -1,8 +1,9 @@
 -- package: com.example.math
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "math/Calculator.kt", {["1-22"]=1}, "com.example.math")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "math/Calculator.kt", {["1-29"]=1}, "com.example.math")
 
+---@class Calculator
 Calculator = {}
 Calculator.__index = Calculator
 
@@ -11,10 +12,16 @@ function Calculator:new()
     return self
 end
 
+---@param a number
+---@param b number
+---@return number
 function Calculator:add(a, b)
     return a + b
 end
 
+---@param a number
+---@param b number
+---@return number
 function Calculator:multiply(a, b)
     return a * b
 end

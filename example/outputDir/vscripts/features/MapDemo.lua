@@ -1,8 +1,9 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/MapDemo.kt", {["1-15"]=1,["16"]=12,["17"]=13,["18"]=14,["19"]=17,["20"]=18,["21"]=21,["22"]=22,["23-25"]=23,["26"]=26,["27"]=27,["28-30"]=30,["31-33"]=31,["34-36"]=34,["37-39"]=35,["40"]=38,["41-43"]=41,["44"]=44,["45-46"]=45,["47-49"]=49,["50-52"]=52,["53-55"]=53,["56-58"]=54,["59"]=57,["60-62"]=58,["63"]=61,["64"]=62,["65"]=63,["66-68"]=66,["69-71"]=67,["72"]=70,["73"]=71,["74"]=74,["75"]=77,["76"]=80,["77"]=81,["78"]=84,["79-82"]=86,["83"]=102,["84"]=105,["85"]=106,["86"]=109,["87"]=110,["88"]=113,["89"]=114,["90-92"]=116}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/MapDemo.kt", {["1-17"]=1,["18"]=12,["19"]=13,["20"]=14,["21"]=17,["22"]=18,["23"]=21,["24"]=22,["25-27"]=23,["28"]=26,["29"]=27,["30-32"]=30,["33-35"]=31,["36-38"]=34,["39-41"]=35,["42"]=38,["43-45"]=41,["46"]=44,["47-48"]=45,["49-51"]=49,["52-54"]=52,["55-57"]=53,["58-60"]=54,["61"]=57,["62-64"]=58,["65"]=61,["66"]=62,["67"]=63,["68-70"]=66,["71-73"]=67,["74"]=70,["75"]=71,["76"]=74,["77"]=77,["78"]=80,["79"]=81,["80"]=84,["81-85"]=86,["86"]=102,["87"]=105,["88"]=106,["89"]=109,["90"]=110,["91"]=113,["92"]=114,["93-95"]=116}, "com.example.features")
 
+---@class MapDemo
 MapDemo = {}
 MapDemo.__index = MapDemo
 
@@ -12,6 +13,7 @@ function MapDemo:new()
 end
 
 
+---@return number
 function demoMaps()
     local scores = {["alice"] = 10, ["bob"] = 20, ["carol"] = 15}
     local empty = {}
@@ -79,6 +81,7 @@ function demoMaps()
     return aliceScore + daveScore + elseScore + ((hasAlice and 1 or 0)) + ((hasScore10 and 1 or 0)) + ((anyBig and 1 or 0)) + ((allPos and 1 or 0)) + ((noneNeg and 1 or 0)) + ((emptyCheck and 1 or 0)) + ((notEmptyCheck and 1 or 0)) + ((nullOrEmptyCheck and 1 or 0)) + total + bigCount + putResult + newPut + ((aliceIn and 1 or 0)) + ((not daveIn and 1 or 0))
 end
 
+---@return number
 function demoMapPlusAssign()
     local m = {["a"] = 1, ["b"] = 2}
     m = ktox_mapPlus(m, {"c", 3})
