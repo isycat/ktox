@@ -17,6 +17,7 @@
 !cpp-example/gradle/wrapper/gradle-wrapper.jar
 !dota-lua-example/gradle/wrapper/gradle-wrapper.jar
 !ktox-dota-example/gradle/wrapper/gradle-wrapper.jar
+!ktox-dota-lib/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear
@@ -52,3 +53,6 @@ vscripts-dir-not-configured/
 # Kotlin module files
 *.kotlin_module
 META-INF/
+# Allow ktox source library descriptors bundled in src/main/resources/META-INF/
+!**/src/main/resources/META-INF/
+!**/src/main/resources/META-INF/**

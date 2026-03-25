@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp
 
+import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.cpp.gradle.CompileCppTask
 import com.isycat.ktox.cpp.gradle.RunCppTask
 import com.isycat.ktox.cpp.gradle.TranspileKotlinToCppTask
@@ -58,6 +59,8 @@ class KotlinToCppPlugin : Plugin<Project> {
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
             assemble.dependsOn("transpileKotlinToCpp")
         }
+
+        KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToCpp")
 
         // TODO: when a runCppTests task is added, wire it into check and test
         //   identically to how the Lua plugin wires runLuaTests:

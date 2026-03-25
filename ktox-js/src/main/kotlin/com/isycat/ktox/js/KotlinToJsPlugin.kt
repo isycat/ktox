@@ -1,5 +1,6 @@
 package com.isycat.ktox.js
 
+import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import com.isycat.ktox.js.transpiler.JsFileTranspiler
 import org.gradle.api.Plugin
@@ -47,6 +48,8 @@ class KotlinToJsPlugin : Plugin<Project> {
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
             assemble.dependsOn("transpileKotlinToJs")
         }
+
+        KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToJs")
 
         project.afterEvaluate {
             if (extension.failOnKotlinErrors.get()) {

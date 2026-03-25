@@ -4,6 +4,7 @@ import com.isycat.ktox.lua.gradle.RunLuaTask
 import com.isycat.ktox.lua.gradle.RunLuaTestsTask
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
+import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -105,6 +106,10 @@ class KotlinToLuaPlugin : Plugin<Project> {
         project.tasks.matching { it.name == "test" }.configureEach { test ->
             test.dependsOn("runLuaTests")
         }
+
+        // Wire the auto-generated library resources directory into the JAR and task
+        // ordering — one call replaces all manual processResources/sourcesJar wiring.
+        KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToLua")
 
         // When failOnKotlinErrors is true (default), make transpileKotlinToLua
         // depend on compileKotlin so that the transpiler task is skipped (and

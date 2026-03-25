@@ -1,6 +1,6 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.gradle.resolveRelativePath
+import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -9,7 +9,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * Unit tests for the [com.isycat.ktox.lua.gradle.resolveRelativePath] helper.
+ * Unit tests for the [KtoxTranspileTask.Companion.resolveRelativePath] helper.
  *
  * The function must work correctly on all platforms — in particular it must not
  * rely on a specific path separator character, because [File.relativeTo] returns
@@ -39,14 +39,14 @@ class TranspileKotlinToLuaTaskTest {
     @Test
     fun `no namespace returns full relative path with forward slashes`() {
         val file = File(srcDir, "com/example/Foo.kt").also { it.parentFile.mkdirs(); it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "")
         assertEquals("com/example/Foo.kt", result)
     }
 
     @Test
     fun `top-level file returns just the filename`() {
         val file = File(srcDir, "Main.kt").also { it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "")
         assertEquals("Main.kt", result)
     }
 
@@ -58,7 +58,7 @@ class TranspileKotlinToLuaTaskTest {
     fun `rootNamespace prefix is stripped from relative path`() {
         val file = File(srcDir, "com/example/math/Calculator.kt")
             .also { it.parentFile.mkdirs(); it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "com.example")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "com.example")
         assertEquals("math/Calculator.kt", result)
     }
 
@@ -66,7 +66,7 @@ class TranspileKotlinToLuaTaskTest {
     fun `rootNamespace matching entire path leaves just filename`() {
         val file = File(srcDir, "com/example/Main.kt")
             .also { it.parentFile.mkdirs(); it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "com.example")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "com.example")
         assertEquals("Main.kt", result)
     }
 
@@ -74,7 +74,7 @@ class TranspileKotlinToLuaTaskTest {
     fun `rootNamespace that does not match path is ignored`() {
         val file = File(srcDir, "org/other/Util.kt")
             .also { it.parentFile.mkdirs(); it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "com.example")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "com.example")
         assertEquals("org/other/Util.kt", result)
     }
 
@@ -86,7 +86,7 @@ class TranspileKotlinToLuaTaskTest {
     fun `file outside all source dirs returns filename only`() {
         val file = File(otherDir, "com/example/Foo.kt")
             .also { it.parentFile.mkdirs(); it.createNewFile() }
-        val result = resolveRelativePath(file, listOf(srcDir), "com.example")
+        val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir), "com.example")
         assertEquals("Foo.kt", result)
     }
 
@@ -100,7 +100,7 @@ class TranspileKotlinToLuaTaskTest {
         try {
             val file = File(secondSrcDir, "com/example/Service.kt")
                 .also { it.parentFile.mkdirs(); it.createNewFile() }
-            val result = resolveRelativePath(file, listOf(srcDir, secondSrcDir), "com.example")
+            val result = KtoxTranspileTask.resolveRelativePath(file, listOf(srcDir, secondSrcDir), "com.example")
             assertEquals("Service.kt", result)
         } finally {
             secondSrcDir.deleteRecursively()

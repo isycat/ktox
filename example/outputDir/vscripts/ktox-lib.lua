@@ -194,6 +194,26 @@ function ktox_isinstance(obj, cls)
 end
 
 -- -------------------------------------------------------------------------
+-- Range constructors
+-- -------------------------------------------------------------------------
+
+-- ktox_rangeUntil: builds an array of integers [start, stop) (exclusive upper bound).
+-- Equivalent to Kotlin's `start until stop`.
+function ktox_rangeUntil(start, stop)
+    local t, n = {}, 0
+    for i = start, stop - 1 do n = n + 1; t[n] = i end
+    return t
+end
+
+-- ktox_rangeDownTo: builds an array of integers [start, stop] in descending order.
+-- Equivalent to Kotlin's `start downTo stop`.
+function ktox_rangeDownTo(start, stop)
+    local t, n = {}, 0
+    for i = start, stop, -1 do n = n + 1; t[n] = i end
+    return t
+end
+
+-- -------------------------------------------------------------------------
 -- Iteration / side-effects
 -- -------------------------------------------------------------------------
 
@@ -243,6 +263,26 @@ function ktox_filterIndexed(t, fn)
     for i = 1, #t do
         local v = t[i]
         if fn(i, v) then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- filterNotNull: returns a new table with all nil values removed.
+function ktox_filterNotNull(t)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = t[i]
+        if v ~= nil then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- mapNotNull: maps each element with fn and returns a new table with nil results removed.
+function ktox_mapNotNull(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = fn(t[i])
+        if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
 end

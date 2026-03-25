@@ -1,55 +1,17 @@
 package com.isycat.ktox.lua.gradle
 
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
+import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.lua.KotlinToLuaTranspiler
-import org.gradle.api.DefaultTask
-import org.gradle.api.file.ConfigurableFileCollection
-import org.gradle.api.file.DirectoryProperty
+import com.isycat.ktox.lua.LUA
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputFiles
-import org.gradle.api.tasks.OutputDirectory
-import org.gradle.api.tasks.PathSensitive
-import org.gradle.api.tasks.PathSensitivity
-import org.gradle.api.tasks.TaskAction
-import org.gradle.work.ChangeType
 import org.gradle.work.DisableCachingByDefault
-import org.gradle.work.Incremental
 import org.gradle.work.InputChanges
 import java.io.File
-
-/**
- * Resolve the path of [file] relative to one of the given [sourceDirs],
- * then strip the [rootNamespace] directory prefix (e.g. `"com/example"`) from
- * the front of that relative path.
- *
- * Uses [File.invariantSeparatorsPath] so the result always uses `/` as the
- * separator, regardless of the host OS (Windows returns `\` from
- * [File.relativeTo]).  Falls back to [File.name] when [file] is not contained
- * in any of [sourceDirs].
- */
-internal fun resolveRelativePath(
-    file: File,
-    sourceDirs: Iterable<File>,
-    rootNamespace: String = "",
-): String {
-    for (srcDir in sourceDirs) {
-        if (file.startsWith(srcDir)) {
-            // invariantSeparatorsPath always uses '/' — safe to compare with our
-            // dot-to-slash converted prefix on any OS.
-            val relative = file.relativeTo(srcDir).invariantSeparatorsPath
-            if (rootNamespace.isNotEmpty()) {
-                val prefix = rootNamespace.replace('.', '/') + "/"
-                if (relative.startsWith(prefix)) {
-                    return relative.removePrefix(prefix)
-                }
-            }
-            return relative
-        }
-    }
-    return file.name
-}
 
 /**
  * Gradle task that transpiles Kotlin `.kt` source files to Lua `.lua` files.
@@ -58,24 +20,14 @@ internal fun resolveRelativePath(
  * [com.isycat.ktox.lua.KotlinToLuaPlugin].  Output files are written under [outputDirectory],
  * mirroring the original package structure so that `foo/Bar.kt` becomes
  * `foo/Bar.lua`.
+ *
+ * Library-source handling (JAR extraction, explicit-source copying, descriptor
+ * generation) is provided by the [KtoxTranspileTask] base class.
  */
 @DisableCachingByDefault
-abstract class TranspileKotlinToLuaTask : DefaultTask() {
-
-    /** Source directories containing Kotlin files to transpile. */
-    @get:Incremental
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val sourceDirectories: ConfigurableFileCollection
-
-    /** Root directory where generated `.lua` files are written. */
-    @get:OutputDirectory
-    abstract val outputDirectory: DirectoryProperty
-
-    /** Classpath used for symbol resolution during transpilation. */
-    @get:InputFiles
-    @get:PathSensitive(PathSensitivity.RELATIVE)
-    abstract val classpath: ConfigurableFileCollection
+abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
+    override val languageType: LanguageType = LanguageType.LUA
+    override val outputFileExtension: String = "lua"
 
     /**
      * Optional package prefix filter. When non-empty only files whose declared
@@ -90,19 +42,6 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>
-
-    /**
-     * Root package namespace for this project. When non-empty, this prefix is
-     * stripped from both `require()` paths and output file paths so that all
-     * generated Lua is relative to the project root rather than the full
-     * package hierarchy.
-     *
-     * Example: with `rootNamespace = "com.isycat.pocket"`,
-     * `com.isycat.pocket.utils.UtilClass` becomes `utils/UtilClass.lua` and
-     * its require path becomes `"utils/UtilClass"`.
-     */
-    @get:Input
-    abstract val rootNamespace: Property<String>
 
     /**
      * When `true` (the default), the `ktox-lib.lua` runtime support file is
@@ -140,8 +79,11 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
-    @TaskAction
-    fun transpile(inputChanges: InputChanges) {
+    override fun doTranspile(
+        inputChanges: InputChanges,
+        filesToProcess: Set<File>,
+        filesToRemove: Set<File>,
+    ) {
         val outDir = outputDirectory.get().asFile
         outDir.mkdirs()
 
@@ -151,31 +93,10 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
 
         val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
 
-        // Determine which files to process and which output files to remove.
-        // In incremental mode only changed/added files are re-transpiled; in a
-        // full rebuild every source file is processed (same as before).
-        val filesToProcess: Set<File>
-        val filesToRemove: Set<File>
-        if (inputChanges.isIncremental) {
-            val changes = inputChanges.getFileChanges(sourceDirectories).toList()
-            filesToProcess =
-                changes
-                    .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
-                    .map { it.file }
-                    .toSet()
-            filesToRemove =
-                changes
-                    .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
-                    .map { it.file }
-                    .toSet()
-        } else {
-            filesToProcess = allKtFiles
-            filesToRemove = emptySet()
-        }
-
         // Delete output files for any removed Kotlin sources.
         for (removed in filesToRemove) {
-            val relativePath = resolveRelativePath(removed, sourceDirectories.files, rootPkg)
+            val relativePath =
+                resolveRelativePath(removed, sourceDirectories.files, rootPkg)
             val luaFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
             if (luaFile.exists() && !luaFile.delete()) {
                 logger.warn("Failed to delete stale output file: ${luaFile.absolutePath}")
@@ -210,10 +131,8 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             val tParse = System.currentTimeMillis()
             val parsedFileCache = allKtFiles.associateWith { transpiler.parseFile(it) }
             val allParsedList = parsedFileCache.values.toList()
-            logger.lifecycle(
-                "[ktox] Parsed ${parsedFileCache.size} files in " +
-                    "${System.currentTimeMillis() - tParse}ms",
-            )
+            val duration = System.currentTimeMillis() - tParse
+            logger.lifecycle("[ktox] Parsed ${parsedFileCache.size} files in ${duration}ms")
 
             // Detect and copy ktox stdlib companion libs (only on full rebuild to avoid
             // redundant work; newly added imports will be present in the next full build).
@@ -231,11 +150,12 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             // disk I/O.  This must cover ALL source files (not just filesToProcess) so that
             // cross-file require() paths remain correct even during an incremental run.
             val tIndex = System.currentTimeMillis()
-            val symbolIndex = transpiler.buildSymbolIndexFromParsed(
-                parsedFileCache.entries.map { (f, ktf) -> f to ktf },
-                sourceDirectories.files,
-                rootPkg,
-            )
+            val symbolIndex =
+                transpiler.buildSymbolIndexFromParsed(
+                    parsedFileCache.entries.map { (f, ktf) -> f to ktf },
+                    sourceDirectories.files,
+                    rootPkg,
+                )
             logger.lifecycle(
                 "[ktox] Built symbol index from ${parsedFileCache.size} files in " +
                     "${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
@@ -252,22 +172,33 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) {
                         return@forEach
                     }
-                    val relativePath = resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
+
+                    val relativePath =
+                        resolveRelativePath(
+                            sourceFile,
+                            sourceDirectories.files,
+                            rootPkg,
+                        )
                     val tFile = System.currentTimeMillis()
                     // System property overrides the Gradle config for CI environments.
-                    val effectiveEmitAnnotations = System.getProperty("ktox.lua.emitLuaLsAnnotations")
-                        ?.let { it != "false" }
-                        ?: emitLuaLsAnnotations.get()
-                    val result = transpiler.transpileWithMapping(
-                        ktFile,
-                        skipPackages,
-                        rootPkg,
-                        symbolIndex,
-                        relativePath,
-                        allParsedList,
-                        effectiveEmitAnnotations,
+                    val effectiveEmitAnnotations =
+                        System
+                            .getProperty("ktox.lua.emitLuaLsAnnotations")
+                            ?.let { it != "false" }
+                            ?: emitLuaLsAnnotations.get()
+                    val result =
+                        transpiler.transpileWithMapping(
+                            ktFile,
+                            skipPackages,
+                            rootPkg,
+                            symbolIndex,
+                            relativePath,
+                            allParsedList,
+                            effectiveEmitAnnotations,
+                        )
+                    logger.lifecycle(
+                        "[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms",
                     )
-                    logger.lifecycle("[ktox] Transpiled ${sourceFile.name} in ${System.currentTimeMillis() - tFile}ms")
                     if (result.content.isNotBlank()) {
                         val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                         val outFile = File(outDir, luaRelative)
@@ -347,5 +278,11 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             }
             dest.writeText(sb.toString())
         }
+
+        // ── Test helpers (package-internal) ─────────────────────────────────
+
+        /** @see KtoxLibrarySources.descriptorResourcePath */
+        internal val LUA_LIBRARY_DESCRIPTOR: String
+            get() = KtoxLibrarySources.descriptorResourcePath(LanguageType.LUA)
     }
 }

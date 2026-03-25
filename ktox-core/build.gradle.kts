@@ -33,6 +33,8 @@ dependencies {
     // classloader (identical reasoning to the note in ktox-lua/build.gradle.kts).
     implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation(kotlin("reflect"))
+    // Gradle API is needed for the abstract KtoxTranspileTask base class.
+    compileOnly(gradleApi())
     testImplementation(kotlin("test"))
 }
 

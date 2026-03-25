@@ -1,8 +1,11 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-33"]=1,["34"]=29,["35-38"]=30,["39-82"]=34,["83"]=48,["84"]=49,["85-88"]=50,["89"]=54,["90"]=55,["91"]=56,["92-95"]=57,["96"]=61,["97"]=62,["98"]=63,["99"]=64,["100-102"]=65}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-42"]=1,["43"]=29,["44-47"]=30,["48-96"]=34,["97"]=48,["98"]=49,["99-103"]=50,["104"]=54,["105"]=55,["106"]=56,["107-111"]=57,["112"]=61,["113"]=62,["114"]=63,["115"]=64,["116-118"]=65}, "com.example.features")
 
+---@class Config
+---@field host string
+---@field port number
 Config = {}
 Config.__index = Config
 
@@ -15,10 +18,14 @@ end
 
 Config.DEFAULT_PORT = 8080
 
+---@return Config
 function Config.default()
     return Config:new("localhost", 8080)
 end
 
+---@param host string
+---@param port number
+---@return Config
 function Config.custom(host, port)
     return Config:new(host, port)
 end
@@ -30,6 +37,8 @@ EventLog.count = 0
 
 EventLog.prefix = "LOG"
 
+---@param msg string
+---@return string
 function EventLog.record(msg)
     EventLog.count = EventLog.count + 1
     return tostring(EventLog.prefix) .. "\[" .. tostring(EventLog.count) .. "\]: " .. tostring(msg)
@@ -40,6 +49,9 @@ function EventLog.reset()
 end
 
 
+---@class Vector2
+---@field x number
+---@field y number
 Vector2 = {}
 Vector2.__index = Vector2
 
@@ -70,6 +82,7 @@ function Vector2:component2()
     return self.y
 end
 
+---@class AdvancedClassDemo
 AdvancedClassDemo = {}
 AdvancedClassDemo.__index = AdvancedClassDemo
 
@@ -79,12 +92,14 @@ function AdvancedClassDemo:new()
 end
 
 
+---@return string
 function demoCompanion()
     local cfg = Config.default()
     local custom = Config.custom("example.com", 443)
     return tostring(cfg.host) .. ":" .. tostring(cfg.port) .. " / " .. tostring(custom.host) .. ":" .. tostring(custom.port)
 end
 
+---@return string
 function demoSingleton()
     EventLog.reset()
     local a = EventLog.record("start")
@@ -92,6 +107,7 @@ function demoSingleton()
     return tostring(a) .. " | " .. tostring(b)
 end
 
+---@return string
 function demoDataClass()
     local v1 = Vector2:new(1, 2)
     local v2 = v1:copy(3, 2)

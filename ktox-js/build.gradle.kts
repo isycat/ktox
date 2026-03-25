@@ -25,8 +25,8 @@ repositories {
 }
 
 dependencies {
-    implementation(project(":ktox-core"))
-    implementation(project(":ktox-annotations"))
+    api(project(":ktox-core"))
+    api(project(":ktox-annotations"))
     testImplementation(project(":ktox-annotations"))
     implementation(gradleApi())
     // NOTE: kotlin-compiler-embeddable must be `implementation` (not `compileOnly`).
