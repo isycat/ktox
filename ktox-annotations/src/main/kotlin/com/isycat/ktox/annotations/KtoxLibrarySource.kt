@@ -59,7 +59,14 @@ package com.isycat.ktox.annotations
 @Retention(AnnotationRetention.RUNTIME)
 @Repeatable
 annotation class KtoxLibrarySource(
-    /** Target language identifier, e.g. `"lua"`, `"js"`, `"cpp"`. */
+    /**
+     * Target language identifier — use [LanguageType.id], e.g.
+     * `LanguageType.LUA.id` or the plain string `"lua"`.
+     *
+     * JVM annotation parameters are restricted to compile-time constants, which
+     * prevents using [LanguageType] directly here. Callers should obtain the string
+     * from the appropriate `LanguageType` companion constant to avoid magic strings.
+     */
     val language: String,
     /**
      * Path to the pre-existing target-language source file.

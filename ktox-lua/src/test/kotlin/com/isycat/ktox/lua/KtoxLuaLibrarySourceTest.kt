@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import java.io.File
 import java.nio.file.Files
@@ -16,8 +18,8 @@ import kotlin.test.assertTrue
 /**
  * Unit tests for ktox library source helpers in [TranspileKotlinToLuaTask].
  *
- * Covers [TranspileKotlinToLuaTask.Companion.copyKtoxLuaLibrarySources] (classpath JAR scanning)
- * and [TranspileKotlinToLuaTask.Companion.resolveLibrarySourceFile] (source resolution).
+ * Covers [KtoxLibrarySources.copyFromJars] (classpath JAR scanning)
+ * and [KtoxLibrarySources.resolveSourceFile] (source resolution).
  */
 class KtoxLuaLibrarySourceTest {
 
@@ -49,7 +51,7 @@ class KtoxLuaLibrarySourceTest {
             resources = mapOf("com/example/lib/events.lua" to luaContent),
         )
 
-        TranspileKotlinToLuaTask.copyKtoxLuaLibrarySources(listOf(jar), outputDir)
+        KtoxLibrarySources.copyFromJars(LanguageType.LUA, listOf(jar), outputDir)
 
         val outFile = File(outputDir, "events.lua")
         assertTrue(outFile.exists(), "Output file should be copied from JAR descriptor")
@@ -64,7 +66,7 @@ class KtoxLuaLibrarySourceTest {
             resources = mapOf("com/example/lib/bar.lua" to luaContent),
         )
 
-        TranspileKotlinToLuaTask.copyKtoxLuaLibrarySources(listOf(jar), outputDir)
+        KtoxLibrarySources.copyFromJars(LanguageType.LUA, listOf(jar), outputDir)
 
         val outFile = File(outputDir, "com/example/lib/bar.lua")
         assertTrue(outFile.exists())
@@ -79,7 +81,7 @@ class KtoxLuaLibrarySourceTest {
         )
 
         // Should not throw and output dir should remain empty.
-        TranspileKotlinToLuaTask.copyKtoxLuaLibrarySources(listOf(jar), outputDir)
+        KtoxLibrarySources.copyFromJars(LanguageType.LUA, listOf(jar), outputDir)
 
         assertEquals(0, outputDir.listFiles()?.size ?: 0)
     }
@@ -95,7 +97,7 @@ class KtoxLuaLibrarySourceTest {
             resources = mapOf("lib2/lib2.lua" to "-- lib2"),
         )
 
-        TranspileKotlinToLuaTask.copyKtoxLuaLibrarySources(listOf(jar1, jar2), outputDir)
+        KtoxLibrarySources.copyFromJars(LanguageType.LUA, listOf(jar1, jar2), outputDir)
 
         assertTrue(File(outputDir, "lib1.lua").exists())
         assertTrue(File(outputDir, "lib2.lua").exists())
@@ -111,7 +113,7 @@ class KtoxLuaLibrarySourceTest {
         val kotlinFile = File(tempDir, "events.kt").also { it.createNewFile() }
         val luaFile = File(tempDir, "events.lua").also { it.writeText(luaContent) }
 
-        val result = TranspileKotlinToLuaTask.resolveLibrarySourceFile(
+        val result = KtoxLibrarySources.resolveSourceFile(
             source = "events.lua",
             kotlinSourceFile = kotlinFile,
             classpath = emptyList(),
@@ -126,7 +128,7 @@ class KtoxLuaLibrarySourceTest {
     fun `resolveLibrarySourceFile returns null for missing relative path`() {
         val kotlinFile = File(tempDir, "events.kt").also { it.createNewFile() }
 
-        val result = TranspileKotlinToLuaTask.resolveLibrarySourceFile(
+        val result = KtoxLibrarySources.resolveSourceFile(
             source = "nonexistent.lua",
             kotlinSourceFile = kotlinFile,
             classpath = emptyList(),
@@ -145,7 +147,7 @@ class KtoxLuaLibrarySourceTest {
         )
         val kotlinFile = File(tempDir, "events.kt").also { it.createNewFile() }
 
-        val result = TranspileKotlinToLuaTask.resolveLibrarySourceFile(
+        val result = KtoxLibrarySources.resolveSourceFile(
             source = "classpath:com/example/lib/events.lua",
             kotlinSourceFile = kotlinFile,
             classpath = listOf(jar),
@@ -161,7 +163,7 @@ class KtoxLuaLibrarySourceTest {
         val jar = createTestJar(descriptor = null, resources = emptyMap())
         val kotlinFile = File(tempDir, "events.kt").also { it.createNewFile() }
 
-        val result = TranspileKotlinToLuaTask.resolveLibrarySourceFile(
+        val result = KtoxLibrarySources.resolveSourceFile(
             source = "classpath:missing/events.lua",
             kotlinSourceFile = kotlinFile,
             classpath = listOf(jar),
