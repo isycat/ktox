@@ -45,6 +45,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
                 }
             }
             task.outputDirectory.convention(extension.outputDirectory)
+            task.libraryResourcesDirectory.convention(
+                project.layout.buildDirectory.dir("generated/lua-library-resources"),
+            )
             task.includePackages.convention(extension.includePackages)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
@@ -126,6 +129,29 @@ class KotlinToLuaPlugin : Plugin<Project> {
                 if (testSourceSet != null) {
                     testSourceSet.resources.srcDir(extension.luaTestDirectory)
                 }
+            }
+
+            // Wire the auto-generated library resources directory into the main
+            // source set's resources so the descriptor and bundled Lua files are
+            // included in the published JAR automatically (0 boilerplate for
+            // library authors — just annotate with @KtoxLibrarySource).
+            if (sourceSets != null) {
+                val mainSourceSet = sourceSets.findByName("main")
+                if (mainSourceSet != null) {
+                    mainSourceSet.resources.srcDir(
+                        project.layout.buildDirectory.dir("generated/lua-library-resources"),
+                    )
+                }
+            }
+            // Ensure processResources runs after transpileKotlinToLua so the
+            // generated resources directory exists before the JAR is assembled.
+            project.tasks.matching { it.name == "processResources" }.configureEach { task ->
+                task.dependsOn("transpileKotlinToLua")
+            }
+            // sourcesJar also uses the resources source set; declare the same dependency
+            // so Gradle's task graph validation is satisfied.
+            project.tasks.matching { it.name == "sourcesJar" }.configureEach { task ->
+                task.dependsOn("transpileKotlinToLua")
             }
         }
 

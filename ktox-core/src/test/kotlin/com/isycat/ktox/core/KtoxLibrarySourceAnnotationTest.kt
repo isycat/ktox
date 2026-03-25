@@ -46,6 +46,20 @@ class KtoxLibrarySourceAnnotationTest {
     }
 
     @Test
+    fun `ktoxLibrarySources reads annotation without source defaulting to empty string`() {
+        val file = parse(
+            """
+            @file:KtoxLibrarySource("lua")
+            package com.example
+            """.trimIndent(),
+        )
+        val sources = file.ktoxLibrarySources()
+        assertEquals(1, sources.size)
+        assertEquals("lua", sources[0].first)
+        assertEquals("", sources[0].second, "Absent source argument should default to empty string")
+    }
+
+    @Test
     fun `ktoxLibrarySources reads multiple annotations`() {
         val file = parse(
             """

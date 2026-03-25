@@ -3,41 +3,56 @@ package com.isycat.ktox.annotations
 /**
  * File-level annotation that marks a Kotlin source file as a **ktox library source**.
  *
- * When the transpiler encounters a file annotated with `@KtoxLibrarySource`, instead of
- * generating the target language output by transpilation, it copies the specified
- * pre-existing target-language file to the output directory at the canonical path derived
- * from the Kotlin package and file name.
+ * Behaviour depends on the value of [source]:
  *
- * For language targets **not** listed in any `@KtoxLibrarySource` annotation on the file,
- * the transpiler skips the file entirely — no output is produced. This allows a file to
- * target only a subset of the configured target languages.
+ * ### Auto-transpile mode (`source = ""`, the default)
+ * When no explicit source is provided, the transpiler compiles the annotated
+ * Kotlin file to the target language normally.  The output is then bundled as
+ * a classpath resource inside the library JAR alongside an auto-generated
+ * descriptor (`META-INF/ktox-<language>-library.properties`).  Consumer
+ * projects that depend on the JAR automatically receive the pre-compiled source
+ * in their output directory without any extra configuration.
  *
- * ## Source resolution
+ * ### Explicit source mode (`source` provided)
+ * When a [source] path is given, the transpiler skips compilation of the
+ * annotated file and instead copies the specified pre-existing file to the
+ * output directory.  For language targets **not** listed in any
+ * `@KtoxLibrarySource` annotation on the file, the transpiler skips the file
+ * entirely — no output is produced.
  *
- * The [source] parameter supports three forms:
- * - **Relative path** (no prefix): resolved relative to the Kotlin source file's
- *   parent directory. Example: `"events.lua"`.
- * - **Classpath resource** (`"classpath:"` prefix): extracted from any JAR on the
- *   compile classpath. Example: `"classpath:com/isycat/ktox/dota/lib/events.lua"`.
- * - **URL** (`"http://"` or `"https://"` prefix): downloaded from the network at
- *   build time and cached in the Gradle build directory.
+ * ## Source path formats (explicit source mode only)
+ * - **Relative path** (no prefix): resolved relative to the Kotlin source file.
+ *   Example: `"events.lua"`.
+ * - **Classpath resource** (`"classpath:"` prefix): extracted from any JAR on
+ *   the compile classpath.
+ *   Example: `"classpath:com/isycat/ktox/dota/lib/events.lua"`.
+ * - **URL** (`"http://"` or `"https://"` prefix): downloaded at build time.
  *   Example: `"https://example.com/events.lua"`.
  *
- * ## Example — hand-written Lua alongside Kotlin definitions
+ * ## Example — auto-transpile (recommended for library authors)
+ * ```kotlin
+ * @file:KtoxLibrarySource("lua")
+ * package com.example.mylib
+ *
+ * import com.isycat.ktox.annotations.KtoxLibrarySource
+ *
+ * // Real Kotlin implementation — transpiled to Lua and bundled in the JAR.
+ * fun onGameEvent(eventName: String, listener: (Any) -> Unit) {
+ *     listenToGameEvent(eventName, listener, null)
+ * }
+ * ```
+ *
+ * ## Example — explicit in-source Lua file
  * ```kotlin
  * @file:KtoxLibrarySource(language = "lua", source = "events.lua")
  * package com.example.mylib
- *
- * fun onGameEvent(eventName: String, listener: (Any) -> Unit) = externalSource()
  * ```
  *
- * ## Example — bundled classpath resource (published library)
+ * ## Example — multiple language targets from classpath resources
  * ```kotlin
  * @file:KtoxLibrarySource(language = "lua", source = "classpath:com/example/mylib/events.lua")
  * @file:KtoxLibrarySource(language = "js",  source = "classpath:com/example/mylib/events.js")
  * package com.example.mylib
- *
- * fun onGameEvent(eventName: String, listener: (Any) -> Unit) = externalSource()
  * ```
  */
 @Target(AnnotationTarget.FILE)
@@ -48,7 +63,10 @@ annotation class KtoxLibrarySource(
     val language: String,
     /**
      * Path to the pre-existing target-language source file.
-     * Supports relative paths, `"classpath:<resource>"`, and HTTP/HTTPS URLs.
+     * When empty (the default), the annotated Kotlin file is transpiled normally
+     * and the output is bundled in the library JAR automatically.
+     * When non-empty, supports relative paths, `"classpath:<resource>"`, and
+     * HTTP/HTTPS URLs.
      */
-    val source: String,
+    val source: String = "",
 )

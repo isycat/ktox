@@ -1,7 +1,10 @@
 package com.isycat.ktox.lua.gradle
 
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.ktoxLibrarySources
 import com.isycat.ktox.lua.KotlinToLuaTranspiler
+import com.isycat.ktox.lua.LUA
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
@@ -10,6 +13,7 @@ import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -19,9 +23,6 @@ import org.gradle.work.DisableCachingByDefault
 import org.gradle.work.Incremental
 import org.gradle.work.InputChanges
 import java.io.File
-import java.net.URI
-import java.net.URL
-import java.util.jar.JarFile
 
 /**
  * Resolve the path of [file] relative to one of the given [sourceDirs],
@@ -144,6 +145,22 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
     @get:Input
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
+    /**
+     * Directory where auto-generated library resources are written.
+     *
+     * For each source file annotated with `@KtoxLibrarySource("lua")`, the
+     * transpiled (or copied) Lua file and an auto-generated
+     * `META-INF/ktox-lua-library.properties` descriptor are placed here.
+     * The [com.isycat.ktox.lua.KotlinToLuaPlugin] wires this directory into the
+     * project's main resource set so it is bundled in the published JAR — no
+     * manual configuration required.
+     *
+     * Defaults to `build/generated/lua-library-resources`.
+     */
+    @get:Optional
+    @get:OutputDirectory
+    abstract val libraryResourcesDirectory: DirectoryProperty
+
     @TaskAction
     fun transpile(inputChanges: InputChanges) {
         val outDir = outputDirectory.get().asFile
@@ -248,8 +265,12 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             // Scan classpath JARs for ktox Lua library sources bundled by library projects.
             // Only on full rebuild to avoid redundant I/O on incremental runs.
             if (!inputChanges.isIncremental) {
-                copyKtoxLuaLibrarySources(classpath.files, outDir)
+                KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpath.files, outDir)
             }
+
+            // Tracks relative Lua output paths for @KtoxLibrarySource("lua") files so the
+            // library descriptor can be generated after the main transpile loop.
+            val libraryOutputPaths = mutableListOf<String>()
 
             filesToProcess.forEach { sourceFile ->
                 try {
@@ -263,18 +284,53 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                         return@forEach
                     }
 
-                    // Check for @KtoxLibrarySource file annotations.
                     val librarySources = ktFile.ktoxLibrarySources()
                     if (librarySources.isNotEmpty()) {
-                        // The file has at least one @KtoxLibrarySource annotation.
-                        val luaSource = librarySources.firstOrNull { it.first == "lua" }
-                        if (luaSource != null) {
-                            // Copy the specified source file to the output directory.
-                            val relativePath = resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
-                            val outRelative = relativePath.removeSuffix(".kt") + ".lua"
-                            val outFile = File(outDir, outRelative)
-                            val resolved = resolveLibrarySourceFile(
-                                source = luaSource.second,
+                        val luaEntry = librarySources.firstOrNull { it.first == LanguageType.LUA.id }
+                        if (luaEntry == null) {
+                            // Annotations present but no Lua target — skip for Lua output.
+                            logger.info(
+                                "[ktox] Skipping ${sourceFile.name}: @KtoxLibrarySource " +
+                                    "present but no 'lua' target defined.",
+                            )
+                            return@forEach
+                        }
+
+                        val relativePath = resolveRelativePath(sourceFile, sourceDirectories.files, rootPkg)
+                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+
+                        if (luaEntry.second.isEmpty()) {
+                            // source = "" → transpile this file normally and bundle the output.
+                            val tFile = System.currentTimeMillis()
+                            val effectiveEmitAnnotations =
+                                System.getProperty("ktox.lua.emitLuaLsAnnotations")
+                                    ?.let { it != "false" }
+                                    ?: emitLuaLsAnnotations.get()
+                            val result = transpiler.transpileWithMapping(
+                                ktFile,
+                                skipPackages,
+                                rootPkg,
+                                symbolIndex,
+                                relativePath,
+                                allParsedList,
+                                effectiveEmitAnnotations,
+                            )
+                            logger.lifecycle(
+                                "[ktox] Transpiled library source ${sourceFile.name} " +
+                                    "in ${System.currentTimeMillis() - tFile}ms",
+                            )
+                            if (result.content.isNotBlank()) {
+                                val outFile = File(outDir, luaRelative)
+                                outFile.parentFile?.mkdirs()
+                                outFile.writeText(result.content)
+                                allMappings[luaRelative] = relativePath to result.mapping
+                                libraryOutputPaths.add(luaRelative)
+                            }
+                        } else {
+                            // source provided → resolve and copy the specified source file.
+                            val outFile = File(outDir, luaRelative)
+                            val resolved = KtoxLibrarySources.resolveSourceFile(
+                                source = luaEntry.second,
                                 kotlinSourceFile = sourceFile,
                                 classpath = classpath.files,
                                 downloadCacheDir = temporaryDir,
@@ -282,22 +338,17 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                             if (resolved != null) {
                                 outFile.parentFile?.mkdirs()
                                 resolved.copyTo(outFile, overwrite = true)
+                                libraryOutputPaths.add(luaRelative)
                                 logger.info(
                                     "[ktox] Copied library source ${sourceFile.name} " +
                                         "-> ${outFile.relativeTo(outDir)}",
                                 )
                             } else {
                                 logger.warn(
-                                    "[ktox] Could not resolve KtoxLibrarySource '${luaSource.second}' " +
-                                        "for ${sourceFile.name}",
+                                    "[ktox] Could not resolve KtoxLibrarySource " +
+                                        "'${luaEntry.second}' for ${sourceFile.name}",
                                 )
                             }
-                        } else {
-                            // No Lua source annotation — skip this file for Lua output.
-                            logger.info(
-                                "[ktox] Skipping ${sourceFile.name}: @KtoxLibrarySource present " +
-                                    "but no 'lua' target defined.",
-                            )
                         }
                         return@forEach
                     }
@@ -330,6 +381,31 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
                     logger.warn("Failed to transpile ${sourceFile.absolutePath}: ${e.message}")
                 }
             }
+
+            // Generate the library descriptor and copy library Lua files to
+            // libraryResourcesDirectory so that the JAR task picks them up.
+            // On a full rebuild use the paths collected above; on incremental runs
+            // re-scan all parsed files so the descriptor stays complete.
+            val allLibraryPaths: List<String> = if (inputChanges.isIncremental) {
+                allParsedList.flatMap { ktFile ->
+                    val luaEntry = ktFile.ktoxLibrarySources()
+                        .firstOrNull { it.first == LanguageType.LUA.id }
+                        ?: return@flatMap emptyList()
+                    val srcPath = ktFile.virtualFile?.path ?: return@flatMap emptyList()
+                    val relativePath = resolveRelativePath(
+                        File(srcPath),
+                        sourceDirectories.files,
+                        rootPkg,
+                    )
+                    listOf(relativePath.removeSuffix(".kt") + ".lua")
+                }
+            } else {
+                libraryOutputPaths
+            }
+
+            if (allLibraryPaths.isNotEmpty()) {
+                generateLibraryResources(outDir, allLibraryPaths)
+            }
         }
 
         // Write the consolidated source mapping file only when explicitly enabled
@@ -338,6 +414,42 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
         if (writeMappingsYaml.get() && !inputChanges.isIncremental) {
             writeMappingsYaml(File(outDir, "mappings.yaml"), allMappings)
         }
+    }
+
+    /**
+     * Copies all Lua files listed in [libraryOutputPaths] from [outDir] to the
+     * [libraryResourcesDirectory] and writes an auto-generated
+     * `META-INF/ktox-lua-library.properties` descriptor there.
+     *
+     * The descriptor maps each output-relative Lua path to itself so that the
+     * consumer's `transpileKotlinToLua` task knows which classpath resources to
+     * copy into the consumer's output directory.
+     */
+    private fun generateLibraryResources(outDir: File, libraryOutputPaths: List<String>) {
+        val libResDir = libraryResourcesDirectory.orNull?.asFile ?: return
+        libResDir.mkdirs()
+
+        // Copy each library Lua file into the resources directory.
+        for (luaPath in libraryOutputPaths) {
+            val src = File(outDir, luaPath)
+            if (!src.exists()) continue
+            val dest = File(libResDir, luaPath)
+            dest.parentFile?.mkdirs()
+            src.copyTo(dest, overwrite = true)
+        }
+
+        // Write the descriptor.
+        val descriptorFile = File(libResDir, KtoxLibrarySources.descriptorResourcePath(LanguageType.LUA))
+        descriptorFile.parentFile?.mkdirs()
+        val sb = StringBuilder()
+        sb.appendLine("# ktox Lua library sources — auto-generated by transpileKotlinToLua")
+        sb.appendLine("# Format: <output-relative-path>=<classpath-resource-path>")
+        for (luaPath in libraryOutputPaths.sorted()) {
+            val normalised = luaPath.replace('\\', '/')
+            sb.appendLine("$normalised=$normalised")
+        }
+        descriptorFile.writeText(sb.toString())
+        logger.lifecycle("[ktox] Generated Lua library descriptor with ${libraryOutputPaths.size} source(s)")
     }
 
     companion object {
@@ -398,113 +510,22 @@ abstract class TranspileKotlinToLuaTask : DefaultTask() {
             dest.writeText(sb.toString())
         }
 
-        /**
-         * Descriptor file name inside JARs published by ktox library projects.
-         *
-         * The file is a Java properties file mapping output-relative Lua paths
-         * (keys) to classpath-resource paths inside the same JAR (values).
-         * Example entry: `com/example/lib/events.lua=com/example/lib/events.lua`
-         */
-        internal const val LUA_LIBRARY_DESCRIPTOR = "META-INF/ktox-lua-library.properties"
+        // ── Test helpers (package-internal) ─────────────────────────────────
 
-        /**
-         * Scans all [classpath] JARs for the [LUA_LIBRARY_DESCRIPTOR] descriptor and
-         * copies listed Lua sources to [outputDir], preserving the output-relative
-         * paths recorded in the descriptor.
-         *
-         * This is called on every full (non-incremental) build so that library Lua
-         * files are always present in the output alongside the transpiled project sources.
-         */
-        internal fun copyKtoxLuaLibrarySources(
-            classpath: Iterable<File>,
-            outputDir: File,
-        ) {
-            for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
-                try {
-                    JarFile(jar).use { zipFile ->
-                        val descriptorEntry = zipFile.getEntry(LUA_LIBRARY_DESCRIPTOR) ?: return@use
-                        val props = java.util.Properties()
-                        zipFile.getInputStream(descriptorEntry).use { props.load(it) }
-                        for ((outputPath, resourcePath) in props) {
-                            val entry = zipFile.getEntry(resourcePath as String) ?: continue
-                            val outFile = File(outputDir, outputPath as String)
-                            outFile.parentFile?.mkdirs()
-                            zipFile.getInputStream(entry).use { input ->
-                                outFile.outputStream().use { out -> input.copyTo(out) }
-                            }
-                        }
-                    }
-                } catch (e: java.util.zip.ZipException) {
-                    // Malformed JARs should not break the build — skip them silently.
-                } catch (e: java.io.IOException) {
-                    // I/O failures reading a single JAR should not abort the overall build.
-                }
-            }
-        }
+        /** @see KtoxLibrarySources.descriptorResourcePath */
+        internal val LUA_LIBRARY_DESCRIPTOR: String
+            get() = KtoxLibrarySources.descriptorResourcePath(LanguageType.LUA)
 
-        /**
-         * Resolves a `@KtoxLibrarySource` [source] specifier to a concrete [File].
-         *
-         * Resolution rules:
-         * - `"classpath:<resource>"` — extracts the named resource from any JAR on
-         *   [classpath] and writes it to a temporary file.
-         * - `"http://…"` / `"https://…"` — downloads the URL to [downloadCacheDir].
-         * - Anything else — interpreted as a path relative to [kotlinSourceFile]'s
-         *   parent directory.
-         *
-         * Returns `null` when the source cannot be resolved (resource not found,
-         * network failure, file missing, etc.).
-         */
+        /** @see KtoxLibrarySources.copyFromJars */
+        internal fun copyKtoxLuaLibrarySources(classpath: Iterable<File>, outputDir: File) =
+            KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpath, outputDir)
+
+        /** @see KtoxLibrarySources.resolveSourceFile */
         internal fun resolveLibrarySourceFile(
             source: String,
             kotlinSourceFile: File,
             classpath: Iterable<File>,
             downloadCacheDir: File,
-        ): File? {
-            return when {
-                source.startsWith("classpath:") -> {
-                    val resourcePath = source.removePrefix("classpath:")
-                    // Search all JAR files on the classpath for the resource.
-                    for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
-                        try {
-                            JarFile(jar).use { zipFile ->
-                                val entry = zipFile.getEntry(resourcePath) ?: return@use
-                                val tmp = File(downloadCacheDir, "ktox-lib-${resourcePath.replace('/', '_')}")
-                                tmp.parentFile?.mkdirs()
-                                zipFile.getInputStream(entry).use { input ->
-                                    tmp.outputStream().use { out -> input.copyTo(out) }
-                                }
-                                return tmp
-                            }
-                        } catch (_: java.util.zip.ZipException) {
-                            // Malformed JAR — try the next one.
-                        } catch (_: java.io.IOException) {
-                            // I/O failure reading this JAR — try the next one.
-                        }
-                    }
-                    null
-                }
-                source.startsWith("http://") || source.startsWith("https://") -> {
-                    val fileName = source.substringAfterLast('/')
-                    val cacheFile = File(downloadCacheDir, "ktox-lib-download-$fileName")
-                    cacheFile.parentFile?.mkdirs()
-                    try {
-                        URI(source).toURL().openStream().use { input ->
-                            cacheFile.outputStream().use { out -> input.copyTo(out) }
-                        }
-                        cacheFile
-                    } catch (_: java.net.MalformedURLException) {
-                        null
-                    } catch (_: java.io.IOException) {
-                        null
-                    }
-                }
-                else -> {
-                    // Relative path — resolve against the Kotlin source file's directory.
-                    val resolved = File(kotlinSourceFile.parentFile, source)
-                    if (resolved.exists()) resolved else null
-                }
-            }
-        }
+        ): File? = KtoxLibrarySources.resolveSourceFile(source, kotlinSourceFile, classpath, downloadCacheDir)
     }
 }

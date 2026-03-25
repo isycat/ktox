@@ -903,9 +903,10 @@ fun KtFile.ktoxLibrarySources(): List<Pair<String, String>> {
         if (entry.shortName?.asString() != KTOX_LIBRARY_SOURCE) continue
         // Support both positional (@KtoxLibrarySource("lua","path")) and
         // named (@KtoxLibrarySource(language="lua", source="path")) forms.
-        val language = namedOrPositionalStringArg(entry, "language", position = 0)
-        val source = namedOrPositionalStringArg(entry, "source", position = 1)
-        if (language != null && source != null) result.add(language to source)
+        val language = namedOrPositionalStringArg(entry, "language", position = 0) ?: continue
+        // `source` has a default of "" in the annotation; absent arg → auto-transpile mode.
+        val source = namedOrPositionalStringArg(entry, "source", position = 1) ?: ""
+        result.add(language to source)
     }
     return result
 }

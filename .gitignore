@@ -17,6 +17,7 @@
 !cpp-example/gradle/wrapper/gradle-wrapper.jar
 !dota-lua-example/gradle/wrapper/gradle-wrapper.jar
 !ktox-dota-example/gradle/wrapper/gradle-wrapper.jar
+!ktox-dota-lib/gradle/wrapper/gradle-wrapper.jar
 *.war
 *.nar
 *.ear

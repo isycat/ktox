@@ -1,11 +1,11 @@
-@file:KtoxLibrarySource(language = "lua", source = "classpath:com/isycat/ktox/dota/lib/events.lua")
+@file:KtoxLibrarySource("lua")
 
 package com.isycat.ktox.dota.lib
 
 import com.isycat.dota.lua.EventKey
 import com.isycat.dota.lua.GameEvent
+import com.isycat.dota.lua.listenToGameEvent
 import com.isycat.ktox.annotations.KtoxLibrarySource
-import com.isycat.ktox.annotations.externalSource
 
 /**
  * Typed wrapper around the Dota 2 VScripts `ListenToGameEvent` API.
@@ -14,13 +14,11 @@ import com.isycat.ktox.annotations.externalSource
  * The [listener] receives the event table cast to the concrete [T] type so that
  * field accesses are type-safe at the Kotlin level.
  *
- * In the generated Lua, this resolves to a direct `ListenToGameEvent(...)` call —
- * no additional wrapper overhead is introduced at runtime.
- *
- * This function is a **ktox library source**: instead of being transpiled from
- * Kotlin, the corresponding Lua implementation is bundled in this artifact's JAR
- * (at `com/isycat/ktox/dota/lib/events.lua`) and automatically copied to the
- * consumer project's output directory by the `transpileKotlinToLua` task.
+ * This function is annotated with `@KtoxLibrarySource("lua")` (auto-transpile
+ * mode): the `transpileKotlinToLua` task transpiles this file to Lua and
+ * bundles the output inside the published JAR.  Consumer projects that declare
+ * `ktox-dota-lib` as a dependency automatically receive `events.lua` in their
+ * output directory — no manual configuration required.
  *
  * Usage:
  * ```kotlin
@@ -33,4 +31,6 @@ fun <T : GameEvent> onGameEvent(
     eventName: EventKey<T>,
     context: Any? = null,
     listener: (T) -> Unit,
-): Unit = externalSource()
+) {
+    listenToGameEvent(eventName as Any as String, { e -> listener(e as T) }, context)
+}
