@@ -34,10 +34,10 @@ markdown_extensions:
   - pymdownx.superfences
 
 extra_css:
-  - stylesheets/extra.css
+  - assets/extra.css
 
 extra_javascript:
-  - javascript/extra.js
+  - assets/extra.js
 
 nav:
   - Home: index.md
