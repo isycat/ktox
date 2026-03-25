@@ -10,6 +10,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -65,9 +66,11 @@ abstract class KtoxTranspileTask : DefaultTask() {
     abstract val rootNamespace: Property<String>
 
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
+    @get:Internal
     abstract val languageType: LanguageType
 
     /** File extension produced by this transpiler, e.g. `"lua"`, `"js"`, `"hpp"`. */
+    @get:Internal
     abstract val outputFileExtension: String
 
     // ── Entry point ──────────────────────────────────────────────────────────
