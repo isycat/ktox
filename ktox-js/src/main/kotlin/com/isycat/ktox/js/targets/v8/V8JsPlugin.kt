@@ -48,6 +48,8 @@ class V8JsPlugin : Plugin<Project> {
             assemble.dependsOn("transpileKotlinToV8Js")
         }
 
+        KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToV8Js")
+
         project.afterEvaluate {
             if (extension.failOnKotlinErrors.get()) {
                 if (project.tasks.findByName("compileKotlin") != null) {
