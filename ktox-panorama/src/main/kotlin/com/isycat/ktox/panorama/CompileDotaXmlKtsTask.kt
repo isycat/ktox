@@ -13,8 +13,8 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import java.io.File
-import java.net.URLClassLoader
 import java.net.URL
+import java.net.URLClassLoader
 
 /**
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
@@ -35,7 +35,6 @@ import java.net.URL
  */
 @CacheableTask
 abstract class CompileDotaXmlKtsTask : DefaultTask() {
-
     /** Source directory containing `.dota.xml.kts` layout scripts.  Defaults to `src/main/layout`. */
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -136,10 +135,15 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
          * classes are loaded fresh from [classpath] while still sharing the JDK and Kotlin
          * runtime with the Gradle build.
          */
-        fun resolveXmlUtilsMethod(classpath: Set<File>, extraClasspath: Set<File> = emptySet()): (File) -> String {
-            val urls: Array<URL> = (classpath + extraClasspath)
-                .filter { it.exists() }
-                .map { it.toURI().toURL() }.toTypedArray()
+        fun resolveXmlUtilsMethod(
+            classpath: Set<File>,
+            extraClasspath: Set<File> = emptySet(),
+        ): (File) -> String {
+            val urls: Array<URL> =
+                (classpath + extraClasspath)
+                    .filter { it.exists() }
+                    .map { it.toURI().toURL() }
+                    .toTypedArray()
             val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
 
             // Set the thread context classloader for the entire setup phase so that any
@@ -161,6 +165,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val getReturnValue: java.lang.reflect.Method
             val resultValueValueClass: Class<*>
             val getValueMethod: java.lang.reflect.Method
+
             @Suppress("LocalVariableName")
             val identityMapThreadLocal: ThreadLocal<*>
             val toXmlString: java.lang.reflect.Method
@@ -352,20 +357,32 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         // library's PanoramaScriptCompilationConfiguration.  That flag is
                         // in the library's own compiler args; we can't change it here, but
                         // we can suppress the noisy diagnostic until the library is updated.
-                        val significant = allReports.filter { report ->
-                            if (report == null) return@filter false
-                            val sev = getSeverityMethod.invoke(report)
-                            if (sev == severityDebug || sev == severityInfo) return@filter false
-                            val rendered = renderMethod.invoke(report, false, false, false, false) as String
-                            val isContextReceiversWarning = rendered.contains("Xcontext-receivers") ||
-                                rendered.contains("context receivers")
-                            !isContextReceiversWarning
-                        }
+                        val significant =
+                            allReports.filter { report ->
+                                if (report == null) return@filter false
+                                val sev = getSeverityMethod.invoke(report)
+                                if (sev == severityDebug || sev == severityInfo) return@filter false
+                                val rendered =
+                                    renderMethod.invoke(
+                                        report,
+                                        false,
+                                        false,
+                                        false,
+                                        false,
+                                    ) as String
+                                val isContextReceiversWarning =
+                                    rendered.contains("Xcontext-receivers") ||
+                                        rendered.contains("context receivers")
+                                !isContextReceiversWarning
+                            }
                         val reportText =
                             (significant.ifEmpty { allReports }).joinToString("\n") { report ->
-                                if (report == null) "null"
-                                // withSeverity=true, withLocation=true, withException=true, withStackTrace=true
-                                else renderMethod.invoke(report, true, true, true, true) as String
+                                if (report == null) {
+                                    "null"
+                                } // withSeverity=true, withLocation=true, withException=true, withStackTrace=true
+                                else {
+                                    renderMethod.invoke(report, true, true, true, true) as String
+                                }
                             }
                         throw GradleException("Failed to compile ${file.name}:\n$reportText")
                     }
@@ -385,8 +402,11 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
                     // After root{} returns, its DslNode lives only in DslContext.identityMap.
                     @Suppress("UNCHECKED_CAST")
-                    val identityMap = identityMapThreadLocal.get() as? Map<*, *>
-                        ?: throw GradleException("DslContext.identityMap is null for ${file.name} — DslContext was not initialized")
+                    val identityMap =
+                        identityMapThreadLocal.get() as? Map<*, *>
+                            ?: throw GradleException(
+                                "DslContext.identityMap is null for ${file.name} — DslContext was not initialized",
+                            )
 
                     val rootDslNode =
                         identityMap[rootElement]
@@ -396,7 +416,9 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                             )
 
                     if (!dslNodeClass.isInstance(rootDslNode)) {
-                        throw GradleException("Unexpected type in DslContext.identityMap for ${file.name}: ${rootDslNode.javaClass}")
+                        throw GradleException(
+                            "Unexpected type in DslContext.identityMap for ${file.name}: ${rootDslNode.javaClass}",
+                        )
                     }
 
                     toXmlString.invoke(null, rootDslNode) as String

@@ -1,17 +1,17 @@
 package com.isycat.ktox.core
 
-import org.jetbrains.kotlin.psi.*
-import org.jetbrains.kotlin.com.intellij.psi.PsiElement
-import java.lang.reflect.Method
-import java.lang.reflect.Constructor
-import java.lang.reflect.Parameter
-import java.lang.reflect.Modifier
-import java.net.URLClassLoader
-import java.util.jar.JarFile
-import java.io.File as JFile
 import com.isycat.ktox.annotations.NativeName
 import com.isycat.ktox.core.forName
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.*
+import java.lang.reflect.Constructor
+import java.lang.reflect.Method
+import java.lang.reflect.Modifier
+import java.lang.reflect.Parameter
+import java.net.URLClassLoader
+import java.util.jar.JarFile
 import kotlin.reflect.KClass
+import java.io.File as JFile
 
 /**
  * Base class for all Kotlin-to-X file transpilers.
@@ -515,38 +515,73 @@ abstract class KtFileTranspiler(
                 // Also check every *Kt class in the package because we don't know the file name
                 val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
                 val urlClassLoader = cl as? URLClassLoader
-                val ktClasses: List<String> = if (urlClassLoader != null) {
-                    classpathClassesForPackage(urlClassLoader, pkg)
-                        .filter { it.endsWith("Kt") }
-                } else {
-                    // Fallback: scan java.class.path entries directly (non-URLClassLoader daemon).
-                    val urls = System.getProperty("java.class.path")
-                        ?.split(JFile.pathSeparator)
-                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                        ?: emptyList()
-                    urls.flatMap { url ->
-                        val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
-                        val pkgSlash = pkg.replace('.', '/') + "/"
-                        if (root.isFile) {
-                            runCatching {
-                                JarFile(root).use { jar ->
-                                    jar.entries().toList()
-                                        .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                                        .map { if (pkg.isEmpty()) it.name.removeSuffix(".class") else "$pkg.${it.name.removePrefix(pkgSlash).removeSuffix(".class")}" }
-                                }
-                            }.getOrDefault(emptyList())
-                        } else if (root.isDirectory) {
-                            val pkgDir = JFile(root, pkg.replace('.', '/'))
-                            pkgDir.listFiles { _, fileName -> fileName.endsWith("Kt.class") }
-                                ?.map { f -> if (pkg.isEmpty()) f.name.removeSuffix(".class") else "$pkg.${f.name.removeSuffix(".class")}" }
+                val ktClasses: List<String> =
+                    if (urlClassLoader != null) {
+                        classpathClassesForPackage(urlClassLoader, pkg)
+                            .filter { it.endsWith("Kt") }
+                    } else {
+                        // Fallback: scan java.class.path entries directly (non-URLClassLoader daemon).
+                        val urls =
+                            System
+                                .getProperty("java.class.path")
+                                ?.split(JFile.pathSeparator)
+                                ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
                                 ?: emptyList()
-                        } else emptyList()
+                        urls.flatMap { url ->
+                            val root =
+                                runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
+                            val pkgSlash = pkg.replace('.', '/') + "/"
+                            if (root.isFile) {
+                                runCatching {
+                                    JarFile(root).use { jar ->
+                                        jar
+                                            .entries()
+                                            .toList()
+                                            .filter {
+                                                it.name.startsWith(
+                                                    pkgSlash,
+                                                ) && it.name.endsWith("Kt.class") &&
+                                                    !it.name.removePrefix(pkgSlash).contains('/')
+                                            }.map {
+                                                if (pkg.isEmpty()) {
+                                                    it.name.removeSuffix(
+                                                        ".class",
+                                                    )
+                                                } else {
+                                                    "$pkg.${it.name.removePrefix(
+                                                        pkgSlash,
+                                                    ).removeSuffix(".class")}"
+                                                }
+                                            }
+                                    }
+                                }.getOrDefault(emptyList())
+                            } else if (root.isDirectory) {
+                                val pkgDir = JFile(root, pkg.replace('.', '/'))
+                                pkgDir
+                                    .listFiles { _, fileName -> fileName.endsWith("Kt.class") }
+                                    ?.map { f ->
+                                        if (pkg.isEmpty()) {
+                                            f.name.removeSuffix(
+                                                ".class",
+                                            )
+                                        } else {
+                                            "$pkg.${f.name.removeSuffix(".class")}"
+                                        }
+                                    }
+                                    ?: emptyList()
+                            } else {
+                                emptyList()
+                            }
+                        }
                     }
-                }
 
                 for (fullKtClassName in ktClasses) {
                     val ktFileClass = forName(fullKtClassName) ?: continue
-                    val method = ktFileClass.methods.find { it.name == simpleName && Modifier.isStatic(it.modifiers) }
+                    val method =
+                        ktFileClass.methods.find {
+                            it.name == simpleName &&
+                                Modifier.isStatic(it.modifiers)
+                        }
                     if (method != null) {
                         return createKtFunctionMock(method)
                     }
@@ -570,37 +605,44 @@ abstract class KtFileTranspiler(
 
     private fun createKtFunctionMock(method: Method): KtNamedFunction {
         val psiFactory = KtPsiFactory(file.project)
-        
+
         // Try to get real parameter names via kotlin-reflect if available.
         // We use reflection to call kotlinFunction to avoid hard dependency issues if not present at runtime,
         // though we added it to implementation.
-        val kFunction = runCatching { 
-            val reflectJvm = Class.forName("kotlin.reflect.jvm.ReflectJvmMapping")
-            val getKotlinFunction = reflectJvm.getMethod("getKotlinFunction", Method::class.java)
-            getKotlinFunction.invoke(null, method) as? kotlin.reflect.KFunction<*>
-        }.getOrNull()
+        val kFunction =
+            runCatching {
+                val reflectJvm = Class.forName("kotlin.reflect.jvm.ReflectJvmMapping")
+                val getKotlinFunction = reflectJvm.getMethod("getKotlinFunction", Method::class.java)
+                getKotlinFunction.invoke(null, method) as? kotlin.reflect.KFunction<*>
+            }.getOrNull()
 
-        val params = if (kFunction != null) {
-            kFunction.parameters
-                .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
-                .joinToString(", ") { p ->
-                    val name = p.name ?: "arg"
+        val params =
+            if (kFunction != null) {
+                kFunction.parameters
+                    .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    .joinToString(", ") { p ->
+                        val name = p.name ?: "arg"
+                        "$name: Any?"
+                    }
+            } else {
+                method.parameters.joinToString(", ") { p ->
+                    val name = p.name
                     "$name: Any?"
                 }
-        } else {
-            method.parameters.joinToString(", ") { p ->
-                val name = p.name
-                "$name: Any?"
             }
-        }
-        
+
         // Transfer @NativeName if present
         val nativeNameAnnotation = method.annotations.find { it.annotationClass.simpleName == "NativeName" }
-        val annotationPrefix = if (nativeNameAnnotation != null) {
-            val valueMethod = nativeNameAnnotation.annotationClass.java.methods.find { it.name == "value" }
-            val value = valueMethod?.invoke(nativeNameAnnotation) as? String
-            if (value != null) "@NativeName(\"$value\") " else ""
-        } else ""
+        val annotationPrefix =
+            if (nativeNameAnnotation != null) {
+                val valueMethod =
+                    nativeNameAnnotation.annotationClass.java.methods
+                        .find { it.name == "value" }
+                val value = valueMethod?.invoke(nativeNameAnnotation) as? String
+                if (value != null) "@NativeName(\"$value\") " else ""
+            } else {
+                ""
+            }
 
         val function = psiFactory.createFunction("${annotationPrefix}fun ${method.name}($params) {}")
         return function

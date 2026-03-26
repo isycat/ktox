@@ -14,8 +14,12 @@ import com.isycat.ktox.lua.CallConstructorClass
  * `__call` metamethod rather than exposing a `:new()` constructor.
  */
 @CallConstructorClass
-class FPoint(val x: Double, val y: Double) {
+class FPoint(
+    val x: Double,
+    val y: Double,
+) {
     operator fun plus(other: FPoint): FPoint = FPoint(this.x + other.x, this.y + other.y)
+
     override fun toString(): String = "FPoint(${this.x}, ${this.y})"
 }
 

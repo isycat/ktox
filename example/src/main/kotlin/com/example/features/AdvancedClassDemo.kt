@@ -10,11 +10,19 @@ package com.example.features
 // ─── Companion object ─────────────────────────────────────────────────────────
 
 /** A class that owns a companion object providing a factory and a constant. */
-class Config(val host: String, val port: Int) {
+class Config(
+    val host: String,
+    val port: Int,
+) {
     companion object {
         val DEFAULT_PORT = 8080
+
         fun default(): Config = Config("localhost", 8080)
-        fun custom(host: String, port: Int): Config = Config(host, port)
+
+        fun custom(
+            host: String,
+            port: Int,
+        ): Config = Config(host, port)
     }
 }
 
@@ -38,7 +46,10 @@ object EventLog {
 // ─── Data class ───────────────────────────────────────────────────────────────
 
 /** A simple value type; equals/toString/copy/componentN are auto-generated. */
-data class Vector2(val x: Int, val y: Int)
+data class Vector2(
+    val x: Int,
+    val y: Int,
+)
 
 class AdvancedClassDemo
 
@@ -54,7 +65,7 @@ fun demoSingleton(): String {
     EventLog.reset()
     val a = EventLog.record("start")
     val b = EventLog.record("end")
-    return "${a} | ${b}"
+    return "$a | $b"
 }
 
 fun demoDataClass(): String {
@@ -62,5 +73,5 @@ fun demoDataClass(): String {
     val v2 = v1.copy(3, 2)
     val x = v2.component1()
     val y = v2.component2()
-    return "${v1} / ${v2} / ${x}:${y}"
+    return "$v1 / $v2 / $x:$y"
 }

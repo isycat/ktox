@@ -12,13 +12,10 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
-import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
-import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtExpression
-import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -28,8 +25,6 @@ import org.jetbrains.kotlin.psi.KtThisExpression
  * Handles arithmetic, comparison, logical, assignment, and custom operators.
  */
 class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
-    constructor()
-
     /**
      * Entry point for transpiling a binary expression as a statement.
      * Example: `a = b` -> `a = b`
@@ -40,7 +35,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     ) {
         context.writer.line(asExpression(element, context))
     }
-
 
     /**
      * Transpiles a binary expression and returns its Lua representation.
@@ -168,7 +162,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // block where `name` is a non-local member property of the owning class).
                     e.asMemberPropertyAssignment(expressionTranspiler.getOwnerClass())?.let { memberProp ->
                         val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
-                        return expressionTranspiler.transpileMemberPropertyAssignment(nativePropName, right, context)
+                        return expressionTranspiler.transpileMemberPropertyAssignment(
+                            nativePropName,
+                            right,
+                            context,
+                        )
                     }
                     return "$left = $right"
                 }
@@ -333,25 +331,35 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             // `a infixFn b` should become `a:infixFn(b)` when `infixFn`
                             // is declared as a member of the receiver's class.
                             val varType =
-                                if (e.left is KtNameReferenceExpression) {
-                                    (e.left as KtNameReferenceExpression).let {
-                                        it.resolveLocalVariableType(it.getReferencedName())
+                                when (e.left) {
+                                    is KtNameReferenceExpression -> {
+                                        (e.left as KtNameReferenceExpression).let {
+                                            it.resolveLocalVariableType(it.getReferencedName())
+                                        }
                                     }
-                                } else if (e.left is KtThisExpression) {
-                                    "this"
-                                } else {
-                                    null
+
+                                    is KtThisExpression -> {
+                                        "this"
+                                    }
+
+                                    else -> {
+                                        null
+                                    }
                                 }
-                            if (varType != null && opText in (operatorOverloadClasses[varType] ?: emptySet())) {
+                            if (varType != null &&
+                                opText in (operatorOverloadClasses[varType] ?: emptySet())
+                            ) {
                                 // Infix member method dispatch: a:method(b)
-                                val nativeName = expressionTranspiler.resolveCallNativeName(opText, e.left) ?: opText
+                                val nativeName =
+                                    expressionTranspiler.resolveCallNativeName(opText, e.left) ?: opText
                                 "$left:$nativeName($right)"
                             } else {
                                 // Top-level infix function (possibly mapped to a Lua name)
                                 // or unknown: fallback to free function call.
-                                val nativeName = expressionTranspiler.resolveCallNativeName(opText, null)
-                                    ?: primitiveExtensionFunctions[opText]
-                                    ?: opText
+                                val nativeName =
+                                    expressionTranspiler.resolveCallNativeName(opText, null)
+                                        ?: primitiveExtensionFunctions[opText]
+                                        ?: opText
                                 "$nativeName($left, $right)"
                             }
                         }
@@ -362,7 +370,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     }
 
     /**
-     * Checks whether [lhs] resolves to a class in [operatorOverloadClasses] that
+     * Checks whether [lhs] resolves to a class in operatorOverloadClasses that
      * defines `operator fun [methodName]`.
      */
     fun resolveCompoundAssignOverload(

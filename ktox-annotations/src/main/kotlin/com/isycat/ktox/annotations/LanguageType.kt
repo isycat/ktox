@@ -23,6 +23,8 @@ package com.isycat.ktox.annotations
  * ```
  */
 @JvmInline
-value class LanguageType(val id: String) {
+value class LanguageType(
+    val id: String,
+) {
     companion object
 }

@@ -26,7 +26,10 @@ class Counter {
 }
 
 /** Class with explicit property getters (expression bodies). */
-class Rectangle(val w: Int, val h: Int) {
+class Rectangle(
+    val w: Int,
+    val h: Int,
+) {
     val area: Int
         get() = this.w * this.h
 
@@ -35,9 +38,13 @@ class Rectangle(val w: Int, val h: Int) {
 }
 
 /** Class with a var property and an explicit setter that writes through the backing field. */
-class Label(initial: String) {
+class Label(
+    initial: String,
+) {
     var text: String = initial
-        set(v) { field = v }
+        set(v) {
+            field = v
+        }
 
     fun readText(): String = this.text
 }
@@ -48,6 +55,7 @@ class Label(initial: String) {
  */
 interface Describable {
     fun describe(): String
+
     fun shortName(): String
 }
 
@@ -56,20 +64,25 @@ interface Describable {
  * `describe()` uses a two-field string template to exercise
  * `tostring(self.field) .. "…" .. tostring(self.field)` codegen.
  */
-class Product(val name: String, val price: Int) : Describable {
+class Product(
+    val name: String,
+    val price: Int,
+) : Describable {
     override fun describe(): String = "${this.name}: ${this.price}"
+
     override fun shortName(): String = this.name
 }
 
 class ClassFeaturesDemo
 
 /** `when` with `is` type-pattern conditions (String / Int / Boolean / else). */
-fun demoTypeWhen(x: Any): String = when (x) {
-    is String -> "string"
-    is Int -> "number"
-    is Boolean -> "boolean"
-    else -> "other"
-}
+fun demoTypeWhen(x: Any): String =
+    when (x) {
+        is String -> "string"
+        is Int -> "number"
+        is Boolean -> "boolean"
+        else -> "other"
+    }
 
 /** Returns the count after 3 increments. */
 fun demoCounter(): Int {
@@ -77,5 +90,5 @@ fun demoCounter(): Int {
     c.increment()
     c.increment()
     c.increment()
-    return c.readCount()   // 3
+    return c.readCount() // 3
 }

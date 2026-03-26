@@ -352,7 +352,8 @@ abstract class RunLuaTestsTask : DefaultTask() {
         // Use suiteStart (the actual start of this test file's execution) and include
         // timezone offset for full ISO 8601 compatibility with JUnit consumers.
         val timestamp =
-            ZonedDateTime.ofInstant(suiteStart, java.time.ZoneId.systemDefault())
+            ZonedDateTime
+                .ofInstant(suiteStart, java.time.ZoneId.systemDefault())
                 .format(DateTimeFormatter.ISO_OFFSET_DATE_TIME)
 
         val sb = StringBuilder()

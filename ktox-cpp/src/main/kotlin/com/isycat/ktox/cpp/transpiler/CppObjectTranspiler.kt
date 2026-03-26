@@ -12,8 +12,10 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * transpiler only needs to handle the singleton (non-companion) case.
  */
 object CppObjectTranspiler : KtObjectTranspiler {
-
-    override fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext) {
+    override fun transpileObjectDeclaration(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? CppWriter ?: return
         // Non-companion object declarations always have a name in valid Kotlin.
         // Companion handling (which may be anonymous) is dealt with in the core transpile().

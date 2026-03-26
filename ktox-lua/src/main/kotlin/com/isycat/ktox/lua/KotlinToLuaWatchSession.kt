@@ -37,7 +37,6 @@ class KotlinToLuaWatchSession(
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
-
     private val transpiler = KotlinToLuaTranspiler(classpath)
 
     /**
@@ -81,19 +80,35 @@ class KotlinToLuaWatchSession(
      * The symbol index is rebuilt from the cache (no disk reads for other files).
      */
     fun onFileChanged(file: File) {
-        if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:   cache size = ${fileCache.size} files")
+        if (detailedPerformanceLogging) {
+            logger?.lifecycle(
+                "[ktox dev] Lua:   cache size = ${fileCache.size} files",
+            )
+        }
 
         val tParse = System.currentTimeMillis()
         fileCache[file.absolutePath] = file to transpiler.parseFile(file)
-        if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:   parseFile       = ${System.currentTimeMillis() - tParse}ms")
+        if (detailedPerformanceLogging) {
+            logger?.lifecycle(
+                "[ktox dev] Lua:   parseFile       = ${System.currentTimeMillis() - tParse}ms",
+            )
+        }
 
         val tIndex = System.currentTimeMillis()
         symbolIndex = buildIndexFromCache()
-        if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:   buildSymbolIndex = ${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)")
+        if (detailedPerformanceLogging) {
+            logger?.lifecycle(
+                "[ktox dev] Lua:   buildSymbolIndex = ${System.currentTimeMillis() - tIndex}ms  (${symbolIndex.size} symbols)",
+            )
+        }
 
         val tTranspile = System.currentTimeMillis()
         transpileFile(file)
-        if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:   transpileFile   = ${System.currentTimeMillis() - tTranspile}ms")
+        if (detailedPerformanceLogging) {
+            logger?.lifecycle(
+                "[ktox dev] Lua:   transpileFile   = ${System.currentTimeMillis() - tTranspile}ms",
+            )
+        }
     }
 
     /**
@@ -134,25 +149,34 @@ class KotlinToLuaWatchSession(
             val ktFile = fileCache[file.absolutePath]?.second ?: return
 
             val tLua = System.currentTimeMillis()
-            val result = withTranspilerClassLoader(transpiler.classpathClassLoader) {
-                LuaFileTranspiler(
-                    ktFile,
-                    skipRequirePackages,
-                    rootNamespace,
-                    symbolIndex,
-                    relativePath,
-                    allParsedFiles,
-                    logger = { msg -> logger?.lifecycle(msg) },
-                ).transpileWithMapping()
+            val result =
+                withTranspilerClassLoader(transpiler.classpathClassLoader) {
+                    LuaFileTranspiler(
+                        ktFile,
+                        skipRequirePackages,
+                        rootNamespace,
+                        symbolIndex,
+                        relativePath,
+                        allParsedFiles,
+                        logger = { msg -> logger?.lifecycle(msg) },
+                    ).transpileWithMapping()
+                }
+            if (detailedPerformanceLogging) {
+                logger?.lifecycle(
+                    "[ktox dev] Lua:     LuaFileTranspiler = ${System.currentTimeMillis() - tLua}ms  (allFiles=${allParsedFiles.size})",
+                )
             }
-            if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:     LuaFileTranspiler = ${System.currentTimeMillis() - tLua}ms  (allFiles=${allParsedFiles.size})")
 
             if (result.content.isNotBlank()) {
                 val tWrite = System.currentTimeMillis()
                 val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(result.content)
-                if (detailedPerformanceLogging) logger?.lifecycle("[ktox dev] Lua:     writeText         = ${System.currentTimeMillis() - tWrite}ms  (${result.content.length} chars)")
+                if (detailedPerformanceLogging) {
+                    logger?.lifecycle(
+                        "[ktox dev] Lua:     writeText         = ${System.currentTimeMillis() - tWrite}ms  (${result.content.length} chars)",
+                    )
+                }
             }
         } catch (e: Exception) {
             logger?.warn("[ktox dev] Lua: failed to transpile ${file.name}: ${e.message}")

@@ -9,8 +9,11 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
-
-    override fun transpileNamedFunction(element: KtNamedFunction, name: String, context: TranspilerContext) {
+    override fun transpileNamedFunction(
+        element: KtNamedFunction,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
         val writer = context.writer as? CppWriter ?: return
@@ -18,13 +21,21 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
 
         // The function name is resolved by core (passed via the name parameter).
         // Kotlin's `operator fun invoke(...)` maps to C++ `operator()` (must be a member function).
-        val resolvedName = if (name == "invoke" && element.hasModifier(KtTokens.OPERATOR_KEYWORD)) "operator()" else name
+        val resolvedName =
+            if (name == "invoke" &&
+                element.hasModifier(KtTokens.OPERATOR_KEYWORD)
+            ) {
+                "operator()"
+            } else {
+                name
+            }
         val receiverTypeRef = element.receiverTypeReference
-        val params = if (receiverTypeRef != null) {
-            fileTranspiler.buildExtensionParamList(element)
-        } else {
-            fileTranspiler.buildParamList(element)
-        }
+        val params =
+            if (receiverTypeRef != null) {
+                fileTranspiler.buildExtensionParamList(element)
+            } else {
+                fileTranspiler.buildParamList(element)
+            }
         val returnType = fileTranspiler.buildReturnType(element)
         val templateLine = fileTranspiler.buildTemplateParams(element.typeParameters)
 
@@ -34,35 +45,40 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
 
         // For extension functions, `this` in the body refers to the `self` receiver parameter.
         // We also wrap the context so nested dispatches (e.g. CppBinaryExpressionTranspiler) use bodyExpr.
-        val bodyExpr = if (receiverTypeRef != null) {
-            CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
-        } else {
-            expr
-        }
+        val bodyExpr =
+            if (receiverTypeRef != null) {
+                CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+            } else {
+                expr
+            }
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
         val ownerClass = element.parent?.parent as? KtClass
         // Check if the function is declared inside a companion object (yields static C++ method).
         val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
-        val ownerIsAbstract = ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
-            ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
+        val ownerIsAbstract =
+            ownerClass?.hasModifier(KtTokens.ABSTRACT_KEYWORD) == true ||
+                ownerClass?.hasModifier(KtTokens.SEALED_KEYWORD) == true
         val ownerIsOpen = ownerClass?.hasModifier(KtTokens.OPEN_KEYWORD) == true
         val funcIsOpen = element.hasModifier(KtTokens.OPEN_KEYWORD)
         val funcIsAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
         val funcIsOverride = element.hasModifier(KtTokens.OVERRIDE_KEYWORD)
-        val needsVirtual = ownerClass != null &&
-            (ownerIsAbstract || ownerIsOpen || funcIsOpen || funcIsAbstract || funcIsOverride)
-        val isAbstractMethod = ownerClass != null &&
-            (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
+        val needsVirtual =
+            ownerClass != null &&
+                (ownerIsAbstract || ownerIsOpen || funcIsOpen || funcIsAbstract || funcIsOverride)
+        val isAbstractMethod =
+            ownerClass != null &&
+                (funcIsAbstract || (ownerIsAbstract && element.bodyExpression == null))
 
         // Build function qualifier prefix: static, inline, virtual, etc.
         // `[[noreturn]]` is emitted as a leading attribute for functions returning Nothing.
         val isNoReturn = element.typeReference?.text?.trim() == "Nothing"
-        val modifiers = buildList {
-            if (isInCompanion) add("static")
-            if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
-            if (needsVirtual) add("virtual")
-        }.joinToString(" ")
+        val modifiers =
+            buildList {
+                if (isInCompanion) add("static")
+                if (element.hasModifier(KtTokens.INLINE_KEYWORD)) add("inline")
+                if (needsVirtual) add("virtual")
+            }.joinToString(" ")
         val noReturnAttr = if (isNoReturn) "[[noreturn]] " else ""
         val funcSig = if (modifiers.isNotEmpty()) "$noReturnAttr$modifiers $returnType $resolvedName($params)" else "$noReturnAttr$returnType $resolvedName($params)"
 
@@ -72,6 +88,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
                 bodyExpr.transpileBlock(body, bodyCtx)
                 writer.endBlock()
             }
+
             null -> {
                 if (isAbstractMethod) {
                     writer.line("$funcSig = 0;")
@@ -79,6 +96,7 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
                     writer.line("$funcSig;")
                 }
             }
+
             else -> {
                 writer.beginBlock(funcSig)
                 writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")

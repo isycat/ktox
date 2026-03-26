@@ -6,8 +6,9 @@ import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.cpp.transpiler.CppFileTranspiler
 import java.io.File
 
-class KotlinToCppTranspiler(classpath: Iterable<File> = emptyList()) : KotlinParser(classpath) {
-
+class KotlinToCppTranspiler(
+    classpath: Iterable<File> = emptyList(),
+) : KotlinParser(classpath) {
     fun transpile(
         sourceFile: File,
         skipIncludePackages: Set<String> = CppFileTranspiler.DEFAULT_SKIP_INCLUDE_PACKAGES,
@@ -15,18 +16,19 @@ class KotlinToCppTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         symbolIndex: Map<String, String> = emptyMap(),
         kotlinRelativePath: String = sourceFile.name,
         allSourceFiles: Iterable<File>,
-    ): String = withTranspilerClassLoader(classpathClassLoader) {
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
-        CppFileTranspiler(
-            ktFile,
-            skipIncludePackages,
-            rootNamespace,
-            symbolIndex,
-            allFiles,
-        ).transpile()
-    }
+    ): String =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
+            val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
+            val allFiles = parsedByPath.values.toList()
+            CppFileTranspiler(
+                ktFile,
+                skipIncludePackages,
+                rootNamespace,
+                symbolIndex,
+                allFiles,
+            ).transpile()
+        }
 
     fun transpileWithMapping(
         sourceFile: File,
@@ -34,16 +36,17 @@ class KotlinToCppTranspiler(classpath: Iterable<File> = emptyList()) : KotlinPar
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File> = listOf(sourceFile),
-    ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
-        CppFileTranspiler(
-            ktFile,
-            skipIncludePackages,
-            rootNamespace,
-            symbolIndex,
-            allFiles,
-        ).transpileWithMapping()
-    }
+    ): TranspileResult =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
+            val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
+            val allFiles = parsedByPath.values.toList()
+            CppFileTranspiler(
+                ktFile,
+                skipIncludePackages,
+                rootNamespace,
+                symbolIndex,
+                allFiles,
+            ).transpileWithMapping()
+        }
 }

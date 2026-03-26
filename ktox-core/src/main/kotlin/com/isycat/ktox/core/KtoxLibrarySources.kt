@@ -14,7 +14,6 @@ import java.util.jar.JarFile
  * helpers instead of each re-implementing the same logic.
  */
 object KtoxLibrarySources {
-
     /**
      * Returns the classpath resource path of the library descriptor for the
      * given [languageType]: `META-INF/ktox-<languageId>-library.properties`.
@@ -100,6 +99,7 @@ object KtoxLibrarySources {
                 }
                 null
             }
+
             source.startsWith("http://") || source.startsWith("https://") -> {
                 val fileName = source.substringAfterLast('/')
                 val cacheFile = File(downloadCacheDir, "ktox-lib-download-$fileName")
@@ -115,6 +115,7 @@ object KtoxLibrarySources {
                     null
                 }
             }
+
             else -> {
                 // Relative path — resolve against the Kotlin source file's parent directory.
                 val resolved = File(kotlinSourceFile.parentFile, source)

@@ -22,11 +22,15 @@ typealias NamedScore = Pair<String, Int>
 typealias Transformer = (Int) -> Int
 
 // Higher-order function using function types
-fun transform(x: Int, op: Transformer): Int = op(x)
+fun transform(
+    x: Int,
+    op: Transformer,
+): Int = op(x)
 
-fun applyTwice(x: Int, op: Transformer): Int {
-    return op(op(x))
-}
+fun applyTwice(
+    x: Int,
+    op: Transformer,
+): Int = op(op(x))
 
 fun demoNewLet(): Int {
     val x = 5
@@ -42,11 +46,12 @@ fun demoNewAlso(): String {
 }
 
 fun demoNewRun(): String {
-    val greeting = run {
-        val prefix = "Hello"
-        val world = "World"
-        "$prefix, $world!"
-    }
+    val greeting =
+        run {
+            val prefix = "Hello"
+            val world = "World"
+            "$prefix, $world!"
+        }
     return greeting
 }
 
@@ -119,8 +124,12 @@ interface Serializable {
     fun serialize(): String
 }
 
-class Document(val content: String) : Printable, Serializable {
+class Document(
+    val content: String,
+) : Printable,
+    Serializable {
     override fun print(): String = content
+
     override fun serialize(): String = "doc:$content"
 }
 
@@ -132,11 +141,16 @@ fun demoMultiInterface(): String {
 
 // ---- super.method() ----
 
-open class Vehicle(val brand: String) {
+open class Vehicle(
+    val brand: String,
+) {
     open fun describe(): String = "Vehicle:$brand"
 }
 
-class Car(brand: String, val model: String) : Vehicle(brand) {
+class Car(
+    brand: String,
+    val model: String,
+) : Vehicle(brand) {
     override fun describe(): String = super.describe() + ":$model"
 }
 
@@ -148,7 +162,9 @@ fun demoCar(): String {
 
 // ---- operator invoke ----
 
-class Multiplier(val factor: Int) {
+class Multiplier(
+    val factor: Int,
+) {
     operator fun invoke(x: Int): Int = x * factor
 }
 
@@ -160,7 +176,4 @@ fun demoInvoke(): Int {
 
 // ---- [[noreturn]] for Nothing-returning functions ----
 
-fun panic(msg: String): Nothing {
-    throw RuntimeException(msg)
-}
-
+fun panic(msg: String): Nothing = throw RuntimeException(msg)

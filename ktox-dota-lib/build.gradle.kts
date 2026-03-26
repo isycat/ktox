@@ -32,10 +32,11 @@ dependencies {
 
 kotlinToLua {
     // Strip packages that map to global Lua APIs — no require() should be emitted for them.
-    skipRequirePackages = setOf(
-        "com.isycat.dota.lua",
-        "com.isycat.ktox.",
-    )
+    skipRequirePackages =
+        setOf(
+            "com.isycat.dota.lua",
+            "com.isycat.ktox.",
+        )
 }
 
 kotlin {

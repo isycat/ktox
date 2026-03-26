@@ -7,8 +7,20 @@ package com.example.math
  * `#include "math/Calculator.hpp"`.
  */
 class Calculator {
-    fun add(a: Int, b: Int): Int = a + b
-    fun multiply(a: Int, b: Int): Int = a * b
-    fun divide(a: Double, b: Double): Double = a / b
+    fun add(
+        a: Int,
+        b: Int,
+    ): Int = a + b
+
+    fun multiply(
+        a: Int,
+        b: Int,
+    ): Int = a * b
+
+    fun divide(
+        a: Double,
+        b: Double,
+    ): Double = a / b
+
     fun isPositive(n: Int): Boolean = n > 0
 }

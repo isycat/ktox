@@ -19,7 +19,6 @@ import org.gradle.api.tasks.TaskAction
  */
 @CacheableTask
 abstract class GenerateRootAddonLuaTask : DefaultTask() {
-
     /**
      * The Lua entry-point filename (e.g. `"Main.lua"`).  The `.lua` suffix is stripped
      * automatically before writing the `require()` call.
@@ -46,7 +45,7 @@ abstract class GenerateRootAddonLuaTask : DefaultTask() {
             """
             -- generated
             require("$requireTarget")
-            """.trimIndent()
+            """.trimIndent(),
         )
     }
 }

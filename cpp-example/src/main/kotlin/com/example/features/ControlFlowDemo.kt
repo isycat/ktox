@@ -16,7 +16,12 @@ fun demoControlFlow(): Int {
     while (x > 5) {
         x = x - 1
     }
-    val result = if (sum == 15) { sum + x } else 0
+    val result =
+        if (sum == 15) {
+            sum + x
+        } else {
+            0
+        }
     return result
 }
 

@@ -1,17 +1,18 @@
 package com.isycat.ktox.cpp.gradle
 
 import com.isycat.ktox.annotations.LanguageType
-import com.isycat.ktox.cpp.CPP
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
+import com.isycat.ktox.cpp.CPP
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.work.DisableCachingByDefault
 import org.gradle.workers.WorkQueue
 import java.io.File
 
-@DisableCachingByDefault(because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs")
+@DisableCachingByDefault(
+    because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs",
+)
 abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
-
     override val languageType: LanguageType = LanguageType.CPP
     override val outputFileExtension: String = "hpp"
 
@@ -44,4 +45,3 @@ abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
         }
     }
 }
-

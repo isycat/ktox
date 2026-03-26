@@ -13,9 +13,10 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 import java.io.File
 
-@DisableCachingByDefault(because = "Invokes an external C++ compiler whose outputs depend on the installed toolchain, not just the inputs")
+@DisableCachingByDefault(
+    because = "Invokes an external C++ compiler whose outputs depend on the installed toolchain, not just the inputs",
+)
 abstract class CompileCppTask : DefaultTask() {
-
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val inputDirectory: DirectoryProperty
@@ -50,10 +51,11 @@ abstract class CompileCppTask : DefaultTask() {
             """
             |#include "$header"
             |int main() {
-            |    ${mainFn}();
+            |    $mainFn();
             |    return 0;
             |}
-            |""".trimMargin(),
+            |
+            """.trimMargin(),
         )
 
         val binary = File(outDir, "program")
@@ -62,15 +64,29 @@ abstract class CompileCppTask : DefaultTask() {
         val compiler = findCompiler()
         if (compiler == null) {
             val msg = "No C++ compiler found. Install g++ or clang++ to enable compileCpp."
-            if (failOnCppErrors.get()) error(msg) else { logger.warn(msg); return }
+            if (failOnCppErrors.get()) {
+                error(msg)
+            } else {
+                logger.warn(msg)
+                return
+            }
         }
 
-        val cmd = listOf(compiler, "-std=$std", "-I${includeDir.absolutePath}", mainCpp.absolutePath, "-o", binary.absolutePath)
+        val cmd =
+            listOf(
+                compiler,
+                "-std=$std",
+                "-I${includeDir.absolutePath}",
+                mainCpp.absolutePath,
+                "-o",
+                binary.absolutePath,
+            )
         logger.info("Compiling C++: ${cmd.joinToString(" ")}")
 
-        val process = ProcessBuilder(cmd)
-            .redirectErrorStream(true)
-            .start()
+        val process =
+            ProcessBuilder(cmd)
+                .redirectErrorStream(true)
+                .start()
         // Read all output on the current thread; safe because redirectErrorStream(true) merges
         // stdout/stderr into a single stream, so there is no second un-consumed stream that
         // could cause the process to block and deadlock.
@@ -90,9 +106,10 @@ abstract class CompileCppTask : DefaultTask() {
     private fun findCompiler(): String? {
         for (candidate in listOf("g++", "clang++")) {
             try {
-                val probe = ProcessBuilder(candidate, "--version")
-                    .redirectErrorStream(true)
-                    .start()
+                val probe =
+                    ProcessBuilder(candidate, "--version")
+                        .redirectErrorStream(true)
+                        .start()
                 probe.waitFor()
                 if (probe.exitValue() == 0) return candidate
             } catch (_: Exception) {

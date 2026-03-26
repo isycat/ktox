@@ -21,4 +21,6 @@ package com.isycat.ktox.annotations
     AnnotationTarget.CLASS,
 )
 @Retention(AnnotationRetention.RUNTIME)
-annotation class NativeName(val value: String)
+annotation class NativeName(
+    val value: String,
+)

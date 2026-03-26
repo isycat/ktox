@@ -6,18 +6,20 @@ import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
 
-@DisableCachingByDefault(because = "Executes a compiled binary whose side-effects are not captured as task outputs")
+@DisableCachingByDefault(
+    because = "Executes a compiled binary whose side-effects are not captured as task outputs",
+)
 abstract class RunCppTask : DefaultTask() {
-
     @get:Internal
     abstract val binaryDirectory: DirectoryProperty
 
     @TaskAction
     fun run() {
-        val binaryDir = binaryDirectory.orNull?.asFile ?: run {
-            logger.warn("No C++ binary directory configured — skipping runCpp.")
-            return
-        }
+        val binaryDir =
+            binaryDirectory.orNull?.asFile ?: run {
+                logger.warn("No C++ binary directory configured — skipping runCpp.")
+                return
+            }
         val binary = binaryDir.resolve("program")
         if (!binary.exists()) {
             logger.warn(
@@ -28,9 +30,10 @@ abstract class RunCppTask : DefaultTask() {
         }
 
         logger.lifecycle("Running: ${binary.absolutePath}")
-        val process = ProcessBuilder(binary.absolutePath)
-            .redirectErrorStream(true)
-            .start()
+        val process =
+            ProcessBuilder(binary.absolutePath)
+                .redirectErrorStream(true)
+                .start()
 
         // Read all output on the current thread; this is safe because redirectErrorStream(true)
         // merges stdout/stderr into a single stream, so there is no second un-consumed stream

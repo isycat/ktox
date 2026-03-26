@@ -54,7 +54,10 @@ fun demoNestedTryCatch(): Int {
     return result
 }
 
-fun demoSafeDivide(a: Int, b: Int): Int {
+fun demoSafeDivide(
+    a: Int,
+    b: Int,
+): Int {
     if (b == 0) return -1
     return a / b
 }
@@ -92,4 +95,3 @@ fun demoTryCatchFinally(): String {
     }
     return status
 }
-

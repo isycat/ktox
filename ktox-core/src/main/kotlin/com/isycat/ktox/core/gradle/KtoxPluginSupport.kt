@@ -34,7 +34,6 @@ import org.gradle.api.tasks.SourceSetContainer
  * does see KCE, so PSI works correctly at task-execution time.
  */
 object KtoxPluginSupport {
-
     /**
      * Wires the [KtoxTranspileTask.libraryResourcesDirectory] of [transpileTaskName]
      * into the main source set's resources so the generated library descriptor and
@@ -59,7 +58,10 @@ object KtoxPluginSupport {
      *    `libraryResourcesDirectory.get()` safe and adding the directory to the
      *    resource set.
      */
-    fun wireKtoxLibraryResources(project: Project, transpileTaskName: String) {
+    fun wireKtoxLibraryResources(
+        project: Project,
+        transpileTaskName: String,
+    ) {
         // In afterEvaluate: force-configure the transpile task to (a) set the default
         // convention for libraryResourcesDirectory and (b) add that directory to the
         // main source set's resources.  Both actions are placed inside the same
@@ -75,7 +77,8 @@ object KtoxPluginSupport {
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
             val mainSourceSet = sourceSets?.findByName("main")
 
-            project.tasks.withType(KtoxTranspileTask::class.java)
+            project.tasks
+                .withType(KtoxTranspileTask::class.java)
                 .named(transpileTaskName)
                 .configure { task ->
                     task.libraryResourcesDirectory.convention(
@@ -134,27 +137,31 @@ object KtoxPluginSupport {
         // JAR file exposed by URLClassLoader.getURLs().  Non-URLClassLoaders (e.g.
         // the JVM bootstrap loader) simply don't have that method — runCatching
         // swallows the NoSuchMethodException for those levels.
-        val pluginClasspathFiles = buildList {
-            var cl: ClassLoader? = pluginClass.classLoader
-            while (cl != null) {
-                runCatching {
-                    val method = cl!!.javaClass.getMethod("getURLs")
-                    @Suppress("UNCHECKED_CAST")
-                    val urls = method.invoke(cl) as? Array<java.net.URL> ?: emptyArray()
-                    urls.mapNotNull { url ->
-                        runCatching { java.io.File(url.toURI()) }.getOrNull()?.takeIf { it.exists() }
-                    }.let { addAll(it) }
+        val pluginClasspathFiles =
+            buildList {
+                var cl: ClassLoader? = pluginClass.classLoader
+                while (cl != null) {
+                    runCatching {
+                        val method = cl!!.javaClass.getMethod("getURLs")
+
+                        @Suppress("UNCHECKED_CAST")
+                        val urls = method.invoke(cl) as? Array<java.net.URL> ?: emptyArray()
+                        urls
+                            .mapNotNull { url ->
+                                runCatching { java.io.File(url.toURI()) }.getOrNull()?.takeIf { it.exists() }
+                            }.let { addAll(it) }
+                    }
+                    cl = cl!!.parent
                 }
-                cl = cl!!.parent
-            }
-        }.distinct()
+            }.distinct()
 
         // Resolve KCE via a detached configuration (not attached to any compile/
         // runtime config) so the JARs are downloaded and cached without ever
         // appearing on the build classpath that KGP inspects.
-        val kceConfig = project.configurations.detachedConfiguration(
-            project.dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10"),
-        )
+        val kceConfig =
+            project.configurations.detachedConfiguration(
+                project.dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10"),
+            )
 
         // Both collections are lazy — Gradle resolves them only when the worker
         // classpath is first consumed (at task execution, not at configuration time).

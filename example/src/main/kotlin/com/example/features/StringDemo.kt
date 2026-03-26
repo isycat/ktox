@@ -14,21 +14,23 @@ package com.example.features
  */
 
 fun demoMultiLineString(): String {
-    val poem = """
+    val poem =
+        """
         Roses are red,
         Violets are blue,
         Kotlin is cool,
         And Lua is too!
-    """.trimIndent()
+        """.trimIndent()
     // Return the first line
     return poem.lines().first()
 }
 
 fun demoTrimMargin(): String {
-    val text = """
+    val text =
+        """
         |Hello,
         |World!
-    """.trimMargin()
+        """.trimMargin()
     return text
 }
 
@@ -79,9 +81,7 @@ fun demoStringReplaceRegex(): String {
     return s.replace(Regex("[0-9]+"), "#")
 }
 
-fun demoStringRepeat(): String {
-    return "ab".repeat(3)
-}
+fun demoStringRepeat(): String = "ab".repeat(3)
 
 fun demoStringPad(): String {
     val n = "42"
@@ -111,13 +111,9 @@ fun demoStringBlank(): String {
     return "${blank.isBlank()}/${notBlank.isNotBlank()}"
 }
 
-fun demoStringFormat(): String {
-    return "Hello, %s! You are %d years old.".format("World", 30)
-}
+fun demoStringFormat(): String = "Hello, %s! You are %d years old.".format("World", 30)
 
-fun demoStringReversed(): String {
-    return "Hello".reversed()
-}
+fun demoStringReversed(): String = "Hello".reversed()
 
 fun demoStringContainsAndCount(): String {
     val s = "Hello, World!"

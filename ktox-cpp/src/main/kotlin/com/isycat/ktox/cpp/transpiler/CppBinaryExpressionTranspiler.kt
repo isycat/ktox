@@ -10,12 +10,17 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
 class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
-
-    override fun transpile(element: KtBinaryExpression, context: TranspilerContext) {
+    override fun transpile(
+        element: KtBinaryExpression,
+        context: TranspilerContext,
+    ) {
         context.writer.line("${asExpression(element, context)};")
     }
 
-    override fun asExpression(e: KtBinaryExpression, context: TranspilerContext): String {
+    override fun asExpression(
+        e: KtBinaryExpression,
+        context: TranspilerContext,
+    ): String {
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return e.text
         val op = e.operationReference.text
         val right = e.right?.let { expr.asExpression(it, context) } ?: ""
@@ -27,40 +32,105 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             // core's KtExpressionTranspiler.transpileBinary via resolveQualifiedPropertyAccess /
             // transpileQualifiedPropertyAssignment — they never reach here.
             e.asMemberPropertyAssignment(expr.getOwnerClass())?.let { memberProp ->
-                val nativePropName = memberProp.nativeName() ?: memberProp.name
-                    ?: e.left?.let { expr.asExpression(it, context) } ?: ""
+                val nativePropName =
+                    memberProp.nativeName() ?: memberProp.name
+                        ?: e.left?.let { expr.asExpression(it, context) } ?: ""
                 return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
             }
         }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
         return when (op) {
-            "==", "!=" -> "$left $op $right"
-            "===", "!==" -> "$left ${if (op == "===") "==" else "!="} $right"
-            "&&", "||" -> "$left $op $right"
-            "+", "-", "*", "/", "%" -> "$left $op $right"
-            "<", ">", "<=", ">=" -> "$left $op $right"
-            "=", "+=", "-=", "*=", "/=", "%=" -> "$left $op $right"
-            ".." -> "ktox::range($left, $right)"
-            "..<" -> "ktox::range_until($left, $right)"
-            "until" -> "ktox::range_until($left, $right)"
-            "downTo" -> "ktox::range_down_to($left, $right)"
-            "rangeTo" -> "ktox::range($left, $right)"
-            "rangeUntil" -> "ktox::range_until($left, $right)"
-            "to" -> "std::make_pair($left, $right)"
-            "in" -> "ktox::contains($right, $left)"
-            "!in" -> "!ktox::contains($right, $left)"
-            "and" -> "$left & $right"
-            "or" -> "$left | $right"
-            "xor" -> "$left ^ $right"
-            "shl" -> "$left << $right"
-            "shr" -> "$left >> $right"
-            "ushr" -> "static_cast<uint64_t>($left) >> $right"
+            "==", "!=" -> {
+                "$left $op $right"
+            }
+
+            "===", "!==" -> {
+                "$left ${if (op == "===") "==" else "!="} $right"
+            }
+
+            "&&", "||" -> {
+                "$left $op $right"
+            }
+
+            "+", "-", "*", "/", "%" -> {
+                "$left $op $right"
+            }
+
+            "<", ">", "<=", ">=" -> {
+                "$left $op $right"
+            }
+
+            "=", "+=", "-=", "*=", "/=", "%=" -> {
+                "$left $op $right"
+            }
+
+            ".." -> {
+                "ktox::range($left, $right)"
+            }
+
+            "..<" -> {
+                "ktox::range_until($left, $right)"
+            }
+
+            "until" -> {
+                "ktox::range_until($left, $right)"
+            }
+
+            "downTo" -> {
+                "ktox::range_down_to($left, $right)"
+            }
+
+            "rangeTo" -> {
+                "ktox::range($left, $right)"
+            }
+
+            "rangeUntil" -> {
+                "ktox::range_until($left, $right)"
+            }
+
+            "to" -> {
+                "std::make_pair($left, $right)"
+            }
+
+            "in" -> {
+                "ktox::contains($right, $left)"
+            }
+
+            "!in" -> {
+                "!ktox::contains($right, $left)"
+            }
+
+            "and" -> {
+                "$left & $right"
+            }
+
+            "or" -> {
+                "$left | $right"
+            }
+
+            "xor" -> {
+                "$left ^ $right"
+            }
+
+            "shl" -> {
+                "$left << $right"
+            }
+
+            "shr" -> {
+                "$left >> $right"
+            }
+
+            "ushr" -> {
+                "static_cast<uint64_t>($left) >> $right"
+            }
+
             "?:" -> {
                 // Elvis operator: a ?: b → value_or() for std::optional (the C++ representation
                 // of Kotlin nullable types). Non-optional pointer handling is not implemented.
                 "$left.value_or($right)"
             }
+
             else -> {
                 // For alphabetic operators: check if this is a user-defined infix function.
                 // Non-alphabetic operators not in the explicit cases above fall through to
@@ -68,11 +138,22 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 if (op.any { it.isLetter() || it == '_' }) {
                     val fileTranspiler = expr.fileTranspilerRef
                     val operatorOverloadClasses = fileTranspiler.operatorOverloadClasses
-                    val varType = when (val lhs = e.left) {
-                        is KtNameReferenceExpression -> lhs.resolveLocalVariableType(lhs.getReferencedName())
-                        is KtThisExpression -> "this"
-                        else -> null
-                    }
+                    val varType =
+                        when (val lhs = e.left) {
+                            is KtNameReferenceExpression -> {
+                                lhs.resolveLocalVariableType(
+                                    lhs.getReferencedName(),
+                                )
+                            }
+
+                            is KtThisExpression -> {
+                                "this"
+                            }
+
+                            else -> {
+                                null
+                            }
+                        }
                     if (varType != null && op in (operatorOverloadClasses[varType] ?: emptySet())) {
                         // User-defined infix member function: a infixFn b → a.infixFn(b)
                         "$left.$op($right)"

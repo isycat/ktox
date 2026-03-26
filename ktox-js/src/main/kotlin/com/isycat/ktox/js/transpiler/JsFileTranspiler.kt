@@ -39,7 +39,6 @@ open class JsFileTranspiler(
     protected val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
 ) : KtFileTranspiler(file, allFiles) {
-
     internal val writer = JsWriter()
 
     /** The module system to use when emitting imports.  Defaults to ESModules. */
@@ -130,17 +129,22 @@ open class JsFileTranspiler(
         val included = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
-            if (skipImportPackages.any { fqn.startsWith(it) } || defaultSkipImportPackages.any { fqn.startsWith(it) }) continue
-
-            val rawPath = symbolIndex[fqn] ?: run {
-                val p = fqn.replace('.', '/')
-                if (rootNamespace.isNotEmpty()) {
-                    val prefix = rootNamespace.replace('.', '/') + "/"
-                    if (p.startsWith(prefix)) p.removePrefix(prefix) else p
-                } else {
-                    p
-                }
+            if (skipImportPackages.any { fqn.startsWith(it) } ||
+                defaultSkipImportPackages.any { fqn.startsWith(it) }
+            ) {
+                continue
             }
+
+            val rawPath =
+                symbolIndex[fqn] ?: run {
+                    val p = fqn.replace('.', '/')
+                    if (rootNamespace.isNotEmpty()) {
+                        val prefix = rootNamespace.replace('.', '/') + "/"
+                        if (p.startsWith(prefix)) p.removePrefix(prefix) else p
+                    } else {
+                        p
+                    }
+                }
             val jsPath = if (rawPath.endsWith(".js")) rawPath else "$rawPath.js"
             if (!included.add(jsPath)) continue
 

@@ -3,9 +3,9 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import org.jetbrains.kotlin.lexer.KtTokens
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
+import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -17,8 +17,11 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtSuperTypeEntry
 
 object CppClassTranspiler : KtClassTranspiler {
-
-    override fun transpileClassDeclaration(cls: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileClassDeclaration(
+        cls: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
@@ -35,24 +38,35 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line("template <${typeParams.joinToString(", ") { "typename ${it.name ?: "T"}" }}>")
         }
 
-        val superClass = cls.superTypeListEntries
-            .filterIsInstance<KtSuperTypeCallEntry>()
-            .firstOrNull()
-            ?.typeReference?.text?.substringBefore("(")
+        val superClass =
+            cls.superTypeListEntries
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore("(")
 
         // The arguments passed to the super class constructor (e.g. `Animal(name)` → "name").
-        val superCtorArgs = cls.superTypeListEntries
-            .filterIsInstance<KtSuperTypeCallEntry>()
-            .firstOrNull()
-            ?.valueArgumentList?.arguments
-            ?.joinToString(", ") { it.text }
-            ?: ""
+        val superCtorArgs =
+            cls.superTypeListEntries
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.joinToString(", ") { it.text }
+                ?: ""
 
         // Additional interfaces (KtSuperTypeEntry, no constructor args) appear as
         // additional public bases in C++ multiple inheritance.
-        val extraBases = cls.superTypeListEntries
-            .filterIsInstance<KtSuperTypeEntry>()
-            .mapNotNull { it.typeReference?.text?.substringBefore("<")?.trim() }
+        val extraBases =
+            cls.superTypeListEntries
+                .filterIsInstance<KtSuperTypeEntry>()
+                .mapNotNull {
+                    it.typeReference
+                        ?.text
+                        ?.substringBefore("<")
+                        ?.trim()
+                }
 
         // Map the super-class name through the type mapper so that Kotlin exception types
         // (e.g. RuntimeException → std::runtime_error) resolve to their C++ equivalents.
@@ -64,13 +78,15 @@ object CppClassTranspiler : KtClassTranspiler {
         // attempting to pass the message to the base constructor (which would not compile).
         val isExceptionBaseWithMsg = mappedSuperClass == "std::exception" && superCtorArgs.isNotEmpty()
 
-        val allBases = listOfNotNull(mappedSuperClass ?: superClass) +
-            extraBases.map { fileTranspiler.mapType(it) }
-        val classHeader = if (allBases.isNotEmpty()) {
-            "class $name : ${allBases.joinToString(", ") { "public $it" }}"
-        } else {
-            "class $name"
-        }
+        val allBases =
+            listOfNotNull(mappedSuperClass ?: superClass) +
+                extraBases.map { fileTranspiler.mapType(it) }
+        val classHeader =
+            if (allBases.isNotEmpty()) {
+                "class $name : ${allBases.joinToString(", ") { "public $it" }}"
+            } else {
+                "class $name"
+            }
         writer.beginBlock(classHeader)
         // Private backing field for the exception message, emitted before `public:`.
         if (isExceptionBaseWithMsg) {
@@ -103,22 +119,37 @@ object CppClassTranspiler : KtClassTranspiler {
                     val pName = resolveNativeName(decl, decl.name ?: "") ?: decl.name ?: continue
                     val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
-                    val isLazyDelegate = decl.delegate?.expression?.let {
-                        (it as? org.jetbrains.kotlin.psi.KtCallExpression)
-                            ?.calleeExpression?.text == "lazy"
-                    } == true
-                    val getterUsesField = hasExplicitGetter &&
-                        decl.getter?.bodyExpression?.text?.contains(Regex("\\bfield\\b")) == true
-                    val setterUsesField = decl.setter?.bodyExpression?.text?.contains(Regex("\\bfield\\b")) == true
+                    val isLazyDelegate =
+                        decl.delegate?.expression?.let {
+                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                ?.calleeExpression
+                                ?.text == "lazy"
+                        } == true
+                    val getterUsesField =
+                        hasExplicitGetter &&
+                            decl.getter
+                                ?.bodyExpression
+                                ?.text
+                                ?.contains(Regex("\\bfield\\b")) == true
+                    val setterUsesField =
+                        decl.setter
+                            ?.bodyExpression
+                            ?.text
+                            ?.contains(Regex("\\bfield\\b")) == true
 
                     when {
-                        isLazyDelegate ->
+                        isLazyDelegate -> {
                             writer.line("mutable std::optional<$pType> __${pName}_lazy;")
-                        !hasExplicitGetter ->
+                        }
+
+                        !hasExplicitGetter -> {
                             writer.line("$pType $pName;")
-                        getterUsesField || setterUsesField ->
+                        }
+
+                        getterUsesField || setterUsesField -> {
                             // Has explicit getter/setter that references backing field
                             writer.line("$pType __${pName}_field;")
+                        }
                         // else: pure computed property, no backing field
                     }
                 }
@@ -132,32 +163,40 @@ object CppClassTranspiler : KtClassTranspiler {
         // All ctor params appear in the C++ parameter list; only val/var ones appear in the init list.
         // If there is a super-class, its constructor call is prepended to the init list.
         if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
-            val paramList = ctorParams.joinToString(", ") { param ->
-                val pName = param.name ?: "_"
-                val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                "$pType $pName"
-            }
-            val fieldInitList = fieldParams.joinToString(", ") { 
-                val pName = it.nativeName() ?: it.name ?: "_"
-                "$pName(${it.name ?: "_"})" 
-            }
-            val superInit = when {
-                // std::exception base: store message in `_what` instead of calling a non-existent
-                // message constructor on std::exception.
-                isExceptionBaseWithMsg -> "_what($superCtorArgs)"
-                mappedSuperClass != null && superCtorArgs.isNotEmpty() -> "$mappedSuperClass($superCtorArgs)"
-                superClass != null && superCtorArgs.isNotEmpty() -> "$superClass($superCtorArgs)"
-                else -> ""
-            }
-            val initParts = listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
+            val paramList =
+                ctorParams.joinToString(", ") { param ->
+                    val pName = param.name ?: "_"
+                    val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    "$pType $pName"
+                }
+            val fieldInitList =
+                fieldParams.joinToString(", ") {
+                    val pName = it.nativeName() ?: it.name ?: "_"
+                    "$pName(${it.name ?: "_"})"
+                }
+            val superInit =
+                when {
+                    // std::exception base: store message in `_what` instead of calling a non-existent
+                    // message constructor on std::exception.
+                    isExceptionBaseWithMsg -> "_what($superCtorArgs)"
+
+                    mappedSuperClass != null && superCtorArgs.isNotEmpty() -> "$mappedSuperClass($superCtorArgs)"
+
+                    superClass != null && superCtorArgs.isNotEmpty() -> "$superClass($superCtorArgs)"
+
+                    else -> ""
+                }
+            val initParts =
+                listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
             writer.line()
             if (initBlocks.isNotEmpty()) {
-                val ctorHeader = if (ctorParams.isNotEmpty()) {
-                    if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
-                } else {
-                    "$name()"
-                }
+                val ctorHeader =
+                    if (ctorParams.isNotEmpty()) {
+                        if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
+                    } else {
+                        "$name()"
+                    }
                 writer.beginBlock(ctorHeader)
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
@@ -175,10 +214,18 @@ object CppClassTranspiler : KtClassTranspiler {
             writer.line()
             val equalsCond = ctorParams.joinToString(" && ") { p -> "${p.name!!} == other.${p.name!!}" }
             writer.line("bool operator==(const $name& other) const { return $equalsCond; }")
-            val toStringParts = ctorParams.mapIndexed { i, p ->
-                val pName = p.name!!
-                if (i == 0) "\"$name($pName=\" + ktox::toString($pName)" else " + \", $pName=\" + ktox::toString($pName)"
-            }.joinToString("") + " + \")\""
+            val toStringParts =
+                ctorParams
+                    .mapIndexed { i, p ->
+                        val pName = p.name!!
+                        if (i ==
+                            0
+                        ) {
+                            "\"$name($pName=\" + ktox::toString($pName)"
+                        } else {
+                            " + \", $pName=\" + ktox::toString($pName)"
+                        }
+                    }.joinToString("") + " + \")\""
             writer.line("std::string toString() const { return $toStringParts; }")
             writer.line("$name copy() const { return *this; }")
             ctorParams.forEachIndexed { i, p ->
@@ -192,28 +239,45 @@ object CppClassTranspiler : KtClassTranspiler {
         if (body != null) {
             for (decl in body.declarations) {
                 when (decl) {
-                    is KtNamedFunction -> context.transpileDefault(decl)
+                    is KtNamedFunction -> {
+                        context.transpileDefault(decl)
+                    }
+
                     // Companion object: expand its members as static class members
-                    is org.jetbrains.kotlin.psi.KtObjectDeclaration -> context.transpileDefault(decl)
+                    is org.jetbrains.kotlin.psi.KtObjectDeclaration -> {
+                        context.transpileDefault(decl)
+                    }
+
                     is KtProperty -> {
                         val pName = decl.name ?: continue
                         val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                         val getter = decl.getter
-                        val isLazyDelegate = decl.delegate?.expression?.let {
-                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                ?.calleeExpression?.text == "lazy"
-                        } == true
+                        val isLazyDelegate =
+                            decl.delegate?.expression?.let {
+                                (it as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                    ?.calleeExpression
+                                    ?.text == "lazy"
+                            } == true
                         val backingFieldName = "__${pName}_field"
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
                             if (body2 is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
+                                writer.beginBlock(
+                                    "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
+                                )
                                 transpileBodyWithField(body2, backingFieldName, expr, context, writer)
                                 writer.endBlock()
                             } else {
-                                writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
-                                val code = expr.asExpression(body2, context).replace(Regex("\\bfield\\b"), backingFieldName)
+                                writer.beginBlock(
+                                    "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
+                                )
+                                val code =
+                                    expr
+                                        .asExpression(
+                                            body2,
+                                            context,
+                                        ).replace(Regex("\\bfield\\b"), backingFieldName)
                                 writer.line("return $code;")
                                 writer.endBlock()
                             }
@@ -222,13 +286,20 @@ object CppClassTranspiler : KtClassTranspiler {
                         // `by lazy` delegate → emit cached getter
                         if (isLazyDelegate) {
                             val lazyExpr = decl.delegate!!.expression
-                            val lazyLambda = (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
-                                ?: (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                    ?.valueArguments?.firstOrNull()?.getArgumentExpression()
-                                    as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                            val lazyLambda =
+                                (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                    ?.lambdaArguments
+                                    ?.firstOrNull()
+                                    ?.getLambdaExpression()
+                                    ?: (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
+                                        ?.valueArguments
+                                        ?.firstOrNull()
+                                        ?.getArgumentExpression()
+                                        as? org.jetbrains.kotlin.psi.KtLambdaExpression
                             val lazyBody = lazyLambda?.bodyExpression
-                            writer.beginBlock("$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const")
+                            writer.beginBlock(
+                                "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
+                            )
                             writer.beginBlock("if (!__${pName}_lazy.has_value())")
                             if (lazyBody != null) {
                                 val stmts = lazyBody.statements
@@ -249,12 +320,25 @@ object CppClassTranspiler : KtClassTranspiler {
                             val setterBody = setter.bodyExpression!!
                             val paramName = setter.parameter?.name ?: "value"
                             if (setterBody is org.jetbrains.kotlin.psi.KtBlockExpression) {
-                                writer.beginBlock("void set${pName.replaceFirstChar { it.uppercaseChar() }}($pType $paramName)")
+                                writer.beginBlock(
+                                    "void set${pName.replaceFirstChar {
+                                        it.uppercaseChar()
+                                    }}($pType $paramName)",
+                                )
                                 transpileBodyWithField(setterBody, backingFieldName, expr, context, writer)
                                 writer.endBlock()
                             } else {
-                                val code = expr.asExpression(setterBody, context).replace(Regex("\\bfield\\b"), backingFieldName)
-                                writer.beginBlock("void set${pName.replaceFirstChar { it.uppercaseChar() }}($pType $paramName)")
+                                val code =
+                                    expr
+                                        .asExpression(
+                                            setterBody,
+                                            context,
+                                        ).replace(Regex("\\bfield\\b"), backingFieldName)
+                                writer.beginBlock(
+                                    "void set${pName.replaceFirstChar {
+                                        it.uppercaseChar()
+                                    }}($pType $paramName)",
+                                )
                                 writer.line("$code;")
                                 writer.endBlock()
                             }
@@ -290,26 +374,28 @@ object CppClassTranspiler : KtClassTranspiler {
     /**
      * Maps Kotlin operator method names to the corresponding C++ operator symbol.
      */
-    private val BINARY_OPERATOR_MAP: Map<String, String> = mapOf(
-        "plus" to "+",
-        "minus" to "-",
-        "times" to "*",
-        "div" to "/",
-        "rem" to "%",
-        "plusAssign" to "+=",
-        "minusAssign" to "-=",
-        "timesAssign" to "*=",
-        "divAssign" to "/=",
-        "remAssign" to "%=",
-    )
+    private val BINARY_OPERATOR_MAP: Map<String, String> =
+        mapOf(
+            "plus" to "+",
+            "minus" to "-",
+            "times" to "*",
+            "div" to "/",
+            "rem" to "%",
+            "plusAssign" to "+=",
+            "minusAssign" to "-=",
+            "timesAssign" to "*=",
+            "divAssign" to "/=",
+            "remAssign" to "%=",
+        )
 
-    private val UNARY_OPERATOR_MAP: Map<String, String> = mapOf(
-        "unaryMinus" to "-",
-        "unaryPlus" to "+",
-        "not" to "!",
-        "inc" to "++",
-        "dec" to "--",
-    )
+    private val UNARY_OPERATOR_MAP: Map<String, String> =
+        mapOf(
+            "unaryMinus" to "-",
+            "unaryPlus" to "+",
+            "not" to "!",
+            "inc" to "++",
+            "dec" to "--",
+        )
 
     private fun emitOperatorOverloads(
         className: String,
@@ -324,7 +410,9 @@ object CppClassTranspiler : KtClassTranspiler {
             if (decl !is KtNamedFunction) continue
             if (!decl.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
                 !decl.hasModifier(KtTokens.OVERRIDE_KEYWORD)
-            ) continue
+            ) {
+                continue
+            }
             val funcName = decl.name ?: continue
             val params = decl.valueParameters
             val returnType = fileTranspiler.buildReturnType(decl)
@@ -334,37 +422,69 @@ object CppClassTranspiler : KtClassTranspiler {
                     val op = UNARY_OPERATOR_MAP[funcName]!!
                     writer.line("inline $returnType operator$op($className a) { return a.$funcName(); }")
                 }
+
                 funcName == "equals" -> {
                     writer.line("inline bool operator==($className a, $className b) { return a.equals(b); }")
                     writer.line("inline bool operator!=($className a, $className b) { return !a.equals(b); }")
                 }
+
                 funcName == "compareTo" -> {
-                    writer.line("inline bool operator<($className a, $className b) { return a.compareTo(b) < 0; }")
-                    writer.line("inline bool operator<=($className a, $className b) { return a.compareTo(b) <= 0; }")
-                    writer.line("inline bool operator>($className a, $className b) { return a.compareTo(b) > 0; }")
-                    writer.line("inline bool operator>=($className a, $className b) { return a.compareTo(b) >= 0; }")
+                    writer.line(
+                        "inline bool operator<($className a, $className b) { return a.compareTo(b) < 0; }",
+                    )
+                    writer.line(
+                        "inline bool operator<=($className a, $className b) { return a.compareTo(b) <= 0; }",
+                    )
+                    writer.line(
+                        "inline bool operator>($className a, $className b) { return a.compareTo(b) > 0; }",
+                    )
+                    writer.line(
+                        "inline bool operator>=($className a, $className b) { return a.compareTo(b) >= 0; }",
+                    )
                 }
+
                 funcName == "get" -> {
-                    val idxType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    writer.line("inline $returnType operator[]($className& a, $idxType k) { return a.get(k); }")
+                    val idxType =
+                        params
+                            .firstOrNull()
+                            ?.typeReference
+                            ?.text
+                            ?.let { fileTranspiler.mapType(it) }
+                            ?: "auto"
+                    writer.line(
+                        "inline $returnType operator[]($className& a, $idxType k) { return a.get(k); }",
+                    )
                 }
+
                 funcName == "set" -> {
                     // C++ subscript operator can only take exactly one argument in addition to the
                     // implicit object parameter.  A two-argument set(k, v) cannot be represented as
                     // operator[]  — skip the overload and leave the named method callable as a.set(k, v).
                 }
+
                 funcName == "invoke" -> {
                     // operator() is emitted as a member function by CppFunctionTranspiler
                     // (renaming `invoke` → `operator()`).  A free-function overload is not
                     // valid in C++ for operator() — no additional emission needed here.
                 }
+
                 BINARY_OPERATOR_MAP.containsKey(funcName) -> {
                     val op = BINARY_OPERATOR_MAP[funcName]!!
-                    val rhsType = params.firstOrNull()?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    val rhsType =
+                        params
+                            .firstOrNull()
+                            ?.typeReference
+                            ?.text
+                            ?.let { fileTranspiler.mapType(it) }
+                            ?: "auto"
                     if (funcName.endsWith("Assign")) {
-                        writer.line("inline $className& operator$op($className& a, $rhsType b) { a.$funcName(b); return a; }")
+                        writer.line(
+                            "inline $className& operator$op($className& a, $rhsType b) { a.$funcName(b); return a; }",
+                        )
                     } else {
-                        writer.line("inline $returnType operator$op($className a, $rhsType b) { return a.$funcName(b); }")
+                        writer.line(
+                            "inline $returnType operator$op($className a, $rhsType b) { return a.$funcName(b); }",
+                        )
                     }
                 }
             }
@@ -394,7 +514,11 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.raw(code)
     }
 
-    override fun transpileInterfaceDeclaration(iface: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileInterfaceDeclaration(
+        iface: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         writer.beginBlock("class $name")
@@ -414,7 +538,11 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
-    override fun transpileEnumClassDeclaration(enum: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileEnumClassDeclaration(
+        enum: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? CppWriter ?: return
         writer.beginBlock("enum class $name")
         val entries = enum.body?.enumEntries ?: emptyList()
@@ -427,13 +555,17 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
-    override fun transpileConstructorCall(call: KtCallExpression, context: TranspilerContext): String {
+    override fun transpileConstructorCall(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
         val callee = call.calleeExpression?.text ?: ""
-        val args = call.valueArguments.joinToString(", ") {
-            it.getArgumentExpression()?.let { e ->
-                context.expressionTranspiler.asExpression(e, context)
-            } ?: ""
-        }
+        val args =
+            call.valueArguments.joinToString(", ") {
+                it.getArgumentExpression()?.let { e ->
+                    context.expressionTranspiler.asExpression(e, context)
+                } ?: ""
+            }
         return "$callee($args)"
     }
 }

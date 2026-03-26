@@ -4,4 +4,8 @@ import com.isycat.ktox.annotations.NativeName
 fun msg(message: String) {}
 
 @NativeName("ListenToGameEvent")
-fun listenToGameEvent(event: String, callback: (Any) -> Unit, context: Any?) {}
+fun listenToGameEvent(
+    event: String,
+    callback: (Any) -> Unit,
+    context: Any?,
+) {}

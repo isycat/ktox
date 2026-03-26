@@ -22,7 +22,6 @@ class KotlinToJsTranspiler(
     classpath: Iterable<File> = emptyList(),
     private val useV8: Boolean = false,
 ) : KotlinParser(classpath) {
-
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
      *
@@ -37,12 +36,13 @@ class KotlinToJsTranspiler(
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File>,
-    ): String = withTranspilerClassLoader(classpathClassLoader) {
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
-        makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allFiles).transpile()
-    }
+    ): String =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
+            val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
+            val allFiles = parsedByPath.values.toList()
+            makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allFiles).transpile()
+        }
 
     /**
      * Like [transpile] but also returns the source mapping.
@@ -53,13 +53,14 @@ class KotlinToJsTranspiler(
         rootNamespace: String = "",
         symbolIndex: Map<String, String> = emptyMap(),
         allSourceFiles: Iterable<File> = listOf(sourceFile),
-    ): TranspileResult = withTranspilerClassLoader(classpathClassLoader) {
-        val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
-        val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
-        val allFiles = parsedByPath.values.toList()
-        makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allFiles)
-            .transpileWithMapping()
-    }
+    ): TranspileResult =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val parsedByPath = allSourceFiles.associate { it.path to parseFile(it) }
+            val ktFile = parsedByPath[sourceFile.path] ?: parseFile(sourceFile)
+            val allFiles = parsedByPath.values.toList()
+            makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+                .transpileWithMapping()
+        }
 
     private fun makeFileTranspiler(
         file: org.jetbrains.kotlin.psi.KtFile,
@@ -67,9 +68,10 @@ class KotlinToJsTranspiler(
         rootNamespace: String,
         symbolIndex: Map<String, String>,
         allFiles: List<org.jetbrains.kotlin.psi.KtFile>,
-    ): JsFileTranspiler = if (useV8) {
-        V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
-    } else {
-        JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
-    }
+    ): JsFileTranspiler =
+        if (useV8) {
+            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+        } else {
+            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+        }
 }

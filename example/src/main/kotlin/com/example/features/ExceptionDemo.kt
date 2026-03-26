@@ -9,7 +9,9 @@ package com.example.features
  * - Custom exception classes (as data classes)
  */
 
-data class AppException(val message: String)
+data class AppException(
+    val message: String,
+)
 
 fun demoThrowAndCatch(): String {
     try {

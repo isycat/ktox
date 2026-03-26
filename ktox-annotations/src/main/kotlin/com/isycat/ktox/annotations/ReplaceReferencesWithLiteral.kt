@@ -14,4 +14,6 @@ package com.isycat.ktox.annotations
  * literal `"demo_stop"`, and the property declaration itself is omitted.
  */
 @Target(AnnotationTarget.PROPERTY, AnnotationTarget.FUNCTION)
-annotation class ReplaceReferencesWithLiteral(val value: String)
+annotation class ReplaceReferencesWithLiteral(
+    val value: String,
+)

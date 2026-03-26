@@ -56,7 +56,14 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
                 filesToProcess.forEach { ktFile ->
                     try {
                         val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
-                        val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles)
+                        val result =
+                            transpiler.transpileWithMapping(
+                                ktFile,
+                                skipPackages,
+                                rootPkg,
+                                symbolIndex,
+                                allKtFiles,
+                            )
                         if (result.content.isNotBlank()) {
                             val hppRelative = relativePath.removeSuffix(".kt") + ".hpp"
                             val outFile = File(outDir, hppRelative)
