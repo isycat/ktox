@@ -4,12 +4,19 @@ import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.workers.WorkParameters
+import java.io.File
 
 /**
  * Base [WorkParameters] for all ktox transpile tasks.
  *
  * Contains the common inputs shared by every language-specific transpile worker.
  * Language-specific sub-interfaces extend this to add extra parameters.
+ *
+ * To convert to a [KtoxTranspileRunner.Params] inside a
+ * [WorkAction][org.gradle.workers.WorkAction], call [toRunnerParams]:
+ * ```kotlin
+ * KtoxTranspileRunner.run(parameters.toRunnerParams()) { parsedFiles, filesToProcess -> ... }
+ * ```
  */
 interface KtoxTranspileWorkParameters : WorkParameters {
     /** All Kotlin source files in the source directories. */
@@ -51,3 +58,34 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     /** Absolute path of the task's temporary directory (for library source downloads). */
     val temporaryDirPath: Property<String>
 }
+
+/**
+ * Converts this [KtoxTranspileWorkParameters] to the plain [KtoxTranspileRunner.Params]
+ * struct expected by [KtoxTranspileRunner.run].
+ *
+ * Language-specific [WorkAction][org.gradle.workers.WorkAction] implementations
+ * should call this at the start of their `execute()` method rather than
+ * manually constructing [KtoxTranspileRunner.Params] field-by-field:
+ * ```kotlin
+ * override fun execute() {
+ *     KtoxTranspileRunner.run(parameters.toRunnerParams()) { parsedFiles, filesToProcess ->
+ *         // language-specific logic only
+ *     }
+ * }
+ * ```
+ */
+fun KtoxTranspileWorkParameters.toRunnerParams(): KtoxTranspileRunner.Params =
+    KtoxTranspileRunner.Params(
+        allSourceFiles = allSourceFiles.files,
+        changedFiles = changedFiles.files,
+        removedFiles = removedFiles.files,
+        incremental = incremental.get(),
+        classpath = classpath.files,
+        sourceDirs = sourceDirectories.files,
+        outDir = outputDirectory.get().asFile,
+        libResDir = libraryResourcesDirectory.orNull?.asFile,
+        rootNamespace = rootNamespace.get(),
+        languageId = languageId.get(),
+        outputFileExtension = outputFileExtension.get(),
+        temporaryDir = File(temporaryDirPath.get()),
+    )

@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
+import com.isycat.ktox.core.gradle.toRunnerParams
 import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.gradle.api.logging.Logging
 import org.gradle.workers.WorkAction
@@ -39,33 +40,10 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
         val incremental = p.incremental.get()
 
         // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
-        // descriptor generation) to KtoxTranspileRunner.  The lambda below is
-        // called with the pre-parsed KtFile map and the computed file sets.
-        KtoxTranspileRunner.run(
-            params = KtoxTranspileRunner.Params(
-                allSourceFiles = p.allSourceFiles.files,
-                changedFiles = p.changedFiles.files,
-                removedFiles = p.removedFiles.files,
-                incremental = incremental,
-                classpath = p.classpath.files,
-                sourceDirs = sourceDirs,
-                outDir = outDir,
-                libResDir = p.libraryResourcesDirectory.orNull?.asFile,
-                rootNamespace = rootPkg,
-                languageId = p.languageId.get(),
-                outputFileExtension = p.outputFileExtension.get(),
-                temporaryDir = File(p.temporaryDirPath.get()),
-            ),
-        ) { parsedFiles, filesToProcess, filesToRemove ->
-            // Remove stale output files for Kotlin sources that were deleted.
-            for (removed in filesToRemove) {
-                val relativePath = KtoxTranspileTask.resolveRelativePath(removed, sourceDirs, rootPkg)
-                val luaFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
-                if (luaFile.exists() && !luaFile.delete()) {
-                    logger.warn("Failed to delete stale output file: ${luaFile.absolutePath}")
-                }
-            }
-
+        // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
+        // toRunnerParams() converts the Gradle-managed WorkParameters into the
+        // plain Params struct used by the runner.
+        KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
             val transpiler = KotlinToLuaTranspiler(p.classpath.files)
 
             // Copy ktox-lib.lua on every full build, and on incremental builds if

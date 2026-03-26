@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp.gradle
 
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
+import com.isycat.ktox.core.gradle.toRunnerParams
 import com.isycat.ktox.cpp.KotlinToCppTranspiler
 import org.gradle.api.logging.Logging
 import org.gradle.workers.WorkAction
@@ -47,32 +48,10 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
         }
 
         // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
-        // descriptor generation) to KtoxTranspileRunner.
-        KtoxTranspileRunner.run(
-            params = KtoxTranspileRunner.Params(
-                allSourceFiles = p.allSourceFiles.files,
-                changedFiles = p.changedFiles.files,
-                removedFiles = p.removedFiles.files,
-                incremental = p.incremental.get(),
-                classpath = p.classpath.files,
-                sourceDirs = sourceDirs,
-                outDir = outDir,
-                libResDir = p.libraryResourcesDirectory.orNull?.asFile,
-                rootNamespace = rootPkg,
-                languageId = p.languageId.get(),
-                outputFileExtension = p.outputFileExtension.get(),
-                temporaryDir = File(p.temporaryDirPath.get()),
-            ),
-        ) { parsedFiles, filesToProcess, filesToRemove ->
-            // Remove stale output files for Kotlin sources that were deleted.
-            for (removed in filesToRemove) {
-                val relativePath = KtoxTranspileTask.resolveRelativePath(removed, sourceDirs, rootPkg)
-                val hppFile = File(outDir, relativePath.removeSuffix(".kt") + ".hpp")
-                if (hppFile.exists() && !hppFile.delete()) {
-                    logger.warn("Failed to delete stale output file: ${hppFile.absolutePath}")
-                }
-            }
-
+        // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
+        // toRunnerParams() converts the Gradle-managed WorkParameters into the
+        // plain Params struct used by the runner.
+        KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
             val allKtFiles = parsedFiles.keys.toList()

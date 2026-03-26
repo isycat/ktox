@@ -95,19 +95,21 @@ object KtoxTranspileRunner {
      *
      * The four-step pipeline (JAR extraction → annotation scan → transpilation →
      * descriptor generation) is described in the class-level KDoc above.
+     * Stale output-file deletion (for removed Kotlin sources) is also handled
+     * here, so language [WorkAction][org.gradle.workers.WorkAction] implementations
+     * do not need to repeat that logic.
      *
-     * @param params       Common inputs collected from the Gradle work parameters.
+     * @param params       Common inputs; use [KtoxTranspileWorkParameters.toRunnerParams]
+     *                     to construct this from a Gradle [WorkParameters] object.
      * @param doTranspile  Language-specific transpilation callback.
      *   - `parsedFiles`   — every source file pre-parsed into a [KtFile]; pass to
      *     the transpiler so files are parsed only once.
      *   - `filesToProcess` — the subset of sources that need to be (re-)transpiled
      *     this run (all files on a full build; only changed files incrementally).
-     *   - `filesToRemove` — output files whose Kotlin sources were deleted and that
-     *     should be removed from the output directory.
      */
     fun run(
         params: Params,
-        doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>, filesToRemove: Set<File>) -> Unit,
+        doTranspile: (parsedFiles: Map<File, KtFile>, filesToProcess: Set<File>) -> Unit,
     ) {
         val outDir = params.outDir
         outDir.mkdirs()
@@ -138,10 +140,24 @@ object KtoxTranspileRunner {
             val (filesToProcess, filesToRemove, explicitLibraryPaths) =
                 prepareFileSets(params, parsedFiles, outDir, languageType)
 
+            // Step 2.5 — Stale output-file deletion.
+            // Delete output files whose Kotlin sources were removed since the last
+            // build.  This is purely mechanical (rename .kt → .<ext>) and identical
+            // for every language, so it lives here rather than in each WorkAction.
+            for (removed in filesToRemove) {
+                val relativePath = KtoxTranspileTask.resolveRelativePath(
+                    removed, params.sourceDirs, params.rootNamespace,
+                )
+                val staleFile = File(outDir, relativePath.removeSuffix(".kt") + ".${params.outputFileExtension}")
+                if (staleFile.exists() && !staleFile.delete()) {
+                    logger.warn("[ktox] Failed to delete stale output file: ${staleFile.absolutePath}")
+                }
+            }
+
             // Step 3 — Language-specific transpilation.
             // Delegated to the WorkAction via the doTranspile lambda so that each
             // language can apply its own transpiler, symbol index, and options.
-            doTranspile(parsedFiles, filesToProcess, filesToRemove)
+            doTranspile(parsedFiles, filesToProcess)
 
             // Step 4 — Library descriptor generation.
             // Collect the output paths of all auto-transpiled @KtoxLibrarySource
