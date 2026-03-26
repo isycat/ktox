@@ -36,6 +36,7 @@ class KotlinToCppPlugin : Plugin<Project> {
             task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.description = "Transpiles Kotlin source files to C++."
             task.group = "build"
+            KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToCppPlugin::class.java)
         }
 
         project.tasks.register("compileCpp", CompileCppTask::class.java) { task ->

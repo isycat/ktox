@@ -127,7 +127,7 @@ abstract class KtoxTranspileTask : DefaultTask() {
         allSourceFiles: Set<File>,
         changedFiles: Set<File>,
         removedFiles: Set<File>,
-        isIncremental: Boolean,
+        incremental: Boolean,
     )
 
     // ── Shared utilities ──────────────────────────────────────────────────────

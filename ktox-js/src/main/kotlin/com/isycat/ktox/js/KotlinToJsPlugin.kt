@@ -43,6 +43,7 @@ class KotlinToJsPlugin : Plugin<Project> {
             task.useV8Target.convention(false)
             task.description = "Transpiles Kotlin source files to JavaScript."
             task.group = "build"
+            KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToJsPlugin::class.java)
         }
 
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->

@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.targets.v8
 
+import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -38,6 +39,7 @@ class V8JsPlugin : Plugin<Project> {
             task.useV8Target.convention(true)
             task.description = "Transpiles Kotlin source files to V8/Panorama JavaScript."
             task.group = "build"
+            KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)
         }
 
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->

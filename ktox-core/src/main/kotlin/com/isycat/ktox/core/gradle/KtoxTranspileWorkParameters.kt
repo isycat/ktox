@@ -22,7 +22,7 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     val removedFiles: ConfigurableFileCollection
 
     /** `true` when Gradle is performing an incremental build. */
-    val isIncremental: Property<Boolean>
+    val incremental: Property<Boolean>
 
     /** Project compile classpath (used for symbol resolution inside the worker). */
     val classpath: ConfigurableFileCollection

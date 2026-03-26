@@ -35,7 +35,7 @@ object KtoxTranspileRunner {
         val allSourceFiles: Set<File>,
         val changedFiles: Set<File>,
         val removedFiles: Set<File>,
-        val isIncremental: Boolean,
+        val incremental: Boolean,
         val classpath: Set<File>,
         val sourceDirs: Set<File>,
         val outDir: File,
@@ -68,7 +68,7 @@ object KtoxTranspileRunner {
             val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
 
             // Step 1: Copy library sources from dependency JARs (full rebuild only).
-            if (!params.isIncremental) {
+            if (!params.incremental) {
                 KtoxLibrarySources.copyFromJars(languageType, params.classpath, outDir)
             }
 
@@ -128,7 +128,7 @@ object KtoxTranspileRunner {
                 val outPath = relativeOutputPath(file, params)
                 explicitLibraryPaths.add(outPath)
                 val outFile = File(outDir, outPath)
-                val shouldCopy = !outFile.exists() || !params.isIncremental || file in params.changedFiles
+                val shouldCopy = !outFile.exists() || !params.incremental || file in params.changedFiles
                 if (shouldCopy) {
                     val resolved = KtoxLibrarySources.resolveSourceFile(
                         source = entry.second,
@@ -148,7 +148,7 @@ object KtoxTranspileRunner {
             // source="" → auto-transpile; not in filesToSkip, falls through to doTranspile
         }
 
-        val filesToProcess: Set<File> = if (params.isIncremental) {
+        val filesToProcess: Set<File> = if (params.incremental) {
             (params.changedFiles - filesToSkip)
         } else {
             (parsedFiles.keys - filesToSkip)
