@@ -2,6 +2,7 @@ package com.isycat.ktox.core.gradle
 
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.workers.WorkParameters
 import java.io.File
@@ -49,6 +50,19 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     /** Root Kotlin namespace to strip when computing output paths. */
     val rootNamespace: Property<String>
 
+    /**
+     * Package prefix filter.  When non-empty, only files whose declared package
+     * starts with one of these prefixes are transpiled.  Empty = no filter.
+     */
+    val includePackages: ListProperty<String>
+
+    /**
+     * When `true`, the language runtime file (`ktox-lib.<outputFileExtension>`)
+     * is copied into the output directory.  `false` for languages that ship no
+     * runtime file.
+     */
+    val copyKtoxLib: Property<Boolean>
+
     /** Language identifier string (e.g. "lua", "js", "cpp"). */
     val languageId: Property<String>
 
@@ -85,6 +99,8 @@ fun KtoxTranspileWorkParameters.toRunnerParams(): KtoxTranspileRunner.Params =
         outDir = outputDirectory.get().asFile,
         libResDir = libraryResourcesDirectory.orNull?.asFile,
         rootNamespace = rootNamespace.get(),
+        includePackages = includePackages.get(),
+        copyKtoxLib = copyKtoxLib.get(),
         languageId = languageId.get(),
         outputFileExtension = outputFileExtension.get(),
         temporaryDir = File(temporaryDirPath.get()),

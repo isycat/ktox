@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.gradle.KtoxTranspileWorkParameters
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
@@ -14,20 +13,11 @@ import org.gradle.api.provider.SetProperty
  * [TranspileLuaWorkAction.execute].
  */
 interface TranspileLuaWorkParameters : KtoxTranspileWorkParameters {
-    /** Package prefixes to limit transpilation (empty = transpile all packages). */
-    val includePackages: ListProperty<String>
-
     /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
      * transpiled output.  Typically includes Kotlin stdlib and ktox runtime packages.
      */
     val skipRequirePackages: SetProperty<String>
-
-    /**
-     * When `true` (the default), `ktox-lib.lua` (and any detected stdlib companions)
-     * are copied into the output directory alongside the transpiled `.lua` files.
-     */
-    val copyKtoxLib: Property<Boolean>
 
     /**
      * When `true`, a `mappings.yaml` source-map file is written into the output

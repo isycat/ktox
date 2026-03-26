@@ -35,22 +35,14 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
         val sourceDirs = p.sourceDirectories.files
         val outDir = p.outputDirectory.get().asFile
         val rootPkg = p.rootNamespace.get()
-        val packageFilter = p.includePackages.get()
         val skipPackages = p.skipIncludePackages.get()
 
-        // Copy ktox-lib.hpp unconditionally — it is always needed and is small.
-        // Uses the worker's classloader so the resource is loaded from the ktox
-        // plugin JARs on the worker's isolated classpath.
-        if (p.copyKtoxLib.get()) {
-            TranspileCppWorkAction::class.java.classLoader
-                .getResourceAsStream("ktox-lib.hpp")
-                ?.use { stream -> File(outDir, "ktox-lib.hpp").outputStream().use { stream.copyTo(it) } }
-        }
-
-        // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
-        // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
-        // toRunnerParams() converts the Gradle-managed WorkParameters into the
-        // plain Params struct used by the runner.
+        // Delegate the common pipeline (step 0: ktox-lib.hpp copy, step 1: JAR
+        // extraction, step 2: @KtoxLibrarySource handling, step 2.5: stale-file
+        // deletion, step 2.6: includePackages filter, step 4: descriptor generation)
+        // to KtoxTranspileRunner.  This action provides step 3 (C++-specific
+        // transpilation) via the lambda.  toRunnerParams() converts the Gradle-managed
+        // WorkParameters into the plain Params struct used by the runner.
         KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
@@ -60,14 +52,9 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
                 // Build the symbol index from ALL source files so that cross-file
                 // include paths remain correct even during incremental rebuilds.
                 val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+                // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { ktFile ->
                     try {
-                        // Resolve the package: prefer the already-parsed KtFile to
-                        // avoid a redundant parse; fall back to the transpiler if
-                        // the file was not in the parsed set for any reason.
-                        val pkg = parsedFiles[ktFile]?.packageFqName?.asString() ?: transpiler.packageOf(ktFile)
-                        // Honour the includePackages filter (empty = no filter).
-                        if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) return@forEach
                         val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
                         val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles)
                         if (result.content.isNotBlank()) {

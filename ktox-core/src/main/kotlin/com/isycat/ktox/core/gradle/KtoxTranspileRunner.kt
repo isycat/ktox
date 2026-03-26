@@ -69,6 +69,13 @@ object KtoxTranspileRunner {
      * @param rootNamespace    Kotlin package prefix to strip from output paths
      *                         (e.g. `"com.example"` → `subpkg/Foo.lua` instead of
      *                         `com/example/subpkg/Foo.lua`).
+     * @param includePackages  When non-empty, only files whose declared package starts
+     *                         with one of these prefixes are passed to [doTranspile].
+     *                         Empty list means "transpile everything."
+     * @param copyKtoxLib      When `true`, copies `ktox-lib.<outputFileExtension>` from
+     *                         the worker classloader into [outDir] (on full builds, or
+     *                         on incremental builds if the file is absent).  No-op when
+     *                         the resource does not exist (e.g. JS has no `ktox-lib.js`).
      * @param languageId       Language identifier string matching [LanguageType.id]
      *                         (e.g. `"lua"`, `"js"`, `"cpp"`).
      * @param outputFileExtension File extension of generated output files.
@@ -85,6 +92,8 @@ object KtoxTranspileRunner {
         val outDir: File,
         val libResDir: File?,
         val rootNamespace: String,
+        val includePackages: List<String>,
+        val copyKtoxLib: Boolean,
         val languageId: String,
         val outputFileExtension: String,
         val temporaryDir: File,
@@ -116,6 +125,24 @@ object KtoxTranspileRunner {
 
         val languageType = LanguageType(params.languageId)
         val allKtFiles = params.allSourceFiles.filter { it.isFile && it.extension == "kt" }.toSet()
+
+        // Step 0 — Runtime library copy.
+        // When copyKtoxLib is true, copy `ktox-lib.<ext>` from the worker's
+        // classloader into the output directory.  This is done on every full build
+        // and on incremental builds when the file is absent (e.g. after a clean).
+        // The resource is loaded from the worker classloader which has all ktox
+        // plugin JARs on its classpath (assembled by KtoxPluginSupport.wireWorkerClasspath).
+        // For languages that ship no runtime lib the getResourceAsStream call returns
+        // null and the whole expression is a no-op.
+        if (params.copyKtoxLib) {
+            val libFileName = "ktox-lib.${params.outputFileExtension}"
+            val libOutFile = File(outDir, libFileName)
+            if (!params.incremental || !libOutFile.exists()) {
+                KtoxTranspileRunner::class.java.classLoader
+                    .getResourceAsStream(libFileName)
+                    ?.use { stream -> libOutFile.outputStream().use { stream.copyTo(it) } }
+            }
+        }
 
         KotlinParser(params.classpath).use { parser ->
             // Parse every source file up-front so later steps can reuse the same
@@ -154,10 +181,23 @@ object KtoxTranspileRunner {
                 }
             }
 
+            // Step 2.6 — includePackages filter.
+            // When the filter list is non-empty, only files whose declared package
+            // starts with one of the listed prefixes are passed to doTranspile.
+            // This is identical across all languages so it belongs here in the runner.
+            val filteredFilesToProcess: Set<File> = if (params.includePackages.isEmpty()) {
+                filesToProcess
+            } else {
+                filesToProcess.filterTo(mutableSetOf()) { file ->
+                    val pkg = parsedFiles[file]?.packageFqName?.asString() ?: ""
+                    params.includePackages.any { pkg.startsWith(it) }
+                }
+            }
+
             // Step 3 — Language-specific transpilation.
             // Delegated to the WorkAction via the doTranspile lambda so that each
             // language can apply its own transpiler, symbol index, and options.
-            doTranspile(parsedFiles, filesToProcess)
+            doTranspile(parsedFiles, filteredFilesToProcess)
 
             // Step 4 — Library descriptor generation.
             // Collect the output paths of all auto-transpiled @KtoxLibrarySource

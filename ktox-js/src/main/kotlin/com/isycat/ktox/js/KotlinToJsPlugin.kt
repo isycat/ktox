@@ -6,6 +6,7 @@ import com.isycat.ktox.js.transpiler.JsFileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.SourceSetContainer
@@ -40,6 +41,8 @@ class KotlinToJsPlugin : Plugin<Project> {
             task.outputDirectory.convention(extension.outputDirectory)
             task.skipImportPackages.convention(extension.skipImportPackages)
             task.rootNamespace.convention(extension.rootNamespace)
+            task.includePackages.convention(extension.includePackages)
+            task.copyKtoxLib.convention(false)
             task.useV8Target.convention(false)
             task.description = "Transpiles Kotlin source files to JavaScript."
             task.group = "build"
@@ -73,6 +76,13 @@ abstract class KotlinToJsExtension {
     abstract val skipImportPackages: SetProperty<String>
 
     /**
+     * Optional package prefix filter.  When non-empty only files whose declared
+     * package starts with one of the listed prefixes are transpiled.
+     * An empty list means "transpile everything."
+     */
+    abstract val includePackages: ListProperty<String>
+
+    /**
      * Root package namespace for this project. When set, this prefix is stripped from
      * import paths and output file paths so generated JS is relative to the project root.
      *
@@ -103,6 +113,7 @@ abstract class KotlinToJsExtension {
 
     init {
         skipImportPackages.convention(JsFileTranspiler.DEFAULT_SKIP_IMPORT_PACKAGES)
+        includePackages.convention(emptyList())
         rootNamespace.convention("")
         @Suppress("UNCHECKED_CAST")
         failOnKotlinErrors.convention(true)

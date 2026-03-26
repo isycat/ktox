@@ -3,8 +3,6 @@ package com.isycat.ktox.cpp.gradle
 import com.isycat.ktox.annotations.LanguageType
 import com.isycat.ktox.cpp.CPP
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
-import org.gradle.api.provider.ListProperty
-import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
 import org.gradle.work.DisableCachingByDefault
@@ -18,13 +16,7 @@ abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
     override val outputFileExtension: String = "hpp"
 
     @get:Input
-    abstract val includePackages: ListProperty<String>
-
-    @get:Input
     abstract val skipIncludePackages: SetProperty<String>
-
-    @get:Input
-    abstract val copyKtoxLib: Property<Boolean>
 
     override fun submitWork(
         workQueue: WorkQueue,
@@ -43,12 +35,12 @@ abstract class TranspileKotlinToCppTask : KtoxTranspileTask() {
             p.outputDirectory.set(outputDirectory)
             p.libraryResourcesDirectory.set(libraryResourcesDirectory)
             p.rootNamespace.set(rootNamespace)
+            p.includePackages.set(includePackages)
+            p.copyKtoxLib.set(copyKtoxLib)
             p.languageId.set(LanguageType.CPP.id)
             p.outputFileExtension.set("hpp")
             p.temporaryDirPath.set(temporaryDir.absolutePath)
-            p.includePackages.set(includePackages)
             p.skipIncludePackages.set(skipIncludePackages)
-            p.copyKtoxLib.set(copyKtoxLib)
         }
     }
 }

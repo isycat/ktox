@@ -4,6 +4,7 @@ import com.isycat.ktox.annotations.LanguageType
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
@@ -58,6 +59,29 @@ abstract class KtoxTranspileTask : DefaultTask() {
 
     @get:Input
     abstract val rootNamespace: Property<String>
+
+    /**
+     * Optional package prefix filter.  When non-empty, only source files whose
+     * declared package starts with one of the listed prefixes are transpiled.
+     * An empty list means "transpile everything."
+     *
+     * Setting this is most useful for multi-module projects where a single source
+     * set contains files for multiple output libraries and you only want to
+     * transpile one slice at a time.
+     */
+    @get:Input
+    abstract val includePackages: ListProperty<String>
+
+    /**
+     * When `true`, the language runtime support file (`ktox-lib.<ext>`) is copied
+     * into [outputDirectory] alongside the generated output files.  Set to `false`
+     * only when you manage the runtime file manually (rare).
+     *
+     * For languages that ship no runtime file (e.g. JS), this defaults to `false`
+     * and is silently a no-op.
+     */
+    @get:Input
+    abstract val copyKtoxLib: Property<Boolean>
 
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
     @get:Internal

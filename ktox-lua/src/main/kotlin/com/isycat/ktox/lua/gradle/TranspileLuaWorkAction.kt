@@ -36,24 +36,30 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
         val outDir = p.outputDirectory.get().asFile
         val rootPkg = p.rootNamespace.get()
         val skipPackages = p.skipRequirePackages.get()
-        val packageFilter = p.includePackages.get()
         val incremental = p.incremental.get()
 
-        // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
-        // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
-        // toRunnerParams() converts the Gradle-managed WorkParameters into the
-        // plain Params struct used by the runner.
+        // Delegate the common pipeline (step 0: ktox-lib copy, step 1: JAR extraction,
+        // step 2: @KtoxLibrarySource handling, step 2.5: stale-file deletion,
+        // step 2.6: includePackages filter, step 4: descriptor generation) to
+        // KtoxTranspileRunner.  This action provides step 3 (Lua-specific transpilation)
+        // via the lambda.  toRunnerParams() converts the Gradle-managed WorkParameters
+        // into the plain Params struct used by the runner.
         KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
             val transpiler = KotlinToLuaTranspiler(p.classpath.files)
 
-            // Copy ktox-lib.lua on every full build, and on incremental builds if
-            // the file is missing (e.g. after a clean that didn't touch sources).
-            if (p.copyKtoxLib.get() && (!incremental || !File(outDir, "ktox-lib.lua").exists())) {
-                // Use the worker's classloader — this is the one that has ktox plugin
-                // JARs on its classpath, where ktox-lib.lua is bundled as a resource.
-                TranspileLuaWorkAction::class.java.classLoader
-                    .getResourceAsStream("ktox-lib.lua")
-                    ?.use { stream -> File(outDir, "ktox-lib.lua").outputStream().use { stream.copyTo(it) } }
+            // Copy companion stdlib libs (e.g. ktox-collections.lua) that are
+            // actually referenced by the source.  The primary ktox-lib.lua copy is
+            // handled by KtoxTranspileRunner (step 0); this extra step discovers
+            // which Lua-specific companion files are needed and copies those too.
+            if (p.copyKtoxLib.get() && !incremental) {
+                val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values.toList())
+                for (lib in neededLibs) {
+                    // Worker classloader has all ktox plugin JARs, including the one
+                    // that bundles these companion .lua resources.
+                    TranspileLuaWorkAction::class.java.classLoader
+                        .getResourceAsStream("$lib.lua")
+                        ?.use { stream -> File(outDir, "$lib.lua").outputStream().use { stream.copyTo(it) } }
+                }
             }
 
             if (filesToProcess.isEmpty()) {
@@ -67,17 +73,6 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
             transpiler.use {
                 val allParsedList = parsedFiles.values.toList()
 
-                // On full builds, detect and copy any stdlib companion libs that are
-                // actually referenced by the source (e.g. ktox-collections.lua).
-                if (p.copyKtoxLib.get() && !incremental) {
-                    val neededLibs = transpiler.detectStdlibLibs(allParsedList)
-                    for (lib in neededLibs) {
-                        TranspileLuaWorkAction::class.java.classLoader
-                            .getResourceAsStream("$lib.lua")
-                            ?.use { stream -> File(outDir, "$lib.lua").outputStream().use { stream.copyTo(it) } }
-                    }
-                }
-
                 // Build the cross-file symbol index from ALL parsed files so that
                 // cross-file require() paths remain correct even during incremental
                 // runs where only a subset of files is being re-transpiled.
@@ -87,13 +82,10 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                     rootPkg,
                 )
 
+                // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        val pkg = ktFile.packageFqName.asString()
-                        // Honour the includePackages filter (empty = no filter).
-                        if (packageFilter.isNotEmpty() && packageFilter.none { pkg.startsWith(it) }) return@forEach
-
                         val relativePath = KtoxTranspileTask.resolveRelativePath(sourceFile, sourceDirs, rootPkg)
                         // The system property overrides the Gradle config for CI environments
                         // where annotations should be disabled globally without editing build scripts.

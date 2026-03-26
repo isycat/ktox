@@ -40,6 +40,8 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.outputDirectory.set(outputDirectory)
             p.libraryResourcesDirectory.set(libraryResourcesDirectory)
             p.rootNamespace.set(rootNamespace)
+            p.includePackages.set(includePackages)
+            p.copyKtoxLib.set(copyKtoxLib)
             p.languageId.set(LanguageType.JS.id)
             p.outputFileExtension.set("js")
             p.temporaryDirPath.set(temporaryDir.absolutePath)

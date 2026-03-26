@@ -4,7 +4,6 @@ import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.lua.LUA
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
@@ -29,25 +28,11 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
     override val outputFileExtension: String = "lua"
 
     /**
-     * Optional package prefix filter. When non-empty only files whose declared
-     * package starts with one of the listed prefixes are transpiled.
-     */
-    @get:Input
-    abstract val includePackages: ListProperty<String>
-
-    /**
      * Import FQN prefixes that should NOT generate a `require()` call in the
      * transpiled output.  Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     @get:Input
     abstract val skipRequirePackages: SetProperty<String>
-
-    /**
-     * When `true` (the default), the `ktox-lib.lua` runtime support file is
-     * copied into [outputDirectory].  Set to `false` to skip the copy.
-     */
-    @get:Input
-    abstract val copyKtoxLib: Property<Boolean>
 
     /**
      * When `true`, a `mappings.yaml` source-map file is written alongside the
@@ -95,12 +80,12 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.outputDirectory.set(outputDirectory)
             p.libraryResourcesDirectory.set(libraryResourcesDirectory)
             p.rootNamespace.set(rootNamespace)
+            p.includePackages.set(includePackages)
+            p.copyKtoxLib.set(copyKtoxLib)
             p.languageId.set(LanguageType.LUA.id)
             p.outputFileExtension.set("lua")
             p.temporaryDirPath.set(temporaryDir.absolutePath)
-            p.includePackages.set(includePackages)
             p.skipRequirePackages.set(skipRequirePackages)
-            p.copyKtoxLib.set(copyKtoxLib)
             p.writeMappingsYaml.set(writeMappingsYaml)
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)
         }
