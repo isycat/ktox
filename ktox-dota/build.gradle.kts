@@ -31,11 +31,7 @@ dependencies {
     implementation(project(":ktox-panorama"))
     implementation(gradleApi())
     implementation("com.isycat:steam-utils:0.0.2")
-    // NOTE: kotlin-compiler-embeddable is scoped as `compileOnly` because the
-    // Kotlin Gradle Plugin already places the artifact on the build classpath at
-    // runtime. Bundling it again as `implementation` would trigger a
-    // duplicate-artifact warning (see https://kotl.in/gradle/internal-compiler-symbols).
-    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
