@@ -2,23 +2,15 @@ package com.isycat.dotaaddon
 
 import com.isycat.dota.lua.CustomUI
 import com.isycat.dota.lua.HeroList
+import com.isycat.dota.lua.PLAYER_CHAT
 import com.isycat.dota.lua.PlayerChat
 import com.isycat.dota.lua.PlayerController
 import com.isycat.dota.lua.PlayerID
 import com.isycat.dota.lua.PlayerResource
 import com.isycat.dota.lua.Vector
 import com.isycat.dota.lua.createUnitByName
-import com.isycat.dota.lua.listenToGameEvent
 import com.isycat.dota.lua.msg
-
-fun getActivePlayers(): List<PlayerController> =
-    (0..PlayerResource.playerCount)
-        .filter { PlayerResource.isValidPlayer(it) }
-        .map { PlayerID(it) }
-        .mapNotNull { PlayerResource.getPlayer(it) }
-        .filter { it.isPlayer }
-        .filter { it.isAlive }
-        .filter { it.assignedHero.isAlive }
+//import com.isycat.dota.lua.onGameEvent
 
 fun main() {
     msg("Hello from Kotlin Dota 2 Lua!")
@@ -37,26 +29,20 @@ fun main() {
         msg("Hero health is now $hp")
     }
 
-    listenToGameEvent(
-        "player_chat",
-        { event ->
-            val zxc = event as PlayerChat
+    fun getActivePlayers(): List<PlayerController> =
+        (0..PlayerResource.playerCount)
+            .filter { PlayerResource.isValidPlayer(it) }
+            .map { PlayerID(it) }
+            .mapNotNull { PlayerResource.getPlayer(it) }
+            .filter { it.isPlayer }
+            .filter { it.isAlive }
+            .filter { it.assignedHero.isAlive }
+
+    onGameEventX(
+        PLAYER_CHAT,
+        { event: PlayerChat ->
             println("Player ${event.playerid} said: ${event.text}")
             println("HELLO:) " + getActivePlayers().size)
-            (0..PlayerResource.playerCount)
-                .filter { PlayerResource.isValidPlayer(it) }
-                .map { PlayerID(it) }
-                .map { PlayerResource.getPlayer(it) }
-                .filter { it != null }
-                .map { it as PlayerController }
-                .forEach {
-                    println("alive: ${it.isAlive}")
-                    println("PlayerResource: $PlayerResource")
-                    println("hero: ${it.assignedHero.unitName}")
-                    println("heroAlive: ${it.assignedHero.isAlive}")
-                    println("isPlayer: ${it.isPlayer}")
-                    println("team: ${it.team}")
-                }
             getActivePlayers().forEach {
                 println("alive: ${it.isAlive}")
                 println("PlayerResource: $PlayerResource")
