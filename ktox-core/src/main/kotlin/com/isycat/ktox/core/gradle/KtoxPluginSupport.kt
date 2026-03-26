@@ -60,4 +60,43 @@ object KtoxPluginSupport {
             }
         }
     }
+
+    /**
+     * Populates [KtoxTranspileTask.workerClasspath] so the classloader-isolated
+     * transpile worker has access to both the ktox plugin JARs and
+     * `kotlin-compiler-embeddable`.
+     *
+     * The plugin JAR files are obtained by inspecting the calling classloader
+     * (via [pluginClass]) rather than declaring a Maven coordinate.
+     *
+     * KCE is resolved via a detached Gradle configuration so that it is not
+     * added to the build classpath (which would re-trigger the KGP warning).
+     */
+    fun wireWorkerClasspath(
+        project: Project,
+        task: KtoxTranspileTask,
+        pluginClass: Class<*>,
+    ) {
+        val pluginClasspathFiles = buildList {
+            var cl: ClassLoader? = pluginClass.classLoader
+            while (cl != null) {
+                runCatching {
+                    val method = cl!!.javaClass.getMethod("getURLs")
+                    @Suppress("UNCHECKED_CAST")
+                    val urls = method.invoke(cl) as? Array<java.net.URL> ?: emptyArray()
+                    urls.mapNotNull { url ->
+                        runCatching { java.io.File(url.toURI()) }.getOrNull()?.takeIf { it.exists() }
+                    }.let { addAll(it) }
+                }
+                cl = cl!!.parent
+            }
+        }.distinct()
+
+        val kceConfig = project.configurations.detachedConfiguration(
+            project.dependencies.create("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10"),
+        )
+
+        task.workerClasspath.from(pluginClasspathFiles)
+        task.workerClasspath.from(kceConfig)
+    }
 }
