@@ -89,7 +89,7 @@ fun main() {
                 true,
                 player0,
                 player0,
-                player0?.team!!,
+                PlayerResource.getPlayer(event.playerid)?.team!!,
             )
         },
         null,
