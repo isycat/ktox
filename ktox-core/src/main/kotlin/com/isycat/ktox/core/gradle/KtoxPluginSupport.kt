@@ -142,7 +142,7 @@ object KtoxPluginSupport {
                 var cl: ClassLoader? = pluginClass.classLoader
                 while (cl != null) {
                     runCatching {
-                        val method = cl!!.javaClass.getMethod("getURLs")
+                        val method = cl.javaClass.getMethod("getURLs")
 
                         @Suppress("UNCHECKED_CAST")
                         val urls = method.invoke(cl) as? Array<java.net.URL> ?: emptyArray()
@@ -151,7 +151,7 @@ object KtoxPluginSupport {
                                 runCatching { java.io.File(url.toURI()) }.getOrNull()?.takeIf { it.exists() }
                             }.let { addAll(it) }
                     }
-                    cl = cl!!.parent
+                    cl = cl.parent
                 }
             }.distinct()
 
