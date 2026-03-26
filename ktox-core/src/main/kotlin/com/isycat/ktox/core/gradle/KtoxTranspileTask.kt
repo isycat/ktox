@@ -1,13 +1,12 @@
 package com.isycat.ktox.core.gradle
 
 import com.isycat.ktox.annotations.LanguageType
-import com.isycat.ktox.core.KotlinParser
-import com.isycat.ktox.core.KtoxLibrarySources
-import com.isycat.ktox.core.ktoxLibrarySources
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Classpath
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.InputFiles
 import org.gradle.api.tasks.Internal
@@ -18,25 +17,21 @@ import org.gradle.api.tasks.TaskAction
 import org.gradle.work.ChangeType
 import org.gradle.work.Incremental
 import org.gradle.work.InputChanges
+import org.gradle.workers.WorkQueue
+import org.gradle.workers.WorkerExecutor
 import java.io.File
+import javax.inject.Inject
 
 /**
  * Abstract base class for all ktox transpilation tasks.
  *
- * Provides the complete ktox library-source pipeline:
- * 1. On a full rebuild, copies library sources from dependency JARs to the
- *    output directory ([KtoxLibrarySources.copyFromJars]).
- * 2. Resolves and copies files annotated with `@KtoxLibrarySource(language, source = "…")`
- *    (explicit source mode) before delegation to [doTranspile].
- * 3. Filters out source files whose `@KtoxLibrarySource` annotations target a
- *    different language — those files are silently skipped.
- * 4. Calls the language-specific [doTranspile] with a cleaned-up set of files.
- * 5. After transpilation, generates the `META-INF/ktox-<lang>-library.properties`
- *    descriptor in [libraryResourcesDirectory] for all library sources.
- *
- * **Language tasks only need to implement [doTranspile]** — no library handling
- * required there.  Declaring [languageType] and [outputFileExtension] is the
- * only language-specific configuration needed.
+ * Each concrete language task (Lua, JS, C++) overrides [submitWork] to enqueue
+ * its language-specific [org.gradle.workers.WorkAction] on the supplied
+ * [WorkQueue].  All PSI-based transpilation runs inside that work action, which
+ * executes in a Gradle classloader-isolated worker whose classpath includes
+ * both the ktox plugin JARs and `kotlin-compiler-embeddable`.  This keeps KCE
+ * off the plugin's own build classpath and silences the KGP duplicate-artifact
+ * warning.
  */
 abstract class KtoxTranspileTask : DefaultTask() {
 
@@ -65,6 +60,29 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:Input
     abstract val rootNamespace: Property<String>
 
+    /**
+     * Optional package prefix filter.  When non-empty, only source files whose
+     * declared package starts with one of the listed prefixes are transpiled.
+     * An empty list means "transpile everything."
+     *
+     * Setting this is most useful for multi-module projects where a single source
+     * set contains files for multiple output libraries and you only want to
+     * transpile one slice at a time.
+     */
+    @get:Input
+    abstract val includePackages: ListProperty<String>
+
+    /**
+     * When `true`, the language runtime support file (`ktox-lib.<ext>`) is copied
+     * into [outputDirectory] alongside the generated output files.  Set to `false`
+     * only when you manage the runtime file manually (rare).
+     *
+     * For languages that ship no runtime file (e.g. JS), this defaults to `false`
+     * and is silently a no-op.
+     */
+    @get:Input
+    abstract val copyKtoxLib: Property<Boolean>
+
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
     @get:Internal
     abstract val languageType: LanguageType
@@ -73,134 +91,29 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:Internal
     abstract val outputFileExtension: String
 
+    /**
+     * Classpath used by the classloader-isolated worker.  Must contain the
+     * plugin's own JARs (to load the [WorkAction][org.gradle.workers.WorkAction] class) plus
+     * `kotlin-compiler-embeddable` (for PSI at runtime).
+     *
+     * Populated by each language plugin's [org.gradle.api.Plugin.apply] via
+     * [KtoxPluginSupport.wireWorkerClasspath].
+     */
+    @get:Classpath
+    abstract val workerClasspath: ConfigurableFileCollection
+
+    @get:Inject
+    abstract val workerExecutor: WorkerExecutor
+
     // ── Entry point ──────────────────────────────────────────────────────────
 
     @TaskAction
     fun execute(inputChanges: InputChanges) {
-        val outDir = outputDirectory.get().asFile
-        outDir.mkdirs()
+        val allSourceFiles = sourceDirectories.asFileTree
+            .matching { it.include("**/*.kt") }
+            .files
 
-        val allKtFiles = sourceDirectories.asFileTree.matching { it.include("**/*.kt") }.files
-
-        // Use a single KotlinParser for all pre/post annotation scanning within this task.
-        KotlinParser(classpath.files).use { parser ->
-            val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
-
-            // ── Step 1: Copy library sources from dependency JARs ─────────────────
-            if (!inputChanges.isIncremental) {
-                KtoxLibrarySources.copyFromJars(languageType, classpath.files, outDir)
-            }
-
-            // ── Step 2: Handle explicit library sources and compute file sets ─────
-            val (filesToProcess, filesToRemove, explicitLibraryPaths) =
-                prepareFileSets(parsedFiles, inputChanges, outDir)
-
-            // ── Step 3: Language-specific transpilation ───────────────────────────
-            doTranspile(inputChanges, filesToProcess, filesToRemove)
-
-            // ── Step 4: Generate library descriptor ───────────────────────────────
-            // Auto-transpile library sources: annotated with @KtoxLibrarySource(language, source="")
-            val autoTranspilePaths = parsedFiles
-                .filterValues { ktFile ->
-                    ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
-                }
-                .keys
-                .map { file -> relativeOutputPath(file) }
-
-            val allLibraryPaths = explicitLibraryPaths + autoTranspilePaths
-            if (allLibraryPaths.isNotEmpty()) {
-                generateLibraryResources(outDir, allLibraryPaths)
-            }
-        }
-    }
-
-    // ── Abstract method for language-specific work ───────────────────────────
-
-    /**
-     * Performs language-specific transpilation.
-     *
-     * [filesToProcess] contains only files that should be compiled: it excludes
-     * files with explicit library sources (already handled) and files whose
-     * `@KtoxLibrarySource` annotations target a different language.
-     *
-     * [filesToRemove] lists source files that were deleted; implementations
-     * should delete the corresponding output files.
-     */
-    protected abstract fun doTranspile(
-        inputChanges: InputChanges,
-        filesToProcess: Set<File>,
-        filesToRemove: Set<File>,
-    )
-
-    // ── Library source pipeline ───────────────────────────────────────────────
-
-    private data class FileSets(
-        val filesToProcess: Set<File>,
-        val filesToRemove: Set<File>,
-        val explicitLibraryPaths: List<String>,
-    )
-
-    private fun prepareFileSets(
-        parsedFiles: Map<File, org.jetbrains.kotlin.psi.KtFile>,
-        inputChanges: InputChanges,
-        outDir: File,
-    ): FileSets {
-        val explicitLibraryPaths = mutableListOf<String>()
-        val filesToSkip = mutableSetOf<File>()
-
-        // Scan ALL source files for library-source annotations.
-        for ((file, ktFile) in parsedFiles) {
-            val libSources = ktFile.ktoxLibrarySources()
-            if (libSources.isEmpty()) continue
-
-            val entry = libSources.firstOrNull { it.first == languageType.id }
-            if (entry == null) {
-                // This file has @KtoxLibrarySource but not for our language — skip it entirely.
-                filesToSkip.add(file)
-                continue
-            }
-
-            if (entry.second.isNotEmpty()) {
-                // Explicit source mode — resolve the specified file and copy it.
-                filesToSkip.add(file)
-                val outPath = relativeOutputPath(file)
-                explicitLibraryPaths.add(outPath)
-                val outFile = File(outDir, outPath)
-                if (!outFile.exists() || !inputChanges.isIncremental || file in changedFiles(inputChanges)) {
-                    val resolved = KtoxLibrarySources.resolveSourceFile(
-                        source = entry.second,
-                        kotlinSourceFile = file,
-                        classpath = classpath.files,
-                        downloadCacheDir = temporaryDir,
-                    )
-                    if (resolved != null) {
-                        outFile.parentFile?.mkdirs()
-                        resolved.copyTo(outFile, overwrite = true)
-                        logger.info("[ktox] Copied library source ${file.name} -> ${outFile.relativeTo(outDir)}")
-                    } else {
-                        logger.warn("[ktox] Could not resolve KtoxLibrarySource '${entry.second}' for ${file.name}")
-                    }
-                }
-            }
-            // source="" → auto-transpile; not in filesToSkip, falls through to doTranspile
-        }
-
-        // Compute which files changed / were removed.
-        val allChanged = changedFiles(inputChanges)
-        val allRemoved = removedFiles(inputChanges)
-
-        val filesToProcess: Set<File> = if (inputChanges.isIncremental) {
-            (allChanged - filesToSkip)
-        } else {
-            (parsedFiles.keys - filesToSkip)
-        }
-        val filesToRemove: Set<File> = allRemoved
-
-        return FileSets(filesToProcess, filesToRemove, explicitLibraryPaths)
-    }
-
-    private fun changedFiles(inputChanges: InputChanges): Set<File> =
-        if (inputChanges.isIncremental) {
+        val changedFiles: Set<File> = if (inputChanges.isIncremental) {
             inputChanges.getFileChanges(sourceDirectories)
                 .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
                 .map { it.file }
@@ -209,8 +122,7 @@ abstract class KtoxTranspileTask : DefaultTask() {
             emptySet()
         }
 
-    private fun removedFiles(inputChanges: InputChanges): Set<File> =
-        if (inputChanges.isIncremental) {
+        val removedFiles: Set<File> = if (inputChanges.isIncremental) {
             inputChanges.getFileChanges(sourceDirectories)
                 .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
                 .map { it.file }
@@ -219,40 +131,30 @@ abstract class KtoxTranspileTask : DefaultTask() {
             emptySet()
         }
 
-    private fun generateLibraryResources(outDir: File, libraryOutputPaths: List<String>) {
-        val libResDir = libraryResourcesDirectory.orNull?.asFile ?: return
-        libResDir.mkdirs()
-
-        for (outputPath in libraryOutputPaths) {
-            val src = File(outDir, outputPath)
-            if (!src.exists()) continue
-            val dest = File(libResDir, outputPath)
-            dest.parentFile?.mkdirs()
-            src.copyTo(dest, overwrite = true)
+        val workQueue = workerExecutor.classLoaderIsolation { spec ->
+            spec.classpath.from(workerClasspath)
         }
 
-        val descriptorFile = File(libResDir, KtoxLibrarySources.descriptorResourcePath(languageType))
-        descriptorFile.parentFile?.mkdirs()
-        val sb = StringBuilder()
-        sb.appendLine("# ktox ${languageType.id} library sources — auto-generated by transpile${languageType.id.replaceFirstChar { it.uppercaseChar() }}")
-        sb.appendLine("# Format: <output-relative-path>=<classpath-resource-path>")
-        for (outputPath in libraryOutputPaths.sorted()) {
-            val normalised = outputPath.replace('\\', '/')
-            sb.appendLine("$normalised=$normalised")
-        }
-        descriptorFile.writeText(sb.toString())
-        logger.lifecycle("[ktox] Generated ${languageType.id} library descriptor with ${libraryOutputPaths.size} source(s)")
+        submitWork(workQueue, allSourceFiles, changedFiles, removedFiles, inputChanges.isIncremental)
+
+        workQueue.await()
     }
 
-    // ── Shared utilities ──────────────────────────────────────────────────────
-
     /**
-     * Resolves the output file path relative to the output directory for the
-     * given [sourceFile], stripping [rootNamespace] and replacing the `.kt` extension.
+     * Language-specific hook: enqueue the concrete [org.gradle.workers.WorkAction] on [workQueue].
+     *
+     * Implementations should call `workQueue.submit(ConcreteWorkAction::class.java) { params -> … }`
+     * and populate all parameters from the remaining arguments.
      */
-    protected fun relativeOutputPath(sourceFile: File): String =
-        resolveRelativePath(sourceFile, sourceDirectories.files, rootNamespace.get())
-            .removeSuffix(".kt") + ".$outputFileExtension"
+    protected abstract fun submitWork(
+        workQueue: WorkQueue,
+        allSourceFiles: Set<File>,
+        changedFiles: Set<File>,
+        removedFiles: Set<File>,
+        incremental: Boolean,
+    )
+
+    // ── Shared utilities ──────────────────────────────────────────────────────
 
     companion object {
         /**

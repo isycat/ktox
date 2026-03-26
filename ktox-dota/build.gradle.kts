@@ -31,7 +31,7 @@ dependencies {
     implementation(project(":ktox-panorama"))
     implementation(gradleApi())
     implementation("com.isycat:steam-utils:0.0.2")
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }

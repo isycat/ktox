@@ -29,13 +29,7 @@ dependencies {
     api(project(":ktox-annotations"))
     testImplementation(project(":ktox-annotations"))
     implementation(gradleApi())
-    // NOTE: kotlin-compiler-embeddable must be `implementation` (not `compileOnly`).
-    // When this plugin is consumed via a Gradle composite build (includeBuild),
-    // each included build's plugins run in an ISOLATED classloader. With
-    // `compileOnly` the JARs are absent from that classloader and the task
-    // action fails with NoClassDefFoundError at runtime. Keeping `implementation`
-    // bundles the embeddable with the plugin and avoids the isolation problem.
-    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     testImplementation(kotlin("test"))
     testImplementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
 }
