@@ -11,25 +11,69 @@ import java.io.File
 /**
  * Shared transpilation pipeline used by all ktox language work actions.
  *
- * This object is intentionally NOT a Gradle task or work action — it is a plain
- * utility that contains the common pipeline logic (library-source handling,
- * annotation scanning, descriptor generation) that every language transpiler
- * shares.  Each language's [WorkAction][org.gradle.workers.WorkAction] calls
- * [run] with a language-specific [doTranspile] callback.
+ * ## Design overview
  *
- * **Why a separate object?**  With `compileOnly` scoping for
- * `kotlin-compiler-embeddable`, this code must run inside a Gradle worker that
- * has KCE on its isolated classpath — it cannot run directly in the plugin's
- * classloader.  Placing the shared logic here (in `ktox-core.jar`) means it is
- * automatically available to every language's worker classloader via the
- * transitive resolution of the worker classpath.
+ * This object is intentionally **not** a Gradle task or work action — it is a
+ * plain utility that encapsulates the common pipeline logic shared by every
+ * language transpiler:
+ *
+ * 1. **Library-source extraction** — copies pre-translated target-language
+ *    files out of dependency JARs (those that bundle a
+ *    `META-INF/ktox-<lang>-library.properties` descriptor).
+ * 2. **`@KtoxLibrarySource` annotation handling** — for each Kotlin source file
+ *    annotated with `@KtoxLibrarySource`:
+ *    - `source = ""` (auto-transpile): the file is passed through to the
+ *      language-specific `doTranspile` callback unchanged.
+ *    - `source = "path/or/url"` (explicit): the specified file is copied to the
+ *      output directory directly; the Kotlin file is skipped during transpilation.
+ * 3. **Language-specific transpilation** — delegates to the `doTranspile`
+ *    lambda provided by the calling [WorkAction][org.gradle.workers.WorkAction].
+ * 4. **Library descriptor generation** — writes a
+ *    `META-INF/ktox-<lang>-library.properties` file into
+ *    [Params.libResDir] so consuming projects can locate the output sources.
+ *
+ * ## Why this must run inside a Worker
+ *
+ * Because `kotlin-compiler-embeddable` (KCE) is declared `compileOnly` in every
+ * ktox plugin module, it is absent from the plugin's runtime classloader.  This
+ * class references PSI types indirectly (via `KotlinParser`) and therefore must
+ * run in a classloader-isolated Gradle worker whose classpath includes KCE (see
+ * [KtoxPluginSupport.wireWorkerClasspath]).  Placing the shared logic in
+ * `ktox-core.jar` makes it available to every language worker automatically via
+ * transitive classpath resolution — no per-language duplication needed.
  */
 object KtoxTranspileRunner {
     private val logger = Logging.getLogger(KtoxTranspileRunner::class.java)
 
     /**
-     * Parameters struct that mirrors [KtoxTranspileWorkParameters] using plain
-     * Java types so that this class has no hard Gradle API dependency at call sites.
+     * Plain-Java parameters struct that mirrors [KtoxTranspileWorkParameters].
+     *
+     * Using plain `java.io.File` / primitive types (rather than Gradle providers)
+     * means [KtoxTranspileRunner] has no hard Gradle API dependency at
+     * call-sites and can be unit-tested without a Gradle project context.
+     *
+     * @param allSourceFiles   Every `.kt` file found under the source directories.
+     * @param changedFiles     Subset of [allSourceFiles] that changed since the last
+     *                         build (empty for a full rebuild).
+     * @param removedFiles     Source files deleted since the last build
+     *                         (empty for a full rebuild).
+     * @param incremental      `true` when Gradle is performing an incremental build.
+     * @param classpath        The compile classpath of the consuming project; forwarded
+     *                         to the language transpiler for symbol resolution.
+     * @param sourceDirs       Source root directories; used to compute relative output
+     *                         paths that mirror the source package structure.
+     * @param outDir           Root of the transpiled output tree.
+     * @param libResDir        Directory for the auto-generated library descriptor and
+     *                         copied library sources; `null` when library-source
+     *                         generation is not configured.
+     * @param rootNamespace    Kotlin package prefix to strip from output paths
+     *                         (e.g. `"com.example"` → `subpkg/Foo.lua` instead of
+     *                         `com/example/subpkg/Foo.lua`).
+     * @param languageId       Language identifier string matching [LanguageType.id]
+     *                         (e.g. `"lua"`, `"js"`, `"cpp"`).
+     * @param outputFileExtension File extension of generated output files.
+     * @param temporaryDir     Scratch space for downloaded library sources; maps to
+     *                         [org.gradle.api.Task.getTemporaryDir].
      */
     data class Params(
         val allSourceFiles: Set<File>,
@@ -49,10 +93,17 @@ object KtoxTranspileRunner {
     /**
      * Executes the full ktox transpilation pipeline.
      *
+     * The four-step pipeline (JAR extraction → annotation scan → transpilation →
+     * descriptor generation) is described in the class-level KDoc above.
+     *
      * @param params       Common inputs collected from the Gradle work parameters.
-     * @param doTranspile  Language-specific transpilation callback.  Receives the
-     *   full set of parsed [KtFile] instances, the files to transpile, and the
-     *   files to delete.
+     * @param doTranspile  Language-specific transpilation callback.
+     *   - `parsedFiles`   — every source file pre-parsed into a [KtFile]; pass to
+     *     the transpiler so files are parsed only once.
+     *   - `filesToProcess` — the subset of sources that need to be (re-)transpiled
+     *     this run (all files on a full build; only changed files incrementally).
+     *   - `filesToRemove` — output files whose Kotlin sources were deleted and that
+     *     should be removed from the output directory.
      */
     fun run(
         params: Params,
@@ -65,21 +116,36 @@ object KtoxTranspileRunner {
         val allKtFiles = params.allSourceFiles.filter { it.isFile && it.extension == "kt" }.toSet()
 
         KotlinParser(params.classpath).use { parser ->
+            // Parse every source file up-front so later steps can reuse the same
+            // KtFile instances without redundant disk I/O or repeated parsing.
             val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
 
-            // Step 1: Copy library sources from dependency JARs (full rebuild only).
+            // Step 1 — JAR extraction (full builds only).
+            // Copies target-language source files bundled in dependency JARs that
+            // carry a META-INF/ktox-<lang>-library.properties descriptor.  Skipped
+            // on incremental builds because the JAR contents haven't changed.
             if (!params.incremental) {
                 KtoxLibrarySources.copyFromJars(languageType, params.classpath, outDir)
             }
 
-            // Step 2: Scan @KtoxLibrarySource annotations; resolve explicit sources.
+            // Step 2 — @KtoxLibrarySource annotation handling.
+            // Scans every parsed KtFile for @KtoxLibrarySource annotations:
+            //   - explicit source (source = "...") → copy the specified file,
+            //     exclude the Kotlin source from the doTranspile set.
+            //   - auto-transpile (source = "") → include in the doTranspile set
+            //     as normal, but also register the output path in the library
+            //     descriptor so consuming projects can find it.
             val (filesToProcess, filesToRemove, explicitLibraryPaths) =
                 prepareFileSets(params, parsedFiles, outDir, languageType)
 
-            // Step 3: Language-specific transpilation.
+            // Step 3 — Language-specific transpilation.
+            // Delegated to the WorkAction via the doTranspile lambda so that each
+            // language can apply its own transpiler, symbol index, and options.
             doTranspile(parsedFiles, filesToProcess, filesToRemove)
 
-            // Step 4: Auto-transpile paths (source="" on @KtoxLibrarySource).
+            // Step 4 — Library descriptor generation.
+            // Collect the output paths of all auto-transpiled @KtoxLibrarySource
+            // files and write (or update) the META-INF descriptor.
             val autoTranspilePaths = parsedFiles
                 .filterValues { ktFile ->
                     ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
@@ -97,10 +163,28 @@ object KtoxTranspileRunner {
     // ── Private helpers ───────────────────────────────────────────────────────
 
     private data class FileSets(
+        /** Files that the language-specific doTranspile callback should process. */
         val filesToProcess: Set<File>,
+        /** Stale output files to delete (their Kotlin sources were removed). */
         val filesToRemove: Set<File>,
+        /** Output-relative paths of files handled via explicit @KtoxLibrarySource. */
         val explicitLibraryPaths: List<String>,
     )
+
+    /**
+     * Inspects every parsed source file for `@KtoxLibrarySource` annotations and
+     * partitions the source set accordingly.
+     *
+     * For each file that carries a `@KtoxLibrarySource` annotation matching the
+     * current [languageType]:
+     * - **Explicit source** (`source` is non-empty): the file is excluded from the
+     *   transpile set; the specified source is copied to the output directory.
+     * - **Auto-transpile** (`source` is blank): the file remains in the transpile
+     *   set; the caller registers it in the library descriptor afterwards.
+     *
+     * Files that have `@KtoxLibrarySource` for a *different* language are excluded
+     * from processing entirely (they have no output for the current language).
+     */
 
     private fun prepareFileSets(
         params: Params,
@@ -157,6 +241,22 @@ object KtoxTranspileRunner {
         return FileSets(filesToProcess, params.removedFiles, explicitLibraryPaths)
     }
 
+    /**
+     * Copies library sources into [libResDir] and writes the library descriptor.
+     *
+     * The descriptor (`META-INF/ktox-<lang>-library.properties`) maps every
+     * output-relative path to the classpath-resource path that a consuming
+     * project can use to locate the bundled source file.  In the simple case
+     * where the output path and resource path are identical (no renaming) each
+     * line looks like: `subpkg/Foo.lua=subpkg/Foo.lua`.
+     *
+     * @param outDir             Root of the transpiled output tree (source of files
+     *                           to copy into [libResDir]).
+     * @param libraryOutputPaths Output-relative paths that should be included in
+     *                           the descriptor.
+     * @param languageType       Determines the descriptor file name.
+     * @param libResDir          Destination directory; no-op if `null`.
+     */
     private fun generateLibraryResources(
         outDir: File,
         libraryOutputPaths: List<String>,

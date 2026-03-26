@@ -7,8 +7,21 @@ import org.gradle.api.provider.SetProperty
 /**
  * [WorkParameters][org.gradle.workers.WorkParameters] for [TranspileJsWorkAction] —
  * extends the shared base with JS-specific inputs.
+ *
+ * All properties are populated by [TranspileKotlinToJsTask.submitWork] and are
+ * available inside the isolated worker classloader that runs
+ * [TranspileJsWorkAction.execute].
  */
 interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
+    /**
+     * Import FQN prefixes that should NOT generate an ES-module `import`
+     * statement in the transpiled output.
+     */
     val skipImportPackages: SetProperty<String>
+
+    /**
+     * When `true`, the V8/Panorama target transpiler is used (no module imports).
+     * Defaults to `false` (standard ES-module output).
+     */
     val useV8Target: Property<Boolean>
 }

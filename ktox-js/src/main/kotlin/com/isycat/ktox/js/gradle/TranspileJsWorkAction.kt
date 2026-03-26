@@ -10,9 +10,22 @@ import java.io.File
 /**
  * Classloader-isolated worker that performs Kotlin-to-JavaScript transpilation.
  *
- * Runs inside a Gradle classloader-isolated worker whose classpath includes both
- * the ktox plugin JARs and `kotlin-compiler-embeddable`, keeping KCE off the
- * plugin's own build classpath and resolving the KGP duplicate-artifact warning.
+ * ## Classloader isolation
+ * This class runs inside a Gradle worker process whose classpath is assembled
+ * by [KtoxPluginSupport.wireWorkerClasspath].  That classpath contains:
+ * - **ktox plugin JARs** (obtained via classloader reflection at plugin-apply time)
+ * - **`kotlin-compiler-embeddable`** (resolved via a detached Gradle configuration)
+ *
+ * Because KCE is only on the *worker's* classpath — never on the plugin's build
+ * classpath — the Kotlin Gradle Plugin's "duplicate artifact" warning is
+ * eliminated.  At the same time, PSI parsing works correctly because KCE is
+ * present in the worker's classloader at task-execution time.
+ *
+ * ## Pipeline
+ * This action delegates the common steps (JAR extraction, `@KtoxLibrarySource`
+ * handling, descriptor generation) to [KtoxTranspileRunner.run] and supplies a
+ * JS-specific lambda that drives [KotlinToJsTranspiler].  The [useV8Target]
+ * flag switches between standard ES-module output and V8/Panorama output.
  */
 abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
     private val logger = Logging.getLogger(TranspileJsWorkAction::class.java)
@@ -25,6 +38,8 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         val skipPackages = p.skipImportPackages.get()
         val v8 = p.useV8Target.get()
 
+        // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
+        // descriptor generation) to KtoxTranspileRunner.
         KtoxTranspileRunner.run(
             params = KtoxTranspileRunner.Params(
                 allSourceFiles = p.allSourceFiles.files,
@@ -41,6 +56,7 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                 temporaryDir = File(p.temporaryDirPath.get()),
             ),
         ) { parsedFiles, filesToProcess, filesToRemove ->
+            // Remove stale output files for Kotlin sources that were deleted.
             for (removed in filesToRemove) {
                 val relativePath = KtoxTranspileTask.resolveRelativePath(removed, sourceDirs, rootPkg)
                 val jsFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
@@ -54,6 +70,9 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
             val allKtFiles = parsedFiles.keys.toList()
             val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8)
             transpiler.use {
+                // Build the symbol index from ALL source files so that cross-file
+                // import paths in the transpiled output remain correct even when only
+                // a subset of files is being re-transpiled incrementally.
                 val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
                 filesToProcess.forEach { ktFile ->
                     try {
