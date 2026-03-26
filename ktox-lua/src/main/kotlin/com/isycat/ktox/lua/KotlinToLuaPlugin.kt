@@ -54,6 +54,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
+            KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToLuaPlugin::class.java)
             // ── Benchmark timing ──────────────────────────────────────────────────────
             var startMs = 0L
             task.doFirst { startMs = System.currentTimeMillis() }
