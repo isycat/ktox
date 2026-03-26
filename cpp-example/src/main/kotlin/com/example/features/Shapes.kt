@@ -10,12 +10,14 @@ enum class Color { RED, GREEN, BLUE }
 
 object ShapeRegistry {
     fun getDefaultColor(): String = "RED"
-    fun colorName(c: Color): String = when (c) {
-        Color.RED -> "red"
-        Color.GREEN -> "green"
-        Color.BLUE -> "blue"
-        else -> "unknown"
-    }
+
+    fun colorName(c: Color): String =
+        when (c) {
+            Color.RED -> "red"
+            Color.GREEN -> "green"
+            Color.BLUE -> "blue"
+            else -> "unknown"
+        }
 }
 
 fun demoEnum(): String = ShapeRegistry.colorName(Color.RED)
@@ -32,9 +34,10 @@ fun demoWhen(n: Int): String {
     return result
 }
 
-fun demoWhenExpression(n: Int): String = when {
-    n < 0 -> "negative"
-    n == 0 -> "zero"
-    n < 10 -> "small"
-    else -> "large"
-}
+fun demoWhenExpression(n: Int): String =
+    when {
+        n < 0 -> "negative"
+        n == 0 -> "zero"
+        n < 10 -> "small"
+        else -> "large"
+    }

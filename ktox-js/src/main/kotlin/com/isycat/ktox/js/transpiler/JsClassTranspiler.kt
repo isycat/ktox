@@ -4,7 +4,6 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
-import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -12,7 +11,6 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
-import org.jetbrains.kotlin.psi.KtSuperTypeEntry
 
 /**
  * Transpiles Kotlin classes to ES6 JavaScript classes.
@@ -28,22 +26,30 @@ import org.jetbrains.kotlin.psi.KtSuperTypeEntry
  * - `data class` → `class` with `toString()` and `equals()` methods
  */
 object JsClassTranspiler : KtClassTranspiler {
-
-    override fun transpileClassDeclaration(cls: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileClassDeclaration(
+        cls: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? JsWriter ?: return
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return
 
-        val superClass = cls.superTypeListEntries
-            .filterIsInstance<KtSuperTypeCallEntry>()
-            .firstOrNull()
-            ?.typeReference?.text?.substringBefore("(")
+        val superClass =
+            cls.superTypeListEntries
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore("(")
 
-        val superCtorArgs = cls.superTypeListEntries
-            .filterIsInstance<KtSuperTypeCallEntry>()
-            .firstOrNull()
-            ?.valueArgumentList?.arguments
-            ?.joinToString(", ") { it.text }
-            ?: ""
+        val superCtorArgs =
+            cls.superTypeListEntries
+                .filterIsInstance<KtSuperTypeCallEntry>()
+                .firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.joinToString(", ") { it.text }
+                ?: ""
 
         val classHeader = if (superClass != null) "class $name extends $superClass" else "class $name"
         writer.beginBlock(classHeader)
@@ -54,11 +60,12 @@ object JsClassTranspiler : KtClassTranspiler {
         val initBlocks = cls.body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
 
         if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
-            val paramList = ctorParams.joinToString(", ") { param ->
-                val pName = param.name ?: "_"
-                val default = param.defaultValue?.text?.let { " = $it" } ?: ""
-                "$pName$default"
-            }
+            val paramList =
+                ctorParams.joinToString(", ") { param ->
+                    val pName = param.name ?: "_"
+                    val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                    "$pName$default"
+                }
             writer.beginBlock("constructor($paramList)")
 
             if (superCtorArgs.isNotEmpty()) {
@@ -83,8 +90,14 @@ object JsClassTranspiler : KtClassTranspiler {
         if (body != null) {
             for (decl in body.declarations) {
                 when (decl) {
-                    is KtNamedFunction -> context.transpileDefault(decl)
-                    is KtObjectDeclaration -> context.transpileDefault(decl)
+                    is KtNamedFunction -> {
+                        context.transpileDefault(decl)
+                    }
+
+                    is KtObjectDeclaration -> {
+                        context.transpileDefault(decl)
+                    }
+
                     is KtProperty -> {
                         // Properties are initialised in the constructor; emit getter/setter only if
                         // an explicit getter or setter body is provided.
@@ -113,7 +126,10 @@ object JsClassTranspiler : KtClassTranspiler {
                             writer.endBlock()
                         }
                     }
-                    is KtAnonymousInitializer -> Unit // already handled above
+
+                    is KtAnonymousInitializer -> {
+                        Unit
+                    } // already handled above
                 }
             }
         }
@@ -122,14 +138,22 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
-    override fun transpileInterfaceDeclaration(iface: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileInterfaceDeclaration(
+        iface: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         // JS has no runtime interface concept — emit a comment.
         val writer = context.writer as? JsWriter ?: return
         writer.line("// interface $name (not emitted; JS has no interface runtime representation)")
         writer.line()
     }
 
-    override fun transpileEnumClassDeclaration(enum: KtClass, name: String, context: TranspilerContext) {
+    override fun transpileEnumClassDeclaration(
+        enum: KtClass,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? JsWriter ?: return
 
         val entries = enum.body?.enumEntries ?: emptyList()
@@ -143,7 +167,10 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.line()
     }
 
-    override fun transpileConstructorCall(call: org.jetbrains.kotlin.psi.KtCallExpression, context: TranspilerContext): String {
+    override fun transpileConstructorCall(
+        call: org.jetbrains.kotlin.psi.KtCallExpression,
+        context: TranspilerContext,
+    ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return call.text
         return expr.transpileConstructorCall(call, context)
     }

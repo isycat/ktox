@@ -23,7 +23,12 @@ fun demoControlFlow(): Int {
         x = x - 1
     }
     // if expression: (sum == 15 and sum + x or 0) → 15 + 5 = 20
-    val result = if (sum == 15) { sum + x } else 0
+    val result =
+        if (sum == 15) {
+            sum + x
+        } else {
+            0
+        }
     return result
 }
 
@@ -46,7 +51,7 @@ fun demoRanges(): Int {
     val lo = 1
     val hi = 3
     for (i in lo..hi) {
-        total += i  // 1+2+3 = 6  → total = 37
+        total += i // 1+2+3 = 6  → total = 37
     }
     return total
 }

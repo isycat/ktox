@@ -8,13 +8,12 @@ import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
-import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtConstructor
-import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
+import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
@@ -28,6 +27,7 @@ import org.jetbrains.kotlin.psi.KtLabeledExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -352,22 +352,24 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
         // Core: @NativeName resolution via PSI symbol lookup across all source files.
         val resolved = resolveSourceSymbol(name)
-        val nativeName = resolveNativeName(resolved, name, null, null, getSourceFile())
-            // A native name containing '(' is a function-call getter expression (e.g.
-            // "GetFoo()") and is not valid as a bare name reference. Filter it out here;
-            // it will be picked up correctly inside transpileDot / transpileSafeDot.
-            ?.takeIf { !it.contains('(') }
+        val nativeName =
+            resolveNativeName(resolved, name, null, null, getSourceFile())
+                // A native name containing '(' is a function-call getter expression (e.g.
+                // "GetFoo()") and is not valid as a bare name reference. Filter it out here;
+                // it will be picked up correctly inside transpileDot / transpileSafeDot.
+                ?.takeIf { !it.contains('(') }
 
         // Core: classpath fallback for compiled top-level properties.
         // Only consulted when the symbol has no PSI declaration (i.e. it lives in a
         // compiled dependency rather than the current source set).
-        val effectiveName = nativeName
-            ?: if (resolved == null) {
-                getSourceFile()?.let { resolveTopLevelPropertyNativeNameByShortName(name, it) }
-            } else {
-                null
-            }
-            ?: name
+        val effectiveName =
+            nativeName
+                ?: if (resolved == null) {
+                    getSourceFile()?.let { resolveTopLevelPropertyNativeNameByShortName(name, it) }
+                } else {
+                    null
+                }
+                ?: name
 
         // Language module renders the already-resolved name (adds qualifiers, stdlib
         // remappings, etc.).
@@ -410,19 +412,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
             // Method call: resolve the return type of the called method on the inner type.
             if (selector is KtCallExpression) {
-                val funcName = (selector.calleeExpression as? KtNameReferenceExpression)
-                    ?.getReferencedName() ?: return null
+                val funcName =
+                    (selector.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName() ?: return null
                 return resolveMethodReturnTypeFromClasspath(innerFqn, funcName)
             }
             return null
         }
 
         val ownerClass = getOwnerClass()
-        val receiverType = (receiver as? KtNameReferenceExpression)?.let {
-            receiver.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiver as? KtThisExpression)?.let {
-            ownerClass?.name
-        } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
+        val receiverType =
+            (receiver as? KtNameReferenceExpression)?.let {
+                receiver.resolveLocalVariableType(it.getReferencedName())
+            } ?: (receiver as? KtThisExpression)?.let {
+                ownerClass?.name
+            } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
 
         if (receiverType == null) return null
 
@@ -433,21 +437,30 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val f = getSourceFile() ?: return receiverType
         val imports = f.importDirectives
         val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-        return imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+        return imported?.importedFqName?.asString()
+            ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
     }
 
     /**
      * Resolves the `@NativeName` for a symbol, optionally with a receiver type.
      */
-    fun resolveNativeName(name: String, receiverType: String? = null, useSiteTarget: String? = null): String? {
+    fun resolveNativeName(
+        name: String,
+        receiverType: String? = null,
+        useSiteTarget: String? = null,
+    ): String? {
         val resolved = resolveSourceSymbol(name)
-        val receiverFqn = if (receiverType != null) {
-            getSourceFile()?.let { f ->
-                val imports = f.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString() ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else null
+        val receiverFqn =
+            if (receiverType != null) {
+                getSourceFile()?.let { f ->
+                    val imports = f.importDirectives
+                    val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                    imported?.importedFqName?.asString()
+                        ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+                } ?: receiverType
+            } else {
+                null
+            }
 
         return resolveNativeName(resolved, name, receiverFqn, useSiteTarget, getSourceFile())
     }
@@ -455,22 +468,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
      */
-    fun resolveCallNativeName(funcName: String, receiverExpr: KtExpression?): String? {
+    fun resolveCallNativeName(
+        funcName: String,
+        receiverExpr: KtExpression?,
+    ): String? {
         val ownerClass = getOwnerClass()
-        val receiverType = (receiverExpr as? KtNameReferenceExpression)?.let {
-            receiverExpr.resolveLocalVariableType(it.getReferencedName())
-        } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
+        val receiverType =
+            (receiverExpr as? KtNameReferenceExpression)?.let {
+                receiverExpr.resolveLocalVariableType(it.getReferencedName())
+            } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
         val resolved = resolveSourceSymbol(funcName)
-        val receiverFqn = if (receiverType != null) {
-            getSourceFile()?.let { f ->
-                val imports = f.importDirectives
-                val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
-                imported?.importedFqName?.asString()
-                    ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
-            } ?: receiverType
-        } else {
-            getReceiverFqn(receiverExpr)
-        }
+        val receiverFqn =
+            if (receiverType != null) {
+                getSourceFile()?.let { f ->
+                    val imports = f.importDirectives
+                    val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                    imported?.importedFqName?.asString()
+                        ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+                } ?: receiverType
+            } else {
+                getReceiverFqn(receiverExpr)
+            }
         return resolveNativeName(resolved, funcName, receiverFqn, null, getSourceFile())
     }
 
@@ -702,15 +720,28 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val resolved = callee?.let { resolveSourceSymbol(it) }
         val isConstructor =
             when (resolved) {
-                is KtClass -> true
-                is KtConstructor<*> -> true
-                is KtNamedFunction -> false
+                is KtClass -> {
+                    true
+                }
+
+                is KtConstructor<*> -> {
+                    true
+                }
+
+                is KtNamedFunction -> {
+                    false
+                }
+
                 else -> {
                     // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
                     // third-party classes). BindingContext returns false when it cannot resolve the
                     // call; a simple unqualified uppercase name with no type args is treated as a
                     // constructor call in that case.
-                    e.isConstructorCall() || (callee != null && callee.firstOrNull()?.isUpperCase() == true && e.typeArguments.isEmpty())
+                    e.isConstructorCall() ||
+                        (
+                            callee != null && callee.firstOrNull()?.isUpperCase() == true &&
+                                e.typeArguments.isEmpty()
+                        )
                 }
             }
         if (!isConstructor) return transpileFunctionCall(e, context)
@@ -791,11 +822,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     return if (token == KtTokens.EQ) {
                         transpileQualifiedPropertyAssignment(leftExpr, setter, rhs, context)
                     } else {
-                        val getter = resolveQualifiedPropertyAccess(leftExpr, isSetter = false, context)
-                            ?: PropertyAccessInfo(
-                                (leftExpr.selectorExpression as KtNameReferenceExpression).getReferencedName(),
-                                isFunctionCall = false,
-                            )
+                        val getter =
+                            resolveQualifiedPropertyAccess(leftExpr, isSetter = false, context)
+                                ?: PropertyAccessInfo(
+                                    (leftExpr.selectorExpression as KtNameReferenceExpression)
+                                        .getReferencedName(),
+                                    isFunctionCall = false,
+                                )
                         transpileCompoundAssignWithSetter(leftExpr, getter, setter, rhs, token, context)
                     }
                 }
@@ -855,10 +888,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         setter: PropertyAccessInfo,
         rhs: KtExpression,
         context: TranspilerContext,
-    ): String = error(
-        "transpileQualifiedPropertyAssignment not implemented — " +
-            "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
-    )
+    ): String =
+        error(
+            "transpileQualifiedPropertyAssignment not implemented — " +
+                "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
+        )
 
     /**
      * Called by core when a compound assignment (`+=`, `-=`, `*=`, `/=`, `%=`) targets
@@ -881,20 +915,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         rhs: KtExpression,
         token: IElementType,
         context: TranspilerContext,
-    ): String = error(
-        "transpileCompoundAssignWithSetter not implemented — " +
-            "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
-    )
+    ): String =
+        error(
+            "transpileCompoundAssignWithSetter not implemented — " +
+                "language module must override this when resolveQualifiedPropertyAccess returns isFunctionCall=true",
+        )
 
     companion object {
         /** Compound-assignment operator tokens that may require setter dispatch. */
-        val COMPOUND_ASSIGN_TOKENS: Set<IElementType> = setOf(
-            KtTokens.PLUSEQ,
-            KtTokens.MINUSEQ,
-            KtTokens.MULTEQ,
-            KtTokens.DIVEQ,
-            KtTokens.PERCEQ,
-        )
+        val COMPOUND_ASSIGN_TOKENS: Set<IElementType> =
+            setOf(
+                KtTokens.PLUSEQ,
+                KtTokens.MINUSEQ,
+                KtTokens.MULTEQ,
+                KtTokens.DIVEQ,
+                KtTokens.PERCEQ,
+            )
     }
 
     /**

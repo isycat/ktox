@@ -6,7 +6,6 @@ class CppWriter(
     indentUnit: String = "    ",
     initialIndent: Int = 0,
 ) : BaseTranspilerWriter(indentUnit = indentUnit, initialIndent = initialIndent) {
-
     fun line() = line("")
 
     override fun openBlock(header: String) {

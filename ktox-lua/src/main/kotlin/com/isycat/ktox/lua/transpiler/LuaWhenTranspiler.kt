@@ -1,16 +1,21 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.Inline
-import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.lua.transpiler.LuaExpressionTranspiler.Companion.KOTLIN_TYPE_TO_LUA_TYPE
 import org.jetbrains.kotlin.lexer.KtTokens
-import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtWhenCondition
+import org.jetbrains.kotlin.psi.KtWhenConditionInRange
+import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
+import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
+import org.jetbrains.kotlin.psi.KtWhenEntry
+import org.jetbrains.kotlin.psi.KtWhenExpression
 
 object LuaWhenTranspiler : KtWhenTranspiler {
-
     override fun transpile(
         element: KtWhenExpression,
         context: TranspilerContext,
@@ -31,9 +36,9 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             innerWriter.beginBlock("(function()")
             val bodyTranspiler = expressionTranspiler.makeInner(innerWriter)
             val bodyContext = context.makeInner(innerWriter, bodyTranspiler)
-            
+
             transpileAsExpression(e, bodyContext)
-            
+
             innerWriter.endBlock("end)()")
             return innerWriter.toString().trim()
         }
@@ -62,14 +67,15 @@ object LuaWhenTranspiler : KtWhenTranspiler {
         e.entries.forEachIndexed { index, entry ->
             val conds = entry.conditions
             val isElse = !hasConditions(entry)
-            
+
             if (index == 0) {
                 if (isElse) {
                     writer.beginBlock("do")
                 } else {
-                    val joinedConds = conds.joinToString(" or ") { 
-                        transpileWhenCondition(it, context, subject) 
-                    }
+                    val joinedConds =
+                        conds.joinToString(" or ") {
+                            transpileWhenCondition(it, context, subject)
+                        }
                     writer.beginBlock("if $joinedConds then")
                 }
             } else {
@@ -77,9 +83,10 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 if (isElse) {
                     writer.line("else")
                 } else {
-                    val joinedConds = conds.joinToString(" or ") { 
-                        transpileWhenCondition(it, context, subject) 
-                    }
+                    val joinedConds =
+                        conds.joinToString(" or ") {
+                            transpileWhenCondition(it, context, subject)
+                        }
                     writer.line("elseif $joinedConds then")
                 }
                 writer.indent()
@@ -105,7 +112,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             val expr = entry.expression ?: return
             if (expr is KtBlockExpression) {
                 expr.statements.dropLast(1).forEach { expressionTranspiler.transpile(it, context) }
-                expr.statements.lastOrNull()?.let { expressionTranspiler.transpileStatementAsImplicitReturn(it, context) }
+                expr.statements.lastOrNull()?.let {
+                    expressionTranspiler.transpileStatementAsImplicitReturn(
+                        it,
+                        context,
+                    )
+                }
             } else {
                 expressionTranspiler.transpileStatementAsImplicitReturn(expr, context)
             }
@@ -126,14 +138,15 @@ object LuaWhenTranspiler : KtWhenTranspiler {
         e.entries.forEachIndexed { index, entry ->
             val conds = entry.conditions
             val isElse = !hasConditions(entry)
-            
+
             if (index == 0) {
                 if (isElse) {
                     writer.beginBlock("do")
                 } else {
-                    val joinedConds = conds.joinToString(" or ") { 
-                        transpileWhenCondition(it, context, subject) 
-                    }
+                    val joinedConds =
+                        conds.joinToString(" or ") {
+                            transpileWhenCondition(it, context, subject)
+                        }
                     writer.beginBlock("if $joinedConds then")
                 }
             } else {
@@ -141,9 +154,10 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 if (isElse) {
                     writer.line("else")
                 } else {
-                    val joinedConds = conds.joinToString(" or ") { 
-                        transpileWhenCondition(it, context, subject) 
-                    }
+                    val joinedConds =
+                        conds.joinToString(" or ") {
+                            transpileWhenCondition(it, context, subject)
+                        }
                     writer.line("elseif $joinedConds then")
                 }
                 writer.indent()
@@ -172,11 +186,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 val target = subject ?: "it"
                 val typeName = cond.typeReference?.text ?: "?"
                 val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
-                val check = if (luaType != null) {
-                    "type($target) == \"$luaType\""
-                } else {
-                    "true --[[ is $typeName ]]"
-                }
+                val check =
+                    if (luaType != null) {
+                        "type($target) == \"$luaType\""
+                    } else {
+                        "true --[[ is $typeName ]]"
+                    }
                 if (cond.isNegated) "not ($check)" else check
             }
 
@@ -184,37 +199,48 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 val target = subject ?: "it"
                 val rangeExpression = cond.rangeExpression ?: return "true"
 
-                val check = if (rangeExpression is KtBinaryExpression) {
-                    val opRef = rangeExpression.operationReference.text
-                    when {
-                        rangeExpression.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
-                            val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
-                            val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                            "($target >= $lo and $target <= $hi)"
-                        }
+                val check =
+                    if (rangeExpression is KtBinaryExpression) {
+                        val opRef = rangeExpression.operationReference.text
+                        when {
+                            rangeExpression.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
+                                val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
+                                val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
+                                "($target >= $lo and $target <= $hi)"
+                            }
 
-                        opRef == KotlinInfix.UNTIL -> {
-                            val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
-                            val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
-                            "($target >= $lo and $target < $hi)"
-                        }
+                            opRef == KotlinInfix.UNTIL -> {
+                                val lo = expressionTranspiler.asExpression(rangeExpression.left, context)
+                                val hi = expressionTranspiler.asExpression(rangeExpression.right, context)
+                                "($target >= $lo and $target < $hi)"
+                            }
 
-                        opRef == KotlinInfix.DOWN_TO -> {
-                            val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
-                            val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
-                            "($target >= $lo and $target <= $hi)"
-                        }
+                            opRef == KotlinInfix.DOWN_TO -> {
+                                val lo = expressionTranspiler.asExpression(rangeExpression.right, context)
+                                val hi = expressionTranspiler.asExpression(rangeExpression.left, context)
+                                "($target >= $lo and $target <= $hi)"
+                            }
 
-                        else -> null
+                            else -> {
+                                null
+                            }
+                        }
+                    } else {
+                        null
                     }
-                } else {
-                    null
-                } ?: "ktox_contains(${expressionTranspiler.asExpression(rangeExpression, context)}, $target)"
+                        ?: "ktox_contains(${
+                            expressionTranspiler.asExpression(
+                                rangeExpression,
+                                context,
+                            )
+                        }, $target)"
 
                 if (cond.isNegated) "not $check" else check
             }
 
-            else -> "true"
+            else -> {
+                "true"
+            }
         }
     }
 }

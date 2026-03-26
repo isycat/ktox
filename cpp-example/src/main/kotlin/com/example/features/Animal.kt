@@ -7,17 +7,25 @@ package com.example.features
  * `demoInheritance()` is a function accessible from Main.hpp after
  * `#include "features/Animal.hpp"`.
  */
-open class Animal(val name: String) {
-    fun describe(): String = "Animal: ${name}"
+open class Animal(
+    val name: String,
+) {
+    fun describe(): String = "Animal: $name"
+
     open fun sound(): String = "..."
 }
 
-class Dog(name: String) : Animal(name) {
+class Dog(
+    name: String,
+) : Animal(name) {
     override fun sound(): String = "Woof!"
-    fun bark(): String = "${name} says: ${sound()}"
+
+    fun bark(): String = "$name says: ${sound()}"
 }
 
-class Cat(name: String) : Animal(name) {
+class Cat(
+    name: String,
+) : Animal(name) {
     override fun sound(): String = "Meow!"
 }
 

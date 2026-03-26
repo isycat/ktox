@@ -11,7 +11,6 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 
 object CppPropertyTranspiler : KtPropertyTranspiler {
-
     /**
      * The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile];
      * only properties that genuinely need a declaration reach this method.  [nativeGetName] and
@@ -54,16 +53,22 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
 
         // Top-level `by lazy { }` → static optional + getter function
         val delegate = element.delegate
-        val isLazyDelegate = delegate?.expression?.let {
-            (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
-        } == true
+        val isLazyDelegate =
+            delegate?.expression?.let {
+                (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
+            } == true
         if (isLazyDelegate) {
             val lazyExpr = delegate.expression
-            val lazyLambda = (lazyExpr as? KtCallExpression)
-                ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
-                ?: (lazyExpr as? KtCallExpression)
-                    ?.valueArguments?.firstOrNull()?.getArgumentExpression()
-                    as? KtLambdaExpression
+            val lazyLambda =
+                (lazyExpr as? KtCallExpression)
+                    ?.lambdaArguments
+                    ?.firstOrNull()
+                    ?.getLambdaExpression()
+                    ?: (lazyExpr as? KtCallExpression)
+                        ?.valueArguments
+                        ?.firstOrNull()
+                        ?.getArgumentExpression()
+                        as? KtLambdaExpression
             val lazyBody = lazyLambda?.bodyExpression
             writer.line("static std::optional<$type> __${name}_lazy;")
             writer.beginBlock("$type get${name.replaceFirstChar { it.uppercaseChar() }}()")
@@ -104,11 +109,15 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                 val setterBody = setter.bodyExpression!!
                 val paramName = setter.parameter?.name ?: "value"
                 if (setterBody is KtBlockExpression) {
-                    writer.beginBlock("void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)")
+                    writer.beginBlock(
+                        "void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)",
+                    )
                     transpileBlockWithField(setterBody, name, backingName, expr, context)
                     writer.endBlock()
                 } else {
-                    writer.beginBlock("void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)")
+                    writer.beginBlock(
+                        "void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)",
+                    )
                     writer.line("${transpileExprWithField(setterBody, name, backingName, expr, context)};")
                     writer.endBlock()
                 }
@@ -140,10 +149,11 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         expr: CppExpressionTranspiler,
         context: TranspilerContext,
     ) {
-        val outerWriter = context.writer as? CppWriter ?: run {
-            expr.transpileBlock(block, context)
-            return
-        }
+        val outerWriter =
+            context.writer as? CppWriter ?: run {
+                expr.transpileBlock(block, context)
+                return
+            }
         val innerWriter = outerWriter.createInnerWriter()
         val innerExpr = expr.makeInner(innerWriter)
         val innerCtx = context.makeInner(innerWriter, innerExpr)

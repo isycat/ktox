@@ -22,8 +22,11 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * - The `name` parameter is already resolved by core (includes `@NativeName` substitution).
  */
 object JsFunctionTranspiler : KtFunctionTranspiler {
-
-    override fun transpileNamedFunction(element: KtNamedFunction, name: String, context: TranspilerContext) {
+    override fun transpileNamedFunction(
+        element: KtNamedFunction,
+        name: String,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? JsWriter ?: return
         val ctx = context as? JsFileTranspiler.JsTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
@@ -37,12 +40,13 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         // Abstract methods have no body — skip them in JS (no runtime representation).
         if (isAbstract && element.bodyExpression == null) return
 
-        val bodyExpr = if (receiverTypeRef != null) {
-            // Extension function: `this` in the body is the first `self` parameter.
-            JsExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
-        } else {
-            expr
-        }
+        val bodyExpr =
+            if (receiverTypeRef != null) {
+                // Extension function: `this` in the body is the first `self` parameter.
+                JsExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+            } else {
+                expr
+            }
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
         if (ownerClass != null || isInCompanion) {
@@ -81,11 +85,12 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         fileTranspiler: JsFileTranspiler,
         isExtension: Boolean,
     ): String {
-        val params = func.valueParameters.joinToString(", ") { param ->
-            val name = param.name ?: "_"
-            val default = param.defaultValue?.text?.let { " = $it" } ?: ""
-            "$name$default"
-        }
+        val params =
+            func.valueParameters.joinToString(", ") { param ->
+                val name = param.name ?: "_"
+                val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                "$name$default"
+            }
         return if (isExtension) {
             if (params.isEmpty()) "self" else "self, $params"
         } else {

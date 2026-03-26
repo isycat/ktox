@@ -71,6 +71,7 @@ class LuaFileTranspiler(
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+
     // Use the centralized core map instead of a local re-scan.
     private val replacements get() = replaceReferencesMap
     private val stdlibMappings by lazy { collectStdlibMappings() }
@@ -224,22 +225,32 @@ class LuaFileTranspiler(
             val isNullable = trimmed.endsWith("?")
             val base = trimmed.trimEnd('?').trim()
             val baseName = base.substringBefore("<").trim()
-            val luaType = when (baseName) {
-                "String", "Char" -> "string"
-                "Int", "Long", "Short", "Byte", "Float", "Double", "Number" -> "number"
-                "Boolean" -> "boolean"
-                "Unit", "Nothing" -> "nil"
-                "Any" -> "any"
-                "List", "MutableList", "ArrayList",
-                "Set", "MutableSet", "HashSet", "LinkedHashSet",
-                "Collection", "Iterable", "Sequence",
-                "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
-                "ByteArray", "ShortArray", "BooleanArray", "CharArray",
-                "Map", "MutableMap", "HashMap", "LinkedHashMap" -> "table"
-                "Function0", "Function1", "Function2", "Function3",
-                "Function4", "Function5" -> "function"
-                else -> baseName
-            }
+            val luaType =
+                when (baseName) {
+                    "String", "Char" -> "string"
+
+                    "Int", "Long", "Short", "Byte", "Float", "Double", "Number" -> "number"
+
+                    "Boolean" -> "boolean"
+
+                    "Unit", "Nothing" -> "nil"
+
+                    "Any" -> "any"
+
+                    "List", "MutableList", "ArrayList",
+                    "Set", "MutableSet", "HashSet", "LinkedHashSet",
+                    "Collection", "Iterable", "Sequence",
+                    "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
+                    "ByteArray", "ShortArray", "BooleanArray", "CharArray",
+                    "Map", "MutableMap", "HashMap", "LinkedHashMap",
+                    -> "table"
+
+                    "Function0", "Function1", "Function2", "Function3",
+                    "Function4", "Function5",
+                    -> "function"
+
+                    else -> baseName
+                }
             return if (isNullable) "$luaType?" else luaType
         }
     }
@@ -363,7 +374,7 @@ class LuaFileTranspiler(
             // Skip if the FQN (or its package for wildcard imports) is in skipRequirePackages.
             // For wildcard imports, fqnStr is the package name.
             if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
-            
+
             if (import.isAllUnder) continue
             // Symbol index wins (handles function/property imports correctly).
             val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)

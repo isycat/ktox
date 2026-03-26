@@ -1,9 +1,9 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
-import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
+import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
@@ -33,7 +33,9 @@ import java.net.URLClassLoader
  * }
  * ```
  */
-open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable {
+open class KotlinParser(
+    classpath: Iterable<File> = emptyList(),
+) : AutoCloseable {
     private val disposable = Disposer.newDisposable("KotlinParser")
 
     val project get() = env.project
@@ -46,17 +48,18 @@ open class KotlinParser(classpath: Iterable<File> = emptyList()) : AutoCloseable
      * When no extra classpath is provided, this falls back to the parser's own
      * class loader (the Gradle plugin classloader).
      */
-    val classpathClassLoader: ClassLoader = run {
-        val files = classpath.filter { it.exists() }
-        if (files.isEmpty()) {
-            KotlinParser::class.java.classLoader
-        } else {
-            URLClassLoader(
-                files.map { it.toURI().toURL() }.toTypedArray(),
-                KotlinParser::class.java.classLoader,
-            )
+    val classpathClassLoader: ClassLoader =
+        run {
+            val files = classpath.filter { it.exists() }
+            if (files.isEmpty()) {
+                KotlinParser::class.java.classLoader
+            } else {
+                URLClassLoader(
+                    files.map { it.toURI().toURL() }.toTypedArray(),
+                    KotlinParser::class.java.classLoader,
+                )
+            }
         }
-    }
 
     // KotlinCoreEnvironment.createForProduction is K1 API; we suppress OPT_IN_USAGE because
     // PSI-based source parsing has no K2-native replacement yet.

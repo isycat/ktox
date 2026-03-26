@@ -17,12 +17,18 @@ import org.jetbrains.kotlin.psi.KtWhenExpression
  * In expression context (`Inline.AS_EXPRESSION`) the branches are wrapped in an IIFE.
  */
 object JsWhenTranspiler : KtWhenTranspiler {
-
-    override fun transpile(element: KtWhenExpression, context: TranspilerContext) {
+    override fun transpile(
+        element: KtWhenExpression,
+        context: TranspilerContext,
+    ) {
         transpile(element, context, Inline.AS_STATEMENT)
     }
 
-    override fun transpile(e: KtWhenExpression, context: TranspilerContext, inline: Inline): String {
+    override fun transpile(
+        e: KtWhenExpression,
+        context: TranspilerContext,
+        inline: Inline,
+    ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return ""
         val writer = context.writer as? JsWriter ?: return ""
         val subject = e.subjectExpression?.let { expr.asExpression(it, context) }
@@ -30,7 +36,8 @@ object JsWhenTranspiler : KtWhenTranspiler {
         if (!inline.value) {
             // Expression context: wrap in IIFE
             val innerWriter = writer.createInnerWriter()
-            val fileTranspiler = (context as? JsFileTranspiler.JsTranspilerContext)?.fileTranspiler ?: return ""
+            val fileTranspiler =
+                (context as? JsFileTranspiler.JsTranspilerContext)?.fileTranspiler ?: return ""
             val innerExpr = JsExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("(() =>")
@@ -65,25 +72,31 @@ object JsWhenTranspiler : KtWhenTranspiler {
                 break
             }
 
-            val conditions = entry.conditions.mapNotNull { cond ->
-                when (cond) {
-                    is KtWhenConditionWithExpression -> {
-                        val condExpr = cond.expression?.let { expr.asExpression(it, context) } ?: ""
-                        if (subject != null) "$subject === $condExpr" else condExpr
+            val conditions =
+                entry.conditions.mapNotNull { cond ->
+                    when (cond) {
+                        is KtWhenConditionWithExpression -> {
+                            val condExpr = cond.expression?.let { expr.asExpression(it, context) } ?: ""
+                            if (subject != null) "$subject === $condExpr" else condExpr
+                        }
+
+                        is KtWhenConditionInRange -> {
+                            val range = cond.rangeExpression?.let { expr.asExpression(it, context) } ?: ""
+                            val neg = if (cond.isNegated) "!" else ""
+                            if (subject != null) "${neg}$range.includes($subject)" else null
+                        }
+
+                        is KtWhenConditionIsPattern -> {
+                            val type = cond.typeReference?.text ?: "Object"
+                            val neg = if (cond.isNegated) "!" else ""
+                            if (subject != null) "$neg($subject instanceof $type)" else null
+                        }
+
+                        else -> {
+                            null
+                        }
                     }
-                    is KtWhenConditionInRange -> {
-                        val range = cond.rangeExpression?.let { expr.asExpression(it, context) } ?: ""
-                        val neg = if (cond.isNegated) "!" else ""
-                        if (subject != null) "${neg}$range.includes($subject)" else null
-                    }
-                    is KtWhenConditionIsPattern -> {
-                        val type = cond.typeReference?.text ?: "Object"
-                        val neg = if (cond.isNegated) "!" else ""
-                        if (subject != null) "${neg}($subject instanceof $type)" else null
-                    }
-                    else -> null
                 }
-            }
 
             if (conditions.isEmpty()) continue
             val condStr = conditions.joinToString(" || ")
@@ -106,12 +119,18 @@ object JsWhenTranspiler : KtWhenTranspiler {
             val stmts = body.statements
             stmts.dropLast(1).forEach { expr.transpile(it, context) }
             stmts.lastOrNull()?.let { last ->
-                if (asReturn) expr.transpileStatementAsImplicitReturn(last, context)
-                else expr.transpile(last, context)
+                if (asReturn) {
+                    expr.transpileStatementAsImplicitReturn(last, context)
+                } else {
+                    expr.transpile(last, context)
+                }
             }
         } else {
-            if (asReturn) writer.line("return ${expr.asExpression(body, context)};")
-            else expr.transpile(body, context)
+            if (asReturn) {
+                writer.line("return ${expr.asExpression(body, context)};")
+            } else {
+                expr.transpile(body, context)
+            }
         }
     }
 }

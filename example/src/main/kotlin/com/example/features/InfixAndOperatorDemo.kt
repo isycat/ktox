@@ -10,7 +10,10 @@ package com.example.features
  * All property accesses use explicit `this.` so the transpiler renders
  * them as `self.x`, `self.y`, etc. in Lua.
  */
-class Vec2(val x: Int, val y: Int) {
+class Vec2(
+    val x: Int,
+    val y: Int,
+) {
     /** a + b → Lua __add */
     operator fun plus(other: Vec2): Vec2 = Vec2(this.x + other.x, this.y + other.y)
 
@@ -43,27 +46,54 @@ class Vec2(val x: Int, val y: Int) {
  * Callable function-object that multiplies its argument by a fixed factor.
  * Demonstrates `operator fun invoke` → Lua `__call` metamethod.
  */
-class Multiplier(val factor: Int) {
+class Multiplier(
+    val factor: Int,
+) {
     operator fun invoke(x: Int): Int = this.factor * x
 }
 
-class CoolCat(val name: String) {
+class CoolCat(
+    val name: String,
+) {
     var coolPoints: Int = 0
+
     fun sayHello() = println("Hello, I'm $name!")
-    operator fun plusAssign(amount: Int) { this.coolPoints += amount }
-    operator fun minusAssign(amount: Int) { this.coolPoints -= amount }
+
+    operator fun plusAssign(amount: Int) {
+        this.coolPoints += amount
+    }
+
+    operator fun minusAssign(amount: Int) {
+        this.coolPoints -= amount
+    }
 }
 
 /**
  * A simple accumulator demonstrating all five compound-assignment operator overloads.
  * Each overload mutates `value` in-place.
  */
-class Accumulator(var value: Int) {
-    operator fun plusAssign(n: Int)  { this.value += n }
-    operator fun minusAssign(n: Int) { this.value -= n }
-    operator fun timesAssign(n: Int) { this.value *= n }
-    operator fun divAssign(n: Int)   { this.value /= n }
-    operator fun remAssign(n: Int)   { this.value %= n }
+class Accumulator(
+    var value: Int,
+) {
+    operator fun plusAssign(n: Int) {
+        this.value += n
+    }
+
+    operator fun minusAssign(n: Int) {
+        this.value -= n
+    }
+
+    operator fun timesAssign(n: Int) {
+        this.value *= n
+    }
+
+    operator fun divAssign(n: Int) {
+        this.value /= n
+    }
+
+    operator fun remAssign(n: Int) {
+        this.value %= n
+    }
 }
 
 // ─── Extension function ───────────────────────────────────────────────────────
@@ -97,8 +127,7 @@ val String.lastChar: String
 // ─── Custom infix function ────────────────────────────────────────────────────
 
 /** Returns true when [this] is strictly between [lo] and [hi]. */
-infix fun Int.isBetween(range: Pair<Int, Int>): Boolean =
-    this > range.first && this < range.second
+infix fun Int.isBetween(range: Pair<Int, Int>): Boolean = this > range.first && this < range.second
 
 // ─── Demo functions ───────────────────────────────────────────────────────────
 
@@ -107,16 +136,16 @@ infix fun Int.isBetween(range: Pair<Int, Int>): Boolean =
  * Returns a checksum so the call is not dead-code.
  */
 fun demoVec2Operators(): Int {
-    val a = Vec2(3, 4)          // mag2 = 25
-    val b = Vec2(1, 2)          // mag2 = 5
-    val c = a + b               // Vec2(4, 6)
-    val d = a - b               // Vec2(2, 2)
-    val e = b * 3               // Vec2(3, 6)
-    val neg = -b                // Vec2(-1, -2)
+    val a = Vec2(3, 4) // mag2 = 25
+    val b = Vec2(1, 2) // mag2 = 5
+    val c = a + b // Vec2(4, 6)
+    val d = a - b // Vec2(2, 2)
+    val e = b * 3 // Vec2(3, 6)
+    val neg = -b // Vec2(-1, -2)
 
     // Comparison via compareTo (mag2-based)
-    val aGreater = a.compareTo(b) > 0   // 25 - 5 = 20 > 0 → true
-    val bSmaller = b.compareTo(a) < 0   // 5 - 25 = -20 < 0 → true
+    val aGreater = a.compareTo(b) > 0 // 25 - 5 = 20 > 0 → true
+    val bSmaller = b.compareTo(a) < 0 // 5 - 25 = -20 < 0 → true
 
     return c.x + d.x + e.x + neg.x +
         (if (aGreater) 1 else 0) + (if (bSmaller) 1 else 0)
@@ -128,7 +157,7 @@ fun demoVec2Operators(): Int {
  */
 fun demoInvokeOperator(): Int {
     val triple = Multiplier(3)
-    return triple.invoke(7)   // 21
+    return triple.invoke(7) // 21
 }
 
 /**
@@ -136,7 +165,7 @@ fun demoInvokeOperator(): Int {
  */
 fun demoExtensionFunction(): String {
     val word = "hello"
-    return word.shout()   // "hello !"
+    return word.shout() // "hello !"
 }
 
 /**
@@ -144,9 +173,9 @@ fun demoExtensionFunction(): String {
  */
 fun demoCustomInfix(): Int {
     val x = 5
-    val inRange = x isBetween Pair(0, 10)   // true: 5 > 0 and 5 < 10
-    val notIn   = x isBetween Pair(5, 10)   // false: 5 is not > 5
-    return (if (inRange) 1 else 0) + (if (notIn) 1 else 0)  // 1
+    val inRange = x isBetween Pair(0, 10) // true: 5 > 0 and 5 < 10
+    val notIn = x isBetween Pair(5, 10) // false: 5 is not > 5
+    return (if (inRange) 1 else 0) + (if (notIn) 1 else 0) // 1
 }
 
 /**
@@ -156,7 +185,7 @@ fun demoCustomInfix(): Int {
 fun demoWith(): Int {
     val v = Vec2(10, 20)
     return with(v) {
-        this.x + this.y   // explicit this → self.x + self.y in Lua
+        this.x + this.y // explicit this → self.x + self.y in Lua
     }
 }
 
@@ -164,7 +193,7 @@ fun demoWith(): Int {
  * Exercises `to` as a method call.
  */
 fun demoToMethod(): List<Any> {
-    val pair = "key" to 42   // {key, 42} in Lua
+    val pair = "key" to 42 // {key, 42} in Lua
     return listOf(pair)
 }
 
@@ -175,11 +204,11 @@ fun demoToMethod(): List<Any> {
  */
 fun demoCollectionOperators(): Int {
     // list + list → ktox_plus (both operands are list constructors)
-    val combined = listOf(1, 2, 3) + listOf(4, 5)   // {1,2,3,4,5}
+    val combined = listOf(1, 2, 3) + listOf(4, 5) // {1,2,3,4,5}
     // list - element → ktox_minus
-    val removed  = listOf(1, 2, 3, 4, 5) - 3        // {1,2,4,5}
+    val removed = listOf(1, 2, 3, 4, 5) - 3 // {1,2,4,5}
     // map + pair → ktox_mapPlus (left is map constructor)
-    val m = mapOf("x" to 1) + ("y" to 2)            // {["x"]=1,["y"]=2}
+    val m = mapOf("x" to 1) + ("y" to 2) // {["x"]=1,["y"]=2}
     // Use containsKey to verify map entries (Lua # does not count string keys)
     val hasBoth = m.containsKey("x") && m.containsKey("y")
     return combined.size + removed.size + (if (hasBoth) 1 else 0)
@@ -193,9 +222,9 @@ fun demoCollectionOperators(): Int {
 fun demoMatches(): Int {
     val s = "hello123"
     val pattern = Regex("[a-z]+[0-9]+")
-    val dotForm   = s.matches(pattern)                    // true
-    val infixForm = s matches Regex("[a-z]+[0-9]+")       // true
-    val noMatch   = s matches Regex("[0-9]+")              // false
+    val dotForm = s.matches(pattern) // true
+    val infixForm = s matches Regex("[a-z]+[0-9]+") // true
+    val noMatch = s matches Regex("[0-9]+") // false
     return (if (dotForm) 1 else 0) + (if (infixForm) 1 else 0) + (if (noMatch) 0 else 1)
     // 1 + 1 + 1 = 3
 }
@@ -206,13 +235,13 @@ fun demoMatches(): Int {
  * Returns 8 = wordCount("hello world foo") + lastChar_is_o + wordCount("one") + lastChar_is_e
  */
 fun demoExtensionProperty(): Int {
-    val phrase = "hello world foo"   // 3 words
-    val wc = phrase.wordCount        // wordCount(phrase) → 3
-    val lc = phrase.lastChar         // lastChar(phrase) → "o"
+    val phrase = "hello world foo" // 3 words
+    val wc = phrase.wordCount // wordCount(phrase) → 3
+    val lc = phrase.lastChar // lastChar(phrase) → "o"
 
     val single = "one"
-    val wc2 = single.wordCount       // wordCount(single) → 1
-    val lc2 = single.lastChar        // lastChar(single) → "e"
+    val wc2 = single.wordCount // wordCount(single) → 1
+    val lc2 = single.lastChar // lastChar(single) → "e"
 
     return wc + (if (lc == "o") 1 else 0) + wc2 + (if (lc2 == "e") 1 else 0)
     // 3 + 1 + 1 + 1 = 6... wait: 3+1+1+1 = 6
@@ -250,10 +279,10 @@ fun demoCoolCatPlusAssign(): Int {
  */
 fun demoAllCompoundAssignOverloads(): Int {
     val acc = Accumulator(10)
-    acc += 5   // 15
-    acc -= 3   // 12
-    acc *= 2   // 24
-    acc /= 4   // 6
-    acc %= 5   // 1
+    acc += 5 // 15
+    acc -= 3 // 12
+    acc *= 2 // 24
+    acc /= 4 // 6
+    acc %= 5 // 1
     return acc.value
 }

@@ -2,18 +2,18 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.net.URLClassLoader
-import java.util.jar.JarFile
-import java.util.concurrent.ConcurrentHashMap
 import java.util.Optional
+import java.util.concurrent.ConcurrentHashMap
+import java.util.jar.JarFile
 import kotlin.reflect.KClass
 import java.io.File as JFile
 
@@ -104,7 +104,10 @@ val transpilerClassLoader: ThreadLocal<ClassLoader?> = ThreadLocal()
  * Runs [block] with [classLoader] installed as the [transpilerClassLoader] for
  * the current thread, restoring the previous value on exit (even on exception).
  */
-fun <T> withTranspilerClassLoader(classLoader: ClassLoader, block: () -> T): T {
+fun <T> withTranspilerClassLoader(
+    classLoader: ClassLoader,
+    block: () -> T,
+): T {
     val previous = transpilerClassLoader.get()
     transpilerClassLoader.set(classLoader)
     return try {
@@ -185,25 +188,29 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
 
         // Check real getter first (covers `@get:NativeName` use-site annotations).
-        val realGetter = runCatching {
-            candidate.methods.firstOrNull { m ->
-                m.name == getterName &&
-                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                    m.parameterCount == 0
-            }
-        }.getOrNull()
+        val realGetter =
+            runCatching {
+                candidate.methods.firstOrNull { m ->
+                    m.name == getterName &&
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) &&
+                        m.parameterCount == 0
+                }
+            }.getOrNull()
         if (realGetter != null) {
             realGetter.nativeName()?.let { return it }
 
             // Also check the Kotlin synthetic $annotations method (generated when
             // @NativeName is placed on the property without a use-site target, which
             // stores the annotation in Kotlin metadata via a synthetic method).
-            val annotationsMethod = runCatching {
-                candidate.declaredMethods.firstOrNull { m ->
-                    m.name == annotationsMethodName &&
-                        java.lang.reflect.Modifier.isStatic(m.modifiers)
-                }
-            }.getOrNull()
+            val annotationsMethod =
+                runCatching {
+                    candidate.declaredMethods.firstOrNull { m ->
+                        m.name == annotationsMethodName &&
+                            java.lang.reflect.Modifier
+                                .isStatic(m.modifiers)
+                    }
+                }.getOrNull()
             annotationsMethod?.nativeName()?.let { return it }
         }
     }
@@ -228,13 +235,15 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
 
     for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-        val getter = runCatching {
-            candidate.methods.firstOrNull { m ->
-                m.name == getterName &&
-                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                    m.parameterCount == 0
-            }
-        }.getOrNull() ?: continue
+        val getter =
+            runCatching {
+                candidate.methods.firstOrNull { m ->
+                    m.name == getterName &&
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) &&
+                        m.parameterCount == 0
+                }
+            }.getOrNull() ?: continue
         return getter
     }
     return null
@@ -250,41 +259,47 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
  * occurred when both [findTopLevelPropertyGetter] and [resolveTopLevelPropertyNativeName]
  * iterated every URL on every call.
  */
-internal fun classpathClassesForPackage(cl: URLClassLoader, pkg: String): List<String> {
+internal fun classpathClassesForPackage(
+    cl: URLClassLoader,
+    pkg: String,
+): List<String> {
     val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
     val result = mutableListOf<String>()
     for (url in cl.urLs) {
         val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
         val cacheKey = "${file.absolutePath}#$pkgSlash"
-        val names = jarPackageContentsCache.getOrPut(cacheKey) {
-            if (file.isFile) {
-                runCatching {
-                    JarFile(file).use { jar ->
-                        jar.entries().toList()
-                            .filter { entry ->
-                                entry.name.startsWith(pkgSlash) &&
-                                    entry.name.endsWith(".class") &&
-                                    !entry.name.removePrefix(pkgSlash).contains('/') &&
-                                    !entry.name.contains('$')
-                            }
-                            .map { entry ->
-                                val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                            }
-                    }
-                }.getOrDefault(emptyList())
-            } else if (file.isDirectory) {
-                val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
-                pkgDir.listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                    ?.map { f ->
-                        val simpleName = f.name.removeSuffix(".class")
-                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                    }
-                    ?: emptyList()
-            } else {
-                emptyList()
+        val names =
+            jarPackageContentsCache.getOrPut(cacheKey) {
+                if (file.isFile) {
+                    runCatching {
+                        JarFile(file).use { jar ->
+                            jar
+                                .entries()
+                                .toList()
+                                .filter { entry ->
+                                    entry.name.startsWith(pkgSlash) &&
+                                        entry.name.endsWith(".class") &&
+                                        !entry.name.removePrefix(pkgSlash).contains('/') &&
+                                        !entry.name.contains('$')
+                                }.map { entry ->
+                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                                }
+                        }
+                    }.getOrDefault(emptyList())
+                } else if (file.isDirectory) {
+                    val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
+                    pkgDir
+                        .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                        ?.map { f ->
+                            val simpleName = f.name.removeSuffix(".class")
+                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                        }
+                        ?: emptyList()
+                } else {
+                    emptyList()
+                }
             }
-        }
         result.addAll(names)
     }
     return result
@@ -297,8 +312,7 @@ internal fun classpathClassesForPackage(cl: URLClassLoader, pkg: String): List<S
  * Use this wherever you need the JVM class that holds `@NativeName` members
  * for a receiver whose import might be a top-level val/var.
  */
-fun forNameOrPropertyType(fqn: String): Class<*>? =
-    forName(fqn) ?: resolveTopLevelPropertyClass(fqn)
+fun forNameOrPropertyType(fqn: String): Class<*>? = forName(fqn) ?: resolveTopLevelPropertyClass(fqn)
 
 /**
  * Holds information about how a property should be accessed in the target language.
@@ -317,22 +331,23 @@ data class PropertyAccessInfo(
  */
 fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
     val entries = annotationEntries
-    
-    val entry = entries.firstOrNull { entry ->
-        val shortName = entry.shortName?.asString()
-        if (shortName != NATIVE_NAME) return@firstOrNull false
 
-        val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
-        if (useSiteTarget == null) {
-            // If we want no target, it must match NO target.
-            // If it has a target, it's not the primary name of the property/field.
-            actual == null
-        } else {
-            // If we want a target (e.g. "get"), it matches that specific target.
-            actual == useSiteTarget
+    val entry =
+        entries.firstOrNull { entry ->
+            val shortName = entry.shortName?.asString()
+            if (shortName != NATIVE_NAME) return@firstOrNull false
+
+            val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
+            if (useSiteTarget == null) {
+                // If we want no target, it must match NO target.
+                // If it has a target, it's not the primary name of the property/field.
+                actual == null
+            } else {
+                // If we want a target (e.g. "get"), it matches that specific target.
+                actual == useSiteTarget
+            }
         }
-    }
-    
+
     if (entry != null) {
         return stringArgument(entry, 0)
     }
@@ -387,7 +402,12 @@ private fun resolveNativeNameFromClasspathUncached(
 ): String? {
     // forNameOrPropertyType handles both direct classes AND top-level properties
     // (e.g. `val HeroList: CScriptHeroList` compiled to ApiKt.getHeroList()).
-    val clazz = try { forNameOrPropertyType(className) } catch (_: Throwable) { null } ?: return null
+    val clazz =
+        try {
+            forNameOrPropertyType(className)
+        } catch (_: Throwable) {
+            null
+        } ?: return null
     return try {
         if (memberName == null) {
             return clazz.nativeName(useSiteTarget)
@@ -406,18 +426,30 @@ private fun resolveNativeNameFromClasspathUncached(
         // Try as a property (getter/setter)
         if (useSiteTarget == "get") {
             val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
-            clazz.methods.find { it.name == getterName }?.nativeName(useSiteTarget)?.let { return it }
+            clazz.methods
+                .find { it.name == getterName }
+                ?.nativeName(useSiteTarget)
+                ?.let { return it }
             // Kotlin Boolean properties use `isXxx()` not `getXxx()` as the JVM getter name.
             // Also handles properties whose name already starts with "is" (e.g. `isAlive` → `isAlive()`).
-            val isGetterName = if (memberName.startsWith("is") && memberName.length > 2 && memberName[2].isUpperCase()) {
-                memberName
-            } else {
-                "is" + memberName.replaceFirstChar { it.uppercase() }
-            }
-            clazz.methods.find { it.name == isGetterName }?.nativeName(useSiteTarget)?.let { return it }
+            val isGetterName =
+                if (memberName.startsWith("is") && memberName.length > 2 &&
+                    memberName[2].isUpperCase()
+                ) {
+                    memberName
+                } else {
+                    "is" + memberName.replaceFirstChar { it.uppercase() }
+                }
+            clazz.methods
+                .find { it.name == isGetterName }
+                ?.nativeName(useSiteTarget)
+                ?.let { return it }
         } else if (useSiteTarget == "set") {
             val setterName = "set" + memberName.replaceFirstChar { it.uppercase() }
-            clazz.methods.find { it.name == setterName }?.nativeName(useSiteTarget)?.let { return it }
+            clazz.methods
+                .find { it.name == setterName }
+                ?.nativeName(useSiteTarget)
+                ?.let { return it }
         }
 
         // Fallback: check the field if it's a property
@@ -450,15 +482,20 @@ private fun resolveNativeNameFromClasspathUncached(
  * - The resolved class is not on the classpath.
  * - The class has no `@NativeName` annotation.
  */
-fun resolveImportedClassNativeName(simpleName: String, file: KtFile): String? {
-    val fqn = file.importDirectives
-        .find { it.importedFqName?.shortName()?.asString() == simpleName }
-        ?.importedFqName?.asString()
-        ?: run {
-            val pkg = file.packageFqName.asString()
-            if (pkg.isNotEmpty()) "$pkg.$simpleName" else null
-        }
-        ?: return null
+fun resolveImportedClassNativeName(
+    simpleName: String,
+    file: KtFile,
+): String? {
+    val fqn =
+        file.importDirectives
+            .find { it.importedFqName?.shortName()?.asString() == simpleName }
+            ?.importedFqName
+            ?.asString()
+            ?: run {
+                val pkg = file.packageFqName.asString()
+                if (pkg.isNotEmpty()) "$pkg.$simpleName" else null
+            }
+            ?: return null
     return resolveNativeNameFromClasspath(fqn, null, null)
 }
 
@@ -474,7 +511,10 @@ fun resolveImportedClassNativeName(simpleName: String, file: KtFile): String? {
  * Returns `null` when [transpilerClassLoader] is not set (classpath not available),
  * when [name] has no explicit import, or when no `@NativeName` is found.
  */
-fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): String? {
+fun resolveTopLevelPropertyNativeNameByShortName(
+    name: String,
+    file: KtFile,
+): String? {
     if (transpilerClassLoader.get() == null) return null
     val fqn = resolveFqn(name, file) ?: return null
     return resolveTopLevelPropertyNativeName(fqn)
@@ -492,33 +532,43 @@ fun resolveTopLevelPropertyNativeNameByShortName(name: String, file: KtFile): St
  * Returns `false` when [transpilerClassLoader] is not set, [callee] is not an
  * explicit import, or the class is a real instantiable class.
  */
-fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
+fun isValueClassOrTypealias(
+    callee: String,
+    file: KtFile,
+): Boolean {
     if (transpilerClassLoader.get() == null) return false
     val fqn = resolveFqn(callee, file) ?: return false
     // Cache keyed by fqn: the class structure is determined by the classpath, which
     // doesn't change during a dev session. The `isExplicitlyImported` check below
     // depends on the file, but for a given fqn the answer is the same across files.
     isValueClassByFqnCache[fqn]?.let { return it }
-    val result = try {
-        val cls = forName(fqn)
-        if (cls != null) {
-            cls.methods.any { m ->
-                m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+    val result =
+        try {
+            val cls = forName(fqn)
+            if (cls != null) {
+                cls.methods.any { m ->
+                    m.name == "constructor-impl" &&
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers)
+                }
+            } else {
+                // Class not found on the classpath.  Only treat it as a typealias when the callee
+                // was explicitly imported — this prevents source-defined classes (Counter, Animal,
+                // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
+                val isExplicitlyImported =
+                    file.importDirectives.any { importDirective ->
+                        !importDirective.isAllUnder &&
+                            importDirective.importedFqName?.shortName()?.asString() == callee
+                    }
+                if (!isExplicitlyImported) {
+                    false
+                } else {
+                    forNameOrPropertyType(fqn) == null
+                }
             }
-        } else {
-            // Class not found on the classpath.  Only treat it as a typealias when the callee
-            // was explicitly imported — this prevents source-defined classes (Counter, Animal,
-            // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
-            val isExplicitlyImported = file.importDirectives.any { importDirective ->
-                !importDirective.isAllUnder &&
-                    importDirective.importedFqName?.shortName()?.asString() == callee
-            }
-            if (!isExplicitlyImported) false
-            else forNameOrPropertyType(fqn) == null
+        } catch (_: Throwable) {
+            false
         }
-    } catch (_: Throwable) {
-        false
-    }
     isValueClassByFqnCache[fqn] = result
     return result
 }
@@ -534,7 +584,10 @@ fun isValueClassOrTypealias(callee: String, file: KtFile): Boolean {
  * Returns `null` when the class or method cannot be found, or when the return
  * type is `void` or `Object` (too generic to be useful for type inference).
  */
-fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String): String? {
+fun resolveMethodReturnTypeFromClasspath(
+    className: String,
+    methodName: String,
+): String? {
     val key = className to methodName
     val cached = resolveMethodReturnTypeCache[key]
     if (cached != null) return cached.orElse(null)
@@ -543,12 +596,17 @@ fun resolveMethodReturnTypeFromClasspath(className: String, methodName: String):
     return result
 }
 
-private fun resolveMethodReturnTypeFromClasspathUncached(className: String, methodName: String): String? {
+private fun resolveMethodReturnTypeFromClasspathUncached(
+    className: String,
+    methodName: String,
+): String? {
     // forNameOrPropertyType handles both direct classes AND top-level properties.
     val clazz = forNameOrPropertyType(className) ?: return null
     return try {
         // Match exact name OR the value-class-mangled name (e.g. `getPlayer-A9Ka7jM`).
-        val method = clazz.methods.firstOrNull { it.name == methodName || it.name.startsWith("$methodName-") } ?: return null
+        val method =
+            clazz.methods.firstOrNull { it.name == methodName || it.name.startsWith("$methodName-") }
+                ?: return null
         val returnType = method.returnType
         if (returnType == Void.TYPE || returnType == Any::class.java) return null
         // Return the canonical name (e.g. "com.example.Foo") so that subsequent
@@ -586,13 +644,17 @@ fun resolveNativeName(
                     return getterNativeName.substringBefore('(')
                 }
             }
-        } else if (resolved is KtNamedFunction || resolved is KtClass || resolved is org.jetbrains.kotlin.psi.KtParameter) {
+        } else if (resolved is KtNamedFunction || resolved is KtClass ||
+            resolved is org.jetbrains.kotlin.psi.KtParameter
+        ) {
             (resolved as? KtAnnotated)?.nativeName()?.let { return it }
         }
     } else if (file != null) {
         // If we don't have a resolved declaration, try to find it in the file (for local external functions)
-        val localDecl = file.declarations.filterIsInstance<KtNamedDeclaration>()
-            .find { it.name == name }
+        val localDecl =
+            file.declarations
+                .filterIsInstance<KtNamedDeclaration>()
+                .find { it.name == name }
         if (localDecl != null) {
             (localDecl as? KtAnnotated)?.nativeName()?.let { return it }
         }
@@ -610,7 +672,7 @@ fun resolveNativeName(
             val lastDot = fqn.lastIndexOf('.')
             val pkg = if (lastDot != -1) fqn.substring(0, lastDot) else ""
             val member = if (lastDot != -1) fqn.substring(lastDot + 1) else fqn
-            
+
             // 1. Try to resolve as a member of a class (e.g. if pkg is a real class)
             if (pkg.isNotEmpty()) {
                 resolveNativeNameFromClasspath(pkg, member, useSiteTarget)?.let { return it }
@@ -626,33 +688,51 @@ fun resolveNativeName(
             } else {
                 // Fallback for non-URLClassLoader: use class.path system property.
                 val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-                val urls = System.getProperty("java.class.path")
-                    ?.split(JFile.pathSeparator)
-                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                    ?: emptyList()
+                val urls =
+                    System
+                        .getProperty("java.class.path")
+                        ?.split(JFile.pathSeparator)
+                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                        ?: emptyList()
                 for (url in urls) {
                     val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-                    val classFiles = if (root.isFile) {
-                        runCatching {
-                            JarFile(root).use { jar ->
-                                jar.entries().toList()
-                                    .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                                    .map { entry ->
-                                        val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                                    }
-                            }
-                        }.getOrDefault(emptyList())
-                    } else if (root.isDirectory) {
-                        val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                        pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
-                            ?.map { f ->
-                                val simpleName = f.name.removeSuffix(".class")
-                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                            } ?: emptyList()
-                    } else emptyList()
+                    val classFiles =
+                        if (root.isFile) {
+                            runCatching {
+                                JarFile(root).use { jar ->
+                                    jar
+                                        .entries()
+                                        .toList()
+                                        .filter {
+                                            it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") &&
+                                                !it.name.removePrefix(pkgSlash).contains('/')
+                                        }.map { entry ->
+                                            val simpleName =
+                                                entry.name
+                                                    .removePrefix(
+                                                        pkgSlash,
+                                                    ).removeSuffix(".class")
+                                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                                        }
+                                }
+                            }.getOrDefault(emptyList())
+                        } else if (root.isDirectory) {
+                            val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
+                            pkgDir
+                                .listFiles { _, name -> name.endsWith("Kt.class") }
+                                ?.map { f ->
+                                    val simpleName = f.name.removeSuffix(".class")
+                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                                } ?: emptyList()
+                        } else {
+                            emptyList()
+                        }
                     for (fullKtClassName in classFiles) {
-                        resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
+                        resolveNativeNameFromClasspath(
+                            fullKtClassName,
+                            member,
+                            useSiteTarget,
+                        )?.let { return it }
                     }
                 }
             }
@@ -787,7 +867,7 @@ fun resolveFqn(
             return fqn
         }
     }
-    
+
     // 2. Current package
     val pkg = file.packageFqName.asString()
     val currentPackageFqn = if (pkg.isNotEmpty()) "$pkg.$shortName" else shortName
@@ -795,7 +875,7 @@ fun resolveFqn(
     if (existsOnClasspath(currentPackageFqn)) {
         return currentPackageFqn
     }
-    
+
     // 3. Star imports
     for (import in file.importDirectives) {
         if (!import.isAllUnder) continue
@@ -824,52 +904,66 @@ private fun existsOnClasspath(fqn: String): Boolean {
 private fun existsOnClasspathUncached(fqn: String): Boolean {
     // Check if it's a real class first
     if (forNameOrPropertyType(fqn) != null) return true
-    
+
     // Check if it's a top-level function in any *Kt class in that package
     val lastDot = fqn.lastIndexOf('.')
     val pkg = if (lastDot != -1) fqn.substring(0, lastDot) else ""
     val member = if (lastDot != -1) fqn.substring(lastDot + 1) else fqn
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-    val ktClasses: List<String> = if (cl is URLClassLoader) {
-        classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
-    } else {
-        val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-        val urls = System.getProperty("java.class.path")
-            ?.split(JFile.pathSeparator)
-            ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-            ?: emptyList()
-        urls.flatMap { url ->
-            val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
-            if (root.isFile) {
-                runCatching {
-                    JarFile(root).use { jar ->
-                        jar.entries().toList()
-                            .filter { it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") && !it.name.removePrefix(pkgSlash).contains('/') }
-                            .map { entry ->
-                                val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                            }
-                    }
-                }.getOrDefault(emptyList())
-            } else if (root.isDirectory) {
-                val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                pkgDir.listFiles { _, name -> name.endsWith("Kt.class") }
-                    ?.map { f ->
-                        val simpleName = f.name.removeSuffix(".class")
-                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                    } ?: emptyList()
-            } else emptyList()
+    val ktClasses: List<String> =
+        if (cl is URLClassLoader) {
+            classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+        } else {
+            val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
+            val urls =
+                System
+                    .getProperty("java.class.path")
+                    ?.split(JFile.pathSeparator)
+                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                    ?: emptyList()
+            urls.flatMap { url ->
+                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
+                if (root.isFile) {
+                    runCatching {
+                        JarFile(root).use { jar ->
+                            jar
+                                .entries()
+                                .toList()
+                                .filter {
+                                    it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") &&
+                                        !it.name.removePrefix(pkgSlash).contains('/')
+                                }.map { entry ->
+                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                                }
+                        }
+                    }.getOrDefault(emptyList())
+                } else if (root.isDirectory) {
+                    val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
+                    pkgDir
+                        .listFiles { _, name -> name.endsWith("Kt.class") }
+                        ?.map { f ->
+                            val simpleName = f.name.removeSuffix(".class")
+                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                        } ?: emptyList()
+                } else {
+                    emptyList()
+                }
+            }
         }
-    }
-    
+
     for (fullKtClassName in ktClasses) {
         val clazz = forName(fullKtClassName) ?: continue
-        if (clazz.methods.any { it.name == member || it.name.startsWith("$member-") || it.name == "get${member.replaceFirstChar { it.uppercaseChar() }}" }) {
+        if (clazz.methods.any {
+                it.name == member || it.name.startsWith("$member-") ||
+                    it.name == "get${member.replaceFirstChar { it.uppercaseChar() }}"
+            }
+        ) {
             return true
         }
     }
-    
+
     return false
 }
 
@@ -925,9 +1019,11 @@ private fun namedOrPositionalStringArg(
             ?.text
     }
     // Fall back to positional argument at [position] when no name is given.
-    val positional = entry.valueArguments.getOrNull(position)
-        ?.takeIf { it.getArgumentName() == null }
-        ?: return null
+    val positional =
+        entry.valueArguments
+            .getOrNull(position)
+            ?.takeIf { it.getArgumentName() == null }
+            ?: return null
     return (positional.getArgumentExpression() as? KtStringTemplateExpression)
         ?.entries
         ?.firstOrNull()

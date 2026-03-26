@@ -17,8 +17,10 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * only handles the singleton (non-companion) case.
  */
 object JsObjectTranspiler : KtObjectTranspiler {
-
-    override fun transpileObjectDeclaration(element: KtObjectDeclaration, context: TranspilerContext) {
+    override fun transpileObjectDeclaration(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
         val writer = context.writer as? JsWriter ?: return
         val name = element.name ?: return
 

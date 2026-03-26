@@ -172,10 +172,17 @@ object KtoxTranspileRunner {
             // build.  This is purely mechanical (rename .kt → .<ext>) and identical
             // for every language, so it lives here rather than in each WorkAction.
             for (removed in filesToRemove) {
-                val relativePath = KtoxTranspileTask.resolveRelativePath(
-                    removed, params.sourceDirs, params.rootNamespace,
-                )
-                val staleFile = File(outDir, relativePath.removeSuffix(".kt") + ".${params.outputFileExtension}")
+                val relativePath =
+                    KtoxTranspileTask.resolveRelativePath(
+                        removed,
+                        params.sourceDirs,
+                        params.rootNamespace,
+                    )
+                val staleFile =
+                    File(
+                        outDir,
+                        relativePath.removeSuffix(".kt") + ".${params.outputFileExtension}",
+                    )
                 if (staleFile.exists() && !staleFile.delete()) {
                     logger.warn("[ktox] Failed to delete stale output file: ${staleFile.absolutePath}")
                 }
@@ -185,14 +192,15 @@ object KtoxTranspileRunner {
             // When the filter list is non-empty, only files whose declared package
             // starts with one of the listed prefixes are passed to doTranspile.
             // This is identical across all languages so it belongs here in the runner.
-            val filteredFilesToProcess: Set<File> = if (params.includePackages.isEmpty()) {
-                filesToProcess
-            } else {
-                filesToProcess.filterTo(mutableSetOf()) { file ->
-                    val pkg = parsedFiles[file]?.packageFqName?.asString() ?: ""
-                    params.includePackages.any { pkg.startsWith(it) }
+            val filteredFilesToProcess: Set<File> =
+                if (params.includePackages.isEmpty()) {
+                    filesToProcess
+                } else {
+                    filesToProcess.filterTo(mutableSetOf()) { file ->
+                        val pkg = parsedFiles[file]?.packageFqName?.asString() ?: ""
+                        params.includePackages.any { pkg.startsWith(it) }
+                    }
                 }
-            }
 
             // Step 3 — Language-specific transpilation.
             // Delegated to the WorkAction via the doTranspile lambda so that each
@@ -202,12 +210,12 @@ object KtoxTranspileRunner {
             // Step 4 — Library descriptor generation.
             // Collect the output paths of all auto-transpiled @KtoxLibrarySource
             // files and write (or update) the META-INF descriptor.
-            val autoTranspilePaths = parsedFiles
-                .filterValues { ktFile ->
-                    ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
-                }
-                .keys
-                .map { file -> relativeOutputPath(file, params) }
+            val autoTranspilePaths =
+                parsedFiles
+                    .filterValues { ktFile ->
+                        ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
+                    }.keys
+                    .map { file -> relativeOutputPath(file, params) }
 
             val allLibraryPaths = explicitLibraryPaths + autoTranspilePaths
             if (allLibraryPaths.isNotEmpty()) {
@@ -270,29 +278,35 @@ object KtoxTranspileRunner {
                 val outFile = File(outDir, outPath)
                 val shouldCopy = !outFile.exists() || !params.incremental || file in params.changedFiles
                 if (shouldCopy) {
-                    val resolved = KtoxLibrarySources.resolveSourceFile(
-                        source = entry.second,
-                        kotlinSourceFile = file,
-                        classpath = params.classpath,
-                        downloadCacheDir = params.temporaryDir,
-                    )
+                    val resolved =
+                        KtoxLibrarySources.resolveSourceFile(
+                            source = entry.second,
+                            kotlinSourceFile = file,
+                            classpath = params.classpath,
+                            downloadCacheDir = params.temporaryDir,
+                        )
                     if (resolved != null) {
                         outFile.parentFile?.mkdirs()
                         resolved.copyTo(outFile, overwrite = true)
-                        logger.info("[ktox] Copied library source ${file.name} -> ${outFile.relativeTo(outDir)}")
+                        logger.info(
+                            "[ktox] Copied library source ${file.name} -> ${outFile.relativeTo(outDir)}",
+                        )
                     } else {
-                        logger.warn("[ktox] Could not resolve KtoxLibrarySource '${entry.second}' for ${file.name}")
+                        logger.warn(
+                            "[ktox] Could not resolve KtoxLibrarySource '${entry.second}' for ${file.name}",
+                        )
                     }
                 }
             }
             // source="" → auto-transpile; not in filesToSkip, falls through to doTranspile
         }
 
-        val filesToProcess: Set<File> = if (params.incremental) {
-            (params.changedFiles - filesToSkip)
-        } else {
-            (parsedFiles.keys - filesToSkip)
-        }
+        val filesToProcess: Set<File> =
+            if (params.incremental) {
+                (params.changedFiles - filesToSkip)
+            } else {
+                (parsedFiles.keys - filesToSkip)
+            }
 
         return FileSets(filesToProcess, params.removedFiles, explicitLibraryPaths)
     }
@@ -333,21 +347,32 @@ object KtoxTranspileRunner {
         val descriptorFile = File(libResDir, KtoxLibrarySources.descriptorResourcePath(languageType))
         descriptorFile.parentFile?.mkdirs()
         val sb = StringBuilder()
-        sb.appendLine("# ktox ${languageType.id} library sources — auto-generated by transpile${languageType.id.replaceFirstChar { it.uppercaseChar() }}")
+        sb.appendLine(
+            "# ktox ${languageType.id} library sources — auto-generated by transpile${languageType.id.replaceFirstChar {
+                it
+                    .uppercaseChar()
+            }}",
+        )
         sb.appendLine("# Format: <output-relative-path>=<classpath-resource-path>")
         for (outputPath in libraryOutputPaths.sorted()) {
             val normalised = outputPath.replace('\\', '/')
             sb.appendLine("$normalised=$normalised")
         }
         descriptorFile.writeText(sb.toString())
-        logger.lifecycle("[ktox] Generated ${languageType.id} library descriptor with ${libraryOutputPaths.size} source(s)")
+        logger.lifecycle(
+            "[ktox] Generated ${languageType.id} library descriptor with ${libraryOutputPaths.size} source(s)",
+        )
     }
 
     /**
      * Resolves the output file path relative to the output directory for the
      * given [sourceFile], stripping [Params.rootNamespace] and replacing `.kt`.
      */
-    fun relativeOutputPath(sourceFile: File, params: Params): String =
-        KtoxTranspileTask.resolveRelativePath(sourceFile, params.sourceDirs, params.rootNamespace)
+    fun relativeOutputPath(
+        sourceFile: File,
+        params: Params,
+    ): String =
+        KtoxTranspileTask
+            .resolveRelativePath(sourceFile, params.sourceDirs, params.rootNamespace)
             .removeSuffix(".kt") + ".${params.outputFileExtension}"
 }

@@ -28,7 +28,6 @@ class KotlinToJsWatchSession(
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
-
     private val transpiler = KotlinToJsTranspiler(classpath, useV8 = useV8)
 
     /**
@@ -106,15 +105,26 @@ class KotlinToJsWatchSession(
             val allParsedFiles = fileCache.values.map { it.second }
             val ktFile = fileCache[file.absolutePath]?.second ?: return
 
-            val result = withTranspilerClassLoader(transpiler.classpathClassLoader) {
-                if (useV8) {
-                    V8JsFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allParsedFiles)
-                        .transpileWithMapping()
-                } else {
-                    JsFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allParsedFiles)
-                        .transpileWithMapping()
+            val result =
+                withTranspilerClassLoader(transpiler.classpathClassLoader) {
+                    if (useV8) {
+                        V8JsFileTranspiler(
+                            ktFile,
+                            skipImportPackages,
+                            rootNamespace,
+                            symbolIndex,
+                            allParsedFiles,
+                        ).transpileWithMapping()
+                    } else {
+                        JsFileTranspiler(
+                            ktFile,
+                            skipImportPackages,
+                            rootNamespace,
+                            symbolIndex,
+                            allParsedFiles,
+                        ).transpileWithMapping()
+                    }
                 }
-            }
 
             if (result.content.isNotBlank()) {
                 val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")

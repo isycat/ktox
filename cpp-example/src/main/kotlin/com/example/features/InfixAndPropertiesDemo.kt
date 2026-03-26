@@ -12,7 +12,10 @@ package com.example.features
 // Infix functions
 // -----------------------------------------------------------------------
 
-class Vector2(val x: Int, val y: Int) {
+class Vector2(
+    val x: Int,
+    val y: Int,
+) {
     /** Dot-product demonstrated as an infix function. */
     infix fun dot(other: Vector2): Int = x * other.x + y * other.y
 
@@ -40,7 +43,10 @@ fun demoInfix(): String {
 // Properties with explicit getters
 // -----------------------------------------------------------------------
 
-class Rectangle(val width: Int, val height: Int) {
+class Rectangle(
+    val width: Int,
+    val height: Int,
+) {
     /** Computed getter — no backing field. */
     val area: Int get() = width * height
 
@@ -53,7 +59,9 @@ class Rectangle(val width: Int, val height: Int) {
     /** var property with getter and setter using the backing field. */
     var label: String = ""
         get() = field.uppercase()
-        set(value) { field = value.trim() }
+        set(value) {
+            field = value.trim()
+        }
 }
 
 fun demoPropertyGetters(): String {
@@ -71,22 +79,23 @@ fun demoPropertySetter(): String {
 // when with block body branches
 // -----------------------------------------------------------------------
 
-fun demoWhenBlock(n: Int): String {
-    return when (n) {
+fun demoWhenBlock(n: Int): String =
+    when (n) {
         1 -> {
             val msg = "one"
             msg
         }
+
         2 -> {
             val msg = "two"
             msg
         }
+
         else -> {
             val msg = "other"
             msg
         }
     }
-}
 
 fun demoWhenBlockStatement(n: Int): String {
     var result = "none"
@@ -95,6 +104,7 @@ fun demoWhenBlockStatement(n: Int): String {
             val base = "zero"
             result = base
         }
+
         else -> {
             val base = "nonzero"
             result = "$base($n)"
@@ -109,19 +119,21 @@ fun demoWhenBlockStatement(n: Int): String {
 
 /** Block body whose value is the last expression (used via run { }). */
 fun demoImplicitReturn(): Int {
-    val result = run {
-        val a = 10
-        val b = 20
-        a + b
-    }
+    val result =
+        run {
+            val a = 10
+            val b = 20
+            a + b
+        }
     return result
 }
 
 /** Implicit return inside a let lambda with multiple statements. */
 fun demoImplicitReturnLambda(): String {
-    val value = "  kotlin  ".let {
-        val trimmed = it.trim()
-        trimmed.uppercase()
-    }
+    val value =
+        "  kotlin  ".let {
+            val trimmed = it.trim()
+            trimmed.uppercase()
+        }
     return value
 }

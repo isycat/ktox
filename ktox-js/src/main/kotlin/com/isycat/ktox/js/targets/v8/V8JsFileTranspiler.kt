@@ -22,6 +22,5 @@ open class V8JsFileTranspiler(
     symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
 ) : JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles) {
-
     override val moduleSystem: JsModuleSystem = JsModuleSystem.None
 }

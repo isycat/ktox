@@ -32,21 +32,34 @@ interface Describable {
 }
 
 /** Class implementing an interface. */
-class Product(val name: String, val price: Int) : Describable {
-    override fun describe(): String = "${name}: ${price}"
+class Product(
+    val name: String,
+    val price: Int,
+) : Describable {
+    override fun describe(): String = "$name: $price"
 }
 
 /** Generic container — transpiles to a C++ `template <typename T> struct Box`. */
-class Box<T>(val value: T) {
+class Box<T>(
+    val value: T,
+) {
     fun get(): T = value
 }
 
 /** Class with a companion object providing factory methods. */
-class Config(val host: String, val port: Int) {
+class Config(
+    val host: String,
+    val port: Int,
+) {
     companion object {
         val DEFAULT_PORT = 8080
+
         fun defaultConfig(): Config = Config("localhost", 8080)
-        fun custom(host: String, port: Int): Config = Config(host, port)
+
+        fun custom(
+            host: String,
+            port: Int,
+        ): Config = Config(host, port)
     }
 }
 

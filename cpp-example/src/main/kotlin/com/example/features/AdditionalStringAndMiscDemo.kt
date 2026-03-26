@@ -88,8 +88,9 @@ fun demoPair(): Int {
 }
 
 fun demoWith(): Int {
-    val result = with(42) {
-        this * 2
-    }
+    val result =
+        with(42) {
+            this * 2
+        }
     return result
 }

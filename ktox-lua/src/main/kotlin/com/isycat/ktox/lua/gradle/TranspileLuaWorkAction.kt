@@ -76,25 +76,38 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 // Build the cross-file symbol index from ALL parsed files so that
                 // cross-file require() paths remain correct even during incremental
                 // runs where only a subset of files is being re-transpiled.
-                val symbolIndex = transpiler.buildSymbolIndexFromParsed(
-                    parsedFiles.entries.map { (f, ktf) -> f to ktf },
-                    sourceDirs,
-                    rootPkg,
-                )
+                val symbolIndex =
+                    transpiler.buildSymbolIndexFromParsed(
+                        parsedFiles.entries.map { (f, ktf) -> f to ktf },
+                        sourceDirs,
+                        rootPkg,
+                    )
 
                 // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        val relativePath = KtoxTranspileTask.resolveRelativePath(sourceFile, sourceDirs, rootPkg)
+                        val relativePath =
+                            KtoxTranspileTask.resolveRelativePath(
+                                sourceFile,
+                                sourceDirs,
+                                rootPkg,
+                            )
                         // The system property overrides the Gradle config for CI environments
                         // where annotations should be disabled globally without editing build scripts.
                         val effectiveEmitAnnotations =
                             System.getProperty("ktox.lua.emitLuaLsAnnotations")?.let { it != "false" }
                                 ?: p.emitLuaLsAnnotations.get()
-                        val result = transpiler.transpileWithMapping(
-                            ktFile, skipPackages, rootPkg, symbolIndex, relativePath, allParsedList, effectiveEmitAnnotations,
-                        )
+                        val result =
+                            transpiler.transpileWithMapping(
+                                ktFile,
+                                skipPackages,
+                                rootPkg,
+                                symbolIndex,
+                                relativePath,
+                                allParsedList,
+                                effectiveEmitAnnotations,
+                            )
                         if (result.content.isNotBlank()) {
                             val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
                             val outFile = File(outDir, luaRelative)

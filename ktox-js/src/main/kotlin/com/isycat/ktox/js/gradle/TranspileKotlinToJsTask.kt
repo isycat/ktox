@@ -10,9 +10,10 @@ import org.gradle.work.DisableCachingByDefault
 import org.gradle.workers.WorkQueue
 import java.io.File
 
-@DisableCachingByDefault(because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs")
+@DisableCachingByDefault(
+    because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs",
+)
 abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
-
     override val languageType: LanguageType = LanguageType.JS
     override val outputFileExtension: String = "js"
 
@@ -50,4 +51,3 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
         }
     }
 }
-

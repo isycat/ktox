@@ -35,7 +35,8 @@ kotlin {
 }
 
 tasks.register<Exec>("docs") {
-    description = "Serves the ktox-panorama documentation locally using mkdocs. Requires mkdocs to be installed."
+    description =
+        "Serves the ktox-panorama documentation locally using mkdocs. Requires mkdocs to be installed."
     workingDir = projectDir
     commandLine("python3", "-m", "mkdocs", "serve")
 }

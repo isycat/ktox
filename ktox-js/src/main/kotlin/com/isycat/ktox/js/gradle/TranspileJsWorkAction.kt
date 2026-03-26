@@ -56,7 +56,14 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                 filesToProcess.forEach { ktFile ->
                     try {
                         val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
-                        val result = transpiler.transpileWithMapping(ktFile, skipPackages, rootPkg, symbolIndex, allKtFiles)
+                        val result =
+                            transpiler.transpileWithMapping(
+                                ktFile,
+                                skipPackages,
+                                rootPkg,
+                                symbolIndex,
+                                allKtFiles,
+                            )
                         if (result.content.isNotBlank()) {
                             val jsRelative = relativePath.removeSuffix(".kt") + ".js"
                             val outFile = File(outDir, jsRelative)

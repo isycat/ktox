@@ -104,20 +104,20 @@ fun KtExpression?.extractNullSafeChain(): NullSafeChain? {
  */
 fun KtCallExpression.isConstructorCall(): Boolean {
     if (isKnownConstructorCall()) return true
-    
+
     // 1. Try to resolve the symbol to be certain.
     val callee = calleeExpression as? KtNameReferenceExpression ?: return false
     val name = callee.getReferencedName()
-    
+
     // We need the file transpiler context to resolve symbols properly.
     // If it's not available (e.g. from tests or simple PSI usage), we fall back to naming.
     val file = this.containingKtFile
     // This is a bit of a hack to get the transpiler if we're in the middle of transpilation
-    // but the transpiler isn't passed everywhere. 
+    // but the transpiler isn't passed everywhere.
     // In a real project, we'd have a BindingContext or similar.
     // For ktox, we can try to look at the project's allFiles if they were somehow attached.
     // But since this is a utility, we might have to rely on the heuristic if resolution fails.
-    
+
     // 2. Naming-based heuristic (fallback): a call is considered a constructor call
     // if its callee name starts with an uppercase letter, UNLESS it's a known non-constructor.
     return name.isNotEmpty() && name[0].isUpperCase()
@@ -186,10 +186,11 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
             // parameters (Kotlin's implicit `it`) OR when the single explicit parameter is
             // named `it` but has no type annotation (e.g. `{ it -> it.prop }`).
             val isImplicitIt = varName == "it" && current.valueParameters.isEmpty()
-            val isExplicitItNoType = varName == "it" &&
-                current.valueParameters.size == 1 &&
-                current.valueParameters[0].name == "it" &&
-                current.valueParameters[0].typeReference == null
+            val isExplicitItNoType =
+                varName == "it" &&
+                    current.valueParameters.size == 1 &&
+                    current.valueParameters[0].name == "it" &&
+                    current.valueParameters[0].typeReference == null
             if (isImplicitIt || isExplicitItNoType) {
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
@@ -251,12 +252,16 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
  *
  * Returns the simple class name of the return type, or `null` when it cannot be resolved.
  */
-private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpression): String? {
+private fun inferReturnTypeFromMethodCall(
+    prop: KtProperty,
+    context: KtExpression,
+): String? {
     // Strip any trailing !! (not-null assertion) before inspecting the initializer structure.
     val dotExpr = stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression ?: return null
     val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
     val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
-    val receiverName = (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    val receiverName =
+        (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
 
     // When the receiver is a local variable, resolve its declared type; when it is an
     // imported object or class (not a local variable) fall back to using the receiver
@@ -264,17 +269,18 @@ private fun inferReturnTypeFromMethodCall(prop: KtProperty, context: KtExpressio
     val receiverType = context.resolveLocalVariableType(receiverName) ?: receiverName
 
     val file = context.containingKtFile
-    val receiverFqn = run {
-        // If resolveLocalVariableType already returned a fully-qualified name
-        // (contains a '.'), use it directly to avoid prepending the file package.
-        if (receiverType.contains('.')) return@run receiverType
-        for (import in file.importDirectives) {
-            val importFqn = import.importedFqName?.asString() ?: continue
-            if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return@run importFqn
+    val receiverFqn =
+        run {
+            // If resolveLocalVariableType already returned a fully-qualified name
+            // (contains a '.'), use it directly to avoid prepending the file package.
+            if (receiverType.contains('.')) return@run receiverType
+            for (import in file.importDirectives) {
+                val importFqn = import.importedFqName?.asString() ?: continue
+                if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return@run importFqn
+            }
+            val pkg = file.packageFqName.asString()
+            if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
         }
-        val pkg = file.packageFqName.asString()
-        if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
-    }
 
     return resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
 }
@@ -316,11 +322,12 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
  */
 private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
     val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
-    val callExpr: KtCallExpression = when (val p = lambdaExpr.parent) {
-        is KtLambdaArgument -> p.parent as? KtCallExpression
-        is KtValueArgumentList -> p.parent as? KtCallExpression
-        else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
-    } ?: return null
+    val callExpr: KtCallExpression =
+        when (val p = lambdaExpr.parent) {
+            is KtLambdaArgument -> p.parent as? KtCallExpression
+            is KtValueArgumentList -> p.parent as? KtCallExpression
+            else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
+        } ?: return null
     val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
     val fromCast = findElementTypeInChain(dotExpr.receiverExpression)
     if (fromCast != null) return fromCast
@@ -338,10 +345,12 @@ private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
  */
 private fun findElementTypeInChain(expr: KtExpression): String? {
     if (expr !is KtDotQualifiedExpression) return null
-    val selector = expr.selectorExpression as? KtCallExpression
-        ?: return findElementTypeInChain(expr.receiverExpression)
-    val lambda = selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
-        ?: (selector.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
+    val selector =
+        expr.selectorExpression as? KtCallExpression
+            ?: return findElementTypeInChain(expr.receiverExpression)
+    val lambda =
+        selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: (selector.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
     if (lambda != null) {
         val body = lambda.functionLiteral.bodyExpression
         if (body != null && body.statements.size == 1) {
@@ -365,23 +374,34 @@ private fun findElementTypeInChain(expr: KtExpression): String? {
  * Handles simple cases like `getActivePlayers()` where the source function has an
  * explicit return type of `List<PlayerController>` — returns `PlayerController`.
  */
-private fun inferElementTypeFromCallReceiver(receiver: KtExpression, context: KtExpression): String? {
+private fun inferElementTypeFromCallReceiver(
+    receiver: KtExpression,
+    context: KtExpression,
+): String? {
     // Handle direct function call: getActivePlayers()
-    val funcName = when (receiver) {
-        is KtCallExpression -> (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        is KtDotQualifiedExpression -> {
-            // Handle dotted call as last step: foo.getActivePlayers()
-            (receiver.selectorExpression as? KtCallExpression)
-                ?.calleeExpression
-                ?.let { (it as? KtNameReferenceExpression)?.getReferencedName() }
-        }
-        else -> null
-    } ?: return null
+    val funcName =
+        when (receiver) {
+            is KtCallExpression -> {
+                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            }
+
+            is KtDotQualifiedExpression -> {
+                // Handle dotted call as last step: foo.getActivePlayers()
+                (receiver.selectorExpression as? KtCallExpression)
+                    ?.calleeExpression
+                    ?.let { (it as? KtNameReferenceExpression)?.getReferencedName() }
+            }
+
+            else -> {
+                null
+            }
+        } ?: return null
 
     val file = context.containingKtFile
     for (f in listOf(file)) {
-        val func = f.declarations.filterIsInstance<KtNamedFunction>().find { it.name == funcName }
-            ?: continue
+        val func =
+            f.declarations.filterIsInstance<KtNamedFunction>().find { it.name == funcName }
+                ?: continue
         val returnTypeText = func.typeReference?.text ?: continue
         val elementType = extractCollectionElementType(returnTypeText) ?: continue
         return elementType
@@ -398,10 +418,17 @@ private fun extractCollectionElementType(typeText: String): String? {
     val closeAngle = typeText.lastIndexOf('>')
     if (openAngle < 0 || closeAngle <= openAngle) return null
     val baseName = typeText.substring(0, openAngle).trim()
-    val collectionBases = setOf(
-        "List", "MutableList", "Collection", "MutableCollection",
-        "Iterable", "Sequence", "Set", "MutableSet",
-    )
+    val collectionBases =
+        setOf(
+            "List",
+            "MutableList",
+            "Collection",
+            "MutableCollection",
+            "Iterable",
+            "Sequence",
+            "Set",
+            "MutableSet",
+        )
     if (baseName !in collectionBases) return null
     return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
 }
@@ -528,9 +555,10 @@ fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?):
     if (ownerClass == null) return null
     val leftExpr = left as? KtNameReferenceExpression ?: return null
     val propName = leftExpr.getReferencedName()
-    val prop = ownerClass.declarations
-        .filterIsInstance<KtProperty>()
-        .find { it.name == propName && !it.isLocal } ?: return null
+    val prop =
+        ownerClass.declarations
+            .filterIsInstance<KtProperty>()
+            .find { it.name == propName && !it.isLocal } ?: return null
     // Only apply inside init blocks: stop at any named-function or accessor boundary,
     // and also stop if no KtAnonymousInitializer ancestor is found before the class body.
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this.parent
@@ -539,6 +567,7 @@ fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?):
         when {
             // Named function or accessor body → this is NOT an init block context
             current is KtPropertyAccessor || current is KtNamedFunction -> return null
+
             current is KtAnonymousInitializer -> inInitBlock = true
         }
         current = current.parent

@@ -22,7 +22,6 @@ import org.jetbrains.kotlin.psi.KtProperty
  * - The `@ReplaceReferencesWithLiteral` skip is handled by the core [KtPropertyTranspiler.transpile].
  */
 object JsPropertyTranspiler : KtPropertyTranspiler {
-
     override fun transpileProperty(
         element: KtProperty,
         nativeGetName: String?,
@@ -39,7 +38,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             val isStatic = element.parent?.parent is KtObjectDeclaration
             if (isStatic && element.initializer != null) {
                 val name = element.nativeName() ?: element.name ?: return
-                writer.line("static ${name} = ${expr.asExpression(element.initializer!!, context)};")
+                writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
             return
@@ -51,17 +50,23 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
 
         // `by lazy { }` → getter function pattern
         val delegate = element.delegate
-        val isLazyDelegate = delegate?.expression?.let {
-            (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
-        } == true
+        val isLazyDelegate =
+            delegate?.expression?.let {
+                (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
+            } == true
 
         if (isLazyDelegate) {
             val lazyExpr = delegate.expression ?: return
-            val lazyLambda = (lazyExpr as? KtCallExpression)
-                ?.lambdaArguments?.firstOrNull()?.getLambdaExpression()
-                ?: (lazyExpr as? KtCallExpression)
-                    ?.valueArguments?.firstOrNull()?.getArgumentExpression()
-                    as? KtLambdaExpression
+            val lazyLambda =
+                (lazyExpr as? KtCallExpression)
+                    ?.lambdaArguments
+                    ?.firstOrNull()
+                    ?.getLambdaExpression()
+                    ?: (lazyExpr as? KtCallExpression)
+                        ?.valueArguments
+                        ?.firstOrNull()
+                        ?.getArgumentExpression()
+                        as? KtLambdaExpression
             val lazyBody = lazyLambda?.bodyExpression
             writer.line("let __${name}_lazy = null;")
             writer.beginBlock("function get${name.replaceFirstChar { it.uppercaseChar() }}()")

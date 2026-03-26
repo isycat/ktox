@@ -8,4 +8,6 @@ import com.isycat.ktox.lua.CallConstructorClass
  * boundaries.
  */
 @CallConstructorClass
-class CallConstructorLibClass(val value: Int)
+class CallConstructorLibClass(
+    val value: Int,
+)

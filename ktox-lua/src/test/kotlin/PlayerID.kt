@@ -1,2 +1,4 @@
 @JvmInline
-value class PlayerID(val value: Int)
+value class PlayerID(
+    val value: Int,
+)

@@ -34,7 +34,6 @@ import javax.inject.Inject
  * warning.
  */
 abstract class KtoxTranspileTask : DefaultTask() {
-
     @get:Incremental
     @get:InputFiles
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -109,31 +108,37 @@ abstract class KtoxTranspileTask : DefaultTask() {
 
     @TaskAction
     fun execute(inputChanges: InputChanges) {
-        val allSourceFiles = sourceDirectories.asFileTree
-            .matching { it.include("**/*.kt") }
-            .files
+        val allSourceFiles =
+            sourceDirectories.asFileTree
+                .matching { it.include("**/*.kt") }
+                .files
 
-        val changedFiles: Set<File> = if (inputChanges.isIncremental) {
-            inputChanges.getFileChanges(sourceDirectories)
-                .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
-                .map { it.file }
-                .toSet()
-        } else {
-            emptySet()
-        }
+        val changedFiles: Set<File> =
+            if (inputChanges.isIncremental) {
+                inputChanges
+                    .getFileChanges(sourceDirectories)
+                    .filter { it.changeType != ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+            } else {
+                emptySet()
+            }
 
-        val removedFiles: Set<File> = if (inputChanges.isIncremental) {
-            inputChanges.getFileChanges(sourceDirectories)
-                .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
-                .map { it.file }
-                .toSet()
-        } else {
-            emptySet()
-        }
+        val removedFiles: Set<File> =
+            if (inputChanges.isIncremental) {
+                inputChanges
+                    .getFileChanges(sourceDirectories)
+                    .filter { it.changeType == ChangeType.REMOVED && it.file.extension == "kt" }
+                    .map { it.file }
+                    .toSet()
+            } else {
+                emptySet()
+            }
 
-        val workQueue = workerExecutor.classLoaderIsolation { spec ->
-            spec.classpath.from(workerClasspath)
-        }
+        val workQueue =
+            workerExecutor.classLoaderIsolation { spec ->
+                spec.classpath.from(workerClasspath)
+            }
 
         submitWork(workQueue, allSourceFiles, changedFiles, removedFiles, inputChanges.isIncremental)
 

@@ -1,8 +1,8 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -46,7 +46,10 @@ object LuaClassTranspiler : KtClassTranspiler {
      */
     private val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
         mapOf(
-            KotlinInfix.UNARY_PLUS to "__add", // Not really supported as unary in Lua < 5.4 but used by some patterns
+            KotlinInfix.UNARY_PLUS to "__add",
+            // ^ Not really supported as unary in Lua < 5.4 but used by some patterns
+            // FIXME: check this is being handled correctly by transpiler,
+            //  even if we need a version-based behavior switch here
             KotlinInfix.UNARY_MINUS to "__unm",
             KotlinInfix.TO_STRING to "__tostring",
         )
@@ -66,7 +69,8 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?.text
                 ?.substringBefore("(")
 
-        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+        val emitAnnotations =
+            (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
 
         // LuaLS @class annotation
         if (emitAnnotations) {
@@ -150,9 +154,10 @@ object LuaClassTranspiler : KtClassTranspiler {
 
                 is KtProperty -> {
                     val nativeName = resolveNativeName(decl, decl.name ?: "") ?: decl.name
-                    val isLazyDelegate = decl.delegate?.expression?.let {
-                        (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
-                    } == true
+                    val isLazyDelegate =
+                        decl.delegate?.expression?.let {
+                            (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
+                        } == true
                     if (isLazyDelegate) {
                         // `by lazy` → emit hidden backing field for lazy caching
                         writer.line("self.__${decl.name}_lazy = nil")
@@ -195,7 +200,10 @@ object LuaClassTranspiler : KtClassTranspiler {
                 func.hasModifier(KtTokens.OPERATOR_KEYWORD) ||
                     (
                         func.hasModifier(KtTokens.OVERRIDE_KEYWORD) &&
-                            (func.name == KotlinInfix.TO_STRING || func.name == KotlinInfix.EQUALS || func.name == KotlinInfix.HASH_CODE)
+                            (
+                                func.name == KotlinInfix.TO_STRING || func.name == KotlinInfix.EQUALS ||
+                                    func.name == KotlinInfix.HASH_CODE
+                            )
                     )
             } ?: return
 
@@ -313,7 +321,8 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+        val emitAnnotations =
+            (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
         if (emitAnnotations) {
             writer.line("---@class $name")
         }
@@ -352,31 +361,33 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
-        val emitAnnotations = (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
+        val emitAnnotations =
+            (context as? LuaFileTranspiler.LuaTranspilerContext)?.fileTranspiler?.emitLuaLsAnnotations == true
 
         if (emitAnnotations) {
             // Build the list of entry values for the ---@alias annotation.
             // We resolve native names to produce accurate string literal types.
-            val aliasValues = enum.body?.enumEntries?.mapNotNull { entry ->
-                val nativeName = entry.nativeName() ?: entry.name ?: return@mapNotNull null
-                val firstArgExpression =
-                    PsiTreeUtil
-                        .getChildOfType(entry, KtInitializerList::class.java)
-                        ?.children
-                        ?.filterIsInstance<KtSuperTypeCallEntry>()
-                        ?.firstOrNull()
-                        ?.valueArgumentList
-                        ?.arguments
-                        ?.firstOrNull()
-                        ?.getArgumentExpression()
-                if (firstArgExpression != null) {
-                    // Has a constructor arg — emit the expression as a literal type
-                    context.expression(firstArgExpression)
-                } else {
-                    // Default string value — emit as a quoted string literal type
-                    "\"$nativeName\""
-                }
-            } ?: emptyList()
+            val aliasValues =
+                enum.body?.enumEntries?.mapNotNull { entry ->
+                    val nativeName = entry.nativeName() ?: entry.name ?: return@mapNotNull null
+                    val firstArgExpression =
+                        PsiTreeUtil
+                            .getChildOfType(entry, KtInitializerList::class.java)
+                            ?.children
+                            ?.filterIsInstance<KtSuperTypeCallEntry>()
+                            ?.firstOrNull()
+                            ?.valueArgumentList
+                            ?.arguments
+                            ?.firstOrNull()
+                            ?.getArgumentExpression()
+                    if (firstArgExpression != null) {
+                        // Has a constructor arg — emit the expression as a literal type
+                        context.expression(firstArgExpression)
+                    } else {
+                        // Default string value — emit as a quoted string literal type
+                        "\"$nativeName\""
+                    }
+                } ?: emptyList()
 
             if (aliasValues.isNotEmpty()) {
                 writer.line("---@alias $name ${aliasValues.joinToString(" | ")}")
