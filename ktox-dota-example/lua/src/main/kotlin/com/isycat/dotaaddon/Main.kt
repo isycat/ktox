@@ -3,7 +3,6 @@ package com.isycat.dotaaddon
 import com.isycat.dota.lua.CustomUI
 import com.isycat.dota.lua.HeroList
 import com.isycat.dota.lua.PLAYER_CHAT
-import com.isycat.dota.lua.PlayerChat
 import com.isycat.dota.lua.PlayerController
 import com.isycat.dota.lua.PlayerID
 import com.isycat.dota.lua.PlayerResource
@@ -32,52 +31,47 @@ fun main() {
     fun getActivePlayers(): List<PlayerController> =
         (0..PlayerResource.playerCount)
             .filter { PlayerResource.isValidPlayer(it) }
-            .map { PlayerID(it) }
-            .mapNotNull { PlayerResource.getPlayer(it) }
+            .mapNotNull { PlayerResource.getPlayer(PlayerID(it)) }
             .filter { it.isPlayer }
             .filter { it.isAlive }
             .filter { it.assignedHero.isAlive }
 
-    onGameEvent(
-        PLAYER_CHAT,
-        null,
-        { event: PlayerChat ->
-            println("Player ${event.playerid} said: ${event.text}")
-            println("HELLO:) " + getActivePlayers().size)
-            getActivePlayers().forEach {
-                println("alive: ${it.isAlive}")
-                println("PlayerResource: $PlayerResource")
-                println("hero: ${it.assignedHero.unitName}")
-                println("heroAlive: ${it.assignedHero.isAlive}")
-                println("isPlayer: ${it.isPlayer}")
-                println("team: ${it.team}")
-            }
-            val player0 = PlayerResource.getPlayer(event.playerid)!!
-            val p0Team = player0.team
-            createUnitByName(
-                "npc_dota_hero_lich",
-                Vector(0f, 0f, 0f),
-                true,
-                player0.assignedHero,
-                player0,
-                p0Team,
-            )
-            createUnitByName(
-                "npc_dota_hero_antimage",
-                Vector(0f, 0f, 0f),
-                true,
-                player0.assignedHero,
-                player0,
-                p0Team,
-            )
-            createUnitByName(
-                "npc_dota_hero_antimage",
-                Vector(0f, 0f, 0f),
-                true,
-                player0,
-                player0,
-                PlayerResource.getPlayer(event.playerid)?.team!!,
-            )
-        },
-    )
+    onGameEvent(PLAYER_CHAT) { event ->
+        println("Player ${event.playerid} said: ${event.text}")
+        println("HELLO:) " + getActivePlayers().size)
+        getActivePlayers().forEach {
+            println("alive: ${it.isAlive}")
+            println("PlayerResource: $PlayerResource")
+            println("hero: ${it.assignedHero.unitName}")
+            println("heroAlive: ${it.assignedHero.isAlive}")
+            println("isPlayer: ${it.isPlayer}")
+            println("team: ${it.team}")
+        }
+        val player0 = PlayerResource.getPlayer(event.playerid)!!
+        val p0Team = player0.team
+        createUnitByName(
+            "npc_dota_hero_lich",
+            Vector(0f, 0f, 0f),
+            true,
+            player0.assignedHero,
+            player0,
+            p0Team,
+        )
+        createUnitByName(
+            "npc_dota_hero_antimage",
+            Vector(0f, 0f, 0f),
+            true,
+            player0.assignedHero,
+            player0,
+            p0Team,
+        )
+        createUnitByName(
+            "npc_dota_hero_antimage",
+            Vector(0f, 0f, 0f),
+            true,
+            player0,
+            player0,
+            PlayerResource.getPlayer(event.playerid)?.team!!,
+        )
+    }
 }
