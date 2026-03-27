@@ -59,3 +59,7 @@ jobs:
       - name: Build and run cpp-example
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir cpp-example build runCpp
+
+      - name: Build ktox-dota-example
+        if: steps.diffcheck.outputs.empty != 'true'
+        run: ./gradlew --project-dir ktox-dota-example build

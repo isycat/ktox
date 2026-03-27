@@ -12,6 +12,10 @@ pluginManagement {
 // dependencies resolve to local projects rather than published Maven artifacts.
 includeBuild("..")
 
+// Include the ktox-dota-lib build so that `com.isycat:ktox-dota-lib` resolves
+// to the local project rather than requiring a published Maven artifact.
+includeBuild("../ktox-dota-lib")
+
 rootProject.name = "ktox-dota-example"
 
 include(":lua")
