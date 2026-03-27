@@ -393,8 +393,12 @@ class TranspilerRequireTest {
                 self.poTayToe = "potato"
                 return self
             end
-            
-            
+
+            function PoTayToeHaver:toString()
+                return "PoTayToeHaver"
+            end
+            PoTayToeHaver.__tostring = function(a) return a:toString() end
+
             ---@param b Base
             ---@param p PotatoHaver
             function test(b, p)

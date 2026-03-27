@@ -186,6 +186,26 @@ object LuaClassTranspiler : KtClassTranspiler {
             emitDataClassMethods(cls, name, ctorParams, context)
         }
 
+        // Non-data classes: ensure __tostring is always set so Lua's tostring() dispatches
+        // correctly (including for inherited toString via the __index chain).
+        // Classes with `override fun toString()` already get __tostring from emitOperatorMetamethods.
+        // For all others, emit __tostring here; root classes (no superclass) also get a default
+        // toString() so the __tostring wrapper has something safe to call.
+        val hasToStringOverride =
+            cls.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.hasModifier(KtTokens.OVERRIDE_KEYWORD) && it.name == KotlinInfix.TO_STRING }
+                ?: false
+        if (!cls.isData() && !hasToStringOverride) {
+            if (superClass == null) {
+                writer.beginBlock("function $name:toString()")
+                writer.line("return \"$name\"")
+                writer.endBlock()
+            }
+            writer.line("$name.__tostring = function(a) return a:toString() end")
+        }
+
         writer.line()
     }
 
