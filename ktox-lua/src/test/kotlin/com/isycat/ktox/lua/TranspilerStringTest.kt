@@ -416,4 +416,35 @@ class TranspilerStringTest {
         )
         assertContains(lua, "require(\"ktox-lib\")")
     }
+
+    // -------------------------------------------------------------------------
+    // toString support
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `toString on plain value emits ktox_tostring`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String = n.toString()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return ktox_tostring(n)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `safe call toString on nullable emits ktox_tostring guard`() {
+        val lua = transpileSource(
+            """
+            fun test(obj: Any?): String? = obj?.toString()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_tostring(obj)")
+    }
 }

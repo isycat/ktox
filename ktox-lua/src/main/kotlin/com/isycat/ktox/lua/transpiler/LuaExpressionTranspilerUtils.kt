@@ -91,6 +91,8 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                                 ?.takeIf { step.hasDestructuringLambdaArg }
                                 ?: name
                         "($prev ~= nil) and ${ktoxCall(effectiveName, prev, args)} or nil"
+                    } else if (name == "toString" && args.isEmpty()) {
+                        "($prev ~= nil) and ktox_tostring($prev) or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
