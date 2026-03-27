@@ -165,16 +165,6 @@ function ktox_elvis(a, b)
     if a ~= nil then return a else return b end
 end
 
--- Kotlin `toString()`: calls obj:toString() when the method exists, otherwise
--- falls back to Lua's built-in tostring(). This prevents nil errors on objects
--- (e.g. interface implementations) that do not define a toString method.
-function ktox_tostring(obj)
-    if type(obj) == "table" and type(obj.toString) == "function" then
-        return obj:toString()
-    end
-    return tostring(obj)
-end
-
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).

@@ -422,7 +422,7 @@ class TranspilerStringTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `toString on plain value emits ktox_tostring`() {
+    fun `toString on plain value emits tostring`() {
         val lua = transpileSource(
             """
             fun test(n: Int): String = n.toString()
@@ -432,19 +432,19 @@ class TranspilerStringTest {
             lua,
             """
             function test(n)
-                return ktox_tostring(n)
+                return tostring(n)
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `safe call toString on nullable emits ktox_tostring guard`() {
+    fun `safe call toString on nullable emits tostring guard`() {
         val lua = transpileSource(
             """
             fun test(obj: Any?): String? = obj?.toString()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_tostring(obj)")
+        assertContains(lua, "tostring(obj)")
     }
 }

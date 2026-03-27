@@ -162,7 +162,7 @@ class TranspilerNullSafetyTest {
                 local r
                 do
                     local __t0 = (aaa + bbb)
-                    local __t1 = (__t0 ~= nil) and ktox_tostring(__t0) or nil
+                    local __t1 = (__t0 ~= nil) and tostring(__t0) or nil
                     if __t1 ~= nil then
                         r = __t1
                     else
