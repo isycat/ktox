@@ -345,13 +345,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         val name = expression.getReferencedName()
 
-        // Core: @ReplaceReferencesWithLiteral substitution.
-        // The decision that this name should be replaced is annotation-driven and
-        // language-agnostic; only the literal format (quoted/unquoted) varies per language.
+        // Core: @ReplaceReferencesWithLiteral substitution (PSI map – current source files).
         getReplaceReferencesMap()[name]?.let { return renderReplacementLiteral(it) }
 
         // Core: @NativeName resolution via PSI symbol lookup across all source files.
         val resolved = resolveSourceSymbol(name)
+
+        // Core: classpath fallback for @ReplaceReferencesWithLiteral on compiled top-level
+        // properties (i.e. the symbol lives in a compiled dependency, not the current source set).
+        if (resolved == null) {
+            getSourceFile()?.let {
+                resolveTopLevelPropertyReplaceReferencesWithLiteralByShortName(name, it)
+            }?.let { return renderReplacementLiteral(it) }
+        }
+
         val nativeName =
             resolveNativeName(resolved, name, null, null, getSourceFile())
                 // A native name containing '(' is a function-call getter expression (e.g.

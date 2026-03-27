@@ -255,4 +255,52 @@ class TranspilerAnnotationTest {
         assertContains(lua, "local x = CallConstructorLibClass(42)")
         assertFalse(lua.contains("CallConstructorLibClass:new(42)"))
     }
+
+    @Test
+    fun `ReplaceReferencesWithLiteral on classpath dependency property inlines literal`() {
+        // game.PLAYER_CHAT is a compiled property on the test classpath (not a source file),
+        // annotated with @ReplaceReferencesWithLiteral("player_chat").
+        // This test verifies that the annotation is resolved via classpath reflection and the
+        // literal is inlined at every reference site — the same behaviour as for source-defined
+        // @ReplaceReferencesWithLiteral properties.
+        val lua = transpileSource(
+            """
+            import game.PLAYER_CHAT
+
+            fun registerEvent() {
+                listenForEvent(PLAYER_CHAT)
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function registerEvent()
+                listenForEvent("player_chat")
+            end
+        """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `ReplaceReferencesWithLiteral on classpath dependency property not emitted as Lua identifier`() {
+        // When a symbol from the classpath has @ReplaceReferencesWithLiteral, references to it
+        // in Lua statements must use the inlined literal, never the bare Kotlin identifier.
+        val lua = transpileSource(
+            """
+            import game.PLAYER_CHAT
+
+            fun registerEvent() {
+                listenForEvent(PLAYER_CHAT)
+            }
+            """.trimIndent()
+        )
+        // The identifier must not appear unquoted in any Lua expression context.
+        // We exclude occurrences immediately preceded by a quote or slash (as in
+        // ktox_require("game/PLAYER_CHAT")), which are string-literal paths, not identifiers.
+        val bareIdentifierPattern = Regex("""(?<!["/])PLAYER_CHAT""")
+        assertFalse(
+            bareIdentifierPattern.containsMatchIn(lua),
+            "Classpath-replaced symbol must not appear as a bare Lua identifier, got:\n$lua",
+        )
+    }
 }
