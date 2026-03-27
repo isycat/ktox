@@ -20,6 +20,8 @@ import java.io.File as JFile
 private const val NATIVE_NAME = "NativeName"
 private const val NATIVE_NAME_FQN = "com.isycat.ktox.annotations.NativeName"
 private const val REPLACE_REFERENCES_WITH_LITERAL = "ReplaceReferencesWithLiteral"
+private const val REPLACE_REFERENCES_WITH_LITERAL_FQN =
+    "com.isycat.ktox.annotations.ReplaceReferencesWithLiteral"
 private const val KTOX_LIBRARY_SOURCE = "KtoxLibrarySource"
 
 /**
@@ -60,6 +62,16 @@ private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = C
 private val resolveNativeNameFromClasspathCache:
     ConcurrentHashMap<Triple<String, String?, String?>, java.util.Optional<String>> =
     ConcurrentHashMap()
+
+/**
+ * Global cache for [resolveTopLevelPropertyReplaceReferencesWithLiteral] results.
+ *
+ * Keyed by FQN string; uses [java.util.Optional] to distinguish a cached `null`
+ * (no annotation) from an absent entry.  The classpath is fixed for the lifetime
+ * of a Gradle daemon, so caching is safe.
+ */
+private val resolveTopLevelPropertyReplaceReferencesCache:
+    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
 
 /**
  * Global cache for [resolveMethodReturnTypeFromClasspath] results.
@@ -375,6 +387,146 @@ fun AnnotatedElement.nativeName(useSiteTarget: String? = null): String? {
         }
     }
     return null
+}
+
+/**
+ * Read the `@ReplaceReferencesWithLiteral` value from a reflected JVM element,
+ * returning `null` when the annotation is absent.
+ */
+fun AnnotatedElement.replaceReferencesWithLiteralFromReflection(): String? {
+    val annotations = this.annotations
+    for (ann in annotations) {
+        val annClass = ann.annotationClass.java
+        if (annClass.name == REPLACE_REFERENCES_WITH_LITERAL_FQN) {
+            return try {
+                val valueMethod = annClass.getMethod("value")
+                valueMethod.invoke(ann) as? String
+            } catch (e: Exception) {
+                null
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Returns the `@ReplaceReferencesWithLiteral` value on the compiled getter or synthetic
+ * annotations method of a Kotlin top-level property.
+ *
+ * Mirrors [resolveTopLevelPropertyNativeName] but reads `@ReplaceReferencesWithLiteral`
+ * instead of `@NativeName`.  Results are cached in
+ * [resolveTopLevelPropertyReplaceReferencesCache].
+ *
+ * Returns `null` when [fqn] is a class (not a top-level property), when no matching
+ * getter is found, or when the getter has no `@ReplaceReferencesWithLiteral`.
+ */
+fun resolveTopLevelPropertyReplaceReferencesWithLiteral(fqn: String): String? {
+    val cached = resolveTopLevelPropertyReplaceReferencesCache[fqn]
+    if (cached != null) return cached.orElse(null)
+    val result = resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn)
+    resolveTopLevelPropertyReplaceReferencesCache[fqn] = Optional.ofNullable(result)
+    return result
+}
+
+private fun resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn: String): String? {
+    val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
+    val shortName = fqn.substringAfterLast('.')
+    val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
+    val annotationsMethodName = "$getterName\$annotations"
+
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+
+    // Enumerate all (non-inner, non-anonymous) class names in the package.
+    // Two paths: URLClassLoader can be scanned directly; otherwise fall back to
+    // the java.class.path system property (Gradle test worker uses AppClassLoader).
+    val classesToCheck: List<String> =
+        if (cl is URLClassLoader) {
+            classpathClassesForPackage(cl, pkg)
+        } else {
+            val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
+            val urls =
+                System
+                    .getProperty("java.class.path")
+                    ?.split(JFile.pathSeparator)
+                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                    ?: emptyList()
+            val result = mutableListOf<String>()
+            for (url in urls) {
+                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+                if (root.isFile) {
+                    runCatching {
+                        JarFile(root).use { jar ->
+                            jar
+                                .entries()
+                                .toList()
+                                .filter { entry ->
+                                    entry.name.startsWith(pkgSlash) &&
+                                        entry.name.endsWith(".class") &&
+                                        !entry.name.removePrefix(pkgSlash).contains('/') &&
+                                        !entry.name.contains('$')
+                                }.forEach { entry ->
+                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
+                                    result.add(if (pkg.isEmpty()) simpleName else "$pkg.$simpleName")
+                                }
+                        }
+                    }
+                } else if (root.isDirectory) {
+                    val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
+                    pkgDir
+                        .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                        ?.forEach { f ->
+                            val simpleName = f.name.removeSuffix(".class")
+                            result.add(if (pkg.isEmpty()) simpleName else "$pkg.$simpleName")
+                        }
+                }
+            }
+            result
+        }
+
+    for (className in classesToCheck) {
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+
+        val realGetter =
+            runCatching {
+                candidate.methods.firstOrNull { m ->
+                    m.name == getterName &&
+                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        m.parameterCount == 0
+                }
+            }.getOrNull()
+        if (realGetter != null) {
+            realGetter.replaceReferencesWithLiteralFromReflection()?.let { return it }
+
+            val annotationsMethod =
+                runCatching {
+                    candidate.declaredMethods.firstOrNull { m ->
+                        m.name == annotationsMethodName &&
+                            java.lang.reflect.Modifier.isStatic(m.modifiers)
+                    }
+                }.getOrNull()
+            annotationsMethod?.replaceReferencesWithLiteralFromReflection()?.let { return it }
+        }
+    }
+    return null
+}
+
+/**
+ * Resolves `@ReplaceReferencesWithLiteral` for a top-level property identified only by its
+ * short name, using the import directives of [file] to determine the FQN.
+ *
+ * Mirrors [resolveTopLevelPropertyNativeNameByShortName] but for
+ * `@ReplaceReferencesWithLiteral`.
+ *
+ * Returns `null` when [transpilerClassLoader] is not set, when [name] has no resolvable
+ * FQN, or when no `@ReplaceReferencesWithLiteral` is found.
+ */
+fun resolveTopLevelPropertyReplaceReferencesWithLiteralByShortName(
+    name: String,
+    file: KtFile,
+): String? {
+    if (transpilerClassLoader.get() == null) return null
+    val fqn = resolveFqn(name, file) ?: return null
+    return resolveTopLevelPropertyReplaceReferencesWithLiteral(fqn)
 }
 
 /**
