@@ -10,7 +10,7 @@ import com.isycat.dota.lua.PlayerResource
 import com.isycat.dota.lua.Vector
 import com.isycat.dota.lua.createUnitByName
 import com.isycat.dota.lua.msg
-//import com.isycat.dota.lua.onGameEvent
+import com.isycat.ktox.dota.lib.onGameEventX
 
 fun main() {
     msg("Hello from Kotlin Dota 2 Lua!")
@@ -40,6 +40,7 @@ fun main() {
 
     onGameEventX(
         PLAYER_CHAT,
+        null,
         { event: PlayerChat ->
             println("Player ${event.playerid} said: ${event.text}")
             println("HELLO:) " + getActivePlayers().size)
@@ -78,6 +79,5 @@ fun main() {
                 PlayerResource.getPlayer(event.playerid)?.team!!,
             )
         },
-        null,
     )
 }
