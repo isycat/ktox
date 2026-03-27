@@ -29,7 +29,7 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
  * }
  * ```
  */
-inline fun <reified T : GameEvent> onGameEventX(
+inline fun <reified T : GameEvent> onGameEvent(
     eventName: EventKey<T>,
     context: Any? = null,
     crossinline listener: (T) -> Unit,
