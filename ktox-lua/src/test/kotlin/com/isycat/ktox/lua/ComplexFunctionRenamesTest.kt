@@ -114,8 +114,12 @@ class ComplexFunctionRenamesTest {
             function Potato:setY(value)
                 println("heyyy " .. tostring(value))
             end
-            
-            
+
+            function Potato:toString()
+                return "Potato"
+            end
+            Potato.__tostring = function(a) return a:toString() end
+
             local function main()
                 local p = Potato:new()
                 println("My name is " .. tostring(p:GetName()))
