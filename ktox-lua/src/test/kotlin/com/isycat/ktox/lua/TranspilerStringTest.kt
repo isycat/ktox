@@ -447,4 +447,37 @@ class TranspilerStringTest {
         )
         assertContains(lua, "tostring(obj)")
     }
+
+    @Test
+    fun `toString on data class instance emits tostring`() {
+        val lua = transpileSource(
+            """
+            data class PlayerChat(val text: String, val playerId: Int)
+            fun test(event: PlayerChat) {
+                println(event.toString())
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "tostring(event)")
+    }
+
+    @Test
+    fun `toString on NativeName data class instance inside lambda emits tostring`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
+            @ReplaceReferencesWithLiteral("player_chat")
+            val PLAYER_CHAT: String = ""
+            @NativeName("player_chat")
+            data class PlayerChat(val text: String)
+            fun test() {
+                onGameEvent(PLAYER_CHAT) { event: PlayerChat ->
+                    println(event.toString())
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "tostring(event)")
+    }
 }
