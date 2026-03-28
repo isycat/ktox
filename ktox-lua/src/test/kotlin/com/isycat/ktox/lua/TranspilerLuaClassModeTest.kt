@@ -56,11 +56,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
+                return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -91,11 +87,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
+                return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -127,11 +119,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
+                return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -165,11 +153,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
+                return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -184,11 +168,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Dog:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Dog@" .. (s:match(": (.+)${'$'}") or s)
+                return "Dog"
             end
             Dog.__tostring = function(a) return a:toString() end
 
@@ -238,11 +218,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function DamageTracker:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "DamageTracker@" .. (s:match(": (.+)${'$'}") or s)
+                return "DamageTracker"
             end
             DamageTracker.__tostring = function(a) return a:toString() end
 
@@ -279,11 +255,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
+                return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -298,11 +270,7 @@ class TranspilerLuaClassModeTest {
             end
 
             function Dog:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Dog@" .. (s:match(": (.+)${'$'}") or s)
+                return "Dog"
             end
             Dog.__tostring = function(a) return a:toString() end
 

@@ -395,11 +395,7 @@ class TranspilerRequireTest {
             end
 
             function PoTayToeHaver:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "PotatoHaver@" .. (s:match(": (.+)${'$'}") or s)
+                return "PotatoHaver"
             end
             PoTayToeHaver.__tostring = function(a) return a:toString() end
 

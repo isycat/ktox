@@ -116,11 +116,7 @@ class ComplexFunctionRenamesTest {
             end
 
             function Potato:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Potato@" .. (s:match(": (.+)${'$'}") or s)
+                return "Potato"
             end
             Potato.__tostring = function(a) return a:toString() end
 

@@ -139,11 +139,7 @@ class TranspilerDota2ClassTest {
             end
 
             function Tracker:toString()
-                local mt = getmetatable(self)
-                setmetatable(self, nil)
-                local s = tostring(self)
-                setmetatable(self, mt)
-                return "Tracker@" .. (s:match(": (.+)${'$'}") or s)
+                return "Tracker"
             end
             Tracker.__tostring = function(a) return a:toString() end
 
