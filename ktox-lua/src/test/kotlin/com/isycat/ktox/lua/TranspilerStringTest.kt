@@ -416,4 +416,122 @@ class TranspilerStringTest {
         )
         assertContains(lua, "require(\"ktox-lib\")")
     }
+
+    // -------------------------------------------------------------------------
+    // toString support
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `toString on plain value emits tostring`() {
+        val lua = transpileSource(
+            """
+            fun test(n: Int): String = n.toString()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test(n)
+                return tostring(n)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `safe call toString on nullable emits tostring guard`() {
+        val lua = transpileSource(
+            """
+            fun test(obj: Any?): String? = obj?.toString()
+            """.trimIndent()
+        )
+        assertContains(lua, "tostring(obj)")
+    }
+
+    @Test
+    fun `toString on data class instance emits tostring`() {
+        val lua = transpileSource(
+            """
+            data class PlayerChat(val text: String, val playerId: Int)
+            fun test(event: PlayerChat) {
+                println(event.toString())
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "tostring(event)")
+    }
+
+    @Test
+    fun `toString on NativeName data class instance inside lambda emits tostring`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.ReplaceReferencesWithLiteral
+            @ReplaceReferencesWithLiteral("player_chat")
+            val PLAYER_CHAT: String = ""
+            @NativeName("player_chat")
+            data class PlayerChat(val text: String)
+            fun test() {
+                onGameEvent(PLAYER_CHAT) { event: PlayerChat ->
+                    println(event.toString())
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "tostring(event)")
+    }
+
+    @Test
+    fun `data class produces Kotlin-style Name(field=val) toString format in string template`() {
+        // Kotlin: data class Potato(val name: String, val age: Int) → toString = "Potato(name=potato, age=1)"
+        // Lua: "$potato1" → "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ")"
+        val lua = transpileSource(
+            """
+            data class Potato(val name: String, val age: Int, val isAlive: Boolean)
+            fun main() {
+                val potato1 = Potato("potato", 1, isAlive = true)
+                println("output: ${'$'}potato1")
+            }
+            """.trimIndent()
+        )
+        // String template uses tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "tostring(potato1)")
+        // The data class toString body produces Kotlin-compatible format
+        assertContains(
+            lua,
+            """
+            function Potato:toString()
+                return "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ", " .. "isAlive=" .. tostring(self.isAlive) .. ")"
+            end
+            Potato.__tostring = function(a) return a:toString() end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `regular class produces class name as toString in string template`() {
+        // Kotlin: class PotatoClassy → default toString is "com.pkg.PotatoClassy@hash"
+        // Lua: returns the fully qualified Kotlin class name (no package in test source → just class name)
+        val lua = transpileSource(
+            """
+            class PotatoClassy(val name: String, val age: Int)
+            fun main() {
+                val potato2 = PotatoClassy("potato", 1)
+                println("output2: ${'$'}potato2")
+            }
+            """.trimIndent()
+        )
+        // String template uses tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "tostring(potato2)")
+        // Regular class gets toString returning the fully qualified Kotlin class name
+        assertContains(
+            lua,
+            """
+            function PotatoClassy:toString()
+                return "PotatoClassy"
+            end
+            PotatoClassy.__tostring = function(a) return a:toString() end
+            """.trimIndent().trim()
+        )
+    }
 }

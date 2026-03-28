@@ -1162,6 +1162,10 @@ class LuaExpressionTranspiler(
                 if ((funcName == "replace" || funcName == "replaceFirst") && selector.isFirstArgRegex) {
                     return ktoxCall("replaceRegex", receiver, transpileArgs(selector, context))
                 }
+                // receiver.toString() → tostring(receiver): uses __tostring metamethod if defined, safe for all types
+                if (funcName == "toString" && selector.valueArguments.isEmpty()) {
+                    return "tostring($receiver)"
+                }
                 if (isKtoxLibFunction(funcName)) {
                     val effectiveName =
                         MAP_ENTRY_ROUTING[funcName]
@@ -1323,6 +1327,10 @@ class LuaExpressionTranspiler(
                             ?: funcName
                     val call = ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
                     return "$receiver ~= nil and $call or nil"
+                }
+                // receiver?.toString() → receiver ~= nil and tostring(receiver) or nil
+                if (funcName == "toString" && selector.valueArguments.isEmpty()) {
+                    return "$receiver ~= nil and tostring($receiver) or nil"
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
                 val extLuaName = primitiveExtensionFunctions[funcName]

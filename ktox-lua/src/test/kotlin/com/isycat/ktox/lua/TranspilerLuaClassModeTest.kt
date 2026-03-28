@@ -55,6 +55,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Animal:toString()
+                return "Animal"
+            end
+            Animal.__tostring = function(a) return a:toString() end
 
             local a = Animal:new()
         """.trimIndent().trim()
@@ -82,6 +86,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Animal:toString()
+                return "Animal"
+            end
+            Animal.__tostring = function(a) return a:toString() end
 
             local a = Animal:new("Woofer")
         """.trimIndent().trim()
@@ -110,6 +118,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Animal:toString()
+                return "Animal"
+            end
+            Animal.__tostring = function(a) return a:toString() end
 
             local a = Animal:new("Woofer", 3)
         """.trimIndent().trim()
@@ -140,6 +152,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Animal:toString()
+                return "Animal"
+            end
+            Animal.__tostring = function(a) return a:toString() end
 
             ---@class Dog : Animal
             Dog = setmetatable({}, {__index = Animal})
@@ -151,6 +167,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Dog:toString()
+                return "Dog"
+            end
+            Dog.__tostring = function(a) return a:toString() end
 
             local d = Dog:new("Rex")
         """.trimIndent().trim()
@@ -197,6 +217,10 @@ class TranspilerLuaClassModeTest {
                 return self.total
             end
 
+            function DamageTracker:toString()
+                return "DamageTracker"
+            end
+            DamageTracker.__tostring = function(a) return a:toString() end
 
             local tracker = DamageTracker:new()
             tracker:add(150)
@@ -230,6 +254,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Animal:toString()
+                return "Animal"
+            end
+            Animal.__tostring = function(a) return a:toString() end
 
             ---@class Dog : Animal
             Dog = setmetatable({}, {__index = Animal})
@@ -241,6 +269,10 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
+            function Dog:toString()
+                return "Dog"
+            end
+            Dog.__tostring = function(a) return a:toString() end
 
             local d = Dog:new("Rex", 3)
         """.trimIndent().trim()

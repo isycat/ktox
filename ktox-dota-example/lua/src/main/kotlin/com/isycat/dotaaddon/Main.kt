@@ -37,6 +37,8 @@ fun main() {
             .filter { it.assignedHero.isAlive }
 
     onGameEvent(PLAYER_CHAT) { event ->
+        println(event)
+        println(event.toString())
         println("Player ${event.playerid} said: ${event.text}")
         println("HELLO:) " + getActivePlayers().size)
         getActivePlayers().forEach {
