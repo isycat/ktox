@@ -138,6 +138,10 @@ class TranspilerDota2ClassTest {
                 return self
             end
 
+            function Tracker:toString()
+                return "Tracker"
+            end
+            Tracker.__tostring = function(a) return a:toString() end
 
             local t = Tracker:new(0)
         """.trimIndent().trim()
