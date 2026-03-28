@@ -480,4 +480,58 @@ class TranspilerStringTest {
         )
         assertContains(lua, "tostring(event)")
     }
+
+    @Test
+    fun `data class produces Kotlin-style Name(field=val) toString format in string template`() {
+        // Kotlin: data class Potato(val name: String, val age: Int) → toString = "Potato(name=potato, age=1)"
+        // Lua: "$potato1" → "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ")"
+        val lua = transpileSource(
+            """
+            data class Potato(val name: String, val age: Int, val isAlive: Boolean)
+            fun main() {
+                val potato1 = Potato("potato", 1, isAlive = true)
+                println("output: ${'$'}potato1")
+            }
+            """.trimIndent()
+        )
+        // String template uses tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "tostring(potato1)")
+        // The data class toString body produces Kotlin-compatible format
+        assertContains(
+            lua,
+            """
+            function Potato:toString()
+                return "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ", " .. "isAlive=" .. tostring(self.isAlive) .. ")"
+            end
+            Potato.__tostring = function(a) return a:toString() end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `regular class produces class name as toString in string template`() {
+        // Kotlin: class PotatoClassy → default toString is "com.pkg.PotatoClassy@hash"
+        // Lua approximation: returns class name "PotatoClassy" (no JVM object hash available)
+        val lua = transpileSource(
+            """
+            class PotatoClassy(val name: String, val age: Int)
+            fun main() {
+                val potato2 = PotatoClassy("potato", 1)
+                println("output2: ${'$'}potato2")
+            }
+            """.trimIndent()
+        )
+        // String template uses tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "tostring(potato2)")
+        // Root regular class gets default toString returning the class name
+        assertContains(
+            lua,
+            """
+            function PotatoClassy:toString()
+                return "PotatoClassy"
+            end
+            PotatoClassy.__tostring = function(a) return a:toString() end
+            """.trimIndent().trim()
+        )
+    }
 }
