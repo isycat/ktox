@@ -189,8 +189,6 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Non-data classes: ensure __tostring is always set so Lua's tostring() dispatches
         // correctly (including for inherited toString via the __index chain).
         // Classes with `override fun toString()` already get __tostring from emitOperatorMetamethods.
-        // For all others, emit __tostring here; root classes (no superclass) also get a default
-        // toString() so the __tostring wrapper has something safe to call.
         val hasToStringOverride =
             cls.body
                 ?.declarations
@@ -199,11 +197,20 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?: false
         if (!cls.isData() && !hasToStringOverride) {
             if (superClass == null) {
+                // Root class: define toString() so the __tostring wrapper always has it to call.
                 writer.beginBlock("function $name:toString()")
                 writer.line("return \"$name\"")
                 writer.endBlock()
+                writer.line("$name.__tostring = function(a) return a:toString() end")
+            } else {
+                // Child class: safe wrapper — walks the __index chain via `a.toString` without
+                // assuming toString() is defined on the parent (parent may be a native class).
+                writer.beginBlock("$name.__tostring = function(a)")
+                writer.line("local f = a.toString")
+                writer.line("if f then return f(a) end")
+                writer.line("return \"$name\"")
+                writer.endBlock()
             }
-            writer.line("$name.__tostring = function(a) return a:toString() end")
         }
 
         writer.line()

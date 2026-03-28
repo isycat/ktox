@@ -167,7 +167,11 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
-            Dog.__tostring = function(a) return a:toString() end
+            Dog.__tostring = function(a)
+                local f = a.toString
+                if f then return f(a) end
+                return "Dog"
+            end
 
             local d = Dog:new("Rex")
         """.trimIndent().trim()
@@ -266,7 +270,11 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
-            Dog.__tostring = function(a) return a:toString() end
+            Dog.__tostring = function(a)
+                local f = a.toString
+                if f then return f(a) end
+                return "Dog"
+            end
 
             local d = Dog:new("Rex", 3)
         """.trimIndent().trim()
