@@ -196,21 +196,22 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?.any { it.hasModifier(KtTokens.OVERRIDE_KEYWORD) && it.name == KotlinInfix.TO_STRING }
                 ?: false
         if (!cls.isData() && !hasToStringOverride) {
-            if (superClass == null) {
-                // Root class: define toString() so the __tostring wrapper always has it to call.
-                writer.beginBlock("function $name:toString()")
-                writer.line("return \"$name\"")
-                writer.endBlock()
-                writer.line("$name.__tostring = function(a) return a:toString() end")
-            } else {
-                // Child class: safe wrapper — walks the __index chain via `a.toString` without
-                // assuming toString() is defined on the parent (parent may be a native class).
-                writer.beginBlock("$name.__tostring = function(a)")
-                writer.line("local f = a.toString")
-                writer.line("if f then return f(a) end")
-                writer.line("return \"$name\"")
-                writer.endBlock()
-            }
+            // Every regular class (root or child) emits its own toString() returning the fully
+            // qualified Kotlin class name + "@" + Lua table address (approximating JVM's default).
+            // We temporarily strip the metatable to bypass __tostring and get the raw Lua address.
+            // Use the original Kotlin class name (cls.name) for the FQN, not the transpiled name
+            // which may differ due to @NativeName.
+            val pkg = cls.containingKtFile.packageFqName.asString()
+            val kotlinName = cls.name ?: name
+            val fqName = if (pkg.isNotEmpty()) "$pkg.$kotlinName" else kotlinName
+            writer.beginBlock("function $name:toString()")
+            writer.line("local mt = getmetatable(self)")
+            writer.line("setmetatable(self, nil)")
+            writer.line("local s = tostring(self)")
+            writer.line("setmetatable(self, mt)")
+            writer.line("return \"$fqName@\" .. (s:match(\": (.+)${'$'}\") or s)")
+            writer.endBlock()
+            writer.line("$name.__tostring = function(a) return a:toString() end")
         }
 
         writer.line()

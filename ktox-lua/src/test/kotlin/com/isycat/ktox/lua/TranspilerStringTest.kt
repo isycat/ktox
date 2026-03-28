@@ -511,7 +511,7 @@ class TranspilerStringTest {
     @Test
     fun `regular class produces class name as toString in string template`() {
         // Kotlin: class PotatoClassy → default toString is "com.pkg.PotatoClassy@hash"
-        // Lua approximation: returns class name "PotatoClassy" (no JVM object hash available)
+        // Lua: returns FQN + "@" + Lua table address (matching Kotlin's behavior as closely as possible)
         val lua = transpileSource(
             """
             class PotatoClassy(val name: String, val age: Int)
@@ -523,12 +523,16 @@ class TranspilerStringTest {
         )
         // String template uses tostring() which dispatches via __tostring to :toString()
         assertContains(lua, "tostring(potato2)")
-        // Root regular class gets default toString returning the class name
+        // Regular class gets toString returning class name + Lua address (no package in test source)
         assertContains(
             lua,
             """
             function PotatoClassy:toString()
-                return "PotatoClassy"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "PotatoClassy@" .. (s:match(": (.+)${'$'}") or s)
             end
             PotatoClassy.__tostring = function(a) return a:toString() end
             """.trimIndent().trim()

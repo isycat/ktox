@@ -56,7 +56,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                return "Animal"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -87,7 +91,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                return "Animal"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -119,7 +127,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                return "Animal"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -153,7 +165,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                return "Animal"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -167,11 +183,14 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
-            Dog.__tostring = function(a)
-                local f = a.toString
-                if f then return f(a) end
-                return "Dog"
+            function Dog:toString()
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Dog@" .. (s:match(": (.+)${'$'}") or s)
             end
+            Dog.__tostring = function(a) return a:toString() end
 
             local d = Dog:new("Rex")
         """.trimIndent().trim()
@@ -219,7 +238,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function DamageTracker:toString()
-                return "DamageTracker"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "DamageTracker@" .. (s:match(": (.+)${'$'}") or s)
             end
             DamageTracker.__tostring = function(a) return a:toString() end
 
@@ -256,7 +279,11 @@ class TranspilerLuaClassModeTest {
             end
 
             function Animal:toString()
-                return "Animal"
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Animal@" .. (s:match(": (.+)${'$'}") or s)
             end
             Animal.__tostring = function(a) return a:toString() end
 
@@ -270,11 +297,14 @@ class TranspilerLuaClassModeTest {
                 return self
             end
 
-            Dog.__tostring = function(a)
-                local f = a.toString
-                if f then return f(a) end
-                return "Dog"
+            function Dog:toString()
+                local mt = getmetatable(self)
+                setmetatable(self, nil)
+                local s = tostring(self)
+                setmetatable(self, mt)
+                return "Dog@" .. (s:match(": (.+)${'$'}") or s)
             end
+            Dog.__tostring = function(a) return a:toString() end
 
             local d = Dog:new("Rex", 3)
         """.trimIndent().trim()
