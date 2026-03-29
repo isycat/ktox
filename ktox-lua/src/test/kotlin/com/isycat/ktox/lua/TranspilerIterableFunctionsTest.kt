@@ -793,18 +793,29 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.sorted()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_sorted(t)")
-        assertFalse(lua.contains("ktox_sorted(t, )"), "must not emit trailing comma")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sorted(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `sortedDescending no-arg emits no trailing comma`() {
+    fun `sortedDescending no-arg emits sortedDescending`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.sortedDescending()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_sortedDescending(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sortedDescending(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -814,7 +825,7 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.sortedWith(compareBy { it })
             """.trimIndent()
         )
-        assertContains(lua, "ktox_sortedWith(t,")
+        assertContains(lua, "ktox_sortedWith(t, compareBy(")
     }
 
     @Test
@@ -824,7 +835,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.distinctBy { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_distinctBy(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_distinctBy(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -834,7 +853,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.filterNot { it < 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_filterNot(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_filterNot(t, function(it)
+                    return it < 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -844,7 +871,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.takeWhile { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_takeWhile(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_takeWhile(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -854,7 +889,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.dropWhile { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_dropWhile(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_dropWhile(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -864,7 +907,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.chunked(3)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_chunked(t, 3)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_chunked(t, 3)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -874,7 +923,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.windowed(3)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_windowed(t, 3)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_windowed(t, 3)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -884,28 +939,45 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.zipWithNext()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_zipWithNext(t)")
-        assertFalse(lua.contains("ktox_zipWithNext(t, )"), "must not emit trailing comma")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_zipWithNext(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `withIndex no-arg emits no trailing comma`() {
+    fun `withIndex no-arg emits ktox_withIndex`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.withIndex()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_withIndex(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_withIndex(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `unzip no-arg emits no trailing comma`() {
+    fun `unzip no-arg emits ktox_unzip`() {
         val lua = transpileSource(
             """
             fun test(t: List<Pair<Int,Int>>) = t.unzip()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_unzip(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_unzip(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -915,7 +987,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.partition { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_partition(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_partition(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -925,7 +1005,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.onEach { println(it) }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_onEach(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_onEach(t, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -935,7 +1023,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.onEachIndexed { i, v -> println(i) }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_onEachIndexed(t, function(i, v)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_onEachIndexed(t, function(i, v)
+                    return println(i)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -945,7 +1041,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.associate { it to it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_associate(t,")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_associate(t, function(it)
+                    return {it, #(it)}
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -955,7 +1059,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.associateWith { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_associateWith(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_associateWith(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -965,7 +1077,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.average()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_average(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_average(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -975,7 +1093,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.sumBy { it }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_sumBy(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sumBy(t, function(it)
+                    return it
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -985,7 +1111,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.single()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_single(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_single(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -995,7 +1127,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.singleOrNull()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_singleOrNull(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_singleOrNull(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1005,17 +1143,33 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.findLast { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_findLast(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_findLast(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `reduceOrNull no-arg-like emits ktox_reduceOrNull`() {
+    fun `reduceOrNull emits ktox_reduceOrNull`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.reduceOrNull { a, b -> a + b }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_reduceOrNull(t, function(a, b)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_reduceOrNull(t, function(a, b)
+                    return a + b
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1025,7 +1179,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.runningFold(0) { acc, v -> acc + v }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_runningFold(t, 0, function(acc, v)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_runningFold(t, 0, function(acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1035,47 +1197,79 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.scan(0) { acc, v -> acc + v }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_scan(t, 0, function(acc, v)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_scan(t, 0, function(acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `toSet no-arg emits no trailing comma`() {
+    fun `toSet no-arg emits ktox_toSet`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.toSet()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_toSet(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toSet(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `toMutableList no-arg emits no trailing comma`() {
+    fun `toMutableList no-arg emits ktox_toMutableList`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.toMutableList()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_toMutableList(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toMutableList(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `toHashSet no-arg emits no trailing comma`() {
+    fun `toHashSet no-arg emits ktox_toHashSet`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.toHashSet()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_toHashSet(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toHashSet(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `shuffled no-arg emits no trailing comma`() {
+    fun `shuffled no-arg emits ktox_shuffled`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.shuffled()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_shuffled(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_shuffled(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1085,7 +1279,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.minOf { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minOf(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minOf(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1095,7 +1297,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.maxOf { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_maxOf(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_maxOf(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1105,7 +1315,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.minOfOrNull { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minOfOrNull(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minOfOrNull(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1115,17 +1333,31 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<String>) = t.maxOfOrNull { it.length }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_maxOfOrNull(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_maxOfOrNull(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `asSequence no-arg emits no trailing comma`() {
+    fun `asSequence no-arg emits ktox_asSequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.asSequence()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_asSequence(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_asSequence(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1136,16 +1368,29 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent()
         )
         assertContains(lua, """ktox_require("ktox_sequence")""")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toList(ktox_asSequence(t))
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `orEmpty no-arg emits no trailing comma`() {
+    fun `orEmpty no-arg emits ktox_orEmpty`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>?) = t.orEmpty()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_orEmpty(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_orEmpty(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1155,7 +1400,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.plusElement(99)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_plusElement(t, 99)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_plusElement(t, 99)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1165,7 +1416,13 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.minusElement(1)
             """.trimIndent()
         )
-        assertContains(lua, "ktox_minusElement(t, 1)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minusElement(t, 1)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1175,17 +1432,31 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.ifEmpty { listOf(0) }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_ifEmpty(t, function()")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_ifEmpty(t, function()
+                    return {0}
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
-    fun `requireNoNulls no-arg emits no trailing comma`() {
+    fun `requireNoNulls no-arg emits ktox_requireNoNulls`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.requireNoNulls()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_requireNoNulls(t)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_requireNoNulls(t)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1195,7 +1466,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.foldIndexed(0) { i, acc, v -> acc + v }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_foldIndexed(t, 0, function(i, acc, v)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_foldIndexed(t, 0, function(i, acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1205,7 +1484,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>, dst: MutableMap<Int, List<Int>>) = t.groupByTo(dst) { it }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_groupByTo(t,")
+        assertContains(
+            lua, """
+            function test(t, dst)
+                return ktox_groupByTo(t, dst, function(it)
+                    return it
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1215,7 +1502,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.flatMapIndexed { i, v -> listOf(i, v) }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_flatMapIndexed(t, function(i, v)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_flatMapIndexed(t, function(i, v)
+                    return {i, v}
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1225,7 +1520,15 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.indexOfFirst { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_indexOfFirst(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_indexOfFirst(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 
     @Test
@@ -1235,6 +1538,14 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.indexOfLast { it > 0 }
             """.trimIndent()
         )
-        assertContains(lua, "ktox_indexOfLast(t, function(it)")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_indexOfLast(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
     }
 }
