@@ -1,4 +1,4 @@
-@file:KtoxLibrarySource("lua")
+@file:KtoxLibrarySource(language = Lua::class)
 
 package com.isycat.ktox.dota.lib
 
@@ -6,6 +6,7 @@ import com.isycat.dota.lua.EventKey
 import com.isycat.dota.lua.GameEvent
 import com.isycat.dota.lua.listenToGameEvent
 import com.isycat.ktox.annotations.KtoxLibrarySource
+import com.isycat.ktox.lua.Lua
 
 /**
  * Typed wrapper around the Dota 2 VScripts `ListenToGameEvent` API.
@@ -16,7 +17,7 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
  * [T] from the key, so the [listener] lambda receives an already-typed event
  * table — no manual casts required at the call site.
  *
- * This function is annotated with `@KtoxLibrarySource("lua")` (auto-transpile
+ * This function is annotated with `@KtoxLibrarySource(language = Lua::class)` (auto-transpile
  * mode): the `transpileKotlinToLua` task transpiles this file to Lua and
  * bundles the output inside the published JAR.  Consumer projects that declare
  * `ktox-dota-lib` as a dependency automatically receive `events.lua` in their

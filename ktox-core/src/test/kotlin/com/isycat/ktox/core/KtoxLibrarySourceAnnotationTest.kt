@@ -35,7 +35,7 @@ class KtoxLibrarySourceAnnotationTest {
     fun `ktoxLibrarySources reads single named annotation`() {
         val file = parse(
             """
-            @file:KtoxLibrarySource(language = "lua", source = "events.lua")
+            @file:KtoxLibrarySource(language = Lua::class, source = "events.lua")
             package com.example
             """.trimIndent(),
         )
@@ -49,7 +49,7 @@ class KtoxLibrarySourceAnnotationTest {
     fun `ktoxLibrarySources reads annotation without source defaulting to empty string`() {
         val file = parse(
             """
-            @file:KtoxLibrarySource("lua")
+            @file:KtoxLibrarySource(Lua::class)
             package com.example
             """.trimIndent(),
         )
@@ -63,8 +63,8 @@ class KtoxLibrarySourceAnnotationTest {
     fun `ktoxLibrarySources reads multiple annotations`() {
         val file = parse(
             """
-            @file:KtoxLibrarySource(language = "lua", source = "classpath:com/example/events.lua")
-            @file:KtoxLibrarySource(language = "js",  source = "https://example.com/events.js")
+            @file:KtoxLibrarySource(language = Lua::class, source = "classpath:com/example/events.lua")
+            @file:KtoxLibrarySource(language = Js::class,  source = "https://example.com/events.js")
             package com.example
             """.trimIndent(),
         )
@@ -78,7 +78,21 @@ class KtoxLibrarySourceAnnotationTest {
     fun `ktoxLibrarySources reads positional arguments`() {
         val file = parse(
             """
-            @file:KtoxLibrarySource("lua", "events.lua")
+            @file:KtoxLibrarySource(Lua::class, "events.lua")
+            package com.example
+            """.trimIndent(),
+        )
+        val sources = file.ktoxLibrarySources()
+        assertEquals(1, sources.size)
+        assertEquals("lua", sources[0].first)
+        assertEquals("events.lua", sources[0].second)
+    }
+
+    @Test
+    fun `ktoxLibrarySources handles fully qualified class reference`() {
+        val file = parse(
+            """
+            @file:KtoxLibrarySource(language = com.isycat.ktox.lua.Lua::class, source = "events.lua")
             package com.example
             """.trimIndent(),
         )

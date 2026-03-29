@@ -1,6 +1,6 @@
 package com.isycat.ktox.core.gradle
 
-import com.isycat.ktox.annotations.LanguageType
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.ktoxLibrarySources

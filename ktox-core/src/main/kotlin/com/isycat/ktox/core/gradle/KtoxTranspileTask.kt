@@ -1,6 +1,6 @@
 package com.isycat.ktox.core.gradle
 
-import com.isycat.ktox.annotations.LanguageType
+import com.isycat.ktox.core.LanguageType
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
