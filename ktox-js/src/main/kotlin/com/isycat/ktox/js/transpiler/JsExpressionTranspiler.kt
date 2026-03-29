@@ -932,6 +932,29 @@ class JsExpressionTranspiler(
                 "$receiver.join($sep)"
             }
 
+            // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence.
+            // Subsequent collection operations (filter, map, …) are handled by the
+            // KtoxSequence prototype methods which have the same signatures as
+            // native Array methods, so the existing filter/map/… handlers work on both.
+            "asSequence" -> {
+                "KtoxSequence.of($receiver)"
+            }
+
+            // toList / asIterable — materialise to a plain Array.
+            // Array.from() accepts any iterable (KtoxSequence implements Symbol.iterator)
+            // and also works on plain Arrays, making it the correct universal implementation.
+            "asIterable", "toList", "toMutableList" -> {
+                "Array.from($receiver)"
+            }
+
+            "toSet", "toMutableSet" -> {
+                "new Set($receiver)"
+            }
+
+            "constrainOnce" -> {
+                "$receiver"
+            }
+
             "contains" -> {
                 "$receiver.includes($args)"
             }

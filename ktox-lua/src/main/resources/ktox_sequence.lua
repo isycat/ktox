@@ -1507,3 +1507,175 @@ function KtoxSequence:filterIsInstanceTo(dst, cls)
     end
     return dst
 end
+
+-- -------------------------------------------------------------------------
+-- Dispatch patches
+-- Wrap every standalone ktox_XXX collection helper so that calling it on a
+-- KtoxSequence instance (e.g. ktox_filter(seq, fn)) transparently delegates
+-- to the sequence's own lazy method instead of the eager list implementation
+-- in ktox-lib.  This makes the transpiler's emitted output:
+--   ktox_filter(ktox_asSequence(t), fn)
+-- work correctly without any changes to the transpiler itself.
+-- -------------------------------------------------------------------------
+
+local function _patch(name, method)
+    local orig = _G[name]
+    if not orig then return end
+    _G[name] = function(t, ...)
+        if getmetatable(t) == KtoxSequence then return t[method](t, ...) end
+        return orig(t, ...)
+    end
+end
+
+-- Intermediate operations (return a new KtoxSequence)
+_patch("ktox_filter",               "filter")
+_patch("ktox_filterNot",            "filterNot")
+_patch("ktox_filterNotNull",        "filterNotNull")
+_patch("ktox_filterIndexed",        "filterIndexed")
+_patch("ktox_filterIsInstance",     "filterIsInstance")
+_patch("ktox_map",                  "map")
+_patch("ktox_mapNotNull",           "mapNotNull")
+_patch("ktox_mapIndexed",           "mapIndexed")
+_patch("ktox_mapIndexedNotNull",    "mapIndexedNotNull")
+_patch("ktox_flatMap",              "flatMap")
+_patch("ktox_flatMapIndexed",       "flatMapIndexed")
+_patch("ktox_flatten",              "flatten")
+_patch("ktox_take",                 "take")
+_patch("ktox_takeWhile",            "takeWhile")
+_patch("ktox_drop",                 "drop")
+_patch("ktox_dropWhile",            "dropWhile")
+_patch("ktox_distinct",             "distinct")
+_patch("ktox_distinctBy",           "distinctBy")
+_patch("ktox_sorted",               "sorted")
+_patch("ktox_sortedBy",             "sortedBy")
+_patch("ktox_sortedByDescending",   "sortedByDescending")
+_patch("ktox_sortedDescending",     "sortedDescending")
+_patch("ktox_sortedWith",           "sortedWith")
+_patch("ktox_reversed",             "reversed")
+_patch("ktox_onEach",               "onEach")
+_patch("ktox_onEachIndexed",        "onEachIndexed")
+_patch("ktox_chunked",              "chunked")
+_patch("ktox_windowed",             "windowed")
+_patch("ktox_zipWithNext",          "zipWithNext")
+_patch("ktox_withIndex",            "withIndex")
+_patch("ktox_runningFold",          "runningFold")
+_patch("ktox_runningFoldIndexed",   "runningFoldIndexed")
+_patch("ktox_runningReduce",        "runningReduce")
+_patch("ktox_runningReduceIndexed", "runningReduceIndexed")
+_patch("ktox_scan",                 "scan")
+_patch("ktox_scanIndexed",          "scanIndexed")
+_patch("ktox_constrainOnce",        "constrainOnce")
+_patch("ktox_plus",                 "plus")
+_patch("ktox_minus",                "minus")
+
+-- Terminal operations (materialise and return a value or collection)
+_patch("ktox_forEach",              "forEach")
+_patch("ktox_forEachIndexed",       "forEachIndexed")
+_patch("ktox_fold",                 "fold")
+_patch("ktox_foldIndexed",          "foldIndexed")
+_patch("ktox_reduce",               "reduce")
+_patch("ktox_reduceOrNull",         "reduceOrNull")
+_patch("ktox_reduceIndexed",        "reduceIndexed")
+_patch("ktox_reduceIndexedOrNull",  "reduceIndexedOrNull")
+_patch("ktox_any",                  "any")
+_patch("ktox_all",                  "all")
+_patch("ktox_none",                 "none")
+_patch("ktox_count",                "count")
+_patch("ktox_sum",                  "sum")
+_patch("ktox_sumOf",                "sumOf")
+_patch("ktox_sumBy",                "sumBy")
+_patch("ktox_sumByDouble",          "sumByDouble")
+_patch("ktox_average",              "average")
+_patch("ktox_min",                  "min")
+_patch("ktox_minOrNull",            "minOrNull")
+_patch("ktox_max",                  "max")
+_patch("ktox_maxOrNull",            "maxOrNull")
+_patch("ktox_minBy",                "minBy")
+_patch("ktox_minByOrNull",          "minByOrNull")
+_patch("ktox_maxBy",                "maxBy")
+_patch("ktox_maxByOrNull",          "maxByOrNull")
+_patch("ktox_minOf",                "minOf")
+_patch("ktox_minOfOrNull",          "minOfOrNull")
+_patch("ktox_maxOf",                "maxOf")
+_patch("ktox_maxOfOrNull",          "maxOfOrNull")
+_patch("ktox_minWith",              "minWith")
+_patch("ktox_minWithOrNull",        "minWithOrNull")
+_patch("ktox_maxWith",              "maxWith")
+_patch("ktox_maxWithOrNull",        "maxWithOrNull")
+_patch("ktox_minOfWith",            "minOfWith")
+_patch("ktox_minOfWithOrNull",      "minOfWithOrNull")
+_patch("ktox_maxOfWith",            "maxOfWith")
+_patch("ktox_maxOfWithOrNull",      "maxOfWithOrNull")
+_patch("ktox_find",                 "find")
+_patch("ktox_findLast",             "findLast")
+_patch("ktox_first",                "first")
+_patch("ktox_firstOrNull",          "firstOrNull")
+_patch("ktox_firstNotNullOf",       "firstNotNullOf")
+_patch("ktox_firstNotNullOfOrNull", "firstNotNullOfOrNull")
+_patch("ktox_last",                 "last")
+_patch("ktox_lastOrNull",           "lastOrNull")
+_patch("ktox_single",               "single")
+_patch("ktox_singleOrNull",         "singleOrNull")
+_patch("ktox_contains",             "contains")
+_patch("ktox_indexOfFirst",         "indexOfFirst")
+_patch("ktox_indexOfLast",          "indexOfLast")
+_patch("ktox_elementAt",            "elementAt")
+_patch("ktox_elementAtOrElse",      "elementAtOrElse")
+_patch("ktox_elementAtOrNull",      "elementAtOrNull")
+_patch("ktox_groupBy",              "groupBy")
+_patch("ktox_groupByTo",            "groupByTo")
+_patch("ktox_groupingBy",           "groupingBy")
+_patch("ktox_associate",            "associate")
+_patch("ktox_associateBy",          "associateBy")
+_patch("ktox_associateByTo",        "associateByTo")
+_patch("ktox_associateTo",          "associateTo")
+_patch("ktox_associateWith",        "associateWith")
+_patch("ktox_associateWithTo",      "associateWithTo")
+_patch("ktox_zip",                  "zip")
+_patch("ktox_unzip",                "unzip")
+_patch("ktox_joinToString",         "joinToString")
+_patch("ktox_joinTo",               "joinTo")
+_patch("ktox_partition",            "partition")
+_patch("ktox_requireNoNulls",       "requireNoNulls")
+_patch("ktox_shuffled",             "shuffled")
+_patch("ktox_ifEmpty",              "ifEmpty")
+_patch("ktox_orEmpty",              "orEmpty")
+_patch("ktox_toList",               "toList")
+_patch("ktox_toMutableList",        "toMutableList")
+_patch("ktox_toSet",                "toSet")
+_patch("ktox_toMutableSet",         "toMutableSet")
+_patch("ktox_toHashSet",            "toHashSet")
+_patch("ktox_toSortedSet",          "toSortedSet")
+_patch("ktox_toCollection",         "toCollection")
+_patch("ktox_asSequence",           "asSequence")
+_patch("ktox_asIterable",           "asIterable")
+
+-- *To variants
+_patch("ktox_filterTo",             "filterTo")
+_patch("ktox_filterNotTo",          "filterNotTo")
+_patch("ktox_filterNotNullTo",      "filterNotNullTo")
+_patch("ktox_filterIndexedTo",      "filterIndexedTo")
+_patch("ktox_filterIsInstanceTo",   "filterIsInstanceTo")
+_patch("ktox_mapTo",                "mapTo")
+_patch("ktox_mapIndexedTo",         "mapIndexedTo")
+_patch("ktox_mapNotNullTo",         "mapNotNullTo")
+_patch("ktox_mapIndexedNotNullTo",  "mapIndexedNotNullTo")
+_patch("ktox_flatMapTo",            "flatMapTo")
+_patch("ktox_flatMapIndexedTo",     "flatMapIndexedTo")
+
+-- ktox_indexOf and ktox_lastIndexOf are overloaded for both strings and
+-- collections; guard with a KtoxSequence metatable check before dispatching.
+local _orig_indexOf = _G.ktox_indexOf
+if _orig_indexOf then
+    _G.ktox_indexOf = function(t, sub, startIndex)
+        if getmetatable(t) == KtoxSequence then return t:indexOf(sub) end
+        return _orig_indexOf(t, sub, startIndex)
+    end
+end
+local _orig_lastIndexOf = _G.ktox_lastIndexOf
+if _orig_lastIndexOf then
+    _G.ktox_lastIndexOf = function(t, sub)
+        if getmetatable(t) == KtoxSequence then return t:lastIndexOf(sub) end
+        return _orig_lastIndexOf(t, sub)
+    end
+end

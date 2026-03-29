@@ -652,4 +652,392 @@ inline bool contains(const std::string& s, const char* sub) {
     return s.find(sub) != std::string::npos;
 }
 
+// -------------------------------------------------------------------------
+// KtoxSequence<T> — lazy pull-based sequence for Kotlin .asSequence() chains.
+//
+// Each instance wraps a *generator factory*: a callable that returns a new
+// generator (a callable that yields the next value each time it is invoked,
+// returning std::nullopt to signal end-of-stream).  Intermediate operations
+// compose factories without reading any data; terminal operations call the
+// factory once and pull elements one-at-a-time through the full pipeline.
+//
+// Short-circuit terminals (any, all, find, take, contains, elementAt) stop
+// consuming the upstream the moment they have their answer.
+//
+// The transpiler emits `ktox::asSequence(t)` for `.asSequence()` calls and
+// the same `ktox::filter(receiver, fn)` etc. for chained operations.  Those
+// standalone helpers are overloaded below to accept a KtoxSequence<T> and
+// delegate to the appropriate sequence method.
+// -------------------------------------------------------------------------
+
+template<typename T>
+class KtoxSequence {
+public:
+    using Value      = T;
+    using GenResult  = std::optional<T>;
+    using Generator  = std::function<GenResult()>;
+    using GenFactory = std::function<Generator()>;
+
+    explicit KtoxSequence(GenFactory factory) : _factory(std::move(factory)) {}
+
+    // Wrap an existing std::vector as a lazy sequence.
+    static KtoxSequence<T> of(const std::vector<T>& vec) {
+        return KtoxSequence<T>([vec]() {
+            auto it = std::make_shared<typename std::vector<T>::const_iterator>(vec.begin());
+            auto end = std::make_shared<typename std::vector<T>::const_iterator>(vec.end());
+            return [it, end]() -> GenResult {
+                if (*it == *end) return std::nullopt;
+                return *(*it)++;
+            };
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // Intermediate operations
+    // -----------------------------------------------------------------------
+
+    template<typename Pred>
+    KtoxSequence<T> filter(Pred pred) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, pred]() {
+            auto gen = factory();
+            return [gen, pred]() mutable -> GenResult {
+                auto v = gen();
+                while (v.has_value() && !pred(*v)) v = gen();
+                return v;
+            };
+        });
+    }
+
+    template<typename Pred>
+    KtoxSequence<T> filterNot(Pred pred) const {
+        return filter([pred](const T& x) { return !pred(x); });
+    }
+
+    template<typename F>
+    auto map(F transform) const -> KtoxSequence<decltype(transform(std::declval<T>()))> {
+        using R = decltype(transform(std::declval<T>()));
+        auto factory = _factory;
+        return KtoxSequence<R>([factory, transform]() {
+            auto gen = factory();
+            return [gen, transform]() mutable -> std::optional<R> {
+                auto v = gen();
+                if (!v.has_value()) return std::nullopt;
+                return transform(*v);
+            };
+        });
+    }
+
+    // transform must return std::optional<R>; elements for which it returns
+    // std::nullopt are skipped.  The element type of the result sequence is R.
+    template<typename F>
+    auto mapNotNull(F transform) const -> KtoxSequence<typename decltype(transform(std::declval<T>()))::value_type> {
+        auto factory = _factory;
+        return KtoxSequence<typename decltype(transform(std::declval<T>()))::value_type>([factory, transform]() {
+            auto gen = factory();
+            return [gen, transform]() mutable {
+                using R = typename decltype(transform(std::declval<T>()))::value_type;
+                auto v = gen();
+                while (v.has_value()) {
+                    auto r = transform(*v);
+                    if (r.has_value()) return r;
+                    v = gen();
+                }
+                return std::optional<R>{};
+            };
+        });
+    }
+
+    KtoxSequence<T> take(int32_t n) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, n]() {
+            auto gen = factory();
+            auto remaining = std::make_shared<int32_t>(n);
+            return [gen, remaining]() mutable -> GenResult {
+                if (*remaining <= 0) return std::nullopt;
+                --(*remaining);
+                return gen();
+            };
+        });
+    }
+
+    template<typename Pred>
+    KtoxSequence<T> takeWhile(Pred pred) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, pred]() {
+            auto gen = factory();
+            auto done = std::make_shared<bool>(false);
+            return [gen, pred, done]() mutable -> GenResult {
+                if (*done) return std::nullopt;
+                auto v = gen();
+                if (!v.has_value() || !pred(*v)) { *done = true; return std::nullopt; }
+                return v;
+            };
+        });
+    }
+
+    KtoxSequence<T> drop(int32_t n) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, n]() {
+            auto gen = factory();
+            auto toDrop = std::make_shared<int32_t>(n);
+            return [gen, toDrop]() mutable -> GenResult {
+                while (*toDrop > 0) { --(*toDrop); auto v = gen(); if (!v.has_value()) return std::nullopt; }
+                return gen();
+            };
+        });
+    }
+
+    template<typename Pred>
+    KtoxSequence<T> dropWhile(Pred pred) const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory, pred]() {
+            auto gen = factory();
+            auto dropping = std::make_shared<bool>(true);
+            return [gen, pred, dropping]() mutable -> GenResult {
+                while (*dropping) {
+                    auto v = gen();
+                    if (!v.has_value()) return std::nullopt;
+                    if (!pred(*v)) { *dropping = false; return v; }
+                }
+                return gen();
+            };
+        });
+    }
+
+    KtoxSequence<T> distinct() const {
+        auto factory = _factory;
+        return KtoxSequence<T>([factory]() {
+            auto gen = factory();
+            auto seen = std::make_shared<std::unordered_set<T>>();
+            return [gen, seen]() mutable -> GenResult {
+                auto v = gen();
+                while (v.has_value()) {
+                    if (seen->insert(*v).second) return v;
+                    v = gen();
+                }
+                return std::nullopt;
+            };
+        });
+    }
+
+    template<typename Action>
+    KtoxSequence<T> onEach(Action action) const {
+        return map([action](const T& x) { action(x); return x; });
+    }
+
+    KtoxSequence<T> reversed() const {
+        return KtoxSequence<T>::of(toVector_reversed_());
+    }
+
+    KtoxSequence<T> sorted() const {
+        auto v = toVector();
+        std::sort(v.begin(), v.end());
+        return KtoxSequence<T>::of(v);
+    }
+
+    template<typename Key>
+    KtoxSequence<T> sortedBy(Key keySelector) const {
+        auto v = toVector();
+        std::sort(v.begin(), v.end(), [keySelector](const T& a, const T& b) {
+            return keySelector(a) < keySelector(b);
+        });
+        return KtoxSequence<T>::of(v);
+    }
+
+    // -----------------------------------------------------------------------
+    // Terminal operations
+    // -----------------------------------------------------------------------
+
+    std::vector<T> toVector() const {
+        std::vector<T> result;
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) result.push_back(*v);
+        return result;
+    }
+
+    // toList / toMutableList — C++ equivalent of Kotlin's toList()
+    std::vector<T> toList() const { return toVector(); }
+
+    template<typename Action>
+    void forEach(Action action) const {
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) action(*v);
+    }
+
+    template<typename R, typename Op>
+    R fold(R initial, Op operation) const {
+        R acc = initial;
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) acc = operation(acc, *v);
+        return acc;
+    }
+
+    template<typename Op>
+    T reduce(Op operation) const {
+        auto gen = _factory();
+        auto first = gen();
+        if (!first.has_value()) throw std::runtime_error("Sequence is empty.");
+        T acc = *first;
+        for (auto v = gen(); v.has_value(); v = gen()) acc = operation(acc, *v);
+        return acc;
+    }
+
+    template<typename Pred>
+    bool any(Pred pred) const {
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) if (pred(*v)) return true;
+        return false;
+    }
+
+    template<typename Pred>
+    bool all(Pred pred) const {
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) if (!pred(*v)) return false;
+        return true;
+    }
+
+    template<typename Pred>
+    bool none(Pred pred) const { return !any(pred); }
+
+    template<typename Pred>
+    int32_t count(Pred pred) const {
+        int32_t n = 0;
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) if (pred(*v)) ++n;
+        return n;
+    }
+
+    int32_t count() const {
+        int32_t n = 0;
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) ++n;
+        return n;
+    }
+
+    template<typename Pred>
+    std::optional<T> find(Pred pred) const {
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) if (pred(*v)) return v;
+        return std::nullopt;
+    }
+
+    T first() const {
+        auto v = _factory()();
+        if (!v.has_value()) throw std::runtime_error("Sequence is empty.");
+        return *v;
+    }
+
+    template<typename Pred>
+    T first(Pred pred) const {
+        auto v = find(pred);
+        if (!v.has_value()) throw std::runtime_error("No element matching predicate.");
+        return *v;
+    }
+
+    std::optional<T> firstOrNull() const {
+        return _factory()();
+    }
+
+    template<typename Pred>
+    std::optional<T> firstOrNull(Pred pred) const { return find(pred); }
+
+    T last() const {
+        auto v = toVector();
+        if (v.empty()) throw std::runtime_error("Sequence is empty.");
+        return v.back();
+    }
+
+    std::optional<T> lastOrNull() const {
+        auto v = toVector();
+        return v.empty() ? std::nullopt : std::optional<T>(v.back());
+    }
+
+    bool contains(const T& element) const {
+        auto gen = _factory();
+        for (auto v = gen(); v.has_value(); v = gen()) if (*v == element) return true;
+        return false;
+    }
+
+    KtoxSequence<T> asSequence() const { return *this; }
+
+private:
+    GenFactory _factory;
+
+    std::vector<T> toVector_reversed_() const {
+        auto v = toVector();
+        std::reverse(v.begin(), v.end());
+        return v;
+    }
+};
+
+// asSequence: wrap a std::vector as a lazy KtoxSequence
+template<typename T>
+KtoxSequence<T> asSequence(const std::vector<T>& v) {
+    return KtoxSequence<T>::of(v);
+}
+
+// Overloads of collection helpers that accept KtoxSequence as the first arg.
+// These mirror the Lua dispatch-patch strategy: the transpiler always emits
+// ktox::filter(receiver, fn) regardless of whether receiver is a vector or a
+// sequence; these overloads ensure the right method is called in each case.
+
+template<typename T, typename Pred>
+KtoxSequence<T> filter(const KtoxSequence<T>& seq, Pred pred) { return seq.filter(pred); }
+
+template<typename T, typename F>
+auto map(const KtoxSequence<T>& seq, F f) { return seq.map(f); }
+
+template<typename T>
+KtoxSequence<T> take(const KtoxSequence<T>& seq, int32_t n) { return seq.take(n); }
+
+template<typename T>
+KtoxSequence<T> drop(const KtoxSequence<T>& seq, int32_t n) { return seq.drop(n); }
+
+template<typename T, typename Pred>
+KtoxSequence<T> takeWhile(const KtoxSequence<T>& seq, Pred pred) { return seq.takeWhile(pred); }
+
+template<typename T, typename Pred>
+KtoxSequence<T> dropWhile(const KtoxSequence<T>& seq, Pred pred) { return seq.dropWhile(pred); }
+
+template<typename T>
+KtoxSequence<T> distinct(const KtoxSequence<T>& seq) { return seq.distinct(); }
+
+template<typename T>
+KtoxSequence<T> reversed(const KtoxSequence<T>& seq) { return seq.reversed(); }
+
+template<typename T>
+KtoxSequence<T> sorted(const KtoxSequence<T>& seq) { return seq.sorted(); }
+
+template<typename T, typename Action>
+void forEach(const KtoxSequence<T>& seq, Action action) { seq.forEach(action); }
+
+template<typename T, typename R, typename Op>
+R fold(const KtoxSequence<T>& seq, R init, Op op) { return seq.fold(init, op); }
+
+template<typename T, typename Op>
+T reduce(const KtoxSequence<T>& seq, Op op) { return seq.reduce(op); }
+
+template<typename T, typename Pred>
+bool any(const KtoxSequence<T>& seq, Pred pred) { return seq.any(pred); }
+
+template<typename T, typename Pred>
+bool all(const KtoxSequence<T>& seq, Pred pred) { return seq.all(pred); }
+
+template<typename T, typename Pred>
+bool none(const KtoxSequence<T>& seq, Pred pred) { return seq.none(pred); }
+
+template<typename T, typename Pred>
+int32_t count(const KtoxSequence<T>& seq, Pred pred) { return seq.count(pred); }
+
+template<typename T, typename Pred>
+std::optional<T> find(const KtoxSequence<T>& seq, Pred pred) { return seq.find(pred); }
+
+template<typename T>
+std::vector<T> toList(const KtoxSequence<T>& seq) { return seq.toList(); }
+
+// Overload for plain vectors (mirrors Kotlin's toList() which returns a read-only view)
+template<typename T>
+std::vector<T> toList(const std::vector<T>& v) { return v; }
+
 } // namespace ktox

@@ -1,0 +1,193 @@
+package com.isycat.ktox.js
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+
+/**
+ * Tests that the JavaScript transpiler correctly handles Kotlin sequence chains.
+ *
+ * Key invariants:
+ * - `asSequence()` emits `KtoxSequence.of($receiver)` and triggers the sequence
+ *   library import.
+ * - Intermediate operations chain as native method calls on the KtoxSequence object.
+ * - Terminal operations (`toList`, `asIterable`) materialise via `Array.from()` which
+ *   works for both KtoxSequence (via Symbol.iterator) and plain Arrays.
+ * - Files without `.asSequence()` must NOT emit the sequence import.
+ */
+class TranspilerJsSequenceTest {
+
+    private lateinit var transpiler: KotlinToJsTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToJsTranspiler()
+        tempDir = Files.createTempDirectory("ktox-js-seq-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    // -------------------------------------------------------------------------
+    // Import / require emission
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `asSequence usage triggers ktox_sequence import`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> = t.asSequence().toList()
+            """.trimIndent()
+        )
+        assertContains(js, """import { KtoxSequence } from "./ktox_sequence.js";""")
+    }
+
+    @Test
+    fun `file without asSequence does not emit sequence import`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> = t.filter { it > 0 }
+            """.trimIndent()
+        )
+        assertFalse(js.contains("KtoxSequence"), "KtoxSequence should not appear without .asSequence()")
+        assertFalse(js.contains("ktox_sequence"), "ktox_sequence import should not appear without .asSequence()")
+    }
+
+    // -------------------------------------------------------------------------
+    // asSequence transpilation
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `asSequence wraps receiver in KtoxSequence dot of`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>) = t.asSequence()
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return KtoxSequence.of(t);
+            }
+            """.trimIndent()
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Intermediate and terminal chains
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `filter on sequence emits KtoxSequence filter chain then Array dot from`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> =
+                t.asSequence().filter { it > 2 }.toList()
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return Array.from(KtoxSequence.of(t).filter((it) => {
+                return it > 2;
+            }));
+            }
+            """.trimIndent()
+        )
+    }
+
+    @Test
+    fun `map on sequence emits KtoxSequence map chain then Array dot from`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> =
+                t.asSequence().map { it * 2 }.toList()
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return Array.from(KtoxSequence.of(t).map((it) => {
+                return it * 2;
+            }));
+            }
+            """.trimIndent()
+        )
+    }
+
+    @Test
+    fun `filter-map chain emits fully chained KtoxSequence calls then Array dot from`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> =
+                t.asSequence().filter { it % 2 == 0 }.map { it * 10 }.toList()
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return Array.from(KtoxSequence.of(t).filter((it) => {
+                return it % 2 === 0;
+            }).map((it) => {
+                return it * 10;
+            }));
+            }
+            """.trimIndent()
+        )
+    }
+
+    @Test
+    fun `take on sequence emits KtoxSequence take chain then Array dot from`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): List<Int> =
+                t.asSequence().take(3).toList()
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return Array.from(KtoxSequence.of(t).take(3));
+            }
+            """.trimIndent()
+        )
+    }
+
+    @Test
+    fun `any on sequence uses KtoxSequence some method`() {
+        val js = transpileSource(
+            """
+            fun test(t: List<Int>): Boolean =
+                t.asSequence().any { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(t) {
+                return KtoxSequence.of(t).some((it) => {
+                return it > 0;
+            });
+            }
+            """.trimIndent()
+        )
+    }
+}
