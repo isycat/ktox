@@ -3,6 +3,7 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -1140,21 +1141,50 @@ fun enumArgument(
  *
  * File-level annotations are held in [KtFile.fileAnnotationList]; this function
  * reads each entry whose short name is `KtoxLibrarySource`, then extracts the
- * `language` and `source` string arguments.
+ * `language` class literal and `source` string arguments.
+ *
+ * The language ID is derived from the simple name of the [KClass] passed as the
+ * `language` argument (e.g. `Lua::class` → `"lua"`).
  */
 fun KtFile.ktoxLibrarySources(): List<Pair<String, String>> {
     val result = mutableListOf<Pair<String, String>>()
     val entries = fileAnnotationList?.annotationEntries ?: return result
     for (entry in entries) {
         if (entry.shortName?.asString() != KTOX_LIBRARY_SOURCE) continue
-        // Support both positional (@KtoxLibrarySource("lua","path")) and
-        // named (@KtoxLibrarySource(language="lua", source="path")) forms.
-        val language = namedOrPositionalStringArg(entry, "language", position = 0) ?: continue
+        // language is KClass<out LanguageType> — positional arg 0 or named "language".
+        val language = namedOrPositionalClassArg(entry, "language", position = 0) ?: continue
         // `source` has a default of "" in the annotation; absent arg → auto-transpile mode.
         val source = namedOrPositionalStringArg(entry, "source", position = 1) ?: ""
         result.add(language to source)
     }
     return result
+}
+
+/**
+ * Extracts a language ID string from a `KClass` annotation argument.
+ *
+ * The argument is expected to be a class literal expression of the form `Foo::class`
+ * or `com.example.Foo::class`.  The language ID is the simple name of the class,
+ * lowercased (e.g. `Lua::class` → `"lua"`).
+ *
+ * Returns `null` when the argument is absent or not a class literal.
+ */
+private fun namedOrPositionalClassArg(
+    entry: KtAnnotationEntry,
+    name: String,
+    position: Int,
+): String? {
+    // Try named argument first.
+    val named = entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == name }
+    val argExpression = (named ?: entry.valueArguments.getOrNull(position)
+        ?.takeIf { it.getArgumentName() == null })
+        ?.getArgumentExpression() ?: return null
+    // Handle Foo::class or com.example.Foo::class
+    if (argExpression is KtClassLiteralExpression) {
+        val receiverText = argExpression.receiverExpression?.text ?: return null
+        return receiverText.substringAfterLast('.').lowercase()
+    }
+    return null
 }
 
 private fun namedOrPositionalStringArg(

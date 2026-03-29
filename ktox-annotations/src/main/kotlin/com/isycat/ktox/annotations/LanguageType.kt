@@ -1,30 +1,29 @@
 package com.isycat.ktox.annotations
 
 /**
- * Strong-typed language identifier for ktox transpiler targets.
+ * Marker interface for ktox transpiler language types.
  *
- * Language-specific modules extend [companion] with their own typed constants:
+ * Each language module defines a dedicated sub-interface that callers use with
+ * [KtoxLibrarySource] to identify the target language at the annotation site:
  * ```kotlin
  * // In ktox-lua:
- * val LanguageType.Companion.LUA: LanguageType get() = LanguageType("lua")
+ * interface Lua : LanguageType
  * // In ktox-js:
- * val LanguageType.Companion.JS: LanguageType get() = LanguageType("js")
+ * interface Js : LanguageType
  * ```
  *
- * Because JVM annotation member types are restricted to compile-time constants,
- * [KtoxLibrarySource.language] is declared as `String`. Use [LanguageType.id]
- * (e.g. `LanguageType.LUA.id`) at annotation call sites rather than raw string
- * literals to avoid magic strings:
+ * At annotation call sites, pass the sub-interface's class literal:
  * ```kotlin
- * // Prefer:
- * @file:KtoxLibrarySource(LanguageType.LUA.id)
- * // Over:
- * @file:KtoxLibrarySource("lua")
+ * @file:KtoxLibrarySource(language = Lua::class)
  * ```
+ *
+ * **Naming convention**: the ktox plugin derives the language ID from the simple
+ * name of the implementing interface, lowercased.  For example, `Lua::class` produces
+ * the ID `"lua"` and `Js::class` produces `"js"`.  Sub-interface names must therefore
+ * match the expected language ID (case-insensitively) so that the derived ID resolves
+ * correctly against descriptor filenames and output paths.
+ *
+ * Language-specific properties and metadata can be declared on sub-interfaces,
+ * making them available to plugin code that inspects the [KClass] at build time.
  */
-@JvmInline
-value class LanguageType(
-    val id: String,
-) {
-    companion object
-}
+interface LanguageType
