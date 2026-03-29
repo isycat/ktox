@@ -724,6 +724,817 @@ function ktox_joinToString(t, separator, fn)
     return table.concat(parts, separator)
 end
 
+-- joinTo: appends joined elements to a buffer (list of strings) and returns it.
+function ktox_joinTo(t, buffer, separator, fn)
+    if separator == nil then separator = ", " end
+    local n = #t
+    for i = 1, n do
+        local s = fn and tostring(fn(t[i])) or tostring(t[i])
+        buffer[#buffer + 1] = s
+        if i < n then buffer[#buffer + 1] = separator end
+    end
+    return buffer
+end
+
+-- -------------------------------------------------------------------------
+-- Additional element access
+-- -------------------------------------------------------------------------
+
+-- findLast: returns the last element where fn(value) is truthy, or nil.
+function ktox_findLast(t, fn)
+    for i = #t, 1, -1 do
+        if fn(t[i]) then return t[i] end
+    end
+    return nil
+end
+
+-- firstNotNullOf: returns fn(element) for the first element where the result is not nil.
+-- Throws an error if no such element exists.
+function ktox_firstNotNullOf(t, fn)
+    for i = 1, #t do
+        local v = fn(t[i])
+        if v ~= nil then return v end
+    end
+    error("ktox_firstNotNullOf: no element produced a non-null value", 2)
+end
+
+-- firstNotNullOfOrNull: like firstNotNullOf but returns nil instead of throwing.
+function ktox_firstNotNullOfOrNull(t, fn)
+    for i = 1, #t do
+        local v = fn(t[i])
+        if v ~= nil then return v end
+    end
+    return nil
+end
+
+-- single: returns the single element (or single element matching fn), throws if not exactly one.
+function ktox_single(t, fn)
+    if fn then
+        local found = nil
+        for i = 1, #t do
+            if fn(t[i]) then
+                if found ~= nil then error("ktox_single: more than one matching element", 2) end
+                found = t[i]
+            end
+        end
+        if found == nil then error("ktox_single: no matching element", 2) end
+        return found
+    else
+        if #t ~= 1 then error("ktox_single: expected exactly one element, got " .. #t, 2) end
+        return t[1]
+    end
+end
+
+-- singleOrNull: like single but returns nil instead of throwing.
+function ktox_singleOrNull(t, fn)
+    if fn then
+        local found = nil
+        for i = 1, #t do
+            if fn(t[i]) then
+                if found ~= nil then return nil end
+                found = t[i]
+            end
+        end
+        return found
+    else
+        if #t ~= 1 then return nil end
+        return t[1]
+    end
+end
+
+-- elementAt: returns the element at the given 0-based index (Kotlin-style).
+function ktox_elementAt(t, index)
+    local v = t[index + 1]
+    if v == nil then error("ktox_elementAt: index out of bounds: " .. index, 2) end
+    return v
+end
+
+-- elementAtOrElse: returns the element at 0-based index, or defaultFn(index) if out of bounds.
+function ktox_elementAtOrElse(t, index, defaultFn)
+    local v = t[index + 1]
+    if v == nil then return defaultFn(index) end
+    return v
+end
+
+-- elementAtOrNull: returns the element at 0-based index, or nil if out of bounds.
+function ktox_elementAtOrNull(t, index)
+    return t[index + 1]
+end
+
+-- indexOfFirst: returns the 0-based index of the first element matching fn, or -1.
+function ktox_indexOfFirst(t, fn)
+    for i = 1, #t do
+        if fn(t[i]) then return i - 1 end
+    end
+    return -1
+end
+
+-- indexOfLast: returns the 0-based index of the last element matching fn, or -1.
+function ktox_indexOfLast(t, fn)
+    for i = #t, 1, -1 do
+        if fn(t[i]) then return i - 1 end
+    end
+    return -1
+end
+
+-- -------------------------------------------------------------------------
+-- Additional filtering
+-- -------------------------------------------------------------------------
+
+-- filterNot: returns elements where fn(value) is falsy.
+function ktox_filterNot(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        if not fn(t[i]) then n = n + 1; r[n] = t[i] end
+    end
+    return r
+end
+
+-- filterIsInstance: returns elements that are instances of cls (uses ktox_isinstance).
+-- When cls is nil, returns a copy of all elements.
+function ktox_filterIsInstance(t, cls)
+    if cls == nil then return ktox_toList(t) end
+    local r, n = {}, 0
+    for i = 1, #t do
+        if ktox_isinstance(t[i], cls) then n = n + 1; r[n] = t[i] end
+    end
+    return r
+end
+
+-- filterTo: appends elements matching fn to dst and returns dst.
+function ktox_filterTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        if fn(t[i]) then n = n + 1; dst[n] = t[i] end
+    end
+    return dst
+end
+
+-- filterNotTo: appends elements not matching fn to dst and returns dst.
+function ktox_filterNotTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        if not fn(t[i]) then n = n + 1; dst[n] = t[i] end
+    end
+    return dst
+end
+
+-- filterNotNullTo: appends non-nil elements to dst and returns dst.
+function ktox_filterNotNullTo(t, dst)
+    local n = #dst
+    for i = 1, #t do
+        if t[i] ~= nil then n = n + 1; dst[n] = t[i] end
+    end
+    return dst
+end
+
+-- filterIndexedTo: appends elements matching fn(index, value) to dst and returns dst.
+function ktox_filterIndexedTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        if fn(i, t[i]) then n = n + 1; dst[n] = t[i] end
+    end
+    return dst
+end
+
+-- filterIsInstanceTo: appends elements that are instances of cls to dst and returns dst.
+function ktox_filterIsInstanceTo(t, dst, cls)
+    local n = #dst
+    if cls == nil then
+        for i = 1, #t do n = n + 1; dst[n] = t[i] end
+        return dst
+    end
+    for i = 1, #t do
+        if ktox_isinstance(t[i], cls) then n = n + 1; dst[n] = t[i] end
+    end
+    return dst
+end
+
+-- -------------------------------------------------------------------------
+-- Additional transformations
+-- -------------------------------------------------------------------------
+
+-- mapTo: applies fn to each element, appending results to dst, and returns dst.
+function ktox_mapTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do n = n + 1; dst[n] = fn(t[i]) end
+    return dst
+end
+
+-- mapIndexedTo: like mapIndexed, appending results to dst, and returns dst.
+function ktox_mapIndexedTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do n = n + 1; dst[n] = fn(i, t[i]) end
+    return dst
+end
+
+-- mapNotNullTo: like mapNotNull, appending non-nil results to dst, and returns dst.
+function ktox_mapNotNullTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        local v = fn(t[i])
+        if v ~= nil then n = n + 1; dst[n] = v end
+    end
+    return dst
+end
+
+-- mapIndexedNotNull: maps with index and removes nil results.
+function ktox_mapIndexedNotNull(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local v = fn(i, t[i])
+        if v ~= nil then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- mapIndexedNotNullTo: like mapIndexedNotNull, appending to dst, and returns dst.
+function ktox_mapIndexedNotNullTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        local v = fn(i, t[i])
+        if v ~= nil then n = n + 1; dst[n] = v end
+    end
+    return dst
+end
+
+-- flatMapTo: appends flatMapped elements to dst and returns dst.
+function ktox_flatMapTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        local sub = fn(t[i])
+        for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
+    end
+    return dst
+end
+
+-- flatMapIndexed: flatMap with 1-based index argument.
+function ktox_flatMapIndexed(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        local sub = fn(i, t[i])
+        for j = 1, #sub do n = n + 1; r[n] = sub[j] end
+    end
+    return r
+end
+
+-- flatMapIndexedTo: appends flatMapIndexed elements to dst and returns dst.
+function ktox_flatMapIndexedTo(t, dst, fn)
+    local n = #dst
+    for i = 1, #t do
+        local sub = fn(i, t[i])
+        for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
+    end
+    return dst
+end
+
+-- -------------------------------------------------------------------------
+-- Additional folding / scanning
+-- -------------------------------------------------------------------------
+
+-- foldIndexed: fold with 1-based index passed as first lambda argument.
+function ktox_foldIndexed(t, init, fn)
+    local acc = init
+    for i = 1, #t do acc = fn(i, acc, t[i]) end
+    return acc
+end
+
+-- reduceOrNull: like reduce but returns nil for an empty collection.
+function ktox_reduceOrNull(t, fn)
+    if #t == 0 then return nil end
+    local acc = t[1]
+    for i = 2, #t do acc = fn(acc, t[i]) end
+    return acc
+end
+
+-- reduceIndexed: reduce with 1-based index passed as first lambda argument.
+function ktox_reduceIndexed(t, fn)
+    local n = #t
+    if n == 0 then error("ktox_reduceIndexed: empty collection cannot be reduced", 2) end
+    local acc = t[1]
+    for i = 2, n do acc = fn(i, acc, t[i]) end
+    return acc
+end
+
+-- reduceIndexedOrNull: like reduceIndexed but returns nil for an empty collection.
+function ktox_reduceIndexedOrNull(t, fn)
+    if #t == 0 then return nil end
+    local acc = t[1]
+    for i = 2, #t do acc = fn(i, acc, t[i]) end
+    return acc
+end
+
+-- runningFold: returns a list of all intermediate accumulator values, starting with init.
+function ktox_runningFold(t, init, fn)
+    local r = {init}
+    local acc = init
+    for i = 1, #t do acc = fn(acc, t[i]); r[i + 1] = acc end
+    return r
+end
+
+-- runningFoldIndexed: runningFold with 1-based index passed as first lambda argument.
+function ktox_runningFoldIndexed(t, init, fn)
+    local r = {init}
+    local acc = init
+    for i = 1, #t do acc = fn(i, acc, t[i]); r[i + 1] = acc end
+    return r
+end
+
+-- runningReduce: like runningFold but uses the first element as the initial value.
+function ktox_runningReduce(t, fn)
+    if #t == 0 then return {} end
+    local r = {t[1]}
+    local acc = t[1]
+    for i = 2, #t do acc = fn(acc, t[i]); r[i] = acc end
+    return r
+end
+
+-- runningReduceIndexed: runningReduce with 1-based index passed as first lambda argument.
+function ktox_runningReduceIndexed(t, fn)
+    if #t == 0 then return {} end
+    local r = {t[1]}
+    local acc = t[1]
+    for i = 2, #t do acc = fn(i, acc, t[i]); r[i] = acc end
+    return r
+end
+
+-- scan: alias for runningFold (Kotlin 1.4+).
+ktox_scan = ktox_runningFold
+
+-- scanIndexed: alias for runningFoldIndexed (Kotlin 1.4+).
+ktox_scanIndexed = ktox_runningFoldIndexed
+
+-- -------------------------------------------------------------------------
+-- Aggregation
+-- -------------------------------------------------------------------------
+
+-- average: returns the arithmetic mean of a numeric sequence, or nil if empty.
+function ktox_average(t)
+    local n = #t
+    if n == 0 then return nil end
+    local s = 0
+    for i = 1, n do s = s + t[i] end
+    return s / n
+end
+
+-- sumBy: sum of Integer-valued fn(element) (deprecated in Kotlin, equivalent to sumOf).
+function ktox_sumBy(t, fn)
+    local s = 0
+    for i = 1, #t do s = s + fn(t[i]) end
+    return s
+end
+
+-- sumByDouble: sum of Double-valued fn(element) (deprecated in Kotlin, equivalent to sumOf).
+function ktox_sumByDouble(t, fn)
+    local s = 0.0
+    for i = 1, #t do s = s + fn(t[i]) end
+    return s
+end
+
+-- max: returns the maximum element (natural ordering), or nil if empty.
+-- Deprecated in Kotlin in favour of maxOrNull.
+function ktox_max(t)
+    return ktox_maxOrNull(t)
+end
+
+-- min: returns the minimum element (natural ordering), or nil if empty.
+-- Deprecated in Kotlin in favour of minOrNull.
+function ktox_min(t)
+    return ktox_minOrNull(t)
+end
+
+-- maxBy: returns the element with the largest fn(element) key, or nil if empty.
+-- Deprecated in Kotlin in favour of maxByOrNull.
+function ktox_maxBy(t, fn)
+    return ktox_maxByOrNull(t, fn)
+end
+
+-- minBy: returns the element with the smallest fn(element) key, or nil if empty.
+-- Deprecated in Kotlin in favour of minByOrNull.
+function ktox_minBy(t, fn)
+    return ktox_minByOrNull(t, fn)
+end
+
+-- maxOf: returns the maximum value of fn(element), throws if empty.
+function ktox_maxOf(t, fn)
+    local n = #t
+    if n == 0 then error("ktox_maxOf: empty collection", 2) end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if v > m then m = v end end
+    return m
+end
+
+-- maxOfOrNull: returns the maximum value of fn(element), or nil if empty.
+function ktox_maxOfOrNull(t, fn)
+    local n = #t
+    if n == 0 then return nil end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if v > m then m = v end end
+    return m
+end
+
+-- minOf: returns the minimum value of fn(element), throws if empty.
+function ktox_minOf(t, fn)
+    local n = #t
+    if n == 0 then error("ktox_minOf: empty collection", 2) end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if v < m then m = v end end
+    return m
+end
+
+-- minOfOrNull: returns the minimum value of fn(element), or nil if empty.
+function ktox_minOfOrNull(t, fn)
+    local n = #t
+    if n == 0 then return nil end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if v < m then m = v end end
+    return m
+end
+
+-- maxWith: returns the element with the largest value according to comparator cmp, throws if empty.
+-- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
+function ktox_maxWith(t, cmp)
+    local n = #t
+    if n == 0 then error("ktox_maxWith: empty collection", 2) end
+    local m = t[1]
+    for i = 2, n do if cmp(m, t[i]) < 0 then m = t[i] end end
+    return m
+end
+
+-- maxWithOrNull: like maxWith but returns nil if empty.
+function ktox_maxWithOrNull(t, cmp)
+    local n = #t
+    if n == 0 then return nil end
+    local m = t[1]
+    for i = 2, n do if cmp(m, t[i]) < 0 then m = t[i] end end
+    return m
+end
+
+-- minWith: returns the element with the smallest value according to comparator cmp, throws if empty.
+function ktox_minWith(t, cmp)
+    local n = #t
+    if n == 0 then error("ktox_minWith: empty collection", 2) end
+    local m = t[1]
+    for i = 2, n do if cmp(m, t[i]) > 0 then m = t[i] end end
+    return m
+end
+
+-- minWithOrNull: like minWith but returns nil if empty.
+function ktox_minWithOrNull(t, cmp)
+    local n = #t
+    if n == 0 then return nil end
+    local m = t[1]
+    for i = 2, n do if cmp(m, t[i]) > 0 then m = t[i] end end
+    return m
+end
+
+-- maxOfWith: returns the maximum value of fn(element) using comparator cmp, throws if empty.
+function ktox_maxOfWith(t, cmp, fn)
+    local n = #t
+    if n == 0 then error("ktox_maxOfWith: empty collection", 2) end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if cmp(m, v) < 0 then m = v end end
+    return m
+end
+
+-- maxOfWithOrNull: like maxOfWith but returns nil if empty.
+function ktox_maxOfWithOrNull(t, cmp, fn)
+    local n = #t
+    if n == 0 then return nil end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if cmp(m, v) < 0 then m = v end end
+    return m
+end
+
+-- minOfWith: returns the minimum value of fn(element) using comparator cmp, throws if empty.
+function ktox_minOfWith(t, cmp, fn)
+    local n = #t
+    if n == 0 then error("ktox_minOfWith: empty collection", 2) end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if cmp(m, v) > 0 then m = v end end
+    return m
+end
+
+-- minOfWithOrNull: like minOfWith but returns nil if empty.
+function ktox_minOfWithOrNull(t, cmp, fn)
+    local n = #t
+    if n == 0 then return nil end
+    local m = fn(t[1])
+    for i = 2, n do local v = fn(t[i]); if cmp(m, v) > 0 then m = v end end
+    return m
+end
+
+-- -------------------------------------------------------------------------
+-- Additional ordering / deduplication
+-- -------------------------------------------------------------------------
+
+-- sorted: returns a sorted copy of the sequence using natural (ascending) ordering.
+function ktox_sorted(t)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    table.sort(r)
+    return r
+end
+
+-- sortedDescending: returns a sorted copy in descending natural ordering.
+function ktox_sortedDescending(t)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    table.sort(r, function(a, b) return a > b end)
+    return r
+end
+
+-- sortedWith: returns a sorted copy using the given comparator.
+-- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
+function ktox_sortedWith(t, cmp)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    table.sort(r, function(a, b) return cmp(a, b) < 0 end)
+    return r
+end
+
+-- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
+function ktox_distinctBy(t, fn)
+    local seen, r, n = {}, {}, 0
+    for i = 1, #t do
+        local k = fn(t[i])
+        if not seen[k] then seen[k] = true; n = n + 1; r[n] = t[i] end
+    end
+    return r
+end
+
+-- -------------------------------------------------------------------------
+-- Additional grouping / association
+-- -------------------------------------------------------------------------
+
+-- associate: creates a map from pairs returned by fn(element) → {key, value}.
+function ktox_associate(t, fn)
+    local m = {}
+    for i = 1, #t do
+        local pair = fn(t[i])
+        m[pair[1]] = pair[2]
+    end
+    return m
+end
+
+-- associateWith: creates a map from each element to fn(element).
+function ktox_associateWith(t, fn)
+    local m = {}
+    for i = 1, #t do m[t[i]] = fn(t[i]) end
+    return m
+end
+
+-- associateTo: like associate but puts results into an existing map dst.
+function ktox_associateTo(t, dst, fn)
+    for i = 1, #t do
+        local pair = fn(t[i])
+        dst[pair[1]] = pair[2]
+    end
+    return dst
+end
+
+-- associateByTo: like associateBy but puts results into an existing map dst.
+-- Optional valueFn transforms the value; defaults to the element itself.
+function ktox_associateByTo(t, dst, keyFn, valueFn)
+    for i = 1, #t do
+        local key = keyFn(t[i])
+        dst[key] = valueFn and valueFn(t[i]) or t[i]
+    end
+    return dst
+end
+
+-- associateWithTo: like associateWith but puts results into an existing map dst.
+function ktox_associateWithTo(t, dst, fn)
+    for i = 1, #t do dst[t[i]] = fn(t[i]) end
+    return dst
+end
+
+-- groupByTo: like groupBy but puts results into an existing map dst.
+function ktox_groupByTo(t, dst, fn)
+    for i = 1, #t do
+        local k = fn(t[i])
+        if dst[k] == nil then dst[k] = {} end
+        local g = dst[k]; g[#g + 1] = t[i]
+    end
+    return dst
+end
+
+-- groupingBy: groups elements by key and returns an aggregate map {key → count}.
+-- In Kotlin this returns a Grouping object; here it eagerly counts occurrences.
+function ktox_groupingBy(t, fn)
+    local m = {}
+    for i = 1, #t do
+        local k = fn(t[i])
+        m[k] = (m[k] or 0) + 1
+    end
+    return m
+end
+
+-- -------------------------------------------------------------------------
+-- Additional slicing / building
+-- -------------------------------------------------------------------------
+
+-- takeWhile: takes elements while fn(element) is truthy.
+function ktox_takeWhile(t, fn)
+    local r, n = {}, 0
+    for i = 1, #t do
+        if not fn(t[i]) then break end
+        n = n + 1; r[n] = t[i]
+    end
+    return r
+end
+
+-- dropWhile: drops elements while fn(element) is truthy, then returns the rest.
+function ktox_dropWhile(t, fn)
+    local i, len = 1, #t
+    while i <= len and fn(t[i]) do i = i + 1 end
+    local r, n = {}, 0
+    for j = i, len do n = n + 1; r[n] = t[j] end
+    return r
+end
+
+-- chunked: splits the sequence into non-overlapping chunks of the given size.
+function ktox_chunked(t, size)
+    local r, n, len = {}, 0, #t
+    local i = 1
+    while i <= len do
+        n = n + 1
+        local chunk = {}
+        local cn = 0
+        for j = i, math.min(i + size - 1, len) do cn = cn + 1; chunk[cn] = t[j] end
+        r[n] = chunk
+        i = i + size
+    end
+    return r
+end
+
+-- windowed: returns all windows of the given size with optional step and partial-window control.
+function ktox_windowed(t, size, step, partialWindows)
+    if step == nil then step = 1 end
+    local r, rn, len = {}, 0, #t
+    local i = 1
+    while i <= len do
+        local window, wn = {}, 0
+        for j = i, math.min(i + size - 1, len) do wn = wn + 1; window[wn] = t[j] end
+        if wn == size or partialWindows then rn = rn + 1; r[rn] = window end
+        i = i + step
+    end
+    return r
+end
+
+-- zipWithNext: zips each element with the next one.
+-- Optional fn(a, b) transforms each pair; otherwise returns {a, b} tables.
+function ktox_zipWithNext(t, fn)
+    local r, n, len = {}, 0, #t
+    for i = 1, len - 1 do
+        n = n + 1
+        r[n] = fn and fn(t[i], t[i + 1]) or {t[i], t[i + 1]}
+    end
+    return r
+end
+
+-- withIndex: returns a list of {index, value} pairs (0-based index, Kotlin-style).
+function ktox_withIndex(t)
+    local r, n = {}, #t
+    for i = 1, n do r[i] = {i - 1, t[i]} end
+    return r
+end
+
+-- unzip: splits a list of {first, second} pairs into two separate lists.
+function ktox_unzip(t)
+    local first, second, n = {}, {}, #t
+    for i = 1, n do first[i] = t[i][1]; second[i] = t[i][2] end
+    return {first, second}
+end
+
+-- shuffled: returns a randomly shuffled copy of the sequence.
+function ktox_shuffled(t)
+    local r, n = {}, #t
+    for i = 1, n do r[i] = t[i] end
+    for i = n, 2, -1 do
+        local j = math.random(1, i)
+        r[i], r[j] = r[j], r[i]
+    end
+    return r
+end
+
+-- partition: splits elements into two lists: {matching, not-matching}.
+function ktox_partition(t, fn)
+    local yes, no = {}, {}
+    local yn, nn = 0, 0
+    for i = 1, #t do
+        if fn(t[i]) then yn = yn + 1; yes[yn] = t[i]
+        else nn = nn + 1; no[nn] = t[i] end
+    end
+    return {yes, no}
+end
+
+-- onEach: calls fn(element) for each element and returns the original collection.
+function ktox_onEach(t, fn)
+    for i = 1, #t do fn(t[i]) end
+    return t
+end
+
+-- onEachIndexed: calls fn(index, element) for each element and returns the original collection.
+function ktox_onEachIndexed(t, fn)
+    for i = 1, #t do fn(i, t[i]) end
+    return t
+end
+
+-- plusElement: returns a new list with the single element appended.
+function ktox_plusElement(t, elem)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    r[n + 1] = elem
+    return r
+end
+
+-- minusElement: returns a new list with the first occurrence of elem removed.
+function ktox_minusElement(t, elem)
+    local r, n, removed = {}, 0, false
+    for i = 1, #t do
+        if not removed and t[i] == elem then removed = true
+        else n = n + 1; r[n] = t[i] end
+    end
+    return r
+end
+
+-- toCollection: appends all elements to dst and returns dst.
+function ktox_toCollection(t, dst)
+    local n = #dst
+    for i = 1, #t do n = n + 1; dst[n] = t[i] end
+    return dst
+end
+
+-- toSet: returns an array-table of distinct elements (set semantics).
+function ktox_toSet(t)
+    return ktox_distinct(t)
+end
+
+-- toHashSet: returns a set (same as toSet in Lua).
+function ktox_toHashSet(t)
+    return ktox_distinct(t)
+end
+
+-- toMutableList: returns a mutable copy (same as toList in Lua).
+function ktox_toMutableList(t)
+    return ktox_toList(t)
+end
+
+-- toMutableSet: returns a mutable set (same as toSet in Lua).
+function ktox_toMutableSet(t)
+    return ktox_distinct(t)
+end
+
+-- toSortedSet: returns a sorted array of distinct elements.
+function ktox_toSortedSet(t)
+    return ktox_sorted(ktox_distinct(t))
+end
+
+-- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
+function ktox_requireNoNulls(t)
+    for i = 1, #t do
+        if t[i] == nil then error("ktox_requireNoNulls: null element at index " .. i, 2) end
+    end
+    return t
+end
+
+-- ifEmpty: returns the collection if non-empty; otherwise calls and returns defaultFn().
+function ktox_ifEmpty(t, defaultFn)
+    if #t == 0 then return defaultFn() end
+    return t
+end
+
+-- orEmpty: returns the collection, or an empty table if it is nil.
+function ktox_orEmpty(t)
+    if t == nil then return {} end
+    return t
+end
+
+-- asSequence: creates a KtoxSequence wrapper for lazy chaining.
+-- Loads ktox_sequence on first call if available; otherwise returns the table unchanged.
+function ktox_asSequence(t)
+    if not _G.ktox_sequence_loaded then
+        local ok, _ = pcall(require, "ktox_sequence")
+        if not ok then return t end
+    end
+    return KtoxSequence.of(t or {})
+end
+
+-- asIterable: returns the collection as-is (already iterable in Lua).
+function ktox_asIterable(t)
+    return t
+end
+
+-- constrainOnce: in Kotlin sequences, constrains to a single iteration; no-op here.
+function ktox_constrainOnce(t)
+    return t
+end
+
 -- -------------------------------------------------------------------------
 -- Map / table-as-dictionary
 -- -------------------------------------------------------------------------
@@ -1028,18 +1839,28 @@ function ktox_substring(s, startIndex, endIndex)
     return s:sub(lua_start, lua_end)
 end
 
--- indexOf: returns the 0-based index of the first occurrence of sub in s,
--- starting at optional startIndex (0-based). Returns -1 if not found.
+-- indexOf: for strings, returns the 0-based index of the first occurrence of sub,
+-- starting at optional startIndex (0-based). For lists, returns the 0-based index
+-- of the first occurrence of sub (element equality). Returns -1 if not found.
 function ktox_indexOf(s, sub, startIndex)
+    if type(s) == "table" then
+        for i = 1, #s do if s[i] == sub then return i - 1 end end
+        return -1
+    end
     local lua_start = startIndex and (startIndex + 1) or 1
     local pos = s:find(sub, lua_start, true)
     if pos == nil then return -1 end
     return pos - 1
 end
 
--- lastIndexOf: returns the 0-based index of the last occurrence of sub in s,
--- or -1 if not found.
+-- lastIndexOf: for strings, returns the 0-based index of the last occurrence of sub.
+-- For lists, returns the 0-based index of the last occurrence of sub (element equality).
+-- Returns -1 if not found.
 function ktox_lastIndexOf(s, sub)
+    if type(s) == "table" then
+        for i = #s, 1, -1 do if s[i] == sub then return i - 1 end end
+        return -1
+    end
     local result = -1
     local pos = 1
     while true do

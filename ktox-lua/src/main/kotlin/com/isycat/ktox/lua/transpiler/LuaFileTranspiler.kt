@@ -363,7 +363,7 @@ class LuaFileTranspiler(
         // Emit require calls for ktox stdlib libraries detected from imports.
         // These are emitted before project requires so they are available first.
         val stdlibLibs = requiredStdlibLibs()
-        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime")) {
+        for (lib in listOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")) {
             if (lib in stdlibLibs) writer.line("ktox_require(\"$lib\")")
         }
 
@@ -761,6 +761,10 @@ class LuaFileTranspiler(
                 fqn == "kotlin.time" || fqn.startsWith("kotlin.time.") -> libs.add("ktox_time")
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
             }
+        }
+        // Detect asSequence() usage via text scan (sequences have no dedicated import in Kotlin).
+        if (file.text.contains("asSequence()")) {
+            libs.add("ktox_sequence")
         }
         return libs
     }
