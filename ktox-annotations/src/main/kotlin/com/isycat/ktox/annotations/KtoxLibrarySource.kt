@@ -1,5 +1,7 @@
 package com.isycat.ktox.annotations
 
+import kotlin.reflect.KClass
+
 /**
  * File-level annotation that marks a Kotlin source file as a **ktox library source**.
  *
@@ -31,10 +33,11 @@ package com.isycat.ktox.annotations
  *
  * ## Example — auto-transpile (recommended for library authors)
  * ```kotlin
- * @file:KtoxLibrarySource("lua")
+ * @file:KtoxLibrarySource(language = Lua::class)
  * package com.example.mylib
  *
  * import com.isycat.ktox.annotations.KtoxLibrarySource
+ * import com.isycat.ktox.lua.Lua
  *
  * // Real Kotlin implementation — transpiled to Lua and bundled in the JAR.
  * fun onGameEvent(eventName: String, listener: (Any) -> Unit) {
@@ -44,14 +47,14 @@ package com.isycat.ktox.annotations
  *
  * ## Example — explicit in-source Lua file
  * ```kotlin
- * @file:KtoxLibrarySource(language = "lua", source = "events.lua")
+ * @file:KtoxLibrarySource(language = Lua::class, source = "events.lua")
  * package com.example.mylib
  * ```
  *
  * ## Example — multiple language targets from classpath resources
  * ```kotlin
- * @file:KtoxLibrarySource(language = "lua", source = "classpath:com/example/mylib/events.lua")
- * @file:KtoxLibrarySource(language = "js",  source = "classpath:com/example/mylib/events.js")
+ * @file:KtoxLibrarySource(language = Lua::class, source = "classpath:com/example/mylib/events.lua")
+ * @file:KtoxLibrarySource(language = Js::class,  source = "classpath:com/example/mylib/events.js")
  * package com.example.mylib
  * ```
  */
@@ -60,14 +63,13 @@ package com.isycat.ktox.annotations
 @Repeatable
 annotation class KtoxLibrarySource(
     /**
-     * Target language identifier — use [LanguageType.id], e.g.
-     * `LanguageType.LUA.id` or the plain string `"lua"`.
+     * Target language type — pass the [KClass] of a [LanguageType] sub-interface,
+     * e.g. `Lua::class` (from `ktox-lua`) or `Js::class` (from `ktox-js`).
      *
-     * JVM annotation parameters are restricted to compile-time constants, which
-     * prevents using [LanguageType] directly here. Callers should obtain the string
-     * from the appropriate `LanguageType` companion constant to avoid magic strings.
+     * Using a class reference instead of a plain string ensures compile-time
+     * type-checking and eliminates magic strings at annotation call sites.
      */
-    val language: String,
+    val language: KClass<out LanguageType>,
     /**
      * Path to the pre-existing target-language source file.
      * When empty (the default), the annotated Kotlin file is transpiled normally

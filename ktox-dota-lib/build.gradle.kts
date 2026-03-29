@@ -26,6 +26,7 @@ repositories {
 
 dependencies {
     compileOnly("com.isycat:ktox-annotations")
+    compileOnly("com.isycat:ktox-lua")
     // Provides GameEvent, EventKey, listenToGameEvent and other Dota VScript types.
     implementation("com.isycat.dota:lua-types:${properties["dotaLuaTypesVersion"]}")
 }

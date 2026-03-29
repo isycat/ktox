@@ -1,6 +1,6 @@
 package com.isycat.ktox.cpp.gradle
 
-import com.isycat.ktox.annotations.LanguageType
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.cpp.CPP
 import org.gradle.api.provider.SetProperty
