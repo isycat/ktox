@@ -1,9 +1,18 @@
 -- ktox_sequence.lua
--- KtoxSequence: lazy, chainable sequence for ktox Lua runtime.
+-- KtoxSequence: lazy, element-at-a-time sequence for the ktox Lua runtime.
 --
--- Provides the same chaining API as Kotlin sequences: intermediate operations
--- (filter, map, …) build a deferred operation chain; terminal operations
--- (toList, forEach, fold, …) materialise the chain in a single pass.
+-- Each sequence wraps a *generator factory*: a zero-argument function that,
+-- when called, returns a fresh *generator* closure.  A generator is a
+-- zero-argument function that returns the next element in the sequence each
+-- time it is called, and nil when the sequence is exhausted.
+--
+-- Intermediate operations (filter, map, take, …) compose generator factories
+-- without touching any data — no element is read until a terminal operation
+-- triggers evaluation.  Terminal operations (toList, fold, any, …) call the
+-- factory once to obtain a generator, then pull elements through the entire
+-- pipeline one at a time — exactly as Kotlin sequences work.  Short-circuit
+-- terminals (any, all, find, first, take) stop pulling as soon as they have
+-- their answer, so upstream elements are never computed needlessly.
 --
 -- Usage:
 --   local result = ktox_asSequence({1, 2, 3, 4, 5})
@@ -14,7 +23,7 @@
 --
 -- ktox_asSequence() is defined in ktox-lib.lua and lazy-loads this file on
 -- first call.  All standalone ktox_XXX helpers (ktox_filter, ktox_map, …) are
--- defined in ktox-lib and remain available for direct use in transpiled code.
+-- still defined in ktox-lib and remain available for direct use.
 
 if _G.ktox_sequence_loaded then return end
 _G.ktox_sequence_loaded = true
@@ -28,24 +37,10 @@ require("ktox-lib")
 local KtoxSequence = {}
 KtoxSequence.__index = KtoxSequence
 
--- Internal: create a new sequence with the given source table and operation queue.
-local function _seq(source, ops)
-    return setmetatable({_source = source, _ops = ops or {}}, KtoxSequence)
-end
-
--- Internal: push a new lazy operation onto the chain and return a new sequence.
-local function _push(seq, op)
-    local ops = {}
-    for i = 1, #seq._ops do ops[i] = seq._ops[i] end
-    ops[#ops + 1] = op
-    return _seq(seq._source, ops)
-end
-
--- Internal: run all deferred operations on the source and return the result list.
-function KtoxSequence:_materialize()
-    local t = self._source
-    for _, op in ipairs(self._ops) do t = op(t) end
-    return t
+-- Internal: create a sequence from a generator factory.
+-- gen_factory: () -> generator, where generator: () -> value | nil
+local function _seq(gen_factory)
+    return setmetatable({_gen = gen_factory}, KtoxSequence)
 end
 
 -- -------------------------------------------------------------------------
@@ -54,544 +49,1461 @@ end
 
 --- Creates a KtoxSequence wrapping the given table.
 function KtoxSequence.of(t)
-    return _seq(t, {})
+    return _seq(function()
+        local i, n = 0, #t
+        return function()
+            i = i + 1
+            if i <= n then return t[i] end
+        end
+    end)
 end
 
 -- Make KtoxSequence globally available so ktox_asSequence (in ktox-lib) can find it.
 _G.KtoxSequence = KtoxSequence
 
 -- -------------------------------------------------------------------------
--- Intermediate operations (each returns a new KtoxSequence)
+-- Internal helpers
 -- -------------------------------------------------------------------------
 
-function KtoxSequence:filter(fn)
-    return _push(self, function(t) return ktox_filter(t, fn) end)
+-- Drain a generator into a new list.
+local function _drain(gen)
+    local r, n = {}, 0
+    local v = gen()
+    while v ~= nil do
+        n = n + 1; r[n] = v
+        v = gen()
+    end
+    return r
 end
 
-function KtoxSequence:filterNot(fn)
-    return _push(self, function(t) return ktox_filterNot(t, fn) end)
+-- Wrap a plain table in a one-shot generator.
+local function _tgen(t)
+    local i, n = 0, #t
+    return function()
+        i = i + 1
+        if i <= n then return t[i] end
+    end
+end
+
+-- -------------------------------------------------------------------------
+-- Intermediate operations
+-- (compose generator factories — no data touched until a terminal runs)
+-- -------------------------------------------------------------------------
+
+function KtoxSequence:filter(pred)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                if pred(v) then return v end
+            end
+        end
+    end)
+end
+
+function KtoxSequence:filterNot(pred)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                if not pred(v) then return v end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:filterNotNull()
-    return _push(self, function(t) return ktox_filterNotNull(t) end)
+    -- In the generator protocol nil signals end-of-stream, so every delivered
+    -- element is already non-null; filterNotNull is a no-op.
+    return self
 end
 
-function KtoxSequence:filterIndexed(fn)
-    return _push(self, function(t) return ktox_filterIndexed(t, fn) end)
+function KtoxSequence:filterIndexed(pred)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local i = 0
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                local idx = i; i = i + 1
+                if pred(idx, v) then return v end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:filterIsInstance(cls)
-    return _push(self, function(t) return ktox_filterIsInstance(t, cls) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                if type(v) == "table" and getmetatable(v) == cls then return v end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:map(fn)
-    return _push(self, function(t) return ktox_map(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            return fn(v)
+        end
+    end)
 end
 
 function KtoxSequence:mapNotNull(fn)
-    return _push(self, function(t) return ktox_mapNotNull(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                local r = fn(v)
+                if r ~= nil then return r end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:mapIndexed(fn)
-    return _push(self, function(t) return ktox_mapIndexed(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local i = 0
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            local r = fn(i, v); i = i + 1
+            return r
+        end
+    end)
 end
 
 function KtoxSequence:mapIndexedNotNull(fn)
-    return _push(self, function(t) return ktox_mapIndexedNotNull(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local i = 0
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                local r = fn(i, v); i = i + 1
+                if r ~= nil then return r end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:flatMap(fn)
-    return _push(self, function(t) return ktox_flatMap(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local inner, inner_i, inner_n = nil, 0, 0
+        return function()
+            while true do
+                if inner then
+                    inner_i = inner_i + 1
+                    if inner_i <= inner_n then return inner[inner_i] end
+                    inner = nil
+                end
+                local v = gen()
+                if v == nil then return nil end
+                inner = fn(v); inner_i = 0; inner_n = #inner
+            end
+        end
+    end)
 end
 
 function KtoxSequence:flatMapIndexed(fn)
-    return _push(self, function(t) return ktox_flatMapIndexed(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local inner, inner_i, inner_n, idx = nil, 0, 0, 0
+        return function()
+            while true do
+                if inner then
+                    inner_i = inner_i + 1
+                    if inner_i <= inner_n then return inner[inner_i] end
+                    inner = nil
+                end
+                local v = gen()
+                if v == nil then return nil end
+                inner = fn(idx, v); idx = idx + 1; inner_i = 0; inner_n = #inner
+            end
+        end
+    end)
 end
 
 function KtoxSequence:flatten()
-    return _push(self, function(t) return ktox_flatten(t) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local inner, inner_i, inner_n = nil, 0, 0
+        return function()
+            while true do
+                if inner then
+                    inner_i = inner_i + 1
+                    if inner_i <= inner_n then return inner[inner_i] end
+                    inner = nil
+                end
+                local v = gen()
+                if v == nil then return nil end
+                inner = v; inner_i = 0; inner_n = #inner
+            end
+        end
+    end)
 end
 
 function KtoxSequence:take(n)
-    return _push(self, function(t) return ktox_take(t, n) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local count = 0
+        return function()
+            if count >= n then return nil end
+            local v = gen()
+            if v == nil then return nil end
+            count = count + 1
+            return v
+        end
+    end)
 end
 
-function KtoxSequence:takeWhile(fn)
-    return _push(self, function(t) return ktox_takeWhile(t, fn) end)
+function KtoxSequence:takeWhile(pred)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local done = false
+        return function()
+            if done then return nil end
+            local v = gen()
+            if v == nil or not pred(v) then done = true; return nil end
+            return v
+        end
+    end)
 end
 
 function KtoxSequence:drop(n)
-    return _push(self, function(t) return ktox_drop(t, n) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local skipped = false
+        return function()
+            if not skipped then
+                for _ = 1, n do
+                    if gen() == nil then skipped = true; return nil end
+                end
+                skipped = true
+            end
+            return gen()
+        end
+    end)
 end
 
-function KtoxSequence:dropWhile(fn)
-    return _push(self, function(t) return ktox_dropWhile(t, fn) end)
+function KtoxSequence:dropWhile(pred)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local dropping = true
+        return function()
+            if dropping then
+                while true do
+                    local v = gen()
+                    if v == nil then return nil end
+                    if not pred(v) then dropping = false; return v end
+                end
+            end
+            return gen()
+        end
+    end)
 end
 
 function KtoxSequence:distinct()
-    return _push(self, function(t) return ktox_distinct(t) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local seen = {}
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                if not seen[v] then seen[v] = true; return v end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:distinctBy(fn)
-    return _push(self, function(t) return ktox_distinctBy(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local seen = {}
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                local k = fn(v)
+                if not seen[k] then seen[k] = true; return v end
+            end
+        end
+    end)
 end
+
+-- sorted / reversed need all elements before they can emit any; they drain
+-- the upstream generator, sort/reverse the buffer, then emit lazily.
 
 function KtoxSequence:sorted()
-    return _push(self, function(t) return ktox_sorted(t) end)
-end
-
-function KtoxSequence:sortedBy(fn)
-    return _push(self, function(t) return ktox_sortedBy(t, fn) end)
-end
-
-function KtoxSequence:sortedByDescending(fn)
-    return _push(self, function(t) return ktox_sortedByDescending(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        table.sort(t)
+        return _tgen(t)
+    end)
 end
 
 function KtoxSequence:sortedDescending()
-    return _push(self, function(t) return ktox_sortedDescending(t) end)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        table.sort(t, function(a, b) return a > b end)
+        return _tgen(t)
+    end)
+end
+
+function KtoxSequence:sortedBy(fn)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        table.sort(t, function(a, b) return fn(a) < fn(b) end)
+        return _tgen(t)
+    end)
+end
+
+function KtoxSequence:sortedByDescending(fn)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        table.sort(t, function(a, b) return fn(a) > fn(b) end)
+        return _tgen(t)
+    end)
 end
 
 function KtoxSequence:sortedWith(cmp)
-    return _push(self, function(t) return ktox_sortedWith(t, cmp) end)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        table.sort(t, cmp)
+        return _tgen(t)
+    end)
 end
 
 function KtoxSequence:reversed()
-    return _push(self, function(t) return ktox_reversed(t) end)
+    local up = self._gen
+    return _seq(function()
+        local t = _drain(up())
+        local n = #t
+        local r = {}
+        for i = 1, n do r[i] = t[n - i + 1] end
+        return _tgen(r)
+    end)
 end
 
 function KtoxSequence:onEach(fn)
-    return _push(self, function(t) return ktox_onEach(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            fn(v)
+            return v
+        end
+    end)
 end
 
 function KtoxSequence:onEachIndexed(fn)
-    return _push(self, function(t) return ktox_onEachIndexed(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local i = 0
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            fn(i, v); i = i + 1
+            return v
+        end
+    end)
 end
 
 function KtoxSequence:plus(other)
-    return _push(self, function(t) return ktox_plus(t, other) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local second = false
+        local gen2
+        return function()
+            if not second then
+                local v = gen()
+                if v ~= nil then return v end
+                second = true
+                if type(other) == "table" and getmetatable(other) == KtoxSequence then
+                    gen2 = other._gen()
+                else
+                    gen2 = _tgen(type(other) == "table" and other or {other})
+                end
+            end
+            return gen2()
+        end
+    end)
 end
 
 function KtoxSequence:minus(elem)
-    return _push(self, function(t) return ktox_minus(t, elem) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local removed = false
+        return function()
+            while true do
+                local v = gen()
+                if v == nil then return nil end
+                if not removed and v == elem then removed = true
+                else return v end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:constrainOnce()
-    return self  -- Kotlin's constrainOnce restricts iteration to once; not enforced in this eager Lua implementation
+    -- The generator protocol is inherently single-use; this is a no-op.
+    return self
 end
 
+-- chunked: groups elements into sub-lists of at most `size`.
 function KtoxSequence:chunked(size)
-    return _push(self, function(t) return ktox_chunked(t, size) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local done = false
+        return function()
+            if done then return nil end
+            local chunk, n = {}, 0
+            for _ = 1, size do
+                local v = gen()
+                if v == nil then done = true; break end
+                n = n + 1; chunk[n] = v
+            end
+            if n == 0 then return nil end
+            return chunk
+        end
+    end)
 end
 
+-- windowed: needs the whole buffer to compute windows correctly.
 function KtoxSequence:windowed(size, step, partialWindows)
-    return _push(self, function(t) return ktox_windowed(t, size, step, partialWindows) end)
+    local up = self._gen
+    step = step or 1
+    if partialWindows == nil then partialWindows = false end
+    return _seq(function()
+        local buf = _drain(up())
+        local pos, n = 1, #buf
+        return function()
+            while pos <= n do
+                local window, count = {}, 0
+                for i = pos, math.min(pos + size - 1, n) do
+                    count = count + 1; window[count] = buf[i]
+                end
+                pos = pos + step
+                if count == size or (partialWindows and count > 0) then
+                    return window
+                end
+            end
+        end
+    end)
 end
 
 function KtoxSequence:zipWithNext(fn)
-    return _push(self, function(t) return ktox_zipWithNext(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local prev = gen()
+        if prev == nil then return function() return nil end end
+        return function()
+            local cur = gen()
+            if cur == nil then return nil end
+            local r = fn and fn(prev, cur) or {prev, cur}
+            prev = cur
+            return r
+        end
+    end)
 end
 
 function KtoxSequence:withIndex()
-    return _push(self, function(t) return ktox_withIndex(t) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local i = 0
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            local r = {index = i, value = v}; i = i + 1
+            return r
+        end
+    end)
 end
 
+-- runningFold / scan: emit init then each running accumulation lazily.
 function KtoxSequence:runningFold(init, fn)
-    return _push(self, function(t) return ktox_runningFold(t, init, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local acc = init
+        local first = true
+        return function()
+            if first then first = false; return acc end
+            local v = gen()
+            if v == nil then return nil end
+            acc = fn(acc, v)
+            return acc
+        end
+    end)
 end
 
 function KtoxSequence:runningFoldIndexed(init, fn)
-    return _push(self, function(t) return ktox_runningFoldIndexed(t, init, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local acc = init
+        local i = 0
+        local first = true
+        return function()
+            if first then first = false; return acc end
+            local v = gen()
+            if v == nil then return nil end
+            acc = fn(i, acc, v); i = i + 1
+            return acc
+        end
+    end)
 end
 
 function KtoxSequence:runningReduce(fn)
-    return _push(self, function(t) return ktox_runningReduce(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local acc = gen()
+        if acc == nil then return function() return nil end end
+        local first = true
+        return function()
+            if first then first = false; return acc end
+            local v = gen()
+            if v == nil then return nil end
+            acc = fn(acc, v)
+            return acc
+        end
+    end)
 end
 
 function KtoxSequence:runningReduceIndexed(fn)
-    return _push(self, function(t) return ktox_runningReduceIndexed(t, fn) end)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local acc = gen()
+        if acc == nil then return function() return nil end end
+        local i = 1
+        local first = true
+        return function()
+            if first then first = false; return acc end
+            local v = gen()
+            if v == nil then return nil end
+            acc = fn(i, acc, v); i = i + 1
+            return acc
+        end
+    end)
 end
 
 function KtoxSequence:scan(init, fn)
-    return _push(self, function(t) return ktox_scan(t, init, fn) end)
+    return self:runningFold(init, fn)
 end
 
 function KtoxSequence:scanIndexed(init, fn)
-    return _push(self, function(t) return ktox_scanIndexed(t, init, fn) end)
+    return self:runningFoldIndexed(init, fn)
 end
 
 -- -------------------------------------------------------------------------
--- Terminal operations (materialise the chain and return a value)
+-- Terminal operations
+-- (call self._gen() to get a generator, then pull elements element-by-element)
 -- -------------------------------------------------------------------------
 
 function KtoxSequence:toList()
-    return self:_materialize()
+    return _drain(self._gen())
 end
 
 function KtoxSequence:toMutableList()
-    return self:_materialize()
+    return _drain(self._gen())
 end
 
 function KtoxSequence:toSet()
-    return ktox_toSet(self:_materialize())
+    return ktox_toSet(_drain(self._gen()))
 end
 
 function KtoxSequence:toMutableSet()
-    return ktox_toMutableSet(self:_materialize())
+    return ktox_toMutableSet(_drain(self._gen()))
 end
 
 function KtoxSequence:toHashSet()
-    return ktox_toHashSet(self:_materialize())
+    return ktox_toHashSet(_drain(self._gen()))
 end
 
 function KtoxSequence:toSortedSet()
-    return ktox_toSortedSet(self:_materialize())
+    return ktox_toSortedSet(_drain(self._gen()))
 end
 
 function KtoxSequence:toCollection(dst)
-    return ktox_toCollection(self:_materialize(), dst)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do n = n + 1; dst[n] = v; v = gen() end
+    return dst
 end
 
 function KtoxSequence:forEach(fn)
-    ktox_forEach(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do fn(v); v = gen() end
 end
 
 function KtoxSequence:forEachIndexed(fn)
-    ktox_forEachIndexed(self:_materialize(), fn)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do fn(i, v); i = i + 1; v = gen() end
 end
 
 function KtoxSequence:fold(init, fn)
-    return ktox_fold(self:_materialize(), init, fn)
+    local gen = self._gen()
+    local acc = init
+    local v = gen()
+    while v ~= nil do acc = fn(acc, v); v = gen() end
+    return acc
 end
 
 function KtoxSequence:foldIndexed(init, fn)
-    return ktox_foldIndexed(self:_materialize(), init, fn)
+    local gen = self._gen()
+    local acc, i = init, 0
+    local v = gen()
+    while v ~= nil do acc = fn(i, acc, v); i = i + 1; v = gen() end
+    return acc
 end
 
 function KtoxSequence:reduce(fn)
-    return ktox_reduce(self:_materialize(), fn)
+    local gen = self._gen()
+    local acc = gen()
+    if acc == nil then error("reduce on empty sequence") end
+    local v = gen()
+    while v ~= nil do acc = fn(acc, v); v = gen() end
+    return acc
 end
 
 function KtoxSequence:reduceOrNull(fn)
-    return ktox_reduceOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local acc = gen()
+    if acc == nil then return nil end
+    local v = gen()
+    while v ~= nil do acc = fn(acc, v); v = gen() end
+    return acc
 end
 
 function KtoxSequence:reduceIndexed(fn)
-    return ktox_reduceIndexed(self:_materialize(), fn)
+    local gen = self._gen()
+    local acc = gen()
+    if acc == nil then error("reduce on empty sequence") end
+    local i = 1
+    local v = gen()
+    while v ~= nil do acc = fn(i, acc, v); i = i + 1; v = gen() end
+    return acc
 end
 
 function KtoxSequence:reduceIndexedOrNull(fn)
-    return ktox_reduceIndexedOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local acc = gen()
+    if acc == nil then return nil end
+    local i = 1
+    local v = gen()
+    while v ~= nil do acc = fn(i, acc, v); i = i + 1; v = gen() end
+    return acc
 end
 
-function KtoxSequence:any(fn)
-    return ktox_any(self:_materialize(), fn)
+-- Short-circuit: stop as soon as the answer is known.
+function KtoxSequence:any(pred)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then return true end
+        v = gen()
+    end
+    return false
 end
 
-function KtoxSequence:all(fn)
-    return ktox_all(self:_materialize(), fn)
+function KtoxSequence:all(pred)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        if not pred(v) then return false end
+        v = gen()
+    end
+    return true
 end
 
-function KtoxSequence:none(fn)
-    return ktox_none(self:_materialize(), fn)
+function KtoxSequence:none(pred)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then return false end
+        v = gen()
+    end
+    return true
 end
 
-function KtoxSequence:count(fn)
-    return ktox_count(self:_materialize(), fn)
+function KtoxSequence:count(pred)
+    local gen = self._gen()
+    local n = 0
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then n = n + 1 end
+        v = gen()
+    end
+    return n
 end
 
 function KtoxSequence:sum()
-    return ktox_sum(self:_materialize())
+    local gen = self._gen()
+    local s = 0
+    local v = gen()
+    while v ~= nil do s = s + v; v = gen() end
+    return s
 end
 
 function KtoxSequence:sumOf(fn)
-    return ktox_sumOf(self:_materialize(), fn)
+    local gen = self._gen()
+    local s = 0
+    local v = gen()
+    while v ~= nil do s = s + fn(v); v = gen() end
+    return s
 end
 
 function KtoxSequence:sumBy(fn)
-    return ktox_sumBy(self:_materialize(), fn)
+    return self:sumOf(fn)
 end
 
 function KtoxSequence:sumByDouble(fn)
-    return ktox_sumByDouble(self:_materialize(), fn)
+    return self:sumOf(fn)
 end
 
 function KtoxSequence:average()
-    return ktox_average(self:_materialize())
+    local gen = self._gen()
+    local s, n = 0, 0
+    local v = gen()
+    while v ~= nil do s = s + v; n = n + 1; v = gen() end
+    if n == 0 then return 0/0 end
+    return s / n
 end
 
 function KtoxSequence:min()
-    return ktox_min(self:_materialize())
+    local gen = self._gen()
+    local m = gen()
+    if m == nil then error("empty sequence") end
+    local v = gen()
+    while v ~= nil do if v < m then m = v end; v = gen() end
+    return m
 end
 
 function KtoxSequence:minOrNull()
-    return ktox_minOrNull(self:_materialize())
+    local gen = self._gen()
+    local m = gen()
+    if m == nil then return nil end
+    local v = gen()
+    while v ~= nil do if v < m then m = v end; v = gen() end
+    return m
 end
 
 function KtoxSequence:max()
-    return ktox_max(self:_materialize())
+    local gen = self._gen()
+    local m = gen()
+    if m == nil then error("empty sequence") end
+    local v = gen()
+    while v ~= nil do if v > m then m = v end; v = gen() end
+    return m
 end
 
 function KtoxSequence:maxOrNull()
-    return ktox_maxOrNull(self:_materialize())
+    local gen = self._gen()
+    local m = gen()
+    if m == nil then return nil end
+    local v = gen()
+    while v ~= nil do if v > m then m = v end; v = gen() end
+    return m
 end
 
 function KtoxSequence:minBy(fn)
-    return ktox_minBy(self:_materialize(), fn)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then error("empty sequence") end
+    local bestKey = fn(best)
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if k < bestKey then best = v; bestKey = k end
+        v = gen()
+    end
+    return best
 end
 
 function KtoxSequence:minByOrNull(fn)
-    return ktox_minByOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then return nil end
+    local bestKey = fn(best)
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if k < bestKey then best = v; bestKey = k end
+        v = gen()
+    end
+    return best
 end
 
 function KtoxSequence:maxBy(fn)
-    return ktox_maxBy(self:_materialize(), fn)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then error("empty sequence") end
+    local bestKey = fn(best)
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if k > bestKey then best = v; bestKey = k end
+        v = gen()
+    end
+    return best
 end
 
 function KtoxSequence:maxByOrNull(fn)
-    return ktox_maxByOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then return nil end
+    local bestKey = fn(best)
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if k > bestKey then best = v; bestKey = k end
+        v = gen()
+    end
+    return best
 end
 
 function KtoxSequence:minOf(fn)
-    return ktox_minOf(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then error("empty sequence") end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if k < m then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:minOfOrNull(fn)
-    return ktox_minOfOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then return nil end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if k < m then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:maxOf(fn)
-    return ktox_maxOf(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then error("empty sequence") end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if k > m then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:maxOfOrNull(fn)
-    return ktox_maxOfOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then return nil end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if k > m then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:minWith(cmp)
-    return ktox_minWith(self:_materialize(), cmp)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then error("empty sequence") end
+    local v = gen()
+    while v ~= nil do if cmp(v, best) < 0 then best = v end; v = gen() end
+    return best
 end
 
 function KtoxSequence:minWithOrNull(cmp)
-    return ktox_minWithOrNull(self:_materialize(), cmp)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then return nil end
+    local v = gen()
+    while v ~= nil do if cmp(v, best) < 0 then best = v end; v = gen() end
+    return best
 end
 
 function KtoxSequence:maxWith(cmp)
-    return ktox_maxWith(self:_materialize(), cmp)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then error("empty sequence") end
+    local v = gen()
+    while v ~= nil do if cmp(v, best) > 0 then best = v end; v = gen() end
+    return best
 end
 
 function KtoxSequence:maxWithOrNull(cmp)
-    return ktox_maxWithOrNull(self:_materialize(), cmp)
+    local gen = self._gen()
+    local best = gen()
+    if best == nil then return nil end
+    local v = gen()
+    while v ~= nil do if cmp(v, best) > 0 then best = v end; v = gen() end
+    return best
 end
 
 function KtoxSequence:minOfWith(cmp, fn)
-    return ktox_minOfWith(self:_materialize(), cmp, fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then error("empty sequence") end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if cmp(k, m) < 0 then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:minOfWithOrNull(cmp, fn)
-    return ktox_minOfWithOrNull(self:_materialize(), cmp, fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then return nil end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if cmp(k, m) < 0 then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:maxOfWith(cmp, fn)
-    return ktox_maxOfWith(self:_materialize(), cmp, fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then error("empty sequence") end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if cmp(k, m) > 0 then m = k end; v = gen() end
+    return m
 end
 
 function KtoxSequence:maxOfWithOrNull(cmp, fn)
-    return ktox_maxOfWithOrNull(self:_materialize(), cmp, fn)
+    local gen = self._gen()
+    local v = gen()
+    if v == nil then return nil end
+    local m = fn(v); v = gen()
+    while v ~= nil do local k = fn(v); if cmp(k, m) > 0 then m = k end; v = gen() end
+    return m
 end
 
-function KtoxSequence:find(fn)
-    return ktox_find(self:_materialize(), fn)
+-- Short-circuit search.
+function KtoxSequence:find(pred)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do if pred(v) then return v end; v = gen() end
+    return nil
 end
 
-function KtoxSequence:findLast(fn)
-    return ktox_findLast(self:_materialize(), fn)
+function KtoxSequence:findLast(pred)
+    local gen = self._gen()
+    local last = nil
+    local v = gen()
+    while v ~= nil do if pred(v) then last = v end; v = gen() end
+    return last
 end
 
-function KtoxSequence:first(fn)
-    return ktox_first(self:_materialize(), fn)
+function KtoxSequence:first(pred)
+    local gen = self._gen()
+    local v = gen()
+    if pred == nil then
+        if v == nil then error("no such element") end
+        return v
+    end
+    while v ~= nil do if pred(v) then return v end; v = gen() end
+    error("no such element")
 end
 
-function KtoxSequence:firstOrNull(fn)
-    return ktox_firstOrNull(self:_materialize(), fn)
+function KtoxSequence:firstOrNull(pred)
+    local gen = self._gen()
+    local v = gen()
+    if pred == nil then return v end
+    while v ~= nil do if pred(v) then return v end; v = gen() end
+    return nil
 end
 
 function KtoxSequence:firstNotNullOf(fn)
-    return ktox_firstNotNullOf(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        local r = fn(v)
+        if r ~= nil then return r end
+        v = gen()
+    end
+    error("no such element")
 end
 
 function KtoxSequence:firstNotNullOfOrNull(fn)
-    return ktox_firstNotNullOfOrNull(self:_materialize(), fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        local r = fn(v)
+        if r ~= nil then return r end
+        v = gen()
+    end
+    return nil
 end
 
-function KtoxSequence:last(fn)
-    return ktox_last(self:_materialize(), fn)
+function KtoxSequence:last(pred)
+    local gen = self._gen()
+    local last = nil
+    local found = false
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then last = v; found = true end
+        v = gen()
+    end
+    if not found then error("no such element") end
+    return last
 end
 
-function KtoxSequence:lastOrNull(fn)
-    return ktox_lastOrNull(self:_materialize(), fn)
+function KtoxSequence:lastOrNull(pred)
+    local gen = self._gen()
+    local last = nil
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then last = v end
+        v = gen()
+    end
+    return last
 end
 
-function KtoxSequence:single(fn)
-    return ktox_single(self:_materialize(), fn)
+function KtoxSequence:single(pred)
+    local gen = self._gen()
+    local result = nil
+    local found = false
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then
+            if found then error("more than one element") end
+            result = v; found = true
+        end
+        v = gen()
+    end
+    if not found then error("no such element") end
+    return result
 end
 
-function KtoxSequence:singleOrNull(fn)
-    return ktox_singleOrNull(self:_materialize(), fn)
+function KtoxSequence:singleOrNull(pred)
+    local gen = self._gen()
+    local result = nil
+    local found = false
+    local v = gen()
+    while v ~= nil do
+        if pred == nil or pred(v) then
+            if found then return nil end
+            result = v; found = true
+        end
+        v = gen()
+    end
+    return result
 end
 
+-- Short-circuit containment / index search.
 function KtoxSequence:contains(value)
-    return ktox_contains(self:_materialize(), value)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do if v == value then return true end; v = gen() end
+    return false
 end
 
 function KtoxSequence:indexOf(value)
-    return ktox_indexOf(self:_materialize(), value)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do
+        if v == value then return i end
+        i = i + 1; v = gen()
+    end
+    return -1
 end
 
-function KtoxSequence:indexOfFirst(fn)
-    return ktox_indexOfFirst(self:_materialize(), fn)
+function KtoxSequence:indexOfFirst(pred)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do
+        if pred(v) then return i end
+        i = i + 1; v = gen()
+    end
+    return -1
 end
 
-function KtoxSequence:indexOfLast(fn)
-    return ktox_indexOfLast(self:_materialize(), fn)
+function KtoxSequence:indexOfLast(pred)
+    local gen = self._gen()
+    local i, last = 0, -1
+    local v = gen()
+    while v ~= nil do
+        if pred(v) then last = i end
+        i = i + 1; v = gen()
+    end
+    return last
 end
 
 function KtoxSequence:lastIndexOf(value)
-    return ktox_lastIndexOf(self:_materialize(), value)
+    local gen = self._gen()
+    local i, last = 0, -1
+    local v = gen()
+    while v ~= nil do
+        if v == value then last = i end
+        i = i + 1; v = gen()
+    end
+    return last
 end
 
 function KtoxSequence:elementAt(index)
-    return ktox_elementAt(self:_materialize(), index)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do
+        if i == index then return v end
+        i = i + 1; v = gen()
+    end
+    error("index out of bounds: " .. index)
 end
 
 function KtoxSequence:elementAtOrElse(index, defaultFn)
-    return ktox_elementAtOrElse(self:_materialize(), index, defaultFn)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do
+        if i == index then return v end
+        i = i + 1; v = gen()
+    end
+    return defaultFn(index)
 end
 
 function KtoxSequence:elementAtOrNull(index)
-    return ktox_elementAtOrNull(self:_materialize(), index)
+    local gen = self._gen()
+    local i = 0
+    local v = gen()
+    while v ~= nil do
+        if i == index then return v end
+        i = i + 1; v = gen()
+    end
+    return nil
 end
 
 function KtoxSequence:groupBy(fn)
-    return ktox_groupBy(self:_materialize(), fn)
+    local gen = self._gen()
+    local result = {}
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if result[k] == nil then result[k] = {} end
+        local g = result[k]; g[#g + 1] = v
+        v = gen()
+    end
+    return result
 end
 
 function KtoxSequence:groupByTo(dst, fn)
-    return ktox_groupByTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        local k = fn(v)
+        if dst[k] == nil then dst[k] = {} end
+        local g = dst[k]; g[#g + 1] = v
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:groupingBy(fn)
-    return ktox_groupingBy(self:_materialize(), fn)
+    return ktox_groupingBy(_drain(self._gen()), fn)
 end
 
 function KtoxSequence:associate(fn)
-    return ktox_associate(self:_materialize(), fn)
+    local gen = self._gen()
+    local result = {}
+    local v = gen()
+    while v ~= nil do
+        local pair = fn(v); result[pair[1]] = pair[2]
+        v = gen()
+    end
+    return result
 end
 
 function KtoxSequence:associateBy(fn)
-    return ktox_associateBy(self:_materialize(), fn)
+    local gen = self._gen()
+    local result = {}
+    local v = gen()
+    while v ~= nil do result[fn(v)] = v; v = gen() end
+    return result
 end
 
 function KtoxSequence:associateByTo(dst, fn)
-    return ktox_associateByTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do dst[fn(v)] = v; v = gen() end
+    return dst
 end
 
 function KtoxSequence:associateTo(dst, fn)
-    return ktox_associateTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        local pair = fn(v); dst[pair[1]] = pair[2]
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:associateWith(fn)
-    return ktox_associateWith(self:_materialize(), fn)
+    local gen = self._gen()
+    local result = {}
+    local v = gen()
+    while v ~= nil do result[v] = fn(v); v = gen() end
+    return result
 end
 
 function KtoxSequence:associateWithTo(dst, fn)
-    return ktox_associateWithTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do dst[v] = fn(v); v = gen() end
+    return dst
 end
 
+-- zip is an intermediate op in Kotlin (returns Sequence<Pair>).
 function KtoxSequence:zip(other, fn)
-    return ktox_zip(self:_materialize(), other, fn)
+    local up = self._gen
+    return _seq(function()
+        local gen1 = up()
+        local gen2 = type(other) == "table" and getmetatable(other) == KtoxSequence
+            and other._gen() or _tgen(other)
+        return function()
+            local v1, v2 = gen1(), gen2()
+            if v1 == nil or v2 == nil then return nil end
+            return fn and fn(v1, v2) or {v1, v2}
+        end
+    end)
 end
 
 function KtoxSequence:unzip()
-    return ktox_unzip(self:_materialize())
+    local gen = self._gen()
+    local firsts, seconds, n = {}, {}, 0
+    local v = gen()
+    while v ~= nil do
+        n = n + 1; firsts[n] = v[1]; seconds[n] = v[2]
+        v = gen()
+    end
+    return {firsts, seconds}
 end
 
 function KtoxSequence:joinToString(separator, fn)
-    return ktox_joinToString(self:_materialize(), separator, fn)
+    return ktox_joinToString(_drain(self._gen()), separator, fn)
 end
 
 function KtoxSequence:joinTo(buffer, separator, fn)
-    return ktox_joinTo(self:_materialize(), buffer, separator, fn)
+    return ktox_joinTo(_drain(self._gen()), buffer, separator, fn)
 end
 
-function KtoxSequence:partition(fn)
-    return ktox_partition(self:_materialize(), fn)
+function KtoxSequence:partition(pred)
+    local gen = self._gen()
+    local trues, falses, nt, nf = {}, {}, 0, 0
+    local v = gen()
+    while v ~= nil do
+        if pred(v) then nt = nt + 1; trues[nt] = v
+        else nf = nf + 1; falses[nf] = v end
+        v = gen()
+    end
+    return {trues, falses}
 end
 
 function KtoxSequence:requireNoNulls()
-    return ktox_requireNoNulls(self:_materialize())
+    -- In the generator protocol nil signals end-of-stream, so every delivered
+    -- element is already non-null.
+    return _drain(self._gen())
 end
 
 function KtoxSequence:shuffled()
-    return ktox_shuffled(self:_materialize())
+    return ktox_shuffled(_drain(self._gen()))
 end
 
 function KtoxSequence:ifEmpty(defaultFn)
-    return ktox_ifEmpty(self:_materialize(), defaultFn)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local first = gen()
+        if first == nil then
+            local d = defaultFn()
+            if type(d) == "table" and getmetatable(d) == KtoxSequence then
+                return d._gen()
+            end
+            return _tgen(d)
+        end
+        local emitted = false
+        return function()
+            if not emitted then emitted = true; return first end
+            return gen()
+        end
+    end)
 end
 
 function KtoxSequence:orEmpty()
-    return self:_materialize()
+    return self
 end
 
 function KtoxSequence:asIterable()
-    return self:_materialize()
+    return _drain(self._gen())
 end
 
 function KtoxSequence:asSequence()
     return self
 end
 
+-- *To variants: append mapped/filtered results into a destination table.
+
 function KtoxSequence:mapTo(dst, fn)
-    return ktox_mapTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do n = n + 1; dst[n] = fn(v); v = gen() end
+    return dst
 end
 
 function KtoxSequence:mapNotNullTo(dst, fn)
-    return ktox_mapNotNullTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do
+        local r = fn(v)
+        if r ~= nil then n = n + 1; dst[n] = r end
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:mapIndexedTo(dst, fn)
-    return ktox_mapIndexedTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n, i = #dst, 0
+    local v = gen()
+    while v ~= nil do n = n + 1; dst[n] = fn(i, v); i = i + 1; v = gen() end
+    return dst
 end
 
 function KtoxSequence:mapIndexedNotNullTo(dst, fn)
-    return ktox_mapIndexedNotNullTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n, i = #dst, 0
+    local v = gen()
+    while v ~= nil do
+        local r = fn(i, v); i = i + 1
+        if r ~= nil then n = n + 1; dst[n] = r end
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:flatMapTo(dst, fn)
-    return ktox_flatMapTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do
+        local inner = fn(v)
+        for j = 1, #inner do n = n + 1; dst[n] = inner[j] end
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:flatMapIndexedTo(dst, fn)
-    return ktox_flatMapIndexedTo(self:_materialize(), dst, fn)
+    local gen = self._gen()
+    local n, i = #dst, 0
+    local v = gen()
+    while v ~= nil do
+        local inner = fn(i, v); i = i + 1
+        for j = 1, #inner do n = n + 1; dst[n] = inner[j] end
+        v = gen()
+    end
+    return dst
 end
 
-function KtoxSequence:filterTo(dst, fn)
-    return ktox_filterTo(self:_materialize(), dst, fn)
+function KtoxSequence:filterTo(dst, pred)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do
+        if pred(v) then n = n + 1; dst[n] = v end
+        v = gen()
+    end
+    return dst
 end
 
-function KtoxSequence:filterNotTo(dst, fn)
-    return ktox_filterNotTo(self:_materialize(), dst, fn)
+function KtoxSequence:filterNotTo(dst, pred)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do
+        if not pred(v) then n = n + 1; dst[n] = v end
+        v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:filterNotNullTo(dst)
-    return ktox_filterNotNullTo(self:_materialize(), dst)
+    -- Every element delivered by the generator is already non-null.
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do n = n + 1; dst[n] = v; v = gen() end
+    return dst
 end
 
-function KtoxSequence:filterIndexedTo(dst, fn)
-    return ktox_filterIndexedTo(self:_materialize(), dst, fn)
+function KtoxSequence:filterIndexedTo(dst, pred)
+    local gen = self._gen()
+    local n, i = #dst, 0
+    local v = gen()
+    while v ~= nil do
+        if pred(i, v) then n = n + 1; dst[n] = v end
+        i = i + 1; v = gen()
+    end
+    return dst
 end
 
 function KtoxSequence:filterIsInstanceTo(dst, cls)
-    return ktox_filterIsInstanceTo(self:_materialize(), dst, cls)
+    local gen = self._gen()
+    local n = #dst
+    local v = gen()
+    while v ~= nil do
+        if type(v) == "table" and getmetatable(v) == cls then n = n + 1; dst[n] = v end
+        v = gen()
+    end
+    return dst
 end
