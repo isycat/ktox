@@ -762,8 +762,9 @@ class LuaFileTranspiler(
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
             }
         }
-        // Detect asSequence() usage via text scan (sequences have no dedicated import in Kotlin).
-        if (file.text.contains("asSequence()")) {
+        // Detect asSequence() usage via text scan (Kotlin sequences have no dedicated import).
+        // Using ".asSequence()" with the dot prefix avoids false positives from string literals.
+        if (file.text.contains(".asSequence()")) {
             libs.add("ktox_sequence")
         }
         return libs

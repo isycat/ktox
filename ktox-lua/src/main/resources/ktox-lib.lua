@@ -1519,7 +1519,7 @@ end
 -- Loads ktox_sequence on first call if available; otherwise returns the table unchanged.
 function ktox_asSequence(t)
     if not _G.ktox_sequence_loaded then
-        local ok, _ = pcall(require, "ktox_sequence")
+        local ok = pcall(require, "ktox_sequence")
         if not ok then return t end
     end
     return KtoxSequence.of(t or {})

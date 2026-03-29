@@ -177,7 +177,7 @@ function KtoxSequence:minus(elem)
 end
 
 function KtoxSequence:constrainOnce()
-    return self  -- no-op in eager evaluation
+    return self  -- Kotlin's constrainOnce restricts iteration to once; not enforced in this eager Lua implementation
 end
 
 function KtoxSequence:chunked(size)
@@ -541,8 +541,7 @@ function KtoxSequence:ifEmpty(defaultFn)
 end
 
 function KtoxSequence:orEmpty()
-    local t = self:_materialize()
-    return t ~= nil and t or {}
+    return self:_materialize()
 end
 
 function KtoxSequence:asIterable()
