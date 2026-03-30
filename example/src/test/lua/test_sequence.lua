@@ -4,7 +4,8 @@
 -- factories without touching data; terminal operations pull elements one-at-a-time.
 
 require("ktox-lib")
-require("ktox_sequence")  -- loads KtoxSequence and installs the dispatch patches
+ktox_require("ktox_sequence")  -- loads KtoxSequence and installs the dispatch patches
+ktox_require("features/SequenceDemo")
 
 local seq = KtoxSequence.of
 
@@ -382,4 +383,21 @@ ktox_test("end-to-end: chained ops via standalone helpers", function()
     ktox_assert_eq(result[1], 20)
     ktox_assert_eq(result[2], 40)
     ktox_assert_eq(result[3], 60)
+end)
+
+-- -------------------------------------------------------------------------
+-- End-to-end tests: transpiled Kotlin code using .asSequence()
+-- These validate the full pipeline from SequenceDemo.kt → Lua output
+-- -------------------------------------------------------------------------
+
+ktox_test("demoSequenceFilterMapTake returns 120 (filter+map+take+fold chain)", function()
+    ktox_assert_eq(demoSequenceFilterMapTake(), 120)
+end)
+
+ktox_test("demoSequenceShortCircuit returns 3 (any + all + none)", function()
+    ktox_assert_eq(demoSequenceShortCircuit(), 3)
+end)
+
+ktox_test("demoSequenceDistinctSorted returns 6 (distinct+sorted+fold)", function()
+    ktox_assert_eq(demoSequenceDistinctSorted(), 6)
 end)

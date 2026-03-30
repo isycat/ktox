@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-42"]=1,["43"]=29,["44-47"]=30,["48-96"]=34,["97"]=48,["98"]=49,["99-103"]=50,["104"]=54,["105"]=55,["106"]=56,["107-111"]=57,["112"]=61,["113"]=62,["114"]=63,["115"]=64,["116-118"]=65}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/AdvancedClassDemo.kt", {["1-46"]=1,["47"]=37,["48-51"]=38,["52-104"]=42,["105"]=59,["106"]=60,["107-111"]=61,["112"]=65,["113"]=66,["114"]=67,["115-119"]=68,["120"]=72,["121"]=73,["122"]=74,["123"]=75,["124-126"]=76}, "com.example.features")
 
 ---@class Config
 ---@field host string
@@ -30,6 +30,10 @@ function Config.custom(host, port)
     return Config:new(host, port)
 end
 
+function Config:toString()
+    return "com.example.features.Config"
+end
+Config.__tostring = function(a) return a:toString() end
 
 EventLog = {}
 
@@ -91,6 +95,10 @@ function AdvancedClassDemo:new()
     return self
 end
 
+function AdvancedClassDemo:toString()
+    return "com.example.features.AdvancedClassDemo"
+end
+AdvancedClassDemo.__tostring = function(a) return a:toString() end
 
 ---@return string
 function demoCompanion()
