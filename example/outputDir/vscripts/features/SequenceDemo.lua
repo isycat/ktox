@@ -21,11 +21,11 @@ SequenceDemo.__tostring = function(a) return a:toString() end
 ---@return number
 function demoSequenceFilterMapTake()
     local numbers = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
-    return ktox_fold(ktox_take(ktox_map(ktox_filter(ktox_asSequence(numbers), function(it)
+    return ktox_asSequence(numbers):filter(function(it)
         return it % 2 == 0
-    end), function(it)
+    end):map(function(it)
         return it * 10
-    end), 3), 0, function(acc, v)
+    end):take(3):fold(0, function(acc, v)
         return acc + v
     end)
 end
@@ -33,13 +33,13 @@ end
 ---@return number
 function demoSequenceShortCircuit()
     local numbers = {1, 2, 3, 4, 5}
-    local hasEven = ktox_any(ktox_asSequence(numbers), function(it)
+    local hasEven = ktox_asSequence(numbers):any(function(it)
         return it % 2 == 0
     end)
-    local allPositive = ktox_all(ktox_asSequence(numbers), function(it)
+    local allPositive = ktox_asSequence(numbers):all(function(it)
         return it > 0
     end)
-    local noneNegative = ktox_none(ktox_asSequence(numbers), function(it)
+    local noneNegative = ktox_asSequence(numbers):none(function(it)
         return it < 0
     end)
     return ((hasEven and 1 or 0)) + ((allPositive and 1 or 0)) + ((noneNegative and 1 or 0))
@@ -48,7 +48,7 @@ end
 ---@return number
 function demoSequenceDistinctSorted()
     local numbers = {3, 1, 2, 1, 3, 2}
-    return ktox_fold(ktox_sorted(ktox_distinct(ktox_asSequence(numbers))), 0, function(acc, v)
+    return ktox_asSequence(numbers):distinct():sorted():fold(0, function(acc, v)
         return acc + v
     end)
 end

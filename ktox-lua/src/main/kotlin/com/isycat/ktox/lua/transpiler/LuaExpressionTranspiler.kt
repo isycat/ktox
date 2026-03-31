@@ -1171,6 +1171,18 @@ class LuaExpressionTranspiler(
                         MAP_ENTRY_ROUTING[funcName]
                             ?.takeIf { selector.hasDestructuringLambdaArg == true }
                             ?: funcName
+                    // When the receiver is a KtoxSequence (the chain passed through
+                    // asSequence()), emit a method call on the sequence object directly
+                    // instead of a standalone ktox_XXX wrapper.  This keeps the output
+                    // readable and avoids deeply-nested call stacks.
+                    // e.g.  t.asSequence().filter{…}.toList()
+                    //   →   ktox_asSequence(t):filter(function(it)…end):toList()
+                    // The standalone ktox_asSequence() call itself is never in a chain,
+                    // so it still falls through to ktoxCall below.
+                    if (isInSequenceChain(e.receiverExpression)) {
+                        val args = transpileArgs(selector, context)
+                        return if (args.isEmpty()) "$receiver:$effectiveName()" else "$receiver:$effectiveName($args)"
+                    }
                     return ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
                 }
                 // Primitive extension function: emit as luaName(receiver, args)

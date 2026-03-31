@@ -371,8 +371,10 @@ ktox_test("ktox_take dispatches to sequence take", function()
     ktox_assert_eq(result[3], 30)
 end)
 
-ktox_test("end-to-end: chained ops via standalone helpers", function()
-    -- Simulates transpiler output: ktox_toList(ktox_map(ktox_filter(ktox_asSequence(t), pred), fn))
+ktox_test("end-to-end: standalone helpers dispatch to sequence methods via patch table", function()
+    -- The _patch() table in ktox_sequence.lua still routes standalone ktox_XXX calls to
+    -- KtoxSequence methods when the first argument is a sequence.  This keeps backward
+    -- compatibility and is exercised here to ensure the patch remains intact.
     local t = {1, 2, 3, 4, 5, 6}
     local result = ktox_toList(ktox_map(ktox_filter(ktox_asSequence(t), function(it)
         return it % 2 == 0

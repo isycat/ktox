@@ -13,11 +13,10 @@ import kotlin.test.assertFalse
  *
  * Key invariants:
  * - `ktox_require("ktox_sequence")` is emitted whenever `.asSequence()` appears in source.
- * - Each sequence operation produces the correct nested standalone function call, e.g.
- *   `ktox_filter(ktox_asSequence(t), fn)`.  Runtime dispatch from those standalone
- *   helpers to the lazy `KtoxSequence` methods is handled by the patch table installed
- *   at the bottom of `ktox_sequence.lua` — the transpiler itself does not need to know
- *   about sequence types.
+ * - `asSequence()` itself transpiles to `ktox_asSequence(receiver)` — the sequence entry point.
+ * - Every subsequent operation in a sequence chain is emitted as a method call on the sequence
+ *   object, e.g. `ktox_asSequence(t):filter(fn):toList()`.  This avoids deeply-nested call
+ *   stacks and matches the `KtoxSequence` Lua class API directly.
  * - Files that do not call `.asSequence()` must NOT emit the sequence require.
  */
 class TranspilerSequenceTest {
@@ -92,7 +91,7 @@ class TranspilerSequenceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `filter on sequence chain transpiles to ktox_filter wrapping ktox_asSequence`() {
+    fun `filter on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -103,16 +102,16 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_filter(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):filter(function(it)
                     return it > 2
-                end))
+                end):toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `map on sequence chain transpiles to ktox_map wrapping ktox_asSequence`() {
+    fun `map on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -123,16 +122,16 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_map(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):map(function(it)
                     return it * 2
-                end))
+                end):toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `filter-map chain on sequence produces correctly nested calls`() {
+    fun `filter-map chain on sequence produces chained method calls`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -143,18 +142,18 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_map(ktox_filter(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):filter(function(it)
                     return it % 2 == 0
-                end), function(it)
+                end):map(function(it)
                     return it * 10
-                end))
+                end):toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `take on sequence chain transpiles to ktox_take wrapping sequence`() {
+    fun `take on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -165,14 +164,14 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_take(ktox_asSequence(t), 5))
+                return ktox_asSequence(t):take(5):toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `drop on sequence chain transpiles to ktox_drop wrapping sequence`() {
+    fun `drop on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -183,14 +182,14 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_drop(ktox_asSequence(t), 2))
+                return ktox_asSequence(t):drop(2):toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `distinct on sequence chain transpiles to ktox_distinct wrapping sequence`() {
+    fun `distinct on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -201,14 +200,14 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_distinct(ktox_asSequence(t)))
+                return ktox_asSequence(t):distinct():toList()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `sorted on sequence chain transpiles to ktox_sorted wrapping sequence`() {
+    fun `sorted on sequence chain transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): List<Int> =
@@ -219,7 +218,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toList(ktox_sorted(ktox_asSequence(t)))
+                return ktox_asSequence(t):sorted():toList()
             end
             """.trimIndent().trim()
         )
@@ -230,7 +229,7 @@ class TranspilerSequenceTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `forEach on sequence transpiles to ktox_forEach wrapping sequence`() {
+    fun `forEach on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) {
@@ -242,7 +241,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                ktox_forEach(ktox_asSequence(t), function(it)
+                ktox_asSequence(t):forEach(function(it)
                     return println(it)
                 end)
             end
@@ -251,7 +250,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `fold on sequence transpiles to ktox_fold wrapping sequence`() {
+    fun `fold on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Int =
@@ -262,7 +261,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_fold(ktox_asSequence(t), 0, function(acc, v)
+                return ktox_asSequence(t):fold(0, function(acc, v)
                     return acc + v
                 end)
             end
@@ -271,7 +270,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `any on sequence transpiles to ktox_any wrapping sequence`() {
+    fun `any on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Boolean =
@@ -282,7 +281,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_any(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):any(function(it)
                     return it > 0
                 end)
             end
@@ -291,7 +290,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `all on sequence transpiles to ktox_all wrapping sequence`() {
+    fun `all on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Boolean =
@@ -302,7 +301,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_all(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):all(function(it)
                     return it > 0
                 end)
             end
@@ -311,7 +310,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `find on sequence transpiles to ktox_find wrapping sequence`() {
+    fun `find on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Int? =
@@ -322,7 +321,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_find(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):find(function(it)
                     return it > 2
                 end)
             end
@@ -331,7 +330,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `first on sequence transpiles to ktox_first wrapping sequence`() {
+    fun `first on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Int =
@@ -342,7 +341,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_first(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):first(function(it)
                     return it > 0
                 end)
             end
@@ -351,7 +350,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `sumOf on sequence transpiles to ktox_sumOf wrapping sequence`() {
+    fun `sumOf on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Int =
@@ -362,7 +361,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_sumOf(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):sumOf(function(it)
                     return it * 2
                 end)
             end
@@ -371,7 +370,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `count on sequence transpiles to ktox_count wrapping sequence`() {
+    fun `count on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>): Int =
@@ -382,7 +381,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_count(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):count(function(it)
                     return it > 0
                 end)
             end
@@ -391,7 +390,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `groupBy on sequence transpiles to ktox_groupBy wrapping sequence`() {
+    fun `groupBy on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) =
@@ -402,7 +401,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_groupBy(ktox_asSequence(t), function(it)
+                return ktox_asSequence(t):groupBy(function(it)
                     return it % 2
                 end)
             end
@@ -411,7 +410,7 @@ class TranspilerSequenceTest {
     }
 
     @Test
-    fun `toSet on sequence transpiles to ktox_toSet wrapping sequence`() {
+    fun `toSet on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<Int>) = t.asSequence().toSet()
@@ -421,14 +420,14 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_toSet(ktox_asSequence(t))
+                return ktox_asSequence(t):toSet()
             end
             """.trimIndent().trim()
         )
     }
 
     @Test
-    fun `joinToString on sequence transpiles to ktox_joinToString wrapping sequence`() {
+    fun `joinToString on sequence transpiles to method call on sequence`() {
         val lua = transpileSource(
             """
             fun test(t: List<String>): String = t.asSequence().joinToString(", ")
@@ -438,7 +437,7 @@ class TranspilerSequenceTest {
             lua,
             """
             function test(t)
-                return ktox_joinToString(ktox_asSequence(t), ", ")
+                return ktox_asSequence(t):joinToString(", ")
             end
             """.trimIndent().trim()
         )

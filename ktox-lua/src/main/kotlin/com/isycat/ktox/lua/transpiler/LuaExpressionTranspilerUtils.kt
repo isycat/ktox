@@ -8,6 +8,35 @@ import com.isycat.ktox.core.hasDestructuringLambdaArg
 import org.jetbrains.kotlin.psi.*
 
 /**
+ * Returns true when [expr] is (or contains) a `.asSequence()` call as part of
+ * a chain of ITERABLE_FUNCTIONS, meaning [expr] evaluates to a [KtoxSequence].
+ *
+ * Used by [LuaExpressionTranspiler.transpileDotFallback] to decide whether to
+ * emit method-call style (`seq:filter(fn)`) instead of the standalone wrapper
+ * style (`ktox_filter(seq, fn)`).
+ *
+ * Example true cases:
+ *   - `t.asSequence()`           → direct asSequence call
+ *   - `t.asSequence().filter{…}` → intermediate op on top of asSequence
+ */
+fun isInSequenceChain(expr: KtExpression): Boolean {
+    var current: KtExpression = expr
+    while (current is KtDotQualifiedExpression) {
+        val selector = current.selectorExpression
+        if (selector is KtCallExpression) {
+            val name = (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            if (name == "asSequence") return true
+            // Continue walking only if the selector is a known sequence/iterable op.
+            if (name == null || name !in KotlinMetadata.ITERABLE_FUNCTIONS) return false
+        } else {
+            return false
+        }
+        current = current.receiverExpression
+    }
+    return false
+}
+
+/**
  * If [call] has exactly one argument that is a null-safe chain (possibly
  * wrapped in `?:`), return the chain; otherwise return null.
  */
