@@ -423,6 +423,14 @@ abstract class DevAddonTask : DefaultTask() {
                     null
                 }
 
+            // The layout/kotlin subdirectory contains helper .kt files that are imported by
+            // .dota.xml.kts scripts.  Track which .dota.xml.kts files depend on which .kt
+            // files so that saving a helper triggers recompilation of all scripts that use it.
+            val layoutKotlinSrcDir: File? =
+                layoutSrcDir?.let { File(it, "kotlin").takeIf { d -> d.isDirectory } }
+            val layoutDepsMap: MutableMap<File, Set<File>> =
+                if (layoutSrcDir != null) buildInitialLayoutDepsMap(layoutSrcDir) else mutableMapOf()
+
             // Resolve the bundled Dart Sass compiler once per session so that .sass/.scss
             // files are compiled inline on change.  Null when styles are not configured or
             // the compiler is unavailable — SASS hot reload is silently skipped in that case.
@@ -471,6 +479,35 @@ abstract class DevAddonTask : DefaultTask() {
                                 outFile.copyTo(dest, overwrite = true)
                             }
                         }
+                        // When a layout dependency .kt file changes, recompile every
+                        // .dota.xml.kts script that imports it so the developer sees the
+                        // updated XML output without having to touch the script file.
+                        if (layoutSrcDir != null && layoutOutDir != null &&
+                            layoutKotlinSrcDir != null
+                        ) {
+                            val canonicalKt = file.canonicalFile
+                            for ((ktsFile, deps) in layoutDepsMap) {
+                                if (canonicalKt in deps && ktsFile.exists()) {
+                                    logger.lifecycle(
+                                        "[ktox dev] Panorama: recompiling layout ${ktsFile.name}" +
+                                            " (dependency ${file.name} changed)\u2026",
+                                    )
+                                    val ktsStart = System.currentTimeMillis()
+                                    compileDotaXmlKtsFile(
+                                        ktsFile,
+                                        layoutSrcDir,
+                                        layoutOutDir,
+                                        contentDir,
+                                        syncDir,
+                                        toXmlString,
+                                    )
+                                    val ktsElapsed = System.currentTimeMillis() - ktsStart
+                                    logger.lifecycle(
+                                        "[ktox dev] Panorama: recompiled ${ktsFile.name} in ${ktsElapsed}ms",
+                                    )
+                                }
+                            }
+                        }
                     }
                     for (file in deleted.filter { it.extension == "kt" }) {
                         val outFile = session.outputFileFor(file)
@@ -496,6 +533,12 @@ abstract class DevAddonTask : DefaultTask() {
                             )
                             val elapsed = System.currentTimeMillis() - start
                             logger.lifecycle("[ktox dev] Panorama: recompiled ${file.name} in ${elapsed}ms")
+                            // Refresh the dependency map entry so that any newly added or
+                            // removed imports are tracked for the next batch.
+                            if (layoutKotlinSrcDir != null) {
+                                layoutDepsMap[file.canonicalFile] =
+                                    parseLayoutDepsForKts(file, layoutKotlinSrcDir)
+                            }
                         }
                         for (file in deleted.filter { it.name.endsWith(".dota.xml.kts") }) {
                             val outputName = file.name.removeSuffix(".dota.xml.kts") + ".xml"
@@ -667,6 +710,59 @@ abstract class DevAddonTask : DefaultTask() {
     }
 
     // ── Shared helpers ─────────────────────────────────────────────────────
+
+    /**
+     * Parses `import` statements from a `.dota.xml.kts` file and resolves each one to a
+     * `.kt` source file under [layoutKotlinSrcDir].  Only imports that map to an existing
+     * source file are returned; library / wildcard imports are silently skipped.
+     *
+     * This is used to build the dependency map that enables live re-compilation of layout
+     * scripts when a helper `.kt` file they import is changed during a dev session.
+     */
+    private fun parseLayoutDepsForKts(
+        ktsFile: File,
+        layoutKotlinSrcDir: File,
+    ): Set<File> =
+        runCatching {
+            ktsFile
+                .readLines()
+                // Only genuine top-level import declarations; skip comments and blank lines.
+                .filter { line ->
+                    val trimmed = line.trimStart()
+                    trimmed.startsWith("import ") && !trimmed.startsWith("//")
+                }
+                .mapNotNull { line ->
+                    // Extract the fully-qualified name, stopping at any alias ("as"), alias
+                    // keyword, or spurious whitespace.  Also strip any trailing semicolons
+                    // that are technically allowed (though uncommon) in Kotlin source.
+                    val importName =
+                        line.removePrefix("import ").trim().substringBefore(" ").trimEnd(';')
+                    // Skip wildcard imports (e.g. "import com.example.*") — they cannot be
+                    // mapped to a single source file.
+                    if (importName.endsWith(".*")) return@mapNotNull null
+                    val candidate =
+                        File(layoutKotlinSrcDir, importName.replace('.', File.separatorChar) + ".kt")
+                    if (candidate.isFile) candidate.canonicalFile else null
+                }.toSet()
+        }.getOrElse { emptySet() }
+
+    /**
+     * Scans [layoutSrcDir] for all `.dota.xml.kts` files and returns a mutable map from
+     * each script's canonical [File] to the set of layout dependency `.kt` files it imports.
+     *
+     * The map is built once at the start of a dev session and updated in the watch loop
+     * whenever a `.dota.xml.kts` file itself changes (so new or removed imports are tracked).
+     */
+    private fun buildInitialLayoutDepsMap(layoutSrcDir: File): MutableMap<File, Set<File>> {
+        val layoutKotlinSrcDir = File(layoutSrcDir, "kotlin")
+        if (!layoutKotlinSrcDir.isDirectory) return mutableMapOf()
+        return layoutSrcDir
+            .walkTopDown()
+            .filter { it.name.endsWith(".dota.xml.kts") }
+            .associateTo(mutableMapOf()) { ktsFile ->
+                ktsFile.canonicalFile to parseLayoutDepsForKts(ktsFile, layoutKotlinSrcDir)
+            }
+    }
 
     /**
      * Copies every file from `this` directory tree into [dest], preserving relative paths.
