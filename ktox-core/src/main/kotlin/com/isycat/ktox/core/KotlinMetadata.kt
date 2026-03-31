@@ -338,6 +338,23 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin sequence constructor / generator functions.
+     *
+     * These are top-level functions that create [Sequence] values and must be
+     * transpiled as `ktox_XXX(args)` helpers that return a [KtoxSequence].
+     * The transpiler also uses this set to decide whether a chain root is
+     * already a sequence (so subsequent ops emit method-call style).
+     *
+     * Examples: `sequenceOf(1, 2, 3)`, `emptySequence()`, `generateSequence(0) { it + 1 }`.
+     */
+    val SEQUENCE_CONSTRUCTORS: Set<String> =
+        setOf(
+            "sequenceOf",
+            "emptySequence",
+            "generateSequence",
+        )
+
+    /**
      * Kotlin map constructor functions.
      *
      * Examples: `mapOf(...)`, `mutableMapOf(...)`, `emptyMap()`.

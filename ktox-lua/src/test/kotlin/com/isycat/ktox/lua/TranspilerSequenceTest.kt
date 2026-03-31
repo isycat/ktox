@@ -442,4 +442,114 @@ class TranspilerSequenceTest {
             """.trimIndent().trim()
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Require emission from sequence constructors
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sequenceOf usage triggers ktox_sequence require`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = sequenceOf(1, 2, 3).toList()
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_sequence")""")
+    }
+
+    @Test
+    fun `emptySequence usage triggers ktox_sequence require`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = emptySequence<Int>().toList()
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_sequence")""")
+    }
+
+    @Test
+    fun `generateSequence usage triggers ktox_sequence require`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = generateSequence(1) { if (it < 5) it + 1 else null }.toList()
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_sequence")""")
+    }
+
+    // -------------------------------------------------------------------------
+    // Sequence constructors
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sequenceOf transpiles to ktox_asSequence with table literal`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = sequenceOf(1, 2, 3).toList()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_asSequence({1, 2, 3}):toList()
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `emptySequence transpiles to ktox_asSequence with empty table`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = emptySequence<Int>().toList()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_asSequence({}):toList()
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `generateSequence transpiles to ktox_generateSequence call`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = generateSequence(0) { it + 1 }.take(5).toList()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_generateSequence(0, function(it)
+                    return it + 1
+                end):take(5):toList()
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `sequenceOf chain with filter and toList emits method chain`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<Int> = sequenceOf(1, 2, 3, 4).filter { it % 2 == 0 }.toList()
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function test()
+                return ktox_asSequence({1, 2, 3, 4}):filter(function(it)
+                    return it % 2 == 0
+                end):toList()
+            end
+            """.trimIndent().trim()
+        )
+    }
 }

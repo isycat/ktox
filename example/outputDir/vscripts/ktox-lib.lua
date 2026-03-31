@@ -1525,6 +1525,19 @@ function ktox_asSequence(t)
     return KtoxSequence.of(t or {})
 end
 
+-- generateSequence: creates an infinite (or finite) lazy KtoxSequence.
+-- Supports both Kotlin overloads:
+--   generateSequence(seed, nextFn)        -- seed is a value; stop when nextFn returns nil
+--   generateSequence(seedFn, nextFn)      -- seedFn() supplies the first element
+-- Loads ktox_sequence on first call.
+function ktox_generateSequence(seedOrFn, nextFn)
+    if not _G.ktox_sequence_loaded then
+        local ok = pcall(require, "ktox_sequence")
+        if not ok then return {} end
+    end
+    return KtoxSequence.generate(seedOrFn, nextFn)
+end
+
 -- asIterable: returns the collection as-is (already iterable in Lua).
 function ktox_asIterable(t)
     return t

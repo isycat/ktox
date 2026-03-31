@@ -764,7 +764,13 @@ class LuaFileTranspiler(
         }
         // Detect asSequence() usage via text scan (Kotlin sequences have no dedicated import).
         // Using ".asSequence()" with the dot prefix avoids false positives from string literals.
-        if (file.text.contains(".asSequence()")) {
+        // Also detect top-level sequence constructors.  Note: emptySequence<T>() has a type
+        // argument before the '(' so we scan for the bare name.
+        if (file.text.contains(".asSequence()") ||
+            file.text.contains("sequenceOf(") ||
+            file.text.contains("emptySequence") ||
+            file.text.contains("generateSequence(")
+        ) {
             libs.add("ktox_sequence")
         }
         return libs

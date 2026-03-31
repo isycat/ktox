@@ -8,16 +8,21 @@ import com.isycat.ktox.core.hasDestructuringLambdaArg
 import org.jetbrains.kotlin.psi.*
 
 /**
- * Returns true when [expr] is (or contains) a `.asSequence()` call as part of
- * a chain of ITERABLE_FUNCTIONS, meaning [expr] evaluates to a [KtoxSequence].
+ * Returns true when [expr] is (or contains) a `.asSequence()` call or a
+ * sequence-constructor call (`sequenceOf`, `emptySequence`, `generateSequence`)
+ * as part of a chain of ITERABLE_FUNCTIONS, meaning [expr] evaluates to a
+ * [KtoxSequence].
  *
  * Used by [LuaExpressionTranspiler.transpileDotFallback] to decide whether to
  * emit method-call style (`seq:filter(fn)`) instead of the standalone wrapper
  * style (`ktox_filter(seq, fn)`).
  *
  * Example true cases:
- *   - `t.asSequence()`           → direct asSequence call
- *   - `t.asSequence().filter{…}` → intermediate op on top of asSequence
+ *   - `t.asSequence()`               → direct asSequence call
+ *   - `t.asSequence().filter{…}`     → intermediate op on top of asSequence
+ *   - `sequenceOf(1, 2, 3)`          → sequence constructor root
+ *   - `generateSequence(0){it+1}`    → generate constructor root
+ *   - `sequenceOf(1,2).filter{…}`    → intermediate op on top of constructor
  */
 fun isInSequenceChain(expr: KtExpression): Boolean {
     var current: KtExpression = expr
@@ -32,6 +37,12 @@ fun isInSequenceChain(expr: KtExpression): Boolean {
             return false
         }
         current = current.receiverExpression
+    }
+    // Also check if the root of the chain is a standalone sequence constructor
+    // (sequenceOf, emptySequence, generateSequence).
+    if (current is KtCallExpression) {
+        val name = (current.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        return name in KotlinMetadata.SEQUENCE_CONSTRUCTORS
     }
     return false
 }

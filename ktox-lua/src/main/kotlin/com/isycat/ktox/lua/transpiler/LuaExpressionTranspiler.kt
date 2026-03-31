@@ -1520,6 +1520,20 @@ class LuaExpressionTranspiler(
             return "{$args}"
         }
 
+        // Sequence constructors:
+        //   sequenceOf(1, 2, 3)          → ktox_asSequence({1, 2, 3})
+        //   emptySequence()              → ktox_asSequence({})
+        //   generateSequence(0) { it+1 } → ktox_generateSequence(0, function(it) … end)
+        // All return a KtoxSequence, so subsequent chain ops will be emitted as
+        // method calls by transpileDotFallback (isInSequenceChain recognises these roots).
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.SEQUENCE_CONSTRUCTORS) {
+            return when (resolvedCallee) {
+                "sequenceOf" -> "ktox_asSequence({$args})"
+                "emptySequence" -> "ktox_asSequence({})"
+                else -> "ktox_generateSequence($args)"
+            }
+        }
+
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
         // Each argument should be a `key to value` pair expression.
         if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS) {

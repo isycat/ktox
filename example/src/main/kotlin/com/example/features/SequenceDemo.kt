@@ -3,9 +3,9 @@ package com.example.features
 /**
  * Demonstrates Kotlin sequence operations transpiled to KtoxSequence lazy chains.
  *
- * Presence of `.asSequence()` in this file causes the transpiler to deploy
- * `ktox_sequence.lua` to the output directory, making it available for
- * `require("ktox_sequence")` in `test_sequence.lua`.
+ * Presence of `.asSequence()` / `sequenceOf` / `generateSequence` in this file causes
+ * the transpiler to deploy `ktox_sequence.lua` to the output directory, making it
+ * available for `require("ktox_sequence")` in `test_sequence.lua`.
  *
  * Each function returns a checksum so the compiler cannot eliminate it as dead code.
  */
@@ -49,4 +49,45 @@ fun demoSequenceDistinctSorted(): Int {
         .sorted()
         .fold(0) { acc, v -> acc + v }
     // 1 + 2 + 3 = 6
+}
+
+/**
+ * sequenceOf constructor with filter+map chain.
+ * Returns sum of doubled even numbers: 2*2 + 4*2 = 12.
+ */
+fun demoSequenceOf(): Int {
+    return sequenceOf(1, 2, 3, 4, 5)
+        .filter { it % 2 == 0 }
+        .map { it * 2 }
+        .fold(0) { acc, v -> acc + v }
+    // (2*2) + (4*2) = 4 + 8 = 12
+}
+
+/**
+ * generateSequence: produces naturals 1..5, returns their sum = 15.
+ */
+fun demoGenerateSequence(): Int {
+    return generateSequence(1) { if (it < 5) it + 1 else null }
+        .fold(0) { acc, v -> acc + v }
+    // 1+2+3+4+5 = 15
+}
+
+/**
+ * plusElement on a sequence: append 6 to a 1..5 sequence, return sum = 21.
+ */
+fun demoSequencePlusElement(): Int {
+    return listOf(1, 2, 3, 4, 5).asSequence()
+        .plusElement(6)
+        .fold(0) { acc, v -> acc + v }
+    // 1+2+3+4+5+6 = 21
+}
+
+/**
+ * minusElement on a sequence: remove first 3 from {1,2,3,4,5}, return sum = 12.
+ */
+fun demoSequenceMinusElement(): Int {
+    return listOf(1, 2, 3, 4, 5).asSequence()
+        .minusElement(3)
+        .fold(0) { acc, v -> acc + v }
+    // 1+2+4+5 = 12
 }

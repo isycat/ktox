@@ -58,6 +58,28 @@ function KtoxSequence.of(t)
     end)
 end
 
+--- Creates a lazy generative KtoxSequence.
+-- Mirrors Kotlin's generateSequence overloads:
+--   KtoxSequence.generate(seed, nextFn)   -- seed is a value
+--   KtoxSequence.generate(seedFn, nextFn) -- seedFn() supplies the initial element
+-- Sequence terminates when nextFn returns nil.
+function KtoxSequence.generate(seedOrFn, nextFn)
+    return _seq(function()
+        local current
+        if type(seedOrFn) == "function" then
+            current = seedOrFn()
+        else
+            current = seedOrFn
+        end
+        return function()
+            if current == nil then return nil end
+            local val = current
+            current = nextFn(current)
+            return val
+        end
+    end)
+end
+
 -- Make KtoxSequence globally available so ktox_asSequence (in ktox-lib) can find it.
 _G.KtoxSequence = KtoxSequence
 
@@ -488,6 +510,35 @@ function KtoxSequence:minus(elem)
             end
         end
     end)
+end
+
+-- plusElement: appends a single element to the sequence (Kotlin Sequence.plusElement).
+function KtoxSequence:plusElement(elem)
+    local up = self._gen
+    return _seq(function()
+        local gen = up()
+        local appended = false
+        return function()
+            if not appended then
+                local v = gen()
+                if v ~= nil then return v end
+                appended = true
+                return elem
+            end
+        end
+    end)
+end
+
+-- minusElement: removes the first occurrence of elem from the sequence (Kotlin Sequence.minusElement).
+function KtoxSequence:minusElement(elem)
+    return self:minus(elem)
+end
+
+-- isNullOrEmpty: returns true if the sequence produces no elements.
+-- (KtoxSequence objects are never Lua nil; this checks emptiness only.)
+function KtoxSequence:isNullOrEmpty()
+    local gen = self._gen()
+    return gen() == nil
 end
 
 function KtoxSequence:constrainOnce()
@@ -1567,6 +1618,9 @@ _patch("ktox_scanIndexed",          "scanIndexed")
 _patch("ktox_constrainOnce",        "constrainOnce")
 _patch("ktox_plus",                 "plus")
 _patch("ktox_minus",                "minus")
+_patch("ktox_plusElement",          "plusElement")
+_patch("ktox_minusElement",         "minusElement")
+_patch("ktox_isNullOrEmpty",        "isNullOrEmpty")
 
 -- Terminal operations (materialise and return a value or collection)
 _patch("ktox_forEach",              "forEach")

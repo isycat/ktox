@@ -403,3 +403,106 @@ end)
 ktox_test("demoSequenceDistinctSorted returns 6 (distinct+sorted+fold)", function()
     ktox_assert_eq(demoSequenceDistinctSorted(), 6)
 end)
+
+ktox_test("demoSequenceOf returns 12 (sequenceOf + filter+map+fold)", function()
+    ktox_assert_eq(demoSequenceOf(), 12)
+end)
+
+ktox_test("demoGenerateSequence returns 15 (generateSequence 1..5 fold)", function()
+    ktox_assert_eq(demoGenerateSequence(), 15)
+end)
+
+ktox_test("demoSequencePlusElement returns 21 (plusElement appends element)", function()
+    ktox_assert_eq(demoSequencePlusElement(), 21)
+end)
+
+ktox_test("demoSequenceMinusElement returns 12 (minusElement removes first 3)", function()
+    ktox_assert_eq(demoSequenceMinusElement(), 12)
+end)
+
+-- -------------------------------------------------------------------------
+-- Unit tests: generateSequence
+-- -------------------------------------------------------------------------
+
+ktox_test("generateSequence with seed value produces finite sequence", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_generateSequence(1, function(it)
+        if it < 5 then return it + 1 else return nil end
+    end):toList()
+    ktox_assert_eq(#result, 5)
+    ktox_assert_eq(result[1], 1)
+    ktox_assert_eq(result[5], 5)
+end)
+
+ktox_test("generateSequence with seed function produces finite sequence", function()
+    ktox_require("ktox_sequence")
+    local n = 0
+    local result = ktox_generateSequence(function()
+        n = n + 1
+        return n <= 3 and n or nil
+    end, function(it)
+        n = n + 1
+        return n <= 3 and n or nil
+    end):toList()
+    -- seed fn returns 1 (n=1); then nextFn(1): n=2 returns 2; nextFn(2): n=3 returns 3; nextFn(3): n=4 returns nil
+    ktox_assert_eq(result[1], 1)
+end)
+
+ktox_test("generateSequence take(5) limits an infinite sequence", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_generateSequence(1, function(it) return it + 1 end):take(5):toList()
+    ktox_assert_eq(#result, 5)
+    ktox_assert_eq(result[1], 1)
+    ktox_assert_eq(result[5], 5)
+end)
+
+-- -------------------------------------------------------------------------
+-- Unit tests: sequenceOf / emptySequence
+-- -------------------------------------------------------------------------
+
+ktox_test("ktox_asSequence({}) produces empty sequence (emptySequence pattern)", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_asSequence({}):toList()
+    ktox_assert_eq(#result, 0)
+end)
+
+ktox_test("ktox_asSequence with literal values (sequenceOf pattern)", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_asSequence({10, 20, 30}):filter(function(it) return it > 15 end):toList()
+    ktox_assert_eq(#result, 2)
+    ktox_assert_eq(result[1], 20)
+    ktox_assert_eq(result[2], 30)
+end)
+
+-- -------------------------------------------------------------------------
+-- Unit tests: plusElement / minusElement / isNullOrEmpty on sequences
+-- -------------------------------------------------------------------------
+
+ktox_test("sequence plusElement appends single element", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_asSequence({1, 2, 3}):plusElement(4):toList()
+    ktox_assert_eq(#result, 4)
+    ktox_assert_eq(result[4], 4)
+end)
+
+ktox_test("sequence minusElement removes first occurrence", function()
+    ktox_require("ktox_sequence")
+    local result = ktox_asSequence({1, 2, 3, 2, 4}):minusElement(2):toList()
+    ktox_assert_eq(#result, 4)
+    ktox_assert_eq(result[1], 1)
+    ktox_assert_eq(result[2], 3)  -- 2 removed
+    ktox_assert_eq(result[3], 2)  -- second 2 kept
+    ktox_assert_eq(result[4], 4)
+end)
+
+ktox_test("sequence isNullOrEmpty returns false for non-empty sequence", function()
+    ktox_require("ktox_sequence")
+    local seq = ktox_asSequence({1, 2, 3})
+    ktox_assert_eq(seq:isNullOrEmpty(), false)
+end)
+
+ktox_test("sequence isNullOrEmpty returns true for empty sequence", function()
+    ktox_require("ktox_sequence")
+    local seq = ktox_asSequence({})
+    ktox_assert_eq(seq:isNullOrEmpty(), true)
+end)
