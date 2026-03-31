@@ -1371,7 +1371,7 @@ class TranspilerIterableFunctionsTest {
         assertContains(
             lua, """
             function test(t)
-                return ktox_toList(ktox_asSequence(t))
+                return ktox_asSequence(t):toList()
             end
             """.trimIndent().trim()
         )
