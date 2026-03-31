@@ -21,7 +21,9 @@ namespace com {
                 }
                 const auto result = (sum == 15 ? [&]() {
                 return sum + x;
-}() : 0);
+}() : [&]() {
+                return 0;
+}());
                 return result;
             }
 
