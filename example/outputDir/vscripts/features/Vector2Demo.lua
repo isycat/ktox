@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Vector2Demo.kt", {["1-35"]=1,["36"]=27,["37"]=28,["38"]=29,["39-41"]=30}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Vector2Demo.kt", {["1-35"]=1,["36"]=31,["37"]=32,["38"]=33,["39-41"]=34}, "com.example.features")
 
 ---@class FPoint
 ---@field x number
@@ -36,6 +36,6 @@ function demoCallConstructorClass()
     local a = FPoint(1.0, 2.0)
     local b = FPoint(3.0, 4.0)
     local c = a + b
-    return c:toString()
+    return tostring(c)
 end
 

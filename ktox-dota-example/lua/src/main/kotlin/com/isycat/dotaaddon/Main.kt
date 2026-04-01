@@ -30,11 +30,13 @@ fun main() {
 
     fun getActivePlayers(): List<PlayerController> =
         (0..PlayerResource.playerCount)
+            .asSequence()
             .filter { PlayerResource.isValidPlayer(it) }
             .mapNotNull { PlayerResource.getPlayer(PlayerID(it)) }
             .filter { it.isPlayer }
             .filter { it.isAlive }
             .filter { it.assignedHero.isAlive }
+            .toList()
 
     onGameEvent(PLAYER_CHAT) { event ->
         println(event)

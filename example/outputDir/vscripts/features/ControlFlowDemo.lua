@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ControlFlowDemo.kt", {["1-17"]=1,["18"]=17,["19"]=18,["20-21"]=19,["22"]=21,["23"]=22,["24-25"]=23,["26"]=26,["27-31"]=27,["32"]=32,["33"]=34,["34-35"]=35,["36"]=38,["37-38"]=39,["39"]=42,["40-41"]=43,["42"]=46,["43"]=47,["44"]=48,["45-46"]=49,["47-51"]=51,["52"]=55,["53"]=56,["54-56"]=57}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ControlFlowDemo.kt", {["1-21"]=1,["22"]=17,["23"]=18,["24-25"]=19,["26"]=21,["27"]=22,["28-29"]=23,["30"]=26,["31-35"]=32,["36"]=37,["37"]=39,["38-39"]=40,["40"]=43,["41-42"]=44,["43"]=47,["44-45"]=48,["46"]=51,["47"]=52,["48"]=53,["49-50"]=54,["51-55"]=56,["56"]=60,["57"]=61,["58-60"]=62}, "com.example.features")
 
 ---@class ControlFlowDemo
 ControlFlowDemo = {}
@@ -12,6 +12,10 @@ function ControlFlowDemo:new()
     return self
 end
 
+function ControlFlowDemo:toString()
+    return "com.example.features.ControlFlowDemo"
+end
+ControlFlowDemo.__tostring = function(a) return a:toString() end
 
 ---@return number
 function demoControlFlow()

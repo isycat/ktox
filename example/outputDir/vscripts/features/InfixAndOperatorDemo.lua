@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-115"]=1,["116-120"]=53,["121-137"]=54,["138-142"]=62,["143-147"]=63,["148-152"]=64,["153-157"]=65,["158-190"]=66,["191"]=110,["192"]=111,["193"]=112,["194"]=113,["195"]=114,["196"]=115,["197"]=118,["198"]=119,["199-203"]=121,["204"]=130,["205-209"]=131,["210"]=138,["211-215"]=139,["216"]=146,["217"]=147,["218"]=148,["219-223"]=149,["224"]=157,["225-231"]=158,["232"]=167,["233-237"]=168,["238"]=178,["239"]=180,["240"]=182,["241"]=184,["242-246"]=185,["247"]=194,["248"]=195,["249"]=196,["250"]=197,["251"]=198,["252-256"]=199,["257"]=209,["258"]=210,["259"]=211,["260"]=213,["261"]=214,["262"]=215,["263-266"]=217,["267"]=222,["268-272"]=223,["273"]=231,["274-278"]=232,["279"]=240,["280"]=241,["281"]=242,["282"]=243,["283-287"]=244,["288"]=252,["289"]=253,["290"]=254,["291"]=255,["292"]=256,["293"]=257,["294-296"]=258}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/InfixAndOperatorDemo.kt", {["1-119"]=1,["120-124"]=63,["125-145"]=67,["146-150"]=79,["151-155"]=83,["156-160"]=87,["161-165"]=91,["166-202"]=95,["203"]=139,["204"]=140,["205"]=141,["206"]=142,["207"]=143,["208"]=144,["209"]=147,["210"]=148,["211-215"]=150,["216"]=159,["217-221"]=160,["222"]=167,["223-227"]=168,["228"]=175,["229"]=176,["230"]=177,["231-235"]=178,["236"]=186,["237-243"]=187,["244"]=196,["245-249"]=197,["250"]=207,["251"]=209,["252"]=211,["253"]=213,["254-258"]=214,["259"]=223,["260"]=224,["261"]=225,["262"]=226,["263"]=227,["264-268"]=228,["269"]=238,["270"]=239,["271"]=240,["272"]=242,["273"]=243,["274"]=244,["275-278"]=246,["279"]=251,["280-284"]=252,["285"]=260,["286-290"]=261,["291"]=269,["292"]=270,["293"]=271,["294"]=272,["295-299"]=273,["300"]=281,["301"]=282,["302"]=283,["303"]=284,["304"]=285,["305"]=286,["306-308"]=287}, "com.example.features")
 
 ---@class Vec2
 ---@field x number
@@ -93,6 +93,10 @@ function Multiplier:invoke(x)
     return self.factor * x
 end
 
+function Multiplier:toString()
+    return "com.example.features.Multiplier"
+end
+Multiplier.__tostring = function(a) return a:toString() end
 
 ---@class CoolCat
 ---@field name string
@@ -121,6 +125,10 @@ function CoolCat:minusAssign(amount)
     self.coolPoints = ktox_minusAssign(self.coolPoints, amount)
 end
 
+function CoolCat:toString()
+    return "com.example.features.CoolCat"
+end
+CoolCat.__tostring = function(a) return a:toString() end
 
 ---@class Accumulator
 ---@field value number
@@ -158,6 +166,10 @@ function Accumulator:remAssign(n)
     self.value = self.value % n
 end
 
+function Accumulator:toString()
+    return "com.example.features.Accumulator"
+end
+Accumulator.__tostring = function(a) return a:toString() end
 
 function CoolCat:printName()
     return println(self.name)

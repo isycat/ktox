@@ -781,4 +781,771 @@ class TranspilerIterableFunctionsTest {
         """.trimIndent().trim()
         )
     }
+
+    // -------------------------------------------------------------------------
+    // New sequence / collection functions added for full sequence support
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sorted no-arg emits no trailing comma`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.sorted()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sorted(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `sortedDescending no-arg emits sortedDescending`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.sortedDescending()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sortedDescending(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `sortedWith comparator emits ktox_sortedWith`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.sortedWith(compareBy { it })
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_sortedWith(t, compareBy(")
+    }
+
+    @Test
+    fun `distinctBy emits ktox_distinctBy`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.distinctBy { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_distinctBy(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `filterNot emits ktox_filterNot`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.filterNot { it < 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_filterNot(t, function(it)
+                    return it < 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `takeWhile emits ktox_takeWhile`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.takeWhile { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_takeWhile(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `dropWhile emits ktox_dropWhile`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.dropWhile { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_dropWhile(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `chunked emits ktox_chunked`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.chunked(3)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_chunked(t, 3)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `windowed emits ktox_windowed`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.windowed(3)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_windowed(t, 3)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `zipWithNext no-arg emits no trailing comma`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.zipWithNext()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_zipWithNext(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `withIndex no-arg emits ktox_withIndex`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.withIndex()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_withIndex(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `unzip no-arg emits ktox_unzip`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Pair<Int,Int>>) = t.unzip()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_unzip(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `partition emits ktox_partition`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.partition { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_partition(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `onEach emits ktox_onEach`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.onEach { println(it) }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_onEach(t, function(it)
+                    return println(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `onEachIndexed emits ktox_onEachIndexed`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.onEachIndexed { i, v -> println(i) }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_onEachIndexed(t, function(i, v)
+                    return println(i)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `associate emits ktox_associate`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.associate { it to it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_associate(t, function(it)
+                    return {it, #(it)}
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `associateWith emits ktox_associateWith`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.associateWith { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_associateWith(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `average no-arg emits no trailing comma`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.average()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_average(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `sumBy emits ktox_sumBy`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.sumBy { it }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_sumBy(t, function(it)
+                    return it
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `single no-arg emits no trailing comma`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.single()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_single(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `singleOrNull no-arg emits no trailing comma`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.singleOrNull()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_singleOrNull(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `findLast emits ktox_findLast`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.findLast { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_findLast(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `reduceOrNull emits ktox_reduceOrNull`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.reduceOrNull { a, b -> a + b }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_reduceOrNull(t, function(a, b)
+                    return a + b
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `runningFold emits ktox_runningFold`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.runningFold(0) { acc, v -> acc + v }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_runningFold(t, 0, function(acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `scan emits ktox_scan`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.scan(0) { acc, v -> acc + v }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_scan(t, 0, function(acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `toSet no-arg emits ktox_toSet`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.toSet()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toSet(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `toMutableList no-arg emits ktox_toMutableList`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.toMutableList()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toMutableList(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `toHashSet no-arg emits ktox_toHashSet`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.toHashSet()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_toHashSet(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `shuffled no-arg emits ktox_shuffled`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.shuffled()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_shuffled(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `minOf emits ktox_minOf`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.minOf { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minOf(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `maxOf emits ktox_maxOf`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.maxOf { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_maxOf(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `minOfOrNull emits ktox_minOfOrNull`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.minOfOrNull { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minOfOrNull(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `maxOfOrNull emits ktox_maxOfOrNull`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<String>) = t.maxOfOrNull { it.length }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_maxOfOrNull(t, function(it)
+                    return #(it)
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `asSequence no-arg emits ktox_asSequence`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.asSequence()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_asSequence(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `asSequence usage triggers ktox_sequence require`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.asSequence().toList()
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_require("ktox_sequence")""")
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_asSequence(t):toList()
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `orEmpty no-arg emits ktox_orEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>?) = t.orEmpty()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_orEmpty(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `plusElement emits ktox_plusElement`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.plusElement(99)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_plusElement(t, 99)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `minusElement emits ktox_minusElement`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.minusElement(1)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_minusElement(t, 1)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `ifEmpty emits ktox_ifEmpty`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.ifEmpty { listOf(0) }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_ifEmpty(t, function()
+                    return {0}
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `requireNoNulls no-arg emits ktox_requireNoNulls`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.requireNoNulls()
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_requireNoNulls(t)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `foldIndexed emits ktox_foldIndexed`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.foldIndexed(0) { i, acc, v -> acc + v }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_foldIndexed(t, 0, function(i, acc, v)
+                    return acc + v
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `groupByTo emits ktox_groupByTo`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>, dst: MutableMap<Int, List<Int>>) = t.groupByTo(dst) { it }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t, dst)
+                return ktox_groupByTo(t, dst, function(it)
+                    return it
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `flatMapIndexed emits ktox_flatMapIndexed`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.flatMapIndexed { i, v -> listOf(i, v) }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_flatMapIndexed(t, function(i, v)
+                    return {i, v}
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `indexOfFirst emits ktox_indexOfFirst`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.indexOfFirst { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_indexOfFirst(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `indexOfLast emits ktox_indexOfLast`() {
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.indexOfLast { it > 0 }
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_indexOfLast(t, function(it)
+                    return it > 0
+                end)
+            end
+            """.trimIndent().trim()
+        )
+    }
 }

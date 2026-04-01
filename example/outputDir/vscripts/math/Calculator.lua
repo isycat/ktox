@@ -1,7 +1,7 @@
 -- package: com.example.math
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "math/Calculator.kt", {["1-29"]=1}, "com.example.math")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "math/Calculator.kt", {["1-33"]=1}, "com.example.math")
 
 ---@class Calculator
 Calculator = {}
@@ -26,4 +26,8 @@ function Calculator:multiply(a, b)
     return a * b
 end
 
+function Calculator:toString()
+    return "com.example.math.Calculator"
+end
+Calculator.__tostring = function(a) return a:toString() end
 

@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Animal.kt", {["1-50"]=1,["51"]=22,["52"]=23,["53"]=24,["54-56"]=25}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Animal.kt", {["1-62"]=1,["63"]=26,["64"]=27,["65"]=28,["66-68"]=29}, "com.example.features")
 
 ---@class Animal
 ---@field name string
@@ -19,6 +19,10 @@ function Animal:describe()
     return "Animal: " .. tostring(self.name)
 end
 
+function Animal:toString()
+    return "com.example.features.Animal"
+end
+Animal.__tostring = function(a) return a:toString() end
 
 ---@class Dog : Animal
 Dog = setmetatable({}, {__index = Animal})
@@ -35,6 +39,10 @@ function Dog:bark()
     return tostring(self.name) .. " says: Woof!"
 end
 
+function Dog:toString()
+    return "com.example.features.Dog"
+end
+Dog.__tostring = function(a) return a:toString() end
 
 ---@class AnimalDemo
 AnimalDemo = {}
@@ -45,6 +53,10 @@ function AnimalDemo:new()
     return self
 end
 
+function AnimalDemo:toString()
+    return "com.example.features.AnimalDemo"
+end
+AnimalDemo.__tostring = function(a) return a:toString() end
 
 ---@return string
 function demoInheritance()

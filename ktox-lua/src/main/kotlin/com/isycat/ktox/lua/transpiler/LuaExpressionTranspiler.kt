@@ -1171,6 +1171,18 @@ class LuaExpressionTranspiler(
                         MAP_ENTRY_ROUTING[funcName]
                             ?.takeIf { selector.hasDestructuringLambdaArg == true }
                             ?: funcName
+                    // When the receiver is a KtoxSequence (the chain passed through
+                    // asSequence()), emit a method call on the sequence object directly
+                    // instead of a standalone ktox_XXX wrapper.  This keeps the output
+                    // readable and avoids deeply-nested call stacks.
+                    // e.g.  t.asSequence().filter{…}.toList()
+                    //   →   ktox_asSequence(t):filter(function(it)…end):toList()
+                    // The standalone ktox_asSequence() call itself is never in a chain,
+                    // so it still falls through to ktoxCall below.
+                    if (isInSequenceChain(e.receiverExpression)) {
+                        val args = transpileArgs(selector, context)
+                        return if (args.isEmpty()) "$receiver:$effectiveName()" else "$receiver:$effectiveName($args)"
+                    }
                     return ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
@@ -1506,6 +1518,20 @@ class LuaExpressionTranspiler(
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS) {
             return "{$args}"
+        }
+
+        // Sequence constructors:
+        //   sequenceOf(1, 2, 3)          → ktox_asSequence({1, 2, 3})
+        //   emptySequence()              → ktox_asSequence({})
+        //   generateSequence(0) { it+1 } → ktox_generateSequence(0, function(it) … end)
+        // All return a KtoxSequence, so subsequent chain ops will be emitted as
+        // method calls by transpileDotFallback (isInSequenceChain recognises these roots).
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.SEQUENCE_CONSTRUCTORS) {
+            return when (resolvedCallee) {
+                "sequenceOf" -> "ktox_asSequence({$args})"
+                "emptySequence" -> "ktox_asSequence({})"
+                else -> "ktox_generateSequence($args)"
+            }
         }
 
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
