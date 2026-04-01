@@ -970,6 +970,17 @@ class CppExpressionTranspiler(
                 "ktox::sorted($receiver)"
             }
 
+            // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence<T>.
+            // Subsequent collection operations (filter, map, …) are overloaded in ktox-lib.hpp
+            // to accept KtoxSequence<T> and delegate to its lazy methods transparently.
+            "asSequence", "asIterable" -> {
+                "ktox::asSequence($receiver)"
+            }
+
+            "constrainOnce" -> {
+                "$receiver"
+            }
+
             "sortedWith" -> {
                 val lambda = lambdaStr("auto& a, auto& b", implicitReturn = true)
                 "ktox::sortedWith($receiver, $lambda)"
@@ -1065,7 +1076,7 @@ class CppExpressionTranspiler(
             }
 
             "toList", "toMutableList" -> {
-                "std::vector($receiver.begin(), $receiver.end())"
+                "ktox::toList($receiver)"
             }
 
             "toSet", "toMutableSet" -> {

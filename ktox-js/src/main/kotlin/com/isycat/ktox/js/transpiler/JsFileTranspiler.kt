@@ -157,6 +157,19 @@ open class JsFileTranspiler(
             }
         }
         if (included.isNotEmpty()) writer.line()
+
+        // Detect .asSequence() usage and emit the sequence library import.
+        // Kotlin sequences have no dedicated import directive; a text scan is the
+        // only reliable detection strategy (same approach used by the Lua transpiler).
+        if (moduleSystem != JsModuleSystem.None && file.text.contains(".asSequence()")) {
+            when (moduleSystem) {
+                JsModuleSystem.ESModules -> writer.line("import { KtoxSequence } from \"./ktox_sequence.js\";")
+                JsModuleSystem.CommonJS -> writer.line("const { KtoxSequence } = require(\"./ktox_sequence.js\");")
+                JsModuleSystem.AMD -> writer.line("// AMD: require ktox_sequence.js before use")
+                JsModuleSystem.None -> Unit
+            }
+            writer.line()
+        }
     }
 
     /**

@@ -196,7 +196,7 @@ namespace com {
             }
 
             [[noreturn]] void panic(std::string msg) {
-                throw std::runtime_error(msg);
+                return throw std::runtime_error(msg);
             }
 
         } // namespace features

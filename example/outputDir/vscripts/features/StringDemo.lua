@@ -1,17 +1,17 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/StringDemo.kt", {["1-7"]=1,["8"]=17,["9-13"]=24,["14"]=28,["15-19"]=32,["20"]=36,["21"]=37,["22"]=38,["23-27"]=39,["28"]=43,["29-33"]=44,["34"]=48,["35"]=49,["36"]=50,["37"]=51,["38"]=52,["39-43"]=53,["44"]=57,["45-49"]=58,["50"]=62,["51"]=63,["52-56"]=64,["57"]=68,["58-62"]=69,["63"]=73,["64-68"]=74,["69"]=78,["70-74"]=79,["75-79"]=83,["80"]=87,["81"]=88,["82"]=89,["83-87"]=90,["88"]=94,["89"]=95,["90"]=96,["91-95"]=97,["96"]=101,["97"]=102,["98"]=103,["99"]=104,["100-104"]=105,["105"]=109,["106"]=110,["107-111"]=111,["112-116"]=115,["117-121"]=119,["122"]=123,["123"]=124,["124"]=125,["125-127"]=126}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/StringDemo.kt", {["1-7"]=1,["8"]=17,["9-13"]=25,["14"]=29,["15-19"]=34,["20"]=38,["21"]=39,["22"]=40,["23-27"]=41,["28"]=45,["29-33"]=46,["34"]=50,["35"]=51,["36"]=52,["37"]=53,["38"]=54,["39-43"]=55,["44"]=59,["45-49"]=60,["50"]=64,["51"]=65,["52-56"]=66,["57"]=70,["58-62"]=71,["63"]=75,["64-68"]=76,["69"]=80,["70-79"]=81,["80"]=87,["81"]=88,["82"]=89,["83-87"]=90,["88"]=94,["89"]=95,["90"]=96,["91-95"]=97,["96"]=101,["97"]=102,["98"]=103,["99"]=104,["100-104"]=105,["105"]=109,["106"]=110,["107-121"]=111,["122"]=119,["123"]=120,["124"]=121,["125-127"]=122}, "com.example.features")
 
 ---@return string
 function demoMultiLineString()
-    local poem = ktox_trimIndent("\n        Roses are red,\n        Violets are blue,\n        Kotlin is cool,\n        And Lua is too!\n    ")
+    local poem = ktox_trimIndent("\n        Roses are red,\n        Violets are blue,\n        Kotlin is cool,\n        And Lua is too!\n        ")
     return ktox_first(ktox_lines(poem))
 end
 
 ---@return string
 function demoTrimMargin()
-    local text = ktox_trimMargin("\n        |Hello,\n        |World!\n    ")
+    local text = ktox_trimMargin("\n        |Hello,\n        |World!\n        ")
     return text
 end
 

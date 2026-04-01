@@ -4,18 +4,18 @@
 
 #include "features/ScopeFunctionsDemo.hpp"
 #include "features/CollectionOperationsDemo.hpp"
+#include "features/AdvancedCollectionsDemo.hpp"
 #include "features/ClassFeaturesDemo.hpp"
+#include "features/MapOperationsDemo.hpp"
+#include "features/NewFeaturesDemo.hpp"
 #include "features/StringOperationsDemo.hpp"
+#include "features/ExceptionHandlingDemo.hpp"
+#include "features/AdditionalStringAndMiscDemo.hpp"
 #include "features/ControlFlowDemo.hpp"
 #include "features/Shapes.hpp"
 #include "features/InfixAndPropertiesDemo.hpp"
 #include "features/Animal.hpp"
 #include "features/NullSafetyDemo.hpp"
-#include "features/AdvancedCollectionsDemo.hpp"
-#include "features/MapOperationsDemo.hpp"
-#include "features/ExceptionHandlingDemo.hpp"
-#include "features/AdditionalStringAndMiscDemo.hpp"
-#include "features/NewFeaturesDemo.hpp"
 #include "math/Calculator.hpp"
 
 // package: com.example

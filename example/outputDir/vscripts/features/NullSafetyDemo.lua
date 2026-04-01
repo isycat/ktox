@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/NullSafetyDemo.kt", {["1-18"]=1,["19"]=20,["20-22"]=21,["23-33"]=23,["34"]=24,["35"]=25,["36"]=26,["37-41"]=27,["42"]=33,["43-50"]=34,["51-58"]=37,["59-66"]=40,["67-74"]=43,["75-82"]=44,["83"]=47,["84-91"]=48,["92-94"]=50}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/NullSafetyDemo.kt", {["1-22"]=1,["23"]=20,["24-26"]=21,["27-37"]=23,["38"]=24,["39"]=25,["40"]=26,["41-45"]=27,["46"]=33,["47-54"]=34,["55-62"]=37,["63-70"]=40,["71-78"]=43,["79-86"]=44,["87"]=47,["88-95"]=48,["96-98"]=50}, "com.example.features")
 ktox_require("math/Calculator")
 
 ---@class NullSafetyDemo
@@ -13,6 +13,10 @@ function NullSafetyDemo:new()
     return self
 end
 
+function NullSafetyDemo:toString()
+    return "com.example.features.NullSafetyDemo"
+end
+NullSafetyDemo.__tostring = function(a) return a:toString() end
 
 ---@return number
 function demoNullSafety()

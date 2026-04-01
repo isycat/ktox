@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-18"]=1,["19"]=17,["20-23"]=18,["24-135"]=22,["136"]=76,["137"]=77,["138"]=78,["139"]=79,["140-142"]=80}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/ClassFeaturesDemo.kt", {["1-18"]=1,["19"]=17,["20-23"]=18,["24-155"]=22,["156"]=89,["157"]=90,["158"]=91,["159"]=92,["160-162"]=93}, "com.example.features")
 
 ---@class Counter
 ---@field count number
@@ -29,6 +29,10 @@ function Counter:readCount()
     return self.count
 end
 
+function Counter:toString()
+    return "com.example.features.Counter"
+end
+Counter.__tostring = function(a) return a:toString() end
 
 ---@class Rectangle
 ---@field w number
@@ -51,6 +55,10 @@ function Rectangle:getPerimeter()
     return (self.w + self.h) * 2
 end
 
+function Rectangle:toString()
+    return "com.example.features.Rectangle"
+end
+Rectangle.__tostring = function(a) return a:toString() end
 
 ---@class Label
 ---@field text string
@@ -72,6 +80,10 @@ function Label:readText()
     return self.text
 end
 
+function Label:toString()
+    return "com.example.features.Label"
+end
+Label.__tostring = function(a) return a:toString() end
 
 ---@class Describable
 -- Interface: Describable
@@ -104,6 +116,10 @@ function Product:shortName()
     return self.name
 end
 
+function Product:toString()
+    return "com.example.features.Product"
+end
+Product.__tostring = function(a) return a:toString() end
 
 ---@class ClassFeaturesDemo
 ClassFeaturesDemo = {}
@@ -114,6 +130,10 @@ function ClassFeaturesDemo:new()
     return self
 end
 
+function ClassFeaturesDemo:toString()
+    return "com.example.features.ClassFeaturesDemo"
+end
+ClassFeaturesDemo.__tostring = function(a) return a:toString() end
 
 ---@param x any
 ---@return string

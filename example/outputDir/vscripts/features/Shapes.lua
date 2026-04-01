@@ -1,7 +1,7 @@
 -- package: com.example.features
 
 require("ktox-lib")
-ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-43"]=1,["44"]=28,["45"]=29,["46-47"]=30,["48-49"]=31,["50-51"]=32,["52-53"]=33,["54-91"]=35,["92"]=57,["93"]=58,["94-95"]=59,["96-97"]=60,["98-99"]=61,["100-101"]=62,["102-107"]=64,["108"]=69,["109"]=70,["110-111"]=71,["112-113"]=72,["114-115"]=73,["116-117"]=74,["118-120"]=76}, "com.example.features")
+ktox_sourcemap_traceback(debug and debug.getinfo and (debug.getinfo(1) or {}).short_src or "", "features/Shapes.kt", {["1-47"]=1,["48"]=28,["49"]=29,["50-51"]=30,["52-53"]=31,["54-55"]=32,["56-57"]=33,["58-95"]=35,["96"]=58,["97"]=59,["98-99"]=60,["100-101"]=61,["102-103"]=62,["104-105"]=63,["106-111"]=65,["112"]=70,["113"]=71,["114-115"]=72,["116-117"]=73,["118-119"]=74,["120-121"]=75,["122-124"]=77}, "com.example.features")
 
 ---@alias Color "RED" | "GREEN" | "BLUE"
 local Color = {}
@@ -27,6 +27,10 @@ function Shapes:new()
     return self
 end
 
+function Shapes:toString()
+    return "com.example.features.Shapes"
+end
+Shapes.__tostring = function(a) return a:toString() end
 
 ---@return Color
 function demoEnum()
