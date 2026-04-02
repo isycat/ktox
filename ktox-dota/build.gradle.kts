@@ -26,8 +26,8 @@ repositories {
 
 dependencies {
     implementation(project(":ktox-core"))
-    implementation(project(":ktox-lua"))
-    implementation(project(":ktox-js"))
+    api(project(":ktox-lua"))
+    api(project(":ktox-js"))
     implementation(project(":ktox-panorama"))
     implementation(gradleApi())
     implementation("com.isycat:steam-utils:0.0.2")
@@ -55,6 +55,10 @@ gradlePlugin {
         create("dotaAddon") {
             id = "com.isycat.ktox-dota"
             implementationClass = "com.isycat.ktox.dota.DotaAddonPlugin"
+        }
+        create("dotaShared") {
+            id = "com.isycat.ktox-dota.shared"
+            implementationClass = "com.isycat.ktox.dota.DotaSharedPlugin"
         }
     }
 }

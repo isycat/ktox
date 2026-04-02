@@ -1,4 +1,4 @@
-package com.isycat.ktox.shared
+package com.isycat.ktox.dota
 
 import com.isycat.ktox.annotations.LanguageType
 import org.gradle.api.provider.Property
@@ -15,7 +15,7 @@ import kotlin.reflect.KClass
  * ```kotlin
  * plugins {
  *     kotlin("jvm")
- *     id("com.isycat.ktox.shared")
+ *     id("com.isycat.ktox-dota.shared")
  * }
  *
  * kotlinShared {
@@ -33,7 +33,7 @@ import kotlin.reflect.KClass
  * }
  * ```
  */
-abstract class KtoxSharedExtension {
+abstract class DotaSharedExtension {
     /**
      * List of target language types to transpile to.
      *
@@ -41,7 +41,7 @@ abstract class KtoxSharedExtension {
      * - [com.isycat.ktox.lua.Lua]`::class` → Lua (via `com.isycat.ktox.lua` plugin)
      * - [com.isycat.ktox.js.Js]`::class`  → V8/Panorama JS (via `com.isycat.ktox.js.v8` plugin)
      *
-     * Defaults to both `[Lua::class, Js::class]`.
+     * Defaults to both Lua and JS when not set.
      */
     var outputs: List<KClass<out LanguageType>> = emptyList()
 
