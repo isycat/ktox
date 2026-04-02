@@ -3,7 +3,7 @@ import com.isycat.ktox.lua.Lua
 
 plugins {
     kotlin("jvm")
-    id("com.isycat.ktox.shared")
+    id("com.isycat.ktox-dota.shared")
 }
 
 kotlinShared {

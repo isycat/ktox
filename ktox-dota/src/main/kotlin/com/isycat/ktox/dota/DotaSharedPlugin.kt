@@ -1,4 +1,4 @@
-package com.isycat.ktox.shared
+package com.isycat.ktox.dota
 
 import com.isycat.ktox.js.Js
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
@@ -10,18 +10,18 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 
 /**
- * Gradle plugin that turns a Kotlin module into a **ktox shared library** —
- * a module whose transpiled output (Lua, JS, …) is bundled in the JAR and
- * automatically deployed to every consuming module, without requiring
- * per-file `@KtoxLibrarySource` annotations.
+ * Gradle plugin that turns a Kotlin module into a **ktox shared library** for Dota addons —
+ * a module whose transpiled output (Lua, JS) is bundled in the JAR and automatically
+ * deployed to every consuming module, without requiring per-file `@KtoxLibrarySource`
+ * annotations.
  *
  * ## What this plugin does
  *
- * 1. Applies the language plugins for each entry in [KtoxSharedExtension.outputs]:
+ * 1. Applies the language plugins for each entry in [DotaSharedExtension.outputs]:
  *    - [Lua]`::class` → `com.isycat.ktox.lua`
  *    - [Js]`::class`  → `com.isycat.ktox.js.v8`
  *
- * 2. Propagates [KtoxSharedExtension.rootNamespace] to every registered
+ * 2. Propagates [DotaSharedExtension.rootNamespace] to every registered
  *    transpile task as a *convention* (user overrides in `kotlinToLua {}` /
  *    `kotlinToV8Js {}` take precedence).
  *
@@ -36,16 +36,16 @@ import org.gradle.api.Project
  *    that Gradle's implicit-dependency validation is satisfied without any
  *    user-facing `dependsOn` declarations.
  *
- * Plugin id: `com.isycat.ktox.shared`
+ * Plugin id: `com.isycat.ktox-dota.shared`
  */
-class KtoxSharedPlugin : Plugin<Project> {
+class DotaSharedPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         // Apply language plugins eagerly so that the per-language DSL blocks
         // (kotlinToLua {}, kotlinToV8Js {}) are available in the same build script.
         project.pluginManager.apply("com.isycat.ktox.lua")
         project.pluginManager.apply("com.isycat.ktox.js.v8")
 
-        val ext = project.extensions.create("kotlinShared", KtoxSharedExtension::class.java)
+        val ext = project.extensions.create("kotlinShared", DotaSharedExtension::class.java)
 
         project.afterEvaluate {
             val selectedIds = ext.outputs.map { it.simpleName?.lowercase() ?: "" }.toSet()
