@@ -71,6 +71,18 @@ interface KtoxTranspileWorkParameters : WorkParameters {
 
     /** Absolute path of the task's temporary directory (for library source downloads). */
     val temporaryDirPath: Property<String>
+
+    /**
+     * When `true`, every transpiled file is automatically registered as a library
+     * source and bundled in the output JAR's descriptor — as if every file had
+     * `@KtoxLibrarySource` in auto-transpile mode.  Any existing
+     * `@KtoxLibrarySource` annotations on individual files are ignored.
+     *
+     * Set by [com.isycat.ktox.shared.KtoxSharedPlugin] so that shared modules
+     * do not require per-file `@KtoxLibrarySource` annotations.
+     * Defaults to `false`.
+     */
+    val treatAllAsLibrarySource: Property<Boolean>
 }
 
 /**
@@ -104,4 +116,5 @@ fun KtoxTranspileWorkParameters.toRunnerParams(): KtoxTranspileRunner.Params =
         languageId = languageId.get(),
         outputFileExtension = outputFileExtension.get(),
         temporaryDir = File(temporaryDirPath.get()),
+        treatAllAsLibrarySource = treatAllAsLibrarySource.get(),
     )

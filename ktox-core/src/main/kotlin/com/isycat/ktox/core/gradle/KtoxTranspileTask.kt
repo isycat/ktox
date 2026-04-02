@@ -82,6 +82,18 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:Input
     abstract val copyKtoxLib: Property<Boolean>
 
+    /**
+     * When `true`, every transpiled source file is automatically registered as a
+     * library source in the output JAR descriptor — identical to annotating every
+     * file with `@KtoxLibrarySource` in auto-transpile mode, but without requiring
+     * any per-file annotations.
+     *
+     * Set by [com.isycat.ktox.shared.KtoxSharedPlugin] for shared multi-language
+     * modules.  Defaults to `false`.
+     */
+    @get:Input
+    abstract val treatAllAsLibrarySource: Property<Boolean>
+
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
     @get:Internal
     abstract val languageType: LanguageType

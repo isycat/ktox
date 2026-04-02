@@ -97,6 +97,13 @@ object KtoxTranspileRunner {
         val languageId: String,
         val outputFileExtension: String,
         val temporaryDir: File,
+        /**
+         * When `true`, every transpiled file is treated as a library source and
+         * bundled in the output JAR descriptor automatically.  Ignores any
+         * `@KtoxLibrarySource` annotations on individual files.
+         * Defaults to `false`.
+         */
+        val treatAllAsLibrarySource: Boolean = false,
     )
 
     /**
@@ -208,14 +215,20 @@ object KtoxTranspileRunner {
             doTranspile(parsedFiles, filteredFilesToProcess)
 
             // Step 4 — Library descriptor generation.
-            // Collect the output paths of all auto-transpiled @KtoxLibrarySource
-            // files and write (or update) the META-INF descriptor.
+            // When treatAllAsLibrarySource is true (shared modules), every file that
+            // was actually transpiled (filteredFilesToProcess) becomes a library source
+            // automatically — no @KtoxLibrarySource annotations needed.
+            // Otherwise, fall back to the annotation-based scan.
             val autoTranspilePaths =
-                parsedFiles
-                    .filterValues { ktFile ->
-                        ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
-                    }.keys
-                    .map { file -> relativeOutputPath(file, params) }
+                if (params.treatAllAsLibrarySource) {
+                    filteredFilesToProcess.map { file -> relativeOutputPath(file, params) }
+                } else {
+                    parsedFiles
+                        .filterValues { ktFile ->
+                            ktFile.ktoxLibrarySources().any { it.first == languageType.id && it.second.isEmpty() }
+                        }.keys
+                        .map { file -> relativeOutputPath(file, params) }
+                }
 
             val allLibraryPaths = explicitLibraryPaths + autoTranspilePaths
             if (allLibraryPaths.isNotEmpty()) {
@@ -256,6 +269,14 @@ object KtoxTranspileRunner {
         outDir: File,
         languageType: LanguageType,
     ): FileSets {
+        // When treatAllAsLibrarySource is set, every file is a library source —
+        // skip the annotation scan entirely and treat all files as normal transpile candidates.
+        if (params.treatAllAsLibrarySource) {
+            val filesToProcess: Set<File> =
+                if (params.incremental) params.changedFiles else parsedFiles.keys.toSet()
+            return FileSets(filesToProcess, params.removedFiles, emptyList())
+        }
+
         val explicitLibraryPaths = mutableListOf<String>()
         val filesToSkip = mutableSetOf<File>()
 
