@@ -38,6 +38,7 @@ class V8JsPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.includePackages.convention(emptyList())
             task.copyKtoxLib.convention(false)
+            task.treatAllAsLibrarySource.convention(false)
             task.useV8Target.convention(true)
             task.description = "Transpiles Kotlin source files to V8/Panorama JavaScript."
             task.group = "build"
