@@ -18,5 +18,6 @@ includeBuild("../ktox-dota-lib")
 
 rootProject.name = "ktox-dota-example"
 
+include(":shared")
 include(":lua")
 include(":panorama")
