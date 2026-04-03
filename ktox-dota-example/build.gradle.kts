@@ -13,6 +13,6 @@ allprojects {
 dotaAddon {
     projectName = "ktoxtest" // [optional] overrides value of project name (ktox-dota-example)
     generateRootAddonLuaFile = false // [optional] we have addon_game_mode.kt
-    dotaLuaTypesVersion = "0.0.13"
-    dotaPanoramaTypesVersion = "0.0.13"
+    dotaLuaTypesVersion = "0.0.14"
+    dotaPanoramaTypesVersion = "0.0.14"
 }
