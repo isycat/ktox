@@ -34,9 +34,17 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
 
         if (owner != null) {
             // Member properties: initialisation happens in the constructor (JsClassTranspiler).
-            // Only emit static initializers for object/companion declarations.
-            val isStatic = element.parent?.parent is KtObjectDeclaration
-            if (isStatic && element.initializer != null) {
+            // Only emit static initializers for companion declarations, and key-value pairs for
+            // non-companion object declarations.
+            val objectParent = element.parent?.parent as? KtObjectDeclaration
+            val isInObject = objectParent != null && !objectParent.isCompanion()
+            val isInCompanion = objectParent?.isCompanion() == true
+            if (isInObject && element.initializer != null) {
+                val name = element.nativeName() ?: element.name ?: return
+                writer.line("$name: ${expr.asExpression(element.initializer!!, context)},")
+                return
+            }
+            if (isInCompanion && element.initializer != null) {
                 val name = element.nativeName() ?: element.name ?: return
                 writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()

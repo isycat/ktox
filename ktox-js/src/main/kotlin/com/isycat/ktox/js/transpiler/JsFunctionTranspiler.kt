@@ -34,6 +34,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
 
         val receiverTypeRef = element.receiverTypeReference
         val ownerClass = element.parent?.parent as? KtClass
+        val isInObject = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == false
         val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
         val isAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
 
@@ -49,8 +50,9 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             }
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
-        if (ownerClass != null || isInCompanion) {
-            // Inside a class: emit as method shorthand (no `function` keyword)
+        if (ownerClass != null || isInCompanion || isInObject) {
+            // Inside a class or object literal: emit as method shorthand (no `function` keyword).
+            // Companion object members get `static`; object-literal members get a trailing `,`.
             val params = buildParamList(element, fileTranspiler, isExtension = false)
             val staticKw = if (isInCompanion) "static " else ""
             if (element.bodyExpression is KtBlockExpression || element.bodyExpression != null) {
@@ -61,7 +63,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
                 } else if (body != null) {
                     writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")
                 }
-                writer.endBlock()
+                writer.endBlock(if (isInObject) "," else "")
             }
         } else {
             // Top-level or extension function → `function` declaration
