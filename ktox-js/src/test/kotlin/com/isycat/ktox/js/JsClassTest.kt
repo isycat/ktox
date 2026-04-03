@@ -168,6 +168,48 @@ class JsClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "const Registry = Object.freeze(")
+        assertContains(js, "const Registry = Object.freeze({")
+        assertFalse(js.contains("const Registry = Object.freeze( {"), "must not emit space before brace")
+        assertFalse(js.contains("Object.freeze({\n    {"), "must not emit double-nested blocks")
+    }
+
+    @Test
+    fun `object with const properties emits key-value pairs`() {
+        val js = transpileSource(
+            """
+            object AddonInfo {
+                const val NAME = "ktoxtest"
+                const val VERSION = "1.0.0"
+            }
+            """.trimIndent(),
+        )
+        val expected = """
+            const AddonInfo = Object.freeze({
+                NAME: "ktoxtest",
+                VERSION: "1.0.0",
+            });
+        """.trimIndent().trim()
+        assertContains(js.trimIndent().trim(), expected)
+        assertFalse(js.contains("static NAME"), "object properties must not use static keyword")
+    }
+
+    @Test
+    fun `object with function emits method shorthand`() {
+        val js = transpileSource(
+            """
+            object Greeter {
+                fun greet(): String = "hello"
+            }
+            """.trimIndent(),
+        )
+        val expected = """
+            const Greeter = Object.freeze({
+                greet() {
+                    return "hello";
+                },
+            });
+        """.trimIndent().trim()
+        assertContains(js.trimIndent().trim(), expected)
+        assertFalse(js.contains("function greet"), "object methods must not use function keyword")
     }
 }

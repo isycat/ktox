@@ -654,4 +654,89 @@ abstract class KtFileTranspiler(
         val params = ctor?.parameters?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" } ?: ""
         return psiFactory.createClass("class ${cls.simpleName}($params)")
     }
+
+    /**
+     * Collect all simple names that are **Kotlin object singletons** (non-companion `object`
+     * declarations) visible from the current [file].
+     *
+     * Resolution order:
+     * 1. **Source pass** — every top-level `object` declaration in [allFiles] (covers the
+     *    current project and any other source files in the same compilation unit).
+     * 2. **Classpath pass** — for every non-wildcard import in [file], attempt to load the
+     *    FQN from the compile classpath and check for a static `INSTANCE` field, which is
+     *    the canonical JVM encoding of a Kotlin `object` declaration.
+     *
+     * This covers all three dependency origins:
+     * - Same file (`file.declarations`)
+     * - Same project, different file (`allFiles`)
+     * - External dependency JAR (including Maven Central)
+     */
+    fun collectObjectSingletonNames(): Set<String> {
+        val result = mutableSetOf<String>()
+
+        // Pass 1: PSI scan of every file in the compilation unit.
+        for (f in allFiles) {
+            for (decl in f.declarations) {
+                if (decl is KtObjectDeclaration && !decl.isCompanion()) {
+                    decl.name?.let { result.add(it) }
+                }
+            }
+        }
+
+        // Pass 2: Classpath check for imported names that are Kotlin objects.
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            val fqn = import.importedFqName?.asString() ?: continue
+            val simpleName = fqn.substringAfterLast('.')
+            if (simpleName in result) continue
+            val cls = forName(fqn) ?: continue
+            if (cls.declaredFields.any { it.name == "INSTANCE" }) {
+                result.add(simpleName)
+            }
+        }
+
+        return result
+    }
+
+    /**
+     * Collect all simple names of **classes that own a companion object** visible from the
+     * current [file].
+     *
+     * Resolution order:
+     * 1. **Source pass** — every `class` in [allFiles] that contains a `companion object`.
+     * 2. **Classpath pass** — for every non-wildcard import in [file], load the FQN and
+     *    check for a static `Companion` field, which is the canonical JVM encoding of a
+     *    Kotlin companion object.
+     */
+    fun collectClassesWithCompanions(): Set<String> {
+        val result = mutableSetOf<String>()
+
+        // Pass 1: PSI scan.
+        for (f in allFiles) {
+            for (decl in f.declarations) {
+                if (decl is KtClass) {
+                    val hasCompanion =
+                        decl.body
+                            ?.declarations
+                            ?.filterIsInstance<KtObjectDeclaration>()
+                            ?.any { it.isCompanion() } == true
+                    if (hasCompanion) decl.name?.let { result.add(it) }
+                }
+            }
+        }
+
+        // Pass 2: Classpath check for imported names whose class has a Companion field.
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            val fqn = import.importedFqName?.asString() ?: continue
+            val simpleName = fqn.substringAfterLast('.')
+            if (simpleName in result) continue
+            val cls = forName(fqn) ?: continue
+            if (cls.declaredFields.any { it.name == "Companion" }) {
+                result.add(simpleName)
+            }
+        }
+
+        return result
+    }
 }

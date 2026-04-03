@@ -462,4 +462,48 @@ class TranspilerClassTest {
         assert(aIdx >= 0 && bIdx >= 0) { "Expected both init block statements" }
         assert(aIdx < bIdx) { "Statements should appear in order" }
     }
+
+    // ── Object singleton call-site: dot vs colon ──────────────────────────────
+
+    @Test
+    fun `same-file object method call uses dot syntax`() {
+        val lua = transpileSource(
+            """
+            object Config {
+                fun getValue(): String = "ok"
+            }
+            fun test() {
+                val v = Config.getValue()
+            }
+            """.trimIndent(),
+        )
+        assertContains(lua, "Config.getValue()")
+        assertFalse(lua.contains("Config:getValue()"), "object method must NOT use colon syntax")
+    }
+
+    @Test
+    fun `cross-file object method call uses dot syntax`() {
+        val sharedFile = File(tempDir, "Shared.kt").apply {
+            writeText(
+                """
+                object AddonInfo {
+                    const val NAME = "ktoxtest"
+                    fun getWelcomeMessage(): String = "Hello from ${'$'}NAME!"
+                }
+                """.trimIndent(),
+            )
+        }
+        val mainFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                fun main() {
+                    println(AddonInfo.getWelcomeMessage())
+                }
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(mainFile, allSourceFiles = listOf(sharedFile, mainFile))
+        assertContains(lua, "AddonInfo.getWelcomeMessage()")
+        assertFalse(lua.contains("AddonInfo:getWelcomeMessage()"), "cross-file object method must NOT use colon syntax")
+    }
 }
