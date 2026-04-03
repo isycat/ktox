@@ -4,7 +4,7 @@ import com.isycat.dota.lua.CustomUI
 import com.isycat.dota.lua.HeroList
 import com.isycat.dota.lua.PLAYER_CHAT
 import com.isycat.dota.lua.PlayerController
-import com.isycat.dota.lua.PlayerID
+import com.isycat.dota.PlayerID
 import com.isycat.dota.lua.PlayerResource
 import com.isycat.dota.lua.Vector
 import com.isycat.dota.lua.createUnitByName
