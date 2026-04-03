@@ -2,8 +2,8 @@
 
 package com.isycat.ktox.dota.lib
 
-import com.isycat.dota.lua.EventKey
-import com.isycat.dota.lua.GameEvent
+import com.isycat.dota.EventKey
+import com.isycat.dota.GameEvent
 import com.isycat.dota.lua.listenToGameEvent
 import com.isycat.ktox.annotations.KtoxLibrarySource
 import com.isycat.ktox.lua.Lua
@@ -12,7 +12,7 @@ import com.isycat.ktox.lua.Lua
  * Typed wrapper around the Dota 2 VScripts `ListenToGameEvent` API.
  *
  * Registers a strongly-typed listener for a Dota game event.  The [eventName]
- * is one of the typed [EventKey] constants defined in `com.isycat.dota.lua`
+ * is one of the typed [EventKey] constants defined in `com.isycat.dota`
  * (e.g. `PLAYER_CHAT`, `DEMO_STOP`).  Kotlin infers the concrete event type
  * [T] from the key, so the [listener] lambda receives an already-typed event
  * table — no manual casts required at the call site.
