@@ -49,6 +49,19 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
             val allKtFiles = parsedFiles.keys.toList()
             val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8)
             transpiler.use {
+                // Copy companion stdlib libs (e.g. ktox_sequence.js) that are actually
+                // referenced by the source.  This mirrors the Lua work action's approach
+                // for companion-library deployment.  On full builds only, so that the
+                // incremental build does not redundantly overwrite an already-present file.
+                if (p.copyKtoxLib.get() && !p.incremental.get()) {
+                    val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values)
+                    for (lib in neededLibs) {
+                        TranspileJsWorkAction::class.java.classLoader
+                            .getResourceAsStream("$lib.js")
+                            ?.use { stream -> File(outDir, "$lib.js").outputStream().use { stream.copyTo(it) } }
+                    }
+                }
+
                 // Build the symbol index from ALL source files so that cross-file
                 // import paths in the transpiled output remain correct even when only
                 // a subset of files is being re-transpiled incrementally.

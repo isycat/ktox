@@ -639,13 +639,15 @@ class JsExpressionTranspiler(
         e: KtBlockExpression,
         context: TranspilerContext,
     ): String {
-        val innerWriter = writer.createInnerWriter()
+        // Body is one level deeper; closing brace aligns with the opening expression.
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
         val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         val stmts = e.statements
         stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
         stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
-        return "(() => {\n$innerWriter})()"
+        val closingIndent = writer.indentOf(writer.currentIndent)
+        return "(() => {\n$innerWriter$closingIndent})()"
     }
 
     override fun transpileIf(
@@ -715,7 +717,10 @@ class JsExpressionTranspiler(
                 ""
             }
 
-        val innerWriter = writer.createInnerWriter()
+        // Body is one level deeper; closing brace aligns with the opening expression so that
+        // embedded lambdas format correctly when placed inside a writer.line(...) call
+        // (which only indents the first line of a multi-line string).
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
         val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         val body = e.bodyExpression
@@ -724,7 +729,8 @@ class JsExpressionTranspiler(
             stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
             stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
         }
-        return "($params) => {\n$innerWriter}"
+        val closingIndent = writer.indentOf(writer.currentIndent)
+        return "($params) => {\n$innerWriter$closingIndent}"
     }
 
     override fun transpileArrayAccess(
@@ -856,7 +862,7 @@ class JsExpressionTranspiler(
                     trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
                     else -> ""
                 }
-            val innerWriter = writer.createInnerWriter()
+            val innerWriter = writer.createInnerWriter().also { it.indent() }
             val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             if (implicitReturn) {
@@ -866,7 +872,7 @@ class JsExpressionTranspiler(
             } else {
                 trailingLambda.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
             }
-            return "($jsParams) => {\n$innerWriter}"
+            return "($jsParams) => {\n$innerWriter${writer.indentOf(writer.currentIndent)}}"
         }
 
         return when (funcName) {
