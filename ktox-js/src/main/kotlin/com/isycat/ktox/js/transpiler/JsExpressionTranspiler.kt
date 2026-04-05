@@ -10,6 +10,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolvePropertyAccess
 import org.jetbrains.kotlin.KtNodeTypes
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
@@ -19,6 +20,7 @@ import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBlockStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtBreakExpression
+import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
@@ -31,6 +33,7 @@ import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtIsExpression
 import org.jetbrains.kotlin.psi.KtLabeledExpression
@@ -38,6 +41,8 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -78,7 +83,82 @@ class JsExpressionTranspiler(
 
     override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler.resolveSymbol(name)
 
-    // ─── Statement dispatch ───────────────────────────────────────────────────
+    /**
+     * JS-specific name rendering after core has resolved `@NativeName`.
+     *
+     * When [resolvedName] refers to a `val`/`var` member property of the enclosing
+     * **object** declaration (not a class) and is not shadowed by a closer local
+     * declaration, prepends `this.` so the emitted JS method correctly accesses the
+     * frozen-object property via the method receiver rather than looking up a bare
+     * global variable (which would cause a `ReferenceError` at runtime).
+     *
+     * Regular class methods are left unchanged to preserve existing behaviour.
+     */
+    override fun transpileResolvedName(
+        expression: KtNameReferenceExpression,
+        resolvedName: String,
+        context: TranspilerContext,
+    ): String {
+        if (isBareObjectMemberReference(expression, expression.getReferencedName())) {
+            return "this.$resolvedName"
+        }
+        return resolvedName
+    }
+
+    /**
+     * Returns `true` when [name] refers to a `val`/`var` member property of the
+     * enclosing **object** declaration (not a class) and is NOT shadowed by a
+     * closer local declaration between [expression] and the object boundary.
+     *
+     * Only fires when [ownerClass] is a non-companion [KtObjectDeclaration].
+     * Regular classes are intentionally excluded to preserve existing behaviour.
+     */
+    private fun isBareObjectMemberReference(
+        expression: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        val obj = ownerClass as? KtObjectDeclaration ?: return false
+        if (obj.isCompanion()) return false
+        // Confirm `name` is a val/var property declared in the object body.
+        obj.body
+            ?.declarations
+            ?.filterIsInstance<KtProperty>()
+            ?.firstOrNull { !it.isLocal && it.name == name }
+            ?: return false
+        // Walk up the PSI tree checking for closer bindings of [name].
+        var current: PsiElement? = expression.parent
+        while (current != null && current !== obj) {
+            when (current) {
+                is KtBlockExpression -> {
+                    for (stmt in current.statements) {
+                        if (stmt.textOffset >= expression.textOffset) break
+                        if (stmt is KtProperty && stmt.name == name) return false
+                        if (stmt is KtDestructuringDeclaration) {
+                            if (stmt.entries.any { it.name == name }) return false
+                        }
+                    }
+                }
+                is KtNamedFunction -> {
+                    if (current.valueParameters.any { it.name == name }) return false
+                }
+                is KtFunctionLiteral -> {
+                    if (current.valueParameters.any { it.name == name }) return false
+                }
+                is KtForExpression -> {
+                    val loop = current.loopParameter
+                    if (loop?.name == name) return false
+                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return false
+                }
+                is KtCatchClause -> {
+                    if (current.catchParameter?.name == name) return false
+                }
+            }
+            current = current.parent
+        }
+        return true
+    }
+
+
 
     override fun transpile(
         element: KtExpression,
@@ -470,7 +550,7 @@ class JsExpressionTranspiler(
                     }
 
                     is KtSimpleNameStringTemplateEntry -> {
-                        "\${${entry.expression?.text ?: ""}}"
+                        "\${${entry.expression?.let { asExpression(it, context) } ?: ""}}"
                     }
 
                     is KtBlockStringTemplateEntry -> {

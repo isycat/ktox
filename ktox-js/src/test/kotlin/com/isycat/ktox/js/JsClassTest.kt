@@ -212,4 +212,27 @@ class JsClassTest {
         assertContains(js.trimIndent().trim(), expected)
         assertFalse(js.contains("function greet"), "object methods must not use function keyword")
     }
+
+    @Test
+    fun `object method accessing own properties uses this prefix`() {
+        val js = transpileSource(
+            """
+            object AddonInfo {
+                const val NAME = "ktoxtest"
+                const val VERSION = "1.0.0"
+                fun getWelcomeMessage(): String = "Hello from ${'$'}NAME v${'$'}VERSION!"
+            }
+            """.trimIndent(),
+        )
+        val expected = """
+            const AddonInfo = Object.freeze({
+                NAME: "ktoxtest",
+                VERSION: "1.0.0",
+                getWelcomeMessage() {
+                    return `Hello from ${'$'}{this.NAME} v${'$'}{this.VERSION}!`;
+                },
+            });
+        """.trimIndent().trim()
+        assertContains(js.trimIndent().trim(), expected)
+    }
 }
