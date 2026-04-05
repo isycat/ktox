@@ -5,108 +5,198 @@ package com.isycat.ktox.dota.lib.panorama
 import com.isycat.dota.panorama.DollarStatic
 import com.isycat.dota.panorama.Panel
 import com.isycat.ktox.annotations.KtoxLibrarySource
-import com.isycat.ktox.annotations.NativeName
 import com.isycat.ktox.js.Js
 
 /**
  * Panorama panel access operators for the ktox Dota library.
  *
- * Provides two syntactic sugar operators for traversing the Panorama UI panel
- * hierarchy from Kotlin code that is transpiled to Dota 2 Panorama JavaScript:
+ * Provides two syntactic sugar operators for navigating the Dota 2 Panorama UI
+ * panel hierarchy from Kotlin code transpiled to Panorama JavaScript:
  *
- * ## `["id"]` — direct child by ID
- * Finds the child panel with the given panel ID.  On [DollarStatic] (`panorama`)
- * this searches the entire UI context; on [Panel] it looks for a direct child.
+ * ## `["id"]` — child panel by ID
+ * Returns the panel with the given ID, or `null` if not found.  Null-safe: a
+ * `null` receiver also yields `null`, enabling safe chaining.
  *
  * ```kotlin
- * val players: Panel = panorama["Scoreboard"]["Players"]
+ * val players: Panel? = panorama["Scoreboard"]?.get("Players")
+ * // or using the operator sugar:
+ * val players: Panel? = panorama["Scoreboard"]["Players"]
  * ```
- *
- * The `@NativeName` annotation ensures the `[]` operator transpiles directly to
- * the appropriate Panorama method call (`FindChildInContext` / `FindChild`) when
- * used in consumer Kotlin code that is also processed by the ktox JS transpiler.
  *
  * ## `("selector")` — CSS-like selector traversal
- * Traverses the panel subtree and returns all matching descendant panels.
+ * Traverses the panel subtree and returns all descendants matching [selector].
+ * Children are walked manually via [Panel.getChildCount] / [Panel.getChild].
  *
- * Supported selector forms:
- * - `.ClassName` — all descendants with the given CSS class.
- * - `.Class1.Class2` — all descendants with **all** of the listed CSS classes
- *   (AND semantics, chained with `.`).
- * - `#id` — list containing the first descendant with the given panel ID.
+ * **Supported selector tokens** (separated by whitespace or `>`):
+ * - `#id` — match by panel ID
+ * - `.ClassName` — match by CSS class
+ * - `.Class1.Class2` — match panels having ALL listed classes (AND)
+ * - `TypeName` — match by panel type (paneltype)
+ * - Combinations: `Label.Active`, `Label.Active#special`
+ *
+ * **Combinators:**
+ * - ` ` (space) — descendant (any depth)
+ * - `>` — direct child
  *
  * ```kotlin
- * val names: List<Panel> = panel(".PlayerName")
- * val bold:  List<Panel> = panel(".PlayerName.BoldLabel")
- * val byId:  List<Panel> = panel("#SpecificLabel")
- * ```
- *
- * Multi-step traversal is achieved by chaining operators:
- * ```kotlin
- * val names: List<Panel> = panorama["Scoreboard"]["Players"](".PlayerName")
- * val first: Panel?      = panorama["Scoreboard"]["Players"](".PlayerName").firstOrNull()
- * val all:   List<Panel> = panorama["Scoreboard"]["Players"].children()
+ * val names:   List<Panel> = players(".PlayerName")
+ * val bold:    List<Panel> = players(".PlayerName.BoldLabel.Red")
+ * val byId:    List<Panel> = players("#HeroLabel")
+ * val labels:  List<Panel> = players("Label")
+ * val nested:  List<Panel> = players(".Row > Label.Active")
+ * val first:   Panel?      = players(".PlayerName").firstOrNull()
+ * val all:     List<Panel> = players.children()
  * ```
  */
 
-/**
- * Returns the panel whose ID equals [id] within the Panorama UI context.
- *
- * Transpiles to: `panorama.FindChildInContext(id)`
- *
- * The return type is declared non-null for convenient chaining; the actual JS
- * runtime value may be `null`/`undefined` if no panel with the given ID exists.
- *
- * @param id The panel ID to search for in the current UI context.
- * @return The panel found (non-null contract; may be `null` at JS runtime).
- */
-@NativeName("FindChildInContext")
-operator fun DollarStatic.get(id: String): Panel = this.findChildInContext(id)
+// ─────────────────────────────────────────────────────────────────────────────
+// ["id"] operators — find panel by ID
+// ─────────────────────────────────────────────────────────────────────────────
 
 /**
- * Returns the direct child panel whose panel ID equals [id].
- *
- * Transpiles to: `panel.FindChild(id)`
- *
- * The return type is declared non-null for convenient chaining; the actual JS
- * runtime value may be `null`/`undefined` if no direct child with that ID exists.
- *
- * @param id The panel ID to look up among direct children.
- * @return The matching child panel (non-null contract; may be `null` at JS runtime).
+ * Returns the panel with [id] in the Panorama UI context, or `null` if not found.
+ * Transpiles to: `panorama?.FindChildInContext(id)`
  */
-@NativeName("FindChild")
-operator fun Panel.get(id: String): Panel = this.findChild(id)!!
+operator fun DollarStatic?.get(id: String): Panel? = this?.findChildInContext(id)
 
 /**
- * Traverses the panel's subtree and returns all descendant panels matching [selector].
- *
- * The `invoke` free function is bundled in the library's `PanoramaPanel.js`
- * output and is available as a global in the Panorama V8 context.  Consumer
- * code can call it as `invoke(panel, ".selector")` after the library is loaded.
- *
- * Supported selector syntax:
- * - `.ClassName` — all descendants with the given CSS class
- * - `.Class1.Class2` — all descendants having **all** of the listed CSS classes
- * - `#id` — single-element list with the descendant whose panel ID equals `id`
- *
- * @param selector CSS-like selector string beginning with `.` (class) or `#` (ID).
- * @return List of matching descendant panels, empty if none match.
+ * Returns the direct child panel with [id], or `null` if not found (null-safe receiver).
+ * Transpiles to: `panel?.FindChild(id)`
  */
-operator fun Panel.invoke(selector: String): List<Panel> {
-    if (selector.startsWith("#")) {
-        val id = selector.substring(1)
-        val found = this.findChildTraverse(id)
-        return listOfNotNull(found)
+operator fun Panel?.get(id: String): Panel? = this?.findChild(id)
+
+// ─────────────────────────────────────────────────────────────────────────────
+// ("selector") operator — CSS-like multi-step traversal
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * True when this panel matches the given segment criteria.
+ * A null criterion always passes.
+ */
+private fun Panel.matchesSegment(segId: String?, segClasses: List<String>, segTag: String?): Boolean {
+    if (segId != null && this.id != segId) return false
+    if (segTag != null && this.paneltype != segTag) return false
+    for (cls in segClasses) {
+        if (!this.hasClass(cls)) return false
     }
-    val parts = selector.split(".")
-    // selector ".ClassName"       → parts = ["", "ClassName"]
-    // selector ".Class1.Class2"   → parts = ["", "Class1", "Class2"]
-    if (parts.size < 2 || parts[1].isEmpty()) return this.children()
-    var result = this.findChildrenWithClassTraverse(parts[1])
-    for (i in 2 until parts.size) {
-        val cls = parts[i]
-        result = result.filter { it.hasClass(cls) }
+    return true
+}
+
+/**
+ * Recursively collects children of this panel that match the segment criteria.
+ * When [deep] is true, recurse into all descendants; otherwise only direct children.
+ */
+private fun Panel.collectMatchingChildren(
+    segId: String?,
+    segClasses: List<String>,
+    segTag: String?,
+    deep: Boolean,
+    result: MutableList<Panel>,
+) {
+    val count = this.getChildCount()
+    for (i in 0 until count) {
+        val child = this.getChild(i)
+        if (child != null) {
+            if (child.matchesSegment(segId, segClasses, segTag)) result.add(child)
+            if (deep) child.collectMatchingChildren(segId, segClasses, segTag, true, result)
+        }
+    }
+}
+
+/**
+ * Parses a single selector segment (no combinators) and applies it: collects all
+ * panels from [sources] that have matching children, returning the matched set.
+ *
+ * Segment syntax: `[TagName][.Class1[.Class2...]][#id]`
+ * Examples: `.PlayerName`, `.Name.Bold`, `Label`, `Label.Active`, `#HeroLabel`
+ */
+private fun applySegment(sources: List<Panel>, segment: String, deep: Boolean): List<Panel> {
+    var rest = segment
+    var segId: String? = null
+    var segTag: String? = null
+    val segClasses = mutableListOf<String>()
+
+    // Extract trailing #id (can appear anywhere; we strip it off the end of `rest`)
+    val hashIdx = rest.indexOf('#')
+    if (hashIdx >= 0) {
+        segId = rest.substring(hashIdx + 1)
+        rest = rest.substring(0, hashIdx)
+    }
+
+    if (rest.isNotEmpty()) {
+        if (rest.startsWith('.')) {
+            // Only classes: ".Class1.Class2" → ["", "Class1", "Class2"]
+            val parts = rest.split('.')
+            for (k in 1 until parts.size) {
+                val cls = parts[k]
+                if (cls.isNotEmpty()) segClasses.add(cls)
+            }
+        } else {
+            // Optional tag followed by optional classes: "Label" or "Label.Active.Bold"
+            val dotIdx = rest.indexOf('.')
+            if (dotIdx < 0) {
+                segTag = rest
+            } else {
+                segTag = rest.substring(0, dotIdx)
+                val classParts = rest.substring(dotIdx + 1).split('.')
+                for (cls in classParts) {
+                    if (cls.isNotEmpty()) segClasses.add(cls)
+                }
+            }
+        }
+    }
+
+    val result = mutableListOf<Panel>()
+    for (panel in sources) {
+        panel.collectMatchingChildren(segId, segClasses, segTag, deep, result)
     }
     return result
 }
+
+/**
+ * Traverses this panel's subtree and returns all descendants matching [selector].
+ *
+ * See class KDoc for supported selector syntax and combinator examples.
+ */
+operator fun Panel.invoke(selector: String): List<Panel> {
+    // Normalize combinators so ">" always starts the token that follows it.
+    // "A > B"  → "A >B"  (after replace " > " → " >")
+    // "A  >  B" → handle by collapsing spaces after normalization
+    val tokens = selector
+        .trim()
+        .replace(" > ", " >")
+        .replace("> ", ">")
+        .replace(" >", " >")
+        .split(' ')
+
+    var current = mutableListOf<Panel>()
+    current.add(this)
+
+    // Track pending ">" combinator from a bare ">" token
+    var pendingDirect = false
+
+    for (rawToken in tokens) {
+        val token = rawToken.trim()
+        if (token.isEmpty()) continue
+
+        // A bare ">" token just sets the combinator for the next real segment
+        if (token == ">") {
+            pendingDirect = true
+            continue
+        }
+
+        val isDirect = token.startsWith('>') || pendingDirect
+        val seg = if (token.startsWith('>')) token.substring(1) else token
+        pendingDirect = false
+
+        if (seg.isEmpty()) continue
+
+        val next = applySegment(current, seg, !isDirect)
+        current = mutableListOf()
+        current.addAll(next)
+    }
+
+    return current
+}
+
 

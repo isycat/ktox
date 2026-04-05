@@ -8,6 +8,7 @@ import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveArrayReceiverType
 import org.jetbrains.kotlin.KtNodeTypes
@@ -1265,15 +1266,33 @@ class JsExpressionTranspiler(
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
 
-        // Map Kotlin collection constructors to native JS array literals.
-        // listOf(a, b) → [a, b],  emptyList() → [],  mutableListOf() → []
-        when (calleeName) {
-            "listOf", "mutableListOf", "arrayOf", "arrayListOf" -> return "[$args]"
-            "emptyList", "emptyArray", "emptySet" -> return "[]"
-            "setOf", "mutableSetOf" -> return "new Set([$args])"
-            "sequenceOf" -> return "KtoxSequence.of([$args])"
-            "emptySequence" -> return "KtoxSequence.of([])"
-            "listOfNotNull" -> return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+        // Map Kotlin collection/sequence constructors to native JS equivalents using
+        // the canonical KotlinMetadata sets to avoid scattered magic strings.
+        if (calleeName != null) {
+            when {
+                // setOf/mutableSetOf → JS Set (checked before LIST_CONSTRUCTORS which also contains them)
+                calleeName == "setOf" || calleeName == "mutableSetOf" ->
+                    return if (args.isEmpty()) "new Set([])" else "new Set([$args])"
+
+                // listOf/arrayOf/emptyList/emptySet/emptyArray → native JS array literal
+                calleeName in KotlinMetadata.LIST_CONSTRUCTORS -> {
+                    val isEmpty = calleeName.startsWith("empty")
+                    return if (isEmpty) "[]" else "[$args]"
+                }
+
+                // mapOf/mutableMapOf/emptyMap → JS Map
+                calleeName in KotlinMetadata.MAP_CONSTRUCTORS ->
+                    return if (args.isEmpty()) "new Map()" else "new Map([$args])"
+
+                // sequenceOf → KtoxSequence.of([])
+                calleeName == "sequenceOf" -> return "KtoxSequence.of([$args])"
+                calleeName == "emptySequence" -> return "KtoxSequence.of([])"
+                calleeName == "generateSequence" -> return "ktox_generateSequence($args)"
+
+                // listOfNotNull → compact filter expression
+                calleeName == "listOfNotNull" ->
+                    return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+            }
         }
 
         // Resolve NativeName for simple (unqualified) calls
