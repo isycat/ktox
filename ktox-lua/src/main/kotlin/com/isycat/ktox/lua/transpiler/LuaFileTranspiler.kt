@@ -603,28 +603,8 @@ class LuaFileTranspiler(
      * - Top-level object declarations (singletons): `object Foo { ... }`
      * - Classes that own a companion object: `class Bar { companion object { ... } }`
      */
-    private fun collectStaticReceivers(): Set<String> {
-        val result = mutableSetOf<String>()
-        for (decl in file.declarations) {
-            when (decl) {
-                is KtObjectDeclaration -> {
-                    decl.name?.let { result.add(it) }
-                }
-
-                is KtClass -> {
-                    val hasCompanion =
-                        decl.body
-                            ?.declarations
-                            ?.filterIsInstance<KtObjectDeclaration>()
-                            ?.any { it.isCompanion() } == true
-                    if (hasCompanion) decl.name?.let { result.add(it) }
-                }
-
-                else -> {}
-            }
-        }
-        return result
-    }
+    private fun collectStaticReceivers(): Set<String> =
+        collectObjectSingletonNames() + collectClassesWithCompanions()
 
     /**
      * Scan import directives for Kotlin stdlib packages that have ktox_ Lua equivalents

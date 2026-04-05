@@ -43,6 +43,7 @@ class KotlinToJsPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.includePackages.convention(extension.includePackages)
             task.copyKtoxLib.convention(false)
+            task.treatAllAsLibrarySource.convention(false)
             task.useV8Target.convention(false)
             task.description = "Transpiles Kotlin source files to JavaScript."
             task.group = "build"

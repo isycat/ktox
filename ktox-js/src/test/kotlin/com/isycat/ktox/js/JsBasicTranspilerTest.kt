@@ -443,4 +443,39 @@ class JsBasicTranspilerTest {
             """.trimIndent(),
         )
     }
+
+    @Test
+    fun `lambda inside function body has correct indentation`() {
+        val js = transpileSource(
+            """
+            fun test() {
+                listOf(1, 2, 3).forEach { println(it) }
+            }
+            """.trimIndent(),
+        )
+        val expected = """
+            function test() {
+                listOf(1, 2, 3).forEach((it) => {
+                    println(it);
+                });
+            }
+        """.trimIndent().trim()
+        assertContains(js.trimIndent().trim(), expected)
+    }
+
+    @Test
+    fun `lambda body closing brace aligns with call site`() {
+        val js = transpileSource(
+            """
+            fun test() {
+                val result = listOf(1, 2, 3).map { it * 2 }
+            }
+            """.trimIndent(),
+        )
+        // closing }) must be at function-body indent (4 spaces), not column 0
+        assertFalse(
+            js.contains("\n})"),
+            "closing }) must not appear at column 0; expected indented closing brace",
+        )
+    }
 }

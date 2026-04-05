@@ -104,8 +104,8 @@ class TranspilerJsSequenceTest {
             """
             function test(t) {
                 return Array.from(KtoxSequence.of(t).filter((it) => {
-                return it > 2;
-            }));
+                    return it > 2;
+                }));
             }
             """.trimIndent()
         )
@@ -124,8 +124,8 @@ class TranspilerJsSequenceTest {
             """
             function test(t) {
                 return Array.from(KtoxSequence.of(t).map((it) => {
-                return it * 2;
-            }));
+                    return it * 2;
+                }));
             }
             """.trimIndent()
         )
@@ -144,10 +144,10 @@ class TranspilerJsSequenceTest {
             """
             function test(t) {
                 return Array.from(KtoxSequence.of(t).filter((it) => {
-                return it % 2 === 0;
-            }).map((it) => {
-                return it * 10;
-            }));
+                    return it % 2 === 0;
+                }).map((it) => {
+                    return it * 10;
+                }));
             }
             """.trimIndent()
         )
@@ -184,8 +184,8 @@ class TranspilerJsSequenceTest {
             """
             function test(t) {
                 return KtoxSequence.of(t).some((it) => {
-                return it > 0;
-            });
+                    return it > 0;
+                });
             }
             """.trimIndent()
         )

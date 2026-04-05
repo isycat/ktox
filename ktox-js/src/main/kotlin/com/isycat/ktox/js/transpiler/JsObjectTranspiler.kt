@@ -24,11 +24,11 @@ object JsObjectTranspiler : KtObjectTranspiler {
         val writer = context.writer as? JsWriter ?: return
         val name = element.name ?: return
 
-        writer.beginBlock("const $name = Object.freeze(")
-        writer.beginBlock("")
+        writer.line("const $name = Object.freeze({")
+        writer.indent()
         transpileObjectMembers(element, context)
-        writer.endBlock()
-        writer.endBlock(");")
+        writer.dedent()
+        writer.line("});")
         writer.line()
     }
 }

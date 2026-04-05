@@ -50,6 +50,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.skipRequirePackages.convention(extension.skipRequirePackages)
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
+            task.treatAllAsLibrarySource.convention(false)
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
             task.description = "Transpiles Kotlin source files to Lua."
