@@ -74,4 +74,28 @@ class KotlinToJsTranspiler(
         } else {
             JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
         }
+
+    /**
+     * Scans [parsedFiles] and returns the set of JS companion library names needed at
+     * runtime by the transpiled code.
+     *
+     * Currently the only companion lib is `ktox_sequence` (for `.asSequence()` / sequence
+     * constructors).  This mirrors the Lua [com.isycat.ktox.lua.KotlinToLuaTranspiler.detectStdlibLibs]
+     * approach; callers should copy the corresponding `.js` resource file to the output directory
+     * when [com.isycat.ktox.core.gradle.KtoxTranspileRunner.Params.copyKtoxLib] is `true`.
+     */
+    fun detectStdlibLibs(parsedFiles: Collection<org.jetbrains.kotlin.psi.KtFile>): Set<String> {
+        val libs = mutableSetOf<String>()
+        for (ktFile in parsedFiles) {
+            val text = ktFile.text
+            if (text.contains(".asSequence()") ||
+                text.contains("sequenceOf(") ||
+                text.contains("emptySequence") ||
+                text.contains("generateSequence(")
+            ) {
+                libs.add("ktox_sequence")
+            }
+        }
+        return libs
+    }
 }

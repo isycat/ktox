@@ -48,6 +48,12 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
         val ext = project.extensions.create("ktoxPanorama", KtoxPanoramaExtension::class.java)
 
+        // Panorama is a *consuming* project (not a library), so the runtime helper libs
+        // (e.g. ktox_sequence.js) must be copied to the output directory when needed.
+        project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
+            task.copyKtoxLib.convention(true)
+        }
+
         ext.outputDirectory.convention(
             project.layout.buildDirectory.dir("generated/panorama/scripts/custom_game"),
         )

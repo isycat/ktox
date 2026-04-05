@@ -6,6 +6,7 @@ plugins {
 dependencies {
     compileOnly("com.isycat:ktox-lua")
     compileOnly("com.isycat:ktox-dota-lib")
+    compileOnly(project(":shared"))
 }
 
 kotlinToLua {

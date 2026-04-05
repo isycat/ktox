@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     compileOnly("com.isycat:ktox-js")
+    compileOnly(project(":shared"))
 }
 
 ktoxPanorama {

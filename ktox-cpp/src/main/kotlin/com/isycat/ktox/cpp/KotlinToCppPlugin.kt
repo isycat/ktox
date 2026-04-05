@@ -34,6 +34,7 @@ class KotlinToCppPlugin : Plugin<Project> {
             task.skipIncludePackages.convention(extension.skipIncludePackages)
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
+            task.treatAllAsLibrarySource.convention(false)
             task.description = "Transpiles Kotlin source files to C++."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToCppPlugin::class.java)

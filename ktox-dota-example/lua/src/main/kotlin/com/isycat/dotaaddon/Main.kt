@@ -4,15 +4,16 @@ import com.isycat.dota.lua.CustomUI
 import com.isycat.dota.lua.HeroList
 import com.isycat.dota.lua.PLAYER_CHAT
 import com.isycat.dota.lua.PlayerController
-import com.isycat.dota.lua.PlayerID
+import com.isycat.dota.PlayerID
 import com.isycat.dota.lua.PlayerResource
 import com.isycat.dota.lua.Vector
 import com.isycat.dota.lua.createUnitByName
 import com.isycat.dota.lua.msg
+import com.isycat.dotaaddon.shared.AddonInfo
 import com.isycat.ktox.dota.lib.onGameEvent
 
 fun main() {
-    msg("Hello from Kotlin Dota 2 Lua!")
+    msg(AddonInfo.getWelcomeMessage())
 
     try {
         CustomUI.dynamicHudCreate(PlayerID(1), "", "", "")

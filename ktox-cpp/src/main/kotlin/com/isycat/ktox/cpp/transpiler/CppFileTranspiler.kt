@@ -63,23 +63,11 @@ class CppFileTranspiler(
             .toSet()
     }
 
-    /** Names of `object` declarations that are singleton (non-companion) in this file. */
-    internal val objectSingletonNames: Set<String> by lazy {
-        file.declarations
-            .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
-            .filter { !it.isCompanion() }
-            .mapNotNull { it.name }
-            .toSet()
-    }
+    /** Names of `object` declarations that are singleton (non-companion), visible from this file. */
+    internal val objectSingletonNames: Set<String> by lazy { collectObjectSingletonNames() }
 
-    /** Names of classes in this file that have a companion object (static member access via `::`). */
-    internal val companionClasses: Set<String> by lazy {
-        file.declarations
-            .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
-            .filter { it.companionObjects.isNotEmpty() }
-            .mapNotNull { it.name }
-            .toSet()
-    }
+    /** Names of classes that have a companion object, visible from this file. */
+    internal val companionClasses: Set<String> by lazy { collectClassesWithCompanions() }
 
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
