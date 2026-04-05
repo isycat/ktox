@@ -9,6 +9,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolvePropertyAccess
+import com.isycat.ktox.core.resolveArrayReceiverType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -738,6 +739,22 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val array = asExpression(e.arrayExpression, context)
+        // Check whether the `get` operator has a @NativeName annotation, e.g. Panel.get →
+        // @NativeName("FindChild").  If so, emit a direct method call on the receiver instead
+        // of the plain bracket syntax, so that `panel["id"]` becomes `panel.FindChild("id")`
+        // in the Panorama JS output.
+        //
+        // Guard: only apply when the receiver type can be concretely determined so that
+        // plain array / list accesses (e.g. `parts[1]`) are not accidentally matched against
+        // a same-file extension `get` whose receiver type is different.
+        val receiverType = e.resolveArrayReceiverType(getOwnerClass())
+        if (receiverType != null) {
+            val nativeName = resolveCallNativeName("get", e.arrayExpression)
+            if (nativeName != null && nativeName != "get") {
+                val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+                return "$array.$nativeName($args)"
+            }
+        }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
     }
@@ -1247,6 +1264,17 @@ class JsExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
+
+        // Map Kotlin collection constructors to native JS array literals.
+        // listOf(a, b) → [a, b],  emptyList() → [],  mutableListOf() → []
+        when (calleeName) {
+            "listOf", "mutableListOf", "arrayOf", "arrayListOf" -> return "[$args]"
+            "emptyList", "emptyArray", "emptySet" -> return "[]"
+            "setOf", "mutableSetOf" -> return "new Set([$args])"
+            "sequenceOf" -> return "KtoxSequence.of([$args])"
+            "emptySequence" -> return "KtoxSequence.of([])"
+            "listOfNotNull" -> return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+        }
 
         // Resolve NativeName for simple (unqualified) calls
         val resolvedCallee =
