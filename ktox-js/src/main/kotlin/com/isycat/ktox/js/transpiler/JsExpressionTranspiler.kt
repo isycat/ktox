@@ -11,6 +11,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveArrayReceiverType
+import com.isycat.ktox.core.isLocalVariableName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -753,7 +754,10 @@ class JsExpressionTranspiler(
             val nativeName = resolveCallNativeName("get", e.arrayExpression)
             if (nativeName != null && nativeName != "get") {
                 val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
-                return "$array.$nativeName($args)"
+                // Use null-safe access when the resolved receiver type is nullable (ends with `?`)
+                // so that `panel?.FindChild("id")` is emitted for `Panel?` receivers.
+                val accessOp = if (receiverType.endsWith("?")) "?." else "."
+                return "$array$accessOp$nativeName($args)"
             }
         }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
@@ -1302,6 +1306,16 @@ class JsExpressionTranspiler(
             } else {
                 callee
             }
+
+        // Detect `localVar(args)` — the `invoke()` operator called on a local variable
+        // that is not a named function.  Emit `invoke(localVar, args)` so that the
+        // library-defined free function (e.g. Panel.invoke selector engine) is called.
+        if (calleeName != null &&
+            resolveSourceSymbol(calleeName) == null &&
+            calleeRef.isLocalVariableName(calleeName)
+        ) {
+            return if (args.isEmpty()) "invoke($callee)" else "invoke($callee, $args)"
+        }
 
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
     }

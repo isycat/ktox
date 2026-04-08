@@ -620,6 +620,38 @@ private fun resolveNativeNameFromClasspathUncached(
 }
 
 /**
+ * Looks for a `@NativeName` annotation on a static method named [methodName] in the
+ * compiled Kotlin `*Kt` class [ktClassName], where the first parameter's simple name
+ * matches [receiverSimpleName].
+ *
+ * This is used to resolve `@NativeName` on extension functions defined in a JAR library
+ * (e.g. `@NativeName("FindChild") operator fun Panel?.get(id: String)` compiled to a
+ * static method in `PanoramaPanelKt`) when the receiver type belongs to a different
+ * package than the extension itself.
+ *
+ * Returns `null` when no matching annotated method is found.
+ */
+private fun resolveExtensionNativeNameInKtClass(
+    ktClassName: String,
+    methodName: String,
+    receiverSimpleName: String,
+    useSiteTarget: String?,
+): String? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+    val clazz = runCatching { Class.forName(ktClassName, false, cl) }.getOrNull() ?: return null
+    for (method in clazz.declaredMethods) {
+        if (method.name != methodName && !method.name.startsWith("$methodName-")) continue
+        if (!java.lang.reflect.Modifier.isStatic(method.modifiers)) continue
+        val params = method.parameterTypes
+        if (params.isEmpty()) continue
+        // Nullable receiver types share the same JVM erasure as the non-nullable type.
+        if (params[0].simpleName != receiverSimpleName) continue
+        method.nativeName(useSiteTarget)?.let { return it }
+    }
+    return null
+}
+
+/**
  * Looks up the `@NativeName` for a class or interface that is referred to by its
  * simple name in [file], resolving the FQN via the file's import directives and
  * then querying the classpath.
@@ -815,6 +847,28 @@ fun resolveNativeName(
 
     if (receiverFqn != null) {
         resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget)?.let { return it }
+
+        // Extension function fallback: the receiverFqn might resolve to a top-level property
+        // type (e.g. `panorama` → `DollarStatic`) and the `get`/`invoke` operator may be
+        // defined as an extension in a *different* package (e.g. ktox-dota-lib's PanoramaPanelKt).
+        // Scan *Kt classes in all packages imported by the consumer file.
+        if (file != null) {
+            val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
+            val receiverSimpleName = actualClass?.simpleName ?: receiverFqn.substringAfterLast('.')
+            val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+            if (cl is URLClassLoader) {
+                for (importDir in file.importDirectives) {
+                    val importFqn = importDir.importedFqName?.asString() ?: continue
+                    val pkg =
+                        if (importDir.isAllUnder) importFqn else importFqn.substringBeforeLast('.')
+                    val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+                    for (ktClass in ktClasses) {
+                        resolveExtensionNativeNameInKtClass(ktClass, name, receiverSimpleName, useSiteTarget)
+                            ?.let { return it }
+                    }
+                }
+            }
+        }
     } else if (file != null) {
         // Fallback for top-level functions without receiver: resolve FQN and check classpath.
         val fqn = resolveFqn(name, file)

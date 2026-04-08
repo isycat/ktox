@@ -5,6 +5,7 @@ package com.isycat.ktox.dota.lib.panorama
 import com.isycat.dota.panorama.DollarStatic
 import com.isycat.dota.panorama.Panel
 import com.isycat.ktox.annotations.KtoxLibrarySource
+import com.isycat.ktox.annotations.NativeName
 import com.isycat.ktox.js.Js
 
 /**
@@ -55,14 +56,18 @@ import com.isycat.ktox.js.Js
 
 /**
  * Returns the panel with [id] in the Panorama UI context, or `null` if not found.
- * Transpiles to: `panorama?.FindChildInContext(id)`
+ * The null-safe receiver (`?.`) ensures a null panorama context yields `null` rather
+ * than throwing; the [NativeName] maps directly to the Panorama V8 native API.
  */
+@NativeName("FindChildInContext")
 operator fun DollarStatic?.get(id: String): Panel? = this?.findChildInContext(id)
 
 /**
  * Returns the direct child panel with [id], or `null` if not found (null-safe receiver).
- * Transpiles to: `panel?.FindChild(id)`
+ * The null-safe receiver (`?.`) ensures a null panel yields `null` rather than throwing;
+ * the [NativeName] maps directly to the Panorama V8 native API.
  */
+@NativeName("FindChild")
 operator fun Panel?.get(id: String): Panel? = this?.findChild(id)
 
 // ─────────────────────────────────────────────────────────────────────────────

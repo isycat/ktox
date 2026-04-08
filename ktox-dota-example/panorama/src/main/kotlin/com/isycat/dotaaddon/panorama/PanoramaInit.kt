@@ -2,6 +2,7 @@ package com.isycat.dotaaddon.panorama
 
 import com.isycat.dota.panorama.panorama
 import com.isycat.dotaaddon.shared.AddonInfo
+import com.isycat.ktox.dota.lib.panorama.*
 
 fun panoramaInit() {
     // AddonInfo.js is bundled from the :shared module and deployed alongside
