@@ -36,4 +36,11 @@ interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
      * Defaults to `process.stdout.write`.  Set to `$.Msg` by the `ktox-panorama` plugin.
      */
     val printFunctionName: Property<String>
+
+    /**
+     * When `true`, emit ES2020+ `?.` optional-chaining syntax for safe calls.
+     * When `false` (the default), emit ternary expressions for pre-ES2020 compatibility.
+     * Panorama's V8 does not support optional chaining; `ktox-panorama` keeps this `false`.
+     */
+    val useOptionalChaining: Property<Boolean>
 }

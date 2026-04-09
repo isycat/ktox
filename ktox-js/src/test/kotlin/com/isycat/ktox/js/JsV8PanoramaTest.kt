@@ -16,12 +16,10 @@ import kotlin.test.assertFalse
  * `@NativeName` or `@ReplaceReferencesWithLiteral` on the Kotlin side.
  */
 class JsV8PanoramaTest {
-    private lateinit var transpiler: KotlinToJsTranspiler
     private lateinit var tempDir: File
 
     @Before
     fun setUp() {
-        transpiler = KotlinToJsTranspiler(useV8 = true)
         tempDir = Files.createTempDirectory("ktox-js-v8-test").toFile()
     }
 
@@ -29,13 +27,17 @@ class JsV8PanoramaTest {
 
     @After
     fun tearDown() {
-        transpiler.close()
         tempDir.deleteRecursively()
     }
 
-    private fun transpileSource(source: String, skipPackages: Set<String> = DOTA_SKIPS): String {
+    private fun transpileSource(
+        source: String,
+        skipPackages: Set<String> = DOTA_SKIPS,
+        envConfig: JsEnvConfig = JsEnvConfig(),
+    ): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
-        return transpiler.transpile(file, allSourceFiles = listOf(file), skipImportPackages = skipPackages)
+        return KotlinToJsTranspiler(useV8 = true, envConfig = envConfig)
+            .use { it.transpile(file, allSourceFiles = listOf(file), skipImportPackages = skipPackages) }
     }
 
     @Test
@@ -156,5 +158,45 @@ class JsV8PanoramaTest {
         // V8 does not support optional chaining (ES2020)
         assertFalse(js.contains("?."), "V8 must not use optional chaining")
         assertContains(js, "s != null")
+    }
+
+    @Test
+    fun `JsEnvConfig routes println to custom function`() {
+        val panoramaConfig = JsEnvConfig(
+            printlnFunctionName = "$.Msg",
+            printFunctionName = "$.Msg",
+            useOptionalChaining = false,
+        )
+        val js = transpileSource(
+            """
+            fun test() {
+                println("hello panorama")
+                print("no newline")
+            }
+            """.trimIndent(),
+            skipPackages = emptySet(),
+            envConfig = panoramaConfig,
+        )
+        assertContains(js, """$.Msg("hello panorama")""")
+        assertContains(js, """$.Msg("no newline")""")
+        assertFalse(js.contains("console.log"), "Custom config must override default console.log")
+        assertFalse(js.contains("println("), "println must be remapped")
+        assertFalse(js.contains("print("), "print must be remapped")
+    }
+
+    @Test
+    fun `JsEnvConfig with useOptionalChaining emits ES2020 syntax`() {
+        val modernConfig = JsEnvConfig(useOptionalChaining = true)
+        val js = transpileSource(
+            """
+            fun test(s: String?) {
+                val len = s?.length
+            }
+            """.trimIndent(),
+            skipPackages = emptySet(),
+            envConfig = modernConfig,
+        )
+        assertContains(js, "?.")
+        assertFalse(js.contains("s != null"), "Modern config must not emit ternary for safe calls")
     }
 }

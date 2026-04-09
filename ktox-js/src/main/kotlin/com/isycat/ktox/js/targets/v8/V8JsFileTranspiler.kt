@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.targets.v8
 
+import com.isycat.ktox.js.JsEnvConfig
 import com.isycat.ktox.js.transpiler.JsFileTranspiler
 import com.isycat.ktox.js.transpiler.JsModuleSystem
 import org.jetbrains.kotlin.psi.KtFile
@@ -15,9 +16,8 @@ import org.jetbrains.kotlin.psi.KtFile
  * V8-specific overrides:
  * - [moduleSystem] = [JsModuleSystem.None] (no `import`/`require` emitted)
  *
- * Panorama-specific concerns (e.g. mapping `println` to `$.Msg`) are configured by the
- * `ktox-panorama` plugin via [printlnFunctionName] / [printFunctionName] rather than
- * being hard-coded here.
+ * Panorama-specific concerns (e.g. mapping `println` to `$.Msg`) are supplied via
+ * [envConfig] by the `ktox-panorama` plugin rather than being hard-coded here.
  */
 open class V8JsFileTranspiler(
     file: KtFile,
@@ -25,16 +25,7 @@ open class V8JsFileTranspiler(
     rootNamespace: String = "",
     symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
-    printlnFunctionName: String = "console.log",
-    printFunctionName: String = "process.stdout.write",
-) : JsFileTranspiler(
-    file,
-    skipImportPackages,
-    rootNamespace,
-    symbolIndex,
-    allFiles,
-    printlnFunctionName,
-    printFunctionName,
-) {
+    envConfig: JsEnvConfig = JsEnvConfig(),
+) : JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig) {
     override val moduleSystem: JsModuleSystem = JsModuleSystem.None
 }

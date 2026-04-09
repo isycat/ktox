@@ -14,6 +14,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.js.JsEnvConfig
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
@@ -31,6 +32,7 @@ import kotlin.reflect.KClass
  * @param skipImportPackages import FQN prefixes that should NOT generate an import statement.
  * @param rootNamespace package prefix stripped from import paths.
  * @param symbolIndex project-wide map from declaration FQN to relative module path.
+ * @param envConfig JS environment configuration (print functions, optional chaining, etc.).
  */
 open class JsFileTranspiler(
     file: KtFile,
@@ -38,10 +40,7 @@ open class JsFileTranspiler(
     protected val rootNamespace: String = "",
     protected val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
-    /** JS function name to use for Kotlin's `println` at call sites. */
-    val printlnFunctionName: String = "console.log",
-    /** JS function name to use for Kotlin's `print` at call sites. */
-    val printFunctionName: String = "process.stdout.write",
+    val envConfig: JsEnvConfig = JsEnvConfig(),
 ) : KtFileTranspiler(file, allFiles) {
     internal val writer = JsWriter()
 
@@ -56,14 +55,10 @@ open class JsFileTranspiler(
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
-    /**
-     * When `true`, emit ES2020+ optional-chaining syntax (`?.`) for Kotlin safe calls.
-     * When `false` (the default), emit pre-ES2020-compatible ternary expressions instead.
-     *
-     * Set to `true` only for modern JS environments that support ES2020+ syntax.
-     * Panorama (Dota 2 V8) does **not** support optional chaining; keep this `false` there.
-     */
-    open val useOptionalChaining: Boolean = false
+    // Convenience accessors so expression transpiler code can read these directly.
+    val printlnFunctionName: String get() = envConfig.printlnFunctionName
+    val printFunctionName: String get() = envConfig.printFunctionName
+    val useOptionalChaining: Boolean get() = envConfig.useOptionalChaining
 
     /**
      * Extension functions declared in this file: Kotlin name → scoped JS function name.

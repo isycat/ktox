@@ -40,6 +40,14 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     @get:Input
     abstract val printFunctionName: Property<String>
 
+    /**
+     * When `true`, emit ES2020+ `?.` optional-chaining syntax for safe calls.
+     * When `false` (the default), emit ternary expressions for pre-ES2020 compatibility.
+     * Set to `false` by `ktox-panorama` since Panorama's V8 does not support optional chaining.
+     */
+    @get:Input
+    abstract val useOptionalChaining: Property<Boolean>
+
     override fun submitWork(
         workQueue: WorkQueue,
         allSourceFiles: Set<File>,
@@ -67,6 +75,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.useV8Target.set(useV8Target.orElse(false))
             p.printlnFunctionName.set(printlnFunctionName.orElse("console.log"))
             p.printFunctionName.set(printFunctionName.orElse("process.stdout.write"))
+            p.useOptionalChaining.set(useOptionalChaining.orElse(false))
         }
     }
 }

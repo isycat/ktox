@@ -17,15 +17,15 @@ import java.io.File
  * @param classpath Classpath used for Kotlin compilation / annotation resolution.
  * @param useV8 When `true`, uses [V8JsFileTranspiler] (inline scripts, no module system).
  *              When `false` (default), uses [JsFileTranspiler] (ESModules output).
- * @param printlnFunctionName JS function to call for Kotlin's `println`. Defaults to `console.log`.
- *        Override to `$.Msg` for Panorama targets (configured by `ktox-panorama`).
- * @param printFunctionName JS function to call for Kotlin's `print`. Defaults to `process.stdout.write`.
+ * @param envConfig JS environment configuration: print functions, optional chaining, etc.
+ *        Defaults to [JsEnvConfig] which targets standard modern JS.
+ *        Pass a customised config (e.g. from `ktox-panorama`) to tailor behaviour for
+ *        specific runtime environments.
  */
 class KotlinToJsTranspiler(
     classpath: Iterable<File> = emptyList(),
     private val useV8: Boolean = false,
-    private val printlnFunctionName: String = "console.log",
-    private val printFunctionName: String = "process.stdout.write",
+    private val envConfig: JsEnvConfig = JsEnvConfig(),
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
@@ -75,25 +75,9 @@ class KotlinToJsTranspiler(
         allFiles: List<org.jetbrains.kotlin.psi.KtFile>,
     ): JsFileTranspiler =
         if (useV8) {
-            V8JsFileTranspiler(
-                file,
-                skipImportPackages,
-                rootNamespace,
-                symbolIndex,
-                allFiles,
-                printlnFunctionName,
-                printFunctionName,
-            )
+            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
         } else {
-            JsFileTranspiler(
-                file,
-                skipImportPackages,
-                rootNamespace,
-                symbolIndex,
-                allFiles,
-                printlnFunctionName,
-                printFunctionName,
-            )
+            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
         }
 
     /**
