@@ -1,5 +1,5 @@
 site_name: ktox-dota-lib
-site_description: Opinionated Kotlin extras for Dota 2 VScript (Lua) development
+site_description: Opinionated Kotlin wrappers for Dota 2 VScript (Lua) and Panorama (JS) development
 site_url: https://isycat.github.io/ktox-dota-lib/
 repo_url: https://github.com/isycat/ktox
 #repo_name: GitHub
