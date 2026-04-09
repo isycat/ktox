@@ -154,6 +154,38 @@ val KtExpression?.isMapConstructor: Boolean
     }
 
 /**
+ * Returns `true` when [name] is declared as a local variable (property or parameter)
+ * visible at this expression's position, without needing to resolve its type.
+ *
+ * Used to detect `invoke()` operator calls of the form `localVar(args)` where
+ * [name] is a local variable rather than a named function.
+ */
+fun KtExpression.isLocalVariableName(name: String): Boolean {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
+    while (current != null) {
+        when (current) {
+            is KtBlockExpression -> {
+                for (stmt in current.statements) {
+                    if (stmt.textOffset >= textOffset) break
+                    if (stmt is KtProperty && stmt.name == name) return true
+                }
+            }
+            is KtFunctionLiteral -> {
+                if (current.valueParameters.any { it.name == name }) return true
+            }
+            is KtNamedFunction -> {
+                if (current.valueParameters.any { it.name == name }) return true
+            }
+            is KtClass -> {
+                if (current.primaryConstructorParameters.any { it.name == name }) return true
+            }
+        }
+        current = current.parent
+    }
+    return false
+}
+
+/**
  * Attempt to resolve the declared type of variable [varName] visible
  * at [context] by scanning enclosing blocks, function parameters, and class properties.
  */
@@ -287,7 +319,7 @@ private fun inferReturnTypeFromMethodCall(
 
 /**
  * Resolves the type of the receiver of an array access expression.
- * Handles local variables, 'this', and properties on 'this'.
+ * Handles local variables, 'this', properties on 'this', and imported top-level properties.
  */
 fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject?): String? {
     val arrayExpr = arrayExpression ?: return null
@@ -308,6 +340,22 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
                 return resolveTypeFromProperty(prop)
             }
     }
+
+    // Fallback: check if it's an imported top-level property (e.g. `panorama` imported as
+    // `import com.isycat.dota.panorama.panorama`).  Resolving its getter's return type
+    // gives us the receiver type needed for @NativeName extension lookups.
+    if (arrayExpr is KtNameReferenceExpression) {
+        val propName = arrayExpr.getReferencedName()
+        val file = arrayExpr.containingFile as? KtFile ?: return null
+        for (importDir in file.importDirectives) {
+            val shortName = importDir.importedFqName?.shortName()?.asString() ?: continue
+            if (shortName != propName) continue
+            val fqn = importDir.importedFqName?.asString() ?: continue
+            val propClass = resolveTopLevelPropertyClass(fqn) ?: continue
+            return propClass.simpleName
+        }
+    }
+
     return null
 }
 
