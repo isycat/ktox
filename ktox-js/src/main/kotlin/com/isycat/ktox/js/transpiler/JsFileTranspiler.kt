@@ -295,7 +295,14 @@ open class JsFileTranspiler(
         /**
          * Builds the scoped JS name for an extension function, e.g.
          * `Panel?.get` → `Panel_N_ext_get`.
-         * Generic type params and nullable markers are stripped before sanitising.
+         *
+         * Sanitisation steps applied to the receiver type text:
+         * 1. Generic type parameters (everything from `<` onwards) are stripped — e.g.
+         *    `List<String>` becomes `List`.
+         * 2. Nullable markers (`?`) are removed.
+         * 3. Any remaining characters that are not valid in a JS identifier (i.e. not
+         *    `[A-Za-z0-9_]`) are replaced with `_`.  For the common case this is a no-op;
+         *    it guards against unusual receiver types that contain spaces or punctuation.
          */
         fun scopedExtensionFunctionName(receiverTypeText: String, kotlinName: String): String {
             val sanitizedReceiver =

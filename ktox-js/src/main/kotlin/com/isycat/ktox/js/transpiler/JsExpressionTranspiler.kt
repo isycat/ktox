@@ -821,14 +821,18 @@ class JsExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val resolved = transpileDotProperty(receiver, propName, e.receiverExpression)
-                // transpileDotProperty returns "$receiver.$propName" in the base case;
-                // re-emit as safe access.
-                val safePropExpr =
-                    if (resolved == "$receiver.$propName") "$propName" else resolved.removePrefix("$receiver.")
+                // transpileDotProperty always returns "$receiver.XXX"; strip the receiver
+                // prefix to get just the member part (e.g. "length", "GetHealth()").
+                // The fallback to propName is intentionally defensive: if resolved ever
+                // does not start with the prefix (unexpected), we still emit a valid
+                // JS property access rather than silently producing malformed output.
+                val prefix = "$receiver."
+                val memberPart =
+                    if (resolved.startsWith(prefix)) resolved.removePrefix(prefix) else propName
                 if (fileTranspiler.useOptionalChaining) {
-                    "$receiver?.$safePropExpr"
+                    "$receiver?.$memberPart"
                 } else {
-                    "($receiver != null ? $receiver.$safePropExpr : null)"
+                    "($receiver != null ? $receiver.$memberPart : null)"
                 }
             }
 
@@ -1316,19 +1320,8 @@ class JsExpressionTranspiler(
                     return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
 
                 // println / print — map to the target-specific output function
-                calleeName == "println" ->
-                    return if (args.isEmpty()) {
-                        "${fileTranspiler.printlnFunctionName}()"
-                    } else {
-                        "${fileTranspiler.printlnFunctionName}($args)"
-                    }
-
-                calleeName == "print" ->
-                    return if (args.isEmpty()) {
-                        "${fileTranspiler.printFunctionName}()"
-                    } else {
-                        "${fileTranspiler.printFunctionName}($args)"
-                    }
+                calleeName == "println" -> return emitPrintCall(fileTranspiler.printlnFunctionName, args)
+                calleeName == "print" -> return emitPrintCall(fileTranspiler.printFunctionName, args)
             }
         }
 
@@ -1465,4 +1458,7 @@ class JsExpressionTranspiler(
             }
         return allArgExprs.joinToString(", ")
     }
+
+    /** Emits a `functionName(args)` call. */
+    private fun emitPrintCall(functionName: String, args: String): String = "$functionName($args)"
 }
