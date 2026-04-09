@@ -57,14 +57,19 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
             transpiler.use {
                 // Copy companion stdlib libs (e.g. ktox_sequence.js) that are actually
                 // referenced by the source.  This mirrors the Lua work action's approach
-                // for companion-library deployment.  On full builds only, so that the
-                // incremental build does not redundantly overwrite an already-present file.
-                if (p.copyKtoxLib.get() && !p.incremental.get()) {
+                // for companion-library deployment.  On full builds, always overwrite so
+                // an updated lib is deployed; on incremental builds, copy only when the
+                // file is absent (e.g. first use of sequenceOf after a previous build that
+                // did not need it).
+                if (p.copyKtoxLib.get()) {
                     val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values)
                     for (lib in neededLibs) {
-                        TranspileJsWorkAction::class.java.classLoader
-                            .getResourceAsStream("$lib.js")
-                            ?.use { stream -> File(outDir, "$lib.js").outputStream().use { stream.copyTo(it) } }
+                        val libFile = File(outDir, "$lib.js")
+                        if (!p.incremental.get() || !libFile.exists()) {
+                            TranspileJsWorkAction::class.java.classLoader
+                                .getResourceAsStream("$lib.js")
+                                ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
+                        }
                     }
                 }
 

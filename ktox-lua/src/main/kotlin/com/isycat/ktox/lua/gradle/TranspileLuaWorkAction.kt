@@ -51,14 +51,20 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
             // actually referenced by the source.  The primary ktox-lib.lua copy is
             // handled by KtoxTranspileRunner (step 0); this extra step discovers
             // which Lua-specific companion files are needed and copies those too.
-            if (p.copyKtoxLib.get() && !incremental) {
+            // On incremental builds, copy only when the file is absent so that the
+            // first use of a sequence/collection helper after a prior build (which
+            // did not need it) still deploys the companion lib.
+            if (p.copyKtoxLib.get()) {
                 val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values.toList())
                 for (lib in neededLibs) {
-                    // Worker classloader has all ktox plugin JARs, including the one
-                    // that bundles these companion .lua resources.
-                    TranspileLuaWorkAction::class.java.classLoader
-                        .getResourceAsStream("$lib.lua")
-                        ?.use { stream -> File(outDir, "$lib.lua").outputStream().use { stream.copyTo(it) } }
+                    val libFile = File(outDir, "$lib.lua")
+                    if (!incremental || !libFile.exists()) {
+                        // Worker classloader has all ktox plugin JARs, including the one
+                        // that bundles these companion .lua resources.
+                        TranspileLuaWorkAction::class.java.classLoader
+                            .getResourceAsStream("$lib.lua")
+                            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
+                    }
                 }
             }
 

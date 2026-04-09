@@ -26,13 +26,22 @@ object KtoxLibrarySources {
      * [descriptorResourcePath] and copies listed sources to [outputDir],
      * preserving the output-relative paths recorded in the descriptor.
      *
-     * This is called on every full (non-incremental) build so that library
-     * sources are always present alongside the transpiled project sources.
+     * Called on every build (including incremental) so that library sources are
+     * always present alongside the transpiled project sources.  On incremental
+     * builds [overwrite] is `false` so existing files are not touched; only
+     * files that are absent (e.g. because they were just added by a newly
+     * declared dependency, or because the output was partially cleaned) are
+     * extracted.
+     *
+     * @param overwrite When `true` (full builds), always extract and overwrite.
+     *                  When `false` (incremental builds), skip files that
+     *                  already exist in [outputDir].
      */
     fun copyFromJars(
         languageType: LanguageType,
         classpath: Iterable<File>,
         outputDir: File,
+        overwrite: Boolean = true,
     ) {
         val descriptorPath = descriptorResourcePath(languageType)
         for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
@@ -42,8 +51,9 @@ object KtoxLibrarySources {
                     val props = java.util.Properties()
                     zipFile.getInputStream(descriptorEntry).use { props.load(it) }
                     for ((outputPath, resourcePath) in props) {
-                        val entry = zipFile.getEntry(resourcePath as String) ?: continue
                         val outFile = File(outputDir, outputPath as String)
+                        if (!overwrite && outFile.exists()) continue
+                        val entry = zipFile.getEntry(resourcePath as String) ?: continue
                         outFile.parentFile?.mkdirs()
                         zipFile.getInputStream(entry).use { input ->
                             outFile.outputStream().use { out -> input.copyTo(out) }

@@ -156,13 +156,18 @@ object KtoxTranspileRunner {
             // KtFile instances without redundant disk I/O or repeated parsing.
             val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
 
-            // Step 1 — JAR extraction (full builds only).
+            // Step 1 — JAR extraction.
             // Copies target-language source files bundled in dependency JARs that
-            // carry a META-INF/ktox-<lang>-library.properties descriptor.  Skipped
-            // on incremental builds because the JAR contents haven't changed.
-            if (!params.incremental) {
-                KtoxLibrarySources.copyFromJars(languageType, params.classpath, outDir)
-            }
+            // carry a META-INF/ktox-<lang>-library.properties descriptor.  Runs on
+            // every build; on incremental runs, existing files are preserved so only
+            // files that are absent (e.g. a newly added dependency or partially cleaned
+            // output) are extracted.
+            KtoxLibrarySources.copyFromJars(
+                languageType,
+                params.classpath,
+                outDir,
+                overwrite = !params.incremental,
+            )
 
             // Step 2 — @KtoxLibrarySource annotation handling.
             // Scans every parsed KtFile for @KtoxLibrarySource annotations:
