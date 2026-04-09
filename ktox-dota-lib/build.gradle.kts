@@ -11,7 +11,7 @@ mavenCentralPublishing {
     groupId = "com.isycat"
     artifactId = "ktox-dota-lib"
     name = "ktox Dota library"
-    description = "Kotlin definitions with auto-transpiled Lua sources for the ktox Dota library"
+    description = "Opinionated Kotlin definitions with auto-transpiled Lua sources for the ktox Dota library"
     url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
