@@ -120,11 +120,41 @@ class JsV8PanoramaTest {
                     this.id = id;
                 }
                 activate() {
-                    println(id);
+                    $.Msg(id);
                 }
             }
             """.trimIndent(),
         )
         assertFalse(js.contains("import "), "V8 target must not emit import statements")
+    }
+
+    @Test
+    fun `v8 target println maps to dollar Msg`() {
+        val js = transpileSource(
+            """
+            fun test() {
+                println("hello panorama")
+            }
+            """.trimIndent(),
+            skipPackages = emptySet(),
+        )
+        assertContains(js, """$.Msg("hello panorama")""")
+        assertFalse(js.contains("console.log"), "V8 target must use \$.Msg, not console.log")
+        assertFalse(js.contains("println("), "println must be remapped in V8 output")
+    }
+
+    @Test
+    fun `v8 target safe call uses ternary not optional chaining`() {
+        val js = transpileSource(
+            """
+            fun test(s: String?) {
+                val len = s?.length
+            }
+            """.trimIndent(),
+            skipPackages = emptySet(),
+        )
+        // Panorama V8 does not support optional chaining (ES2020)
+        assertFalse(js.contains("?."), "Panorama must not use optional chaining")
+        assertContains(js, "s != null")
     }
 }

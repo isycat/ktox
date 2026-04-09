@@ -754,10 +754,16 @@ class JsExpressionTranspiler(
             val nativeName = resolveCallNativeName("get", e.arrayExpression)
             if (nativeName != null && nativeName != "get") {
                 val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
-                // Use null-safe access when the resolved receiver type is nullable (ends with `?`)
-                // so that `panel?.FindChild("id")` is emitted for `Panel?` receivers.
-                val accessOp = if (receiverType.endsWith("?")) "?." else "."
-                return "$array$accessOp$nativeName($args)"
+                // For nullable receiver types, use null-safe or ternary access based on the flag.
+                return if (receiverType.endsWith("?")) {
+                    if (fileTranspiler.useOptionalChaining) {
+                        "$array?.$nativeName($args)"
+                    } else {
+                        "($array != null ? $array.$nativeName($args) : null)"
+                    }
+                } else {
+                    "$array.$nativeName($args)"
+                }
             }
         }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
@@ -804,10 +810,11 @@ class JsExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
                 val args = buildCallArgList(selector, context)
-                if (args.isEmpty()) {
-                    "$receiver?.$nativeName()"
+                val callExpr = if (args.isEmpty()) "$nativeName()" else "$nativeName($args)"
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$callExpr"
                 } else {
-                    "$receiver?.$nativeName($args)"
+                    "($receiver != null ? $receiver.$callExpr : null)"
                 }
             }
 
@@ -815,16 +822,23 @@ class JsExpressionTranspiler(
                 val propName = selector.getReferencedName()
                 val resolved = transpileDotProperty(receiver, propName, e.receiverExpression)
                 // transpileDotProperty returns "$receiver.$propName" in the base case;
-                // re-emit as safe access by replacing the first "." with "?."
-                if (resolved == "$receiver.$propName") {
-                    "$receiver?.$propName"
+                // re-emit as safe access.
+                val safePropExpr =
+                    if (resolved == "$receiver.$propName") "$propName" else resolved.removePrefix("$receiver.")
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$safePropExpr"
                 } else {
-                    resolved.replaceFirst("$receiver.", "$receiver?.")
+                    "($receiver != null ? $receiver.$safePropExpr : null)"
                 }
             }
 
             else -> {
-                "$receiver?.${selector?.text ?: ""}"
+                val sel = selector?.text ?: ""
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$sel"
+                } else {
+                    "($receiver != null ? $receiver.$sel : null)"
+                }
             }
         }
     }
@@ -840,7 +854,11 @@ class JsExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         return if (qualified is KtSafeQualifiedExpression) {
-            "$receiver?.${access.name}()"
+            if (fileTranspiler.useOptionalChaining) {
+                "$receiver?.${access.name}()"
+            } else {
+                "($receiver != null ? $receiver.${access.name}() : null)"
+            }
         } else {
             "$receiver.${access.name}()"
         }
@@ -1210,11 +1228,11 @@ class JsExpressionTranspiler(
 
             // println / print
             "println" -> {
-                "console.log($args)"
+                "${fileTranspiler.printlnFunctionName}($args)"
             }
 
             "print" -> {
-                "process.stdout.write($args)"
+                "${fileTranspiler.printFunctionName}($args)"
             }
 
             else -> {
@@ -1296,6 +1314,21 @@ class JsExpressionTranspiler(
                 // listOfNotNull → compact filter expression
                 calleeName == "listOfNotNull" ->
                     return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+
+                // println / print — map to the target-specific output function
+                calleeName == "println" ->
+                    return if (args.isEmpty()) {
+                        "${fileTranspiler.printlnFunctionName}()"
+                    } else {
+                        "${fileTranspiler.printlnFunctionName}($args)"
+                    }
+
+                calleeName == "print" ->
+                    return if (args.isEmpty()) {
+                        "${fileTranspiler.printFunctionName}()"
+                    } else {
+                        "${fileTranspiler.printFunctionName}($args)"
+                    }
             }
         }
 

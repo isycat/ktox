@@ -52,15 +52,47 @@ open class JsFileTranspiler(
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
-    /** Extension functions declared in this file: Kotlin name → JS function name. */
+    /**
+     * JS function name to use for Kotlin's `println` at call sites.
+     * Override in sub-targets: e.g. `$.Msg` for V8/Panorama.
+     */
+    open val printlnFunctionName: String = "console.log"
+
+    /**
+     * JS function name to use for Kotlin's `print` at call sites.
+     * Override in sub-targets: e.g. `$.Msg` for V8/Panorama.
+     */
+    open val printFunctionName: String = "process.stdout.write"
+
+    /**
+     * When `true`, emit ES2020+ optional-chaining syntax (`?.`) for Kotlin safe calls.
+     * When `false` (the default), emit pre-ES2020-compatible ternary expressions instead.
+     *
+     * Set to `true` only for modern JS environments that support ES2020+ syntax.
+     * Panorama (Dota 2 V8) does **not** support optional chaining; keep this `false` there.
+     */
+    open val useOptionalChaining: Boolean = false
+
+    /**
+     * Extension functions declared in this file: Kotlin name → scoped JS function name.
+     *
+     * Functions annotated with `@NativeName` are excluded — those refer to pre-existing
+     * runtime functions and must never generate a new declaration.  Call sites for
+     * `@NativeName` extension functions are handled by [resolveCallNativeName] which routes
+     * the invocation directly to the native method on the receiver.
+     */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
 
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
-            func.receiverTypeReference ?: continue
+            val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
-            val jsName = func.nativeName() ?: kotlinName
+            // @NativeName extension functions refer to something already in the environment —
+            // skip them here so no declaration is generated.  Call sites fall through to
+            // resolveCallNativeName which routes to the native method on the receiver.
+            if (func.nativeName() != null) continue
+            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             result[kotlinName] = jsName
         }
         return result
@@ -258,6 +290,21 @@ open class JsFileTranspiler(
                 return "$jsBase<${t.substring(angleBracket + 1, t.length - 1)}>"
             }
             return KOTLIN_TYPE_TO_JS[t] ?: t
+        }
+
+        /**
+         * Builds the scoped JS name for an extension function, e.g.
+         * `Panel?.get` → `Panel_N_ext_get`.
+         * Generic type params and nullable markers are stripped before sanitising.
+         */
+        fun scopedExtensionFunctionName(receiverTypeText: String, kotlinName: String): String {
+            val sanitizedReceiver =
+                receiverTypeText
+                    .substringBefore("<")
+                    .replace("?", "")
+                    .trim()
+                    .replace(Regex("[^A-Za-z0-9_]"), "_")
+            return "${sanitizedReceiver}_N_ext_$kotlinName"
         }
     }
 }

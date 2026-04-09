@@ -167,7 +167,7 @@ class JsBasicTranspilerTest {
             """
             function countUp(n) {
                 for (let i = 1; i <= n; i++) {
-                    println(i);
+                    console.log(i);
                 }
             }
             """.trimIndent(),
@@ -190,7 +190,7 @@ class JsBasicTranspilerTest {
             """
             function printItems(items) {
                 for (const item of items) {
-                    println(item);
+                    console.log(item);
                 }
             }
             """.trimIndent(),
@@ -378,7 +378,7 @@ class JsBasicTranspilerTest {
                     const x = 1;
                 }
                 catch (e) {
-                    println(e);
+                    console.log(e);
                 }
             }
             """.trimIndent(),
@@ -456,7 +456,7 @@ class JsBasicTranspilerTest {
         val expected = """
             function test() {
                 [1, 2, 3].forEach((it) => {
-                    println(it);
+                    console.log(it);
                 });
             }
         """.trimIndent().trim()
@@ -538,5 +538,90 @@ class JsBasicTranspilerTest {
             """.trimIndent(),
         )
         assertContains(js, "[x].filter((it) => it != null)")
+    }
+
+    @Test
+    fun `top-level println maps to console log`() {
+        val js = transpileSource(
+            """
+            fun test() {
+                println("hello")
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function test() {
+                console.log("hello");
+            }
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("println("), "println must not appear in normal JS output")
+    }
+
+    @Test
+    fun `top-level print maps to process stdout write`() {
+        val js = transpileSource(
+            """
+            fun test() {
+                print("hello")
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "process.stdout.write(\"hello\")")
+        assertFalse(js.contains("print(\"hello\")"), "print must be remapped in normal JS output")
+    }
+
+    @Test
+    fun `extension function gets scoped name`() {
+        val js = transpileSource(
+            """
+            fun String.shout(): String = this + "!"
+
+            fun test(s: String) {
+                val result = s.shout()
+            }
+            """.trimIndent(),
+        )
+        // Declaration must use scoped name
+        assertContains(js, "function String_N_ext_shout(self)")
+        // Call site must use the same scoped name
+        assertContains(js, "String_N_ext_shout(s)")
+        // Must not use plain global name
+        assertFalse(js.contains("function shout("), "Extension function must use scoped name")
+    }
+
+    @Test
+    fun `NativeName extension function suppresses declaration`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            @NativeName("FindChild")
+            fun Any.findChild(id: String): Any? = null
+
+            fun test(panel: Any) {
+                val child = panel.findChild("child_id")
+            }
+            """.trimIndent(),
+        )
+        // Declaration must NOT be emitted — FindChild already exists in the native environment
+        assertFalse(js.contains("function FindChild("), "@NativeName extension must not emit a declaration")
+        assertFalse(js.contains("function findChild("), "@NativeName extension must not emit a declaration")
+    }
+
+    @Test
+    fun `safe call uses ternary by default (pre-ES2020)`() {
+        val js = transpileSource(
+            """
+            fun test(s: String?) {
+                val len = s?.length
+            }
+            """.trimIndent(),
+        )
+        // Default is pre-ES2020 compat: must use ternary, not ?.
+        assertFalse(js.contains("?."), "Optional chaining must not be used by default")
+        assertContains(js, "s != null")
     }
 }

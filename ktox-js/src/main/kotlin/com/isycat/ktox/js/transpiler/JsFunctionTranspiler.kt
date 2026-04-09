@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.nativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -15,9 +16,10 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * in valid JavaScript.
  *
  * Key decisions:
- * - Top-level and extension functions → `function` declarations
+ * - Top-level functions → `function` declarations
+ * - Extension functions WITHOUT `@NativeName` → scoped `function` declarations with receiver as `self`
+ * - Extension functions WITH `@NativeName` → declaration suppressed (the native already exists)
  * - Member methods → method shorthand in class body
- * - Extension functions → free function with receiver as first parameter `self`
  * - Abstract methods → not emitted (JS has no abstract)
  * - The `name` parameter is already resolved by core (includes `@NativeName` substitution).
  */
@@ -40,6 +42,12 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
 
         // Abstract methods have no body — skip them in JS (no runtime representation).
         if (isAbstract && element.bodyExpression == null) return
+
+        // @NativeName extension functions refer to something that already exists in the
+        // runtime environment.  We must never generate a new declaration for them —
+        // call sites are handled by resolveCallNativeName which routes the invocation
+        // to the native method on the receiver.
+        if (receiverTypeRef != null && element.nativeName() != null) return
 
         val bodyExpr =
             if (receiverTypeRef != null) {
@@ -66,10 +74,17 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
                 writer.endBlock(if (isInObject) "," else "")
             }
         } else {
-            // Top-level or extension function → `function` declaration
+            // Top-level or extension function → `function` declaration.
+            // Extension functions get a scoped name to avoid polluting the global namespace.
+            val jsName =
+                if (receiverTypeRef != null) {
+                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
+                } else {
+                    name
+                }
             val params = buildParamList(element, fileTranspiler, isExtension = receiverTypeRef != null)
             if (element.bodyExpression is KtBlockExpression || element.bodyExpression != null) {
-                writer.beginBlock("function $name($params)")
+                writer.beginBlock("function $jsName($params)")
                 val body = element.bodyExpression
                 if (body is KtBlockExpression) {
                     bodyExpr.transpileBlock(body, bodyCtx)
