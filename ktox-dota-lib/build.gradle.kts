@@ -4,6 +4,7 @@ version = properties["version"] ?: "0.0.1"
 plugins {
     kotlin("jvm")
     id("com.isycat.ktox.lua")
+    id("com.isycat.ktox.js")
     id("com.isycat.maven-central-publisher")
 }
 
@@ -11,7 +12,7 @@ mavenCentralPublishing {
     groupId = "com.isycat"
     artifactId = "ktox-dota-lib"
     name = "ktox Dota library"
-    description = "Opinionated Kotlin definitions with auto-transpiled Lua sources for the ktox Dota library"
+    description = "Opinionated Kotlin definitions with auto-transpiled Lua & JS sources for use with ktox-dota projects"
     url = "https://github.com/isycat/ktox"
     developerId = "isycat"
     license {
@@ -27,8 +28,12 @@ repositories {
 dependencies {
     compileOnly("com.isycat:ktox-annotations")
     compileOnly("com.isycat:ktox-lua")
+    compileOnly("com.isycat:ktox-js")
     // Provides GameEvent, EventKey, listenToGameEvent and other Dota VScript types.
     implementation("com.isycat.dota:lua-types:${properties["dotaLuaTypesVersion"]}")
+    // Provides Panel, DollarStatic and other Dota 2 Panorama JS types.
+    compileOnly("com.isycat.dota:panorama-types:${properties["dotaPanoramaTypesVersion"]}")
+    compileOnly("com.isycat.ktox:panorama-layout-kts:${properties["dotaPanoramaTypesVersion"]}")
 }
 
 kotlinToLua {
@@ -38,6 +43,13 @@ kotlinToLua {
             "com.isycat.dota.lua",
             "com.isycat.ktox.",
         )
+}
+
+kotlinToJs {
+    // Strip packages that map to global Panorama JS APIs — no import() should be emitted.
+    skipImportPackages.addAll(
+        "com.isycat.dota.panorama.",
+    )
 }
 
 kotlin {

@@ -455,7 +455,7 @@ class JsBasicTranspilerTest {
         )
         val expected = """
             function test() {
-                listOf(1, 2, 3).forEach((it) => {
+                [1, 2, 3].forEach((it) => {
                     println(it);
                 });
             }
@@ -477,5 +477,66 @@ class JsBasicTranspilerTest {
             js.contains("\n})"),
             "closing }) must not appear at column 0; expected indented closing brace",
         )
+    }
+
+    @Test
+    fun `listOf transpiles to native JS array literal`() {
+        val js = transpileSource(
+            """
+            fun test(): List<Int> = listOf(1, 2, 3)
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function test() {
+                return [1, 2, 3];
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `emptyList transpiles to empty native JS array`() {
+        val js = transpileSource(
+            """
+            fun test(): List<String> = emptyList()
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function test() {
+                return [];
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `mutableListOf transpiles to native JS array literal`() {
+        val js = transpileSource(
+            """
+            fun test(): MutableList<String> = mutableListOf("a", "b")
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function test() {
+                return ["a", "b"];
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `listOfNotNull filters null values`() {
+        val js = transpileSource(
+            """
+            fun test(x: String?): List<String> = listOfNotNull(x)
+            """.trimIndent(),
+        )
+        assertContains(js, "[x].filter((it) => it != null)")
     }
 }

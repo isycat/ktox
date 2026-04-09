@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     compileOnly("com.isycat:ktox-js")
+    compileOnly("com.isycat:ktox-dota-lib")
     compileOnly(project(":shared"))
 }
 

@@ -29,7 +29,10 @@ class V8JsPlugin : Plugin<Project> {
             if (sourceSets != null) {
                 val mainSourceSet = sourceSets.findByName("main")
                 if (mainSourceSet != null) {
-                    task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
+                    val kotlinSrcDirs =
+                        (mainSourceSet.extensions.findByName("kotlin") as? org.gradle.api.file.SourceDirectorySet)
+                            ?.srcDirs
+                    task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
                     task.classpath.from(mainSourceSet.compileClasspath)
                 }
             }
