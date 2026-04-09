@@ -38,35 +38,15 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
         val skipPackages = p.skipRequirePackages.get()
         val incremental = p.incremental.get()
 
-        // Delegate the common pipeline (step 0: ktox-lib copy, step 1: JAR extraction,
-        // step 2: @KtoxLibrarySource handling, step 2.5: stale-file deletion,
-        // step 2.6: includePackages filter, step 4: descriptor generation) to
-        // KtoxTranspileRunner.  This action provides step 3 (Lua-specific transpilation)
-        // via the lambda.  toRunnerParams() converts the Gradle-managed WorkParameters
-        // into the plain Params struct used by the runner.
-        KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
+        // Companion lib detection is handled centrally by KtoxTranspileRunner (step 0.5).
+        // The runner calls detectCompanionLibs with the parsed files and copies the result
+        // into the output directory — no per-language duplication here.
+        KtoxTranspileRunner.run(
+            p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
+                KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
+            }),
+        ) { parsedFiles, filesToProcess ->
             val transpiler = KotlinToLuaTranspiler(p.classpath.files)
-
-            // Copy companion stdlib libs (e.g. ktox-collections.lua) that are
-            // actually referenced by the source.  The primary ktox-lib.lua copy is
-            // handled by KtoxTranspileRunner (step 0); this extra step discovers
-            // which Lua-specific companion files are needed and copies those too.
-            // On incremental builds, copy only when the file is absent so that the
-            // first use of a sequence/collection helper after a prior build (which
-            // did not need it) still deploys the companion lib.
-            if (p.copyKtoxLib.get()) {
-                val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values.toList())
-                for (lib in neededLibs) {
-                    val libFile = File(outDir, "$lib.lua")
-                    if (!incremental || !libFile.exists()) {
-                        // Worker classloader has all ktox plugin JARs, including the one
-                        // that bundles these companion .lua resources.
-                        TranspileLuaWorkAction::class.java.classLoader
-                            .getResourceAsStream("$lib.lua")
-                            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
-                    }
-                }
-            }
 
             if (filesToProcess.isEmpty()) {
                 transpiler.close()

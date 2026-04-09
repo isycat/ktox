@@ -45,48 +45,35 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
             useOptionalChaining = p.useOptionalChaining.get(),
         )
 
-        // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
-        // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
-        // toRunnerParams() converts the Gradle-managed WorkParameters into the
-        // plain Params struct used by the runner.
-        KtoxTranspileRunner.run(p.toRunnerParams()) { parsedFiles, filesToProcess ->
+        // Companion lib detection is handled centrally by KtoxTranspileRunner (step 0.5).
+        // The runner calls detectCompanionLibs with the parsed files and copies the result
+        // into the output directory — no per-language duplication here.
+        KtoxTranspileRunner.run(
+            p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
+                KotlinToJsTranspiler.detectStdlibLibs(parsedFiles)
+            }),
+        ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
             val allKtFiles = parsedFiles.keys.toList()
+            val allParsedList = parsedFiles.values.toList()
             val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig)
             transpiler.use {
-                // Copy companion stdlib libs (e.g. ktox_sequence.js) that are actually
-                // referenced by the source.  This mirrors the Lua work action's approach
-                // for companion-library deployment.  On full builds, always overwrite so
-                // an updated lib is deployed; on incremental builds, copy only when the
-                // file is absent (e.g. first use of sequenceOf after a previous build that
-                // did not need it).
-                if (p.copyKtoxLib.get()) {
-                    val neededLibs = transpiler.detectStdlibLibs(parsedFiles.values)
-                    for (lib in neededLibs) {
-                        val libFile = File(outDir, "$lib.js")
-                        if (!p.incremental.get() || !libFile.exists()) {
-                            TranspileJsWorkAction::class.java.classLoader
-                                .getResourceAsStream("$lib.js")
-                                ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
-                        }
-                    }
-                }
-
                 // Build the symbol index from ALL source files so that cross-file
                 // import paths in the transpiled output remain correct even when only
                 // a subset of files is being re-transpiled incrementally.
                 val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
                 filesToProcess.forEach { ktFile ->
                     try {
+                        val parsedKtFile = parsedFiles[ktFile] ?: return@forEach
                         val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
                         val result =
                             transpiler.transpileWithMapping(
-                                ktFile,
+                                parsedKtFile,
                                 skipPackages,
                                 rootPkg,
                                 symbolIndex,
-                                allKtFiles,
+                                allParsedList,
                             )
                         if (result.content.isNotBlank()) {
                             val jsRelative = relativePath.removeSuffix(".kt") + ".js"

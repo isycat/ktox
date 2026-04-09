@@ -104,6 +104,16 @@ object KtoxTranspileRunner {
          * Defaults to `false`.
          */
         val treatAllAsLibrarySource: Boolean = false,
+        /**
+         * Language-specific companion-library detector.  Called with the full set of
+         * parsed [KtFile] objects when [copyKtoxLib] is `true`; should return the base
+         * names (without extension) of any companion stdlib files that are needed by the
+         * source (e.g. `"ktox_sequence"`).  The runner copies each returned file from
+         * the worker classloader into [outDir].
+         *
+         * Defaults to returning an empty set (no companion libs).
+         */
+        val detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
     )
 
     /**
@@ -155,6 +165,24 @@ object KtoxTranspileRunner {
             // Parse every source file up-front so later steps can reuse the same
             // KtFile instances without redundant disk I/O or repeated parsing.
             val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
+
+            // Step 0.5 — Companion stdlib libs copy.
+            // Called after parsing so detectCompanionLibs can inspect file content.
+            // On full builds, always overwrite so an updated lib is deployed;
+            // on incremental builds, copy only when the file is absent (e.g. first
+            // use of sequenceOf after a previous build that did not need it).
+            if (params.copyKtoxLib) {
+                val neededLibs = params.detectCompanionLibs(parsedFiles.values)
+                val ext = params.outputFileExtension
+                for (lib in neededLibs) {
+                    val libFile = File(outDir, "$lib.$ext")
+                    if (!params.incremental || !libFile.exists()) {
+                        KtoxTranspileRunner::class.java.classLoader
+                            .getResourceAsStream("$lib.$ext")
+                            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
+                    }
+                }
+            }
 
             // Step 1 — JAR extraction.
             // Copies target-language source files bundled in dependency JARs that

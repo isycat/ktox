@@ -12,6 +12,7 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
+import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -1334,13 +1335,30 @@ class JsExpressionTranspiler(
             }
 
         // Detect `localVar(args)` — the `invoke()` operator called on a local variable
-        // that is not a named function.  Emit `invoke(localVar, args)` so that the
-        // library-defined free function (e.g. Panel.invoke selector engine) is called.
+        // that is not a named function.  Resolve the variable's declared Kotlin type via
+        // PSI-based type inference (same approach as ktox-lua) to find the scoped
+        // extension-function name, e.g.:
+        //   mainPanel(".AddonNameLabel")  →  Panel_N_ext_invoke(mainPanel, ".AddonNameLabel")
+        //
+        // resolveLocalVariableType handles:
+        //   - explicit type annotations: `val p: Panel = ...`
+        //   - constructor calls: `val p = Panel()`
+        //   - typed parameters: `fun f(p: Panel) { p("selector") }`
+        //   - Elvis + constructor: `val p = Panel() ?: throw ...`
+        //   - dot-method return types (via classpath reflection)
+        //   - array-access return types via imported extension `get` (via classpath scan)
         if (calleeName != null &&
             resolveSourceSymbol(calleeName) == null &&
             calleeRef.isLocalVariableName(calleeName)
         ) {
-            return if (args.isEmpty()) "invoke($callee)" else "invoke($callee, $args)"
+            val receiverTypeName = calleeRef.resolveLocalVariableType(calleeName)
+            val invokeJsName =
+                if (receiverTypeName != null) {
+                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
+                } else {
+                    "invoke"
+                }
+            return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"

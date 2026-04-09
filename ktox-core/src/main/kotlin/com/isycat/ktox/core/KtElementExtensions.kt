@@ -202,8 +202,13 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 if (type != null) return type
                 // Infer type from the return type of a dot-qualified method call, e.g.
                 // `val x = receiver.method(args)` → look up method return type via classpath.
+                // Also handles `val x = receiver.method(args) ?: throw` by stripping the Elvis.
                 val inferredType = inferReturnTypeFromMethodCall(prop, this)
                 if (inferredType != null) return inferredType
+                // Infer type from an array-access initializer wrapped in Elvis, e.g.
+                // `val x = arr["key"] ?: throw` → element type via extension `get` classpath scan.
+                val elvisArrayType = inferTypeFromElvisArrayAccess(prop, this)
+                if (elvisArrayType != null) return elvisArrayType
             }
         } else if (current is KtFunctionLiteral) {
             // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
@@ -281,6 +286,8 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
  *
  * A trailing `!!` on the initializer (e.g. `val x = receiver.method(args)!!`) is stripped
  * before inspection so that not-null assertions do not prevent type inference.
+ * A trailing `?: throw/default` (Elvis) is also stripped, e.g.
+ * `val x = receiver.method(args) ?: throw Exception()`.
  *
  * Returns the simple class name of the return type, or `null` when it cannot be resolved.
  */
@@ -288,8 +295,16 @@ private fun inferReturnTypeFromMethodCall(
     prop: KtProperty,
     context: KtExpression,
 ): String? {
-    // Strip any trailing !! (not-null assertion) before inspecting the initializer structure.
-    val dotExpr = stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression ?: return null
+    // Strip !! and also unwrap the LHS of any Elvis (`?: rhs`) so that:
+    //   val x = obj.method(args) ?: throw   →  treated as val x = obj.method(args)
+    val rawInit = stripNotNullAssertions(prop.initializer)
+    val init =
+        if (rawInit is KtBinaryExpression && rawInit.operationToken == KtTokens.ELVIS) {
+            stripNotNullAssertions(rawInit.left)
+        } else {
+            rawInit
+        }
+    val dotExpr = init as? KtDotQualifiedExpression ?: return null
     val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
     val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
     val receiverName =
@@ -492,6 +507,17 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
             return callee.getReferencedName().cleanType()
         }
     }
+    // Elvis: `val x = expr ?: throw/default` — unwrap and try the LHS (constructor call only;
+    // dot-method and array-access cases require a `context` expression and are handled in
+    // [resolveLocalVariableType] via [inferReturnTypeFromMethodCall] and
+    // [inferTypeFromElvisArrayAccess].
+    if (init is KtBinaryExpression && init.operationToken == KtTokens.ELVIS) {
+        val elvisLhs = stripNotNullAssertions(init.left)
+        if (elvisLhs is KtCallExpression) {
+            val callee = elvisLhs.calleeExpression as? KtNameReferenceExpression
+            if (callee != null) return callee.getReferencedName().cleanType()
+        }
+    }
     return null
 }
 
@@ -507,6 +533,81 @@ private fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
     }
     return e
 }
+
+/**
+ * Infers the element type of `val x = arr["key"] ?: throw/default` by:
+ * 1. Resolving the receiver type of the array access expression (e.g. `DollarStatic`).
+ * 2. First trying a direct member `get(key)` method on that class via classpath reflection.
+ * 3. If not found (common for Kotlin extension operators), scanning all classes in packages
+ *    that are explicitly imported under the name `get` (e.g. `import com.example.pkg.get`)
+ *    for a static method whose first parameter is the receiver type.
+ *
+ * Returns the simple class name of the element type (e.g. `"Panel"`), or `null` when the
+ * type cannot be determined.
+ */
+private fun inferTypeFromElvisArrayAccess(
+    prop: KtProperty,
+    context: KtExpression,
+): String? {
+    val rawInit = stripNotNullAssertions(prop.initializer)
+    val elvisExpr =
+        (rawInit as? KtBinaryExpression)?.takeIf { it.operationToken == KtTokens.ELVIS }
+            ?: return null
+    val lhs = stripNotNullAssertions(elvisExpr.left) as? KtArrayAccessExpression ?: return null
+
+    val arrRef = lhs.arrayExpression as? KtNameReferenceExpression ?: return null
+    val arrName = arrRef.getReferencedName()
+    val file = context.containingKtFile
+
+    // Resolve the receiver's declared type (e.g. "DollarStatic").
+    val arrType =
+        context.resolveLocalVariableType(arrName) ?: run {
+            file.importDirectives
+                .firstOrNull {
+                    !it.isAllUnder && it.importedFqName?.shortName()?.asString() == arrName
+                }?.importedFqName
+                ?.asString()
+                ?.let { fqn -> resolveTopLevelPropertyClass(fqn)?.simpleName }
+        } ?: return null
+
+    // Build the FQN of the receiver type from imports.
+    val arrFqn =
+        if (arrType.contains('.')) {
+            arrType
+        } else {
+            var resolved: String? = null
+            for (import in file.importDirectives) {
+                val fqn = import.importedFqName?.asString() ?: continue
+                if (fqn.endsWith(".$arrType") || fqn == arrType) {
+                    resolved = fqn
+                    break
+                }
+            }
+            resolved ?: run {
+                val pkg = file.packageFqName.asString()
+                if (pkg.isNotEmpty()) "$pkg.$arrType" else arrType
+            }
+        }
+
+    // 1. Try member `get` on the receiver class itself.
+    val memberResult = resolveMethodReturnTypeFromClasspath(arrFqn, "get")
+    if (memberResult != null) return memberResult.substringAfterLast('.').trimEnd('?')
+
+    // 2. Try extension `get` — scan each package that is imported under the name "get".
+    //    Kotlin extension functions are compiled as static methods in a file-level class
+    //    (e.g. PanoramaPanelKt) with the receiver as the first parameter.
+    for (import in file.importDirectives) {
+        if (import.isAllUnder) continue
+        val shortName = import.importedFqName?.shortName()?.asString() ?: continue
+        if (shortName != "get") continue
+        val pkg = import.importedFqName!!.asString().substringBeforeLast('.')
+        val extResult = resolveExtensionMethodReturnTypeFromPackage(pkg, "get", arrFqn)
+        if (extResult != null) return extResult.substringAfterLast('.').trimEnd('?')
+    }
+
+    return null
+}
+
 
 /**
  * Collect a map of class name -> set of operator method names

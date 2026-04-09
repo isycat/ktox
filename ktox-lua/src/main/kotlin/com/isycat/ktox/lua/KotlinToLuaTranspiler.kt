@@ -144,20 +144,14 @@ class KotlinToLuaTranspiler(
             ).transpileWithMapping()
         }
 
-    companion object {
-        private val ORIGINAL_FILE_KEY =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
-                "ORIGINAL_FILE",
-            )
-    }
-
     /**
      * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random, kotlin.uuid,
      * or kotlin.time and return the set of ktox_ Lua library names that are needed
      * (e.g. `"ktox_math"`, `"ktox_random"`).
      *
-     * Used by [com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask] to decide which companion Lua files to copy
-     * into the output directory.
+     * Used by [com.isycat.ktox.lua.KotlinToLuaWatchSession] to decide which companion Lua files
+     * to copy into the output directory when a [File]-based source list is available.
+     * For callers that have already parsed files, prefer [detectStdlibLibs(Collection<KtFile>)].
      */
     fun detectStdlibLibs(sourceFiles: Iterable<File>): Set<String> {
         val libs = mutableSetOf<String>()
@@ -172,21 +166,27 @@ class KotlinToLuaTranspiler(
         return libs
     }
 
-    /**
-     * Like [detectStdlibLibs] but operates on pre-parsed [KtFile] instances — no file I/O.
-     *
-     * Callers that have already parsed all source files (e.g. via [buildSymbolIndexFromParsed])
-     * should prefer this overload to avoid a second full parse pass.
-     */
-    fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
-        val libs = mutableSetOf<String>()
-        for (ktFile in parsedFiles) {
-            try {
-                libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
-            } catch (_: Exception) {
-                // Ignore parse failures; they'll be reported during transpilation.
+    companion object {
+        private val ORIGINAL_FILE_KEY =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
+                "ORIGINAL_FILE",
+            )
+
+        /**
+         * Like [KotlinToLuaTranspiler.detectStdlibLibs] but callable without a transpiler
+         * instance.  Used by [com.isycat.ktox.lua.gradle.TranspileLuaWorkAction] to pass a
+         * detection lambda to [com.isycat.ktox.core.gradle.KtoxTranspileRunner].
+         */
+        fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
+            val libs = mutableSetOf<String>()
+            for (ktFile in parsedFiles) {
+                try {
+                    libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
+                } catch (_: Exception) {
+                    // Ignore parse failures; they'll be reported during transpilation.
+                }
             }
+            return libs
         }
-        return libs
     }
 }

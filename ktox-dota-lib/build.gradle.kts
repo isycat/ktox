@@ -50,6 +50,10 @@ kotlinToJs {
     skipImportPackages.addAll(
         "com.isycat.dota.panorama.",
     )
+    // Strip the full package prefix so PanoramaPanel.js lands at the root of the
+    // output directory (alongside other Panorama scripts) rather than in a deeply
+    // nested path that Panorama's script loader cannot find.
+    rootNamespace.set("com.isycat.ktox.dota.lib.panorama")
 }
 
 kotlin {
