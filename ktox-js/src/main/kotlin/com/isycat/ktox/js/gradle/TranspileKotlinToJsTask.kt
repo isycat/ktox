@@ -24,6 +24,22 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     @get:Input
     abstract val useV8Target: Property<Boolean>
 
+    /**
+     * JS function name emitted for Kotlin's `println(...)`.
+     * Defaults to `console.log`.
+     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     */
+    @get:Input
+    abstract val printlnFunctionName: Property<String>
+
+    /**
+     * JS function name emitted for Kotlin's `print(...)`.
+     * Defaults to `process.stdout.write`.
+     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     */
+    @get:Input
+    abstract val printFunctionName: Property<String>
+
     override fun submitWork(
         workQueue: WorkQueue,
         allSourceFiles: Set<File>,
@@ -49,6 +65,8 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.temporaryDirPath.set(temporaryDir.absolutePath)
             p.skipImportPackages.set(skipImportPackages)
             p.useV8Target.set(useV8Target.orElse(false))
+            p.printlnFunctionName.set(printlnFunctionName.orElse("console.log"))
+            p.printFunctionName.set(printFunctionName.orElse("process.stdout.write"))
         }
     }
 }

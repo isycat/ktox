@@ -38,6 +38,8 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         val rootPkg = p.rootNamespace.get()
         val skipPackages = p.skipImportPackages.get()
         val v8 = p.useV8Target.get()
+        val printlnFn = p.printlnFunctionName.get()
+        val printFn = p.printFunctionName.get()
 
         // Delegate the common pipeline (JAR extraction, @KtoxLibrarySource handling,
         // stale-file deletion, descriptor generation) to KtoxTranspileRunner.
@@ -47,7 +49,7 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
             if (filesToProcess.isEmpty()) return@run
 
             val allKtFiles = parsedFiles.keys.toList()
-            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8)
+            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, printlnFunctionName = printlnFn, printFunctionName = printFn)
             transpiler.use {
                 // Copy companion stdlib libs (e.g. ktox_sequence.js) that are actually
                 // referenced by the source.  This mirrors the Lua work action's approach

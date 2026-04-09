@@ -38,6 +38,10 @@ open class JsFileTranspiler(
     protected val rootNamespace: String = "",
     protected val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
+    /** JS function name to use for Kotlin's `println` at call sites. */
+    val printlnFunctionName: String = "console.log",
+    /** JS function name to use for Kotlin's `print` at call sites. */
+    val printFunctionName: String = "process.stdout.write",
 ) : KtFileTranspiler(file, allFiles) {
     internal val writer = JsWriter()
 
@@ -51,18 +55,6 @@ open class JsFileTranspiler(
     protected open val defaultSkipImportPackages: Set<String> = DEFAULT_SKIP_IMPORT_PACKAGES
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
-
-    /**
-     * JS function name to use for Kotlin's `println` at call sites.
-     * Override in sub-targets: e.g. `$.Msg` for V8/Panorama.
-     */
-    open val printlnFunctionName: String = "console.log"
-
-    /**
-     * JS function name to use for Kotlin's `print` at call sites.
-     * Override in sub-targets: e.g. `$.Msg` for V8/Panorama.
-     */
-    open val printFunctionName: String = "process.stdout.write"
 
     /**
      * When `true`, emit ES2020+ optional-chaining syntax (`?.`) for Kotlin safe calls.

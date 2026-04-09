@@ -17,10 +17,15 @@ import java.io.File
  * @param classpath Classpath used for Kotlin compilation / annotation resolution.
  * @param useV8 When `true`, uses [V8JsFileTranspiler] (inline scripts, no module system).
  *              When `false` (default), uses [JsFileTranspiler] (ESModules output).
+ * @param printlnFunctionName JS function to call for Kotlin's `println`. Defaults to `console.log`.
+ *        Override to `$.Msg` for Panorama targets (configured by `ktox-panorama`).
+ * @param printFunctionName JS function to call for Kotlin's `print`. Defaults to `process.stdout.write`.
  */
 class KotlinToJsTranspiler(
     classpath: Iterable<File> = emptyList(),
     private val useV8: Boolean = false,
+    private val printlnFunctionName: String = "console.log",
+    private val printFunctionName: String = "process.stdout.write",
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
@@ -70,9 +75,25 @@ class KotlinToJsTranspiler(
         allFiles: List<org.jetbrains.kotlin.psi.KtFile>,
     ): JsFileTranspiler =
         if (useV8) {
-            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+            V8JsFileTranspiler(
+                file,
+                skipImportPackages,
+                rootNamespace,
+                symbolIndex,
+                allFiles,
+                printlnFunctionName,
+                printFunctionName,
+            )
         } else {
-            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+            JsFileTranspiler(
+                file,
+                skipImportPackages,
+                rootNamespace,
+                symbolIndex,
+                allFiles,
+                printlnFunctionName,
+                printFunctionName,
+            )
         }
 
     /**

@@ -24,4 +24,16 @@ interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
      * Defaults to `false` (standard ES-module output).
      */
     val useV8Target: Property<Boolean>
+
+    /**
+     * JS function name emitted for Kotlin's `println(...)`.
+     * Defaults to `console.log`.  Set to `$.Msg` by the `ktox-panorama` plugin.
+     */
+    val printlnFunctionName: Property<String>
+
+    /**
+     * JS function name emitted for Kotlin's `print(...)`.
+     * Defaults to `process.stdout.write`.  Set to `$.Msg` by the `ktox-panorama` plugin.
+     */
+    val printFunctionName: Property<String>
 }

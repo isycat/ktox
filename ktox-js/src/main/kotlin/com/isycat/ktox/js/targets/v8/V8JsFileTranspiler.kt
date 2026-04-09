@@ -14,6 +14,10 @@ import org.jetbrains.kotlin.psi.KtFile
  *
  * V8-specific overrides:
  * - [moduleSystem] = [JsModuleSystem.None] (no `import`/`require` emitted)
+ *
+ * Panorama-specific concerns (e.g. mapping `println` to `$.Msg`) are configured by the
+ * `ktox-panorama` plugin via [printlnFunctionName] / [printFunctionName] rather than
+ * being hard-coded here.
  */
 open class V8JsFileTranspiler(
     file: KtFile,
@@ -21,17 +25,16 @@ open class V8JsFileTranspiler(
     rootNamespace: String = "",
     symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
-) : JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles) {
+    printlnFunctionName: String = "console.log",
+    printFunctionName: String = "process.stdout.write",
+) : JsFileTranspiler(
+    file,
+    skipImportPackages,
+    rootNamespace,
+    symbolIndex,
+    allFiles,
+    printlnFunctionName,
+    printFunctionName,
+) {
     override val moduleSystem: JsModuleSystem = JsModuleSystem.None
-
-    /**
-     * Panorama JS uses `$.Msg(...)` instead of `console.log(...)`.
-     * `$.Msg` accepts multiple arguments just like `console.log`.
-     */
-    override val printlnFunctionName: String = "$.Msg"
-
-    /**
-     * Panorama JS uses `$.Msg(...)` for `print` as well; there is no stdout concept.
-     */
-    override val printFunctionName: String = "$.Msg"
 }

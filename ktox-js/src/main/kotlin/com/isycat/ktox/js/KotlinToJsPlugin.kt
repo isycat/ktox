@@ -52,6 +52,8 @@ class KotlinToJsPlugin : Plugin<Project> {
             task.copyKtoxLib.convention(false)
             task.treatAllAsLibrarySource.convention(false)
             task.useV8Target.convention(false)
+            task.printlnFunctionName.convention("console.log")
+            task.printFunctionName.convention("process.stdout.write")
             task.description = "Transpiles Kotlin source files to JavaScript."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToJsPlugin::class.java)

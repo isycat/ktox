@@ -120,7 +120,7 @@ class JsV8PanoramaTest {
                     this.id = id;
                 }
                 activate() {
-                    $.Msg(id);
+                    console.log(id);
                 }
             }
             """.trimIndent(),
@@ -129,17 +129,17 @@ class JsV8PanoramaTest {
     }
 
     @Test
-    fun `v8 target println maps to dollar Msg`() {
+    fun `v8 target println maps to console log by default`() {
         val js = transpileSource(
             """
             fun test() {
-                println("hello panorama")
+                println("hello v8")
             }
             """.trimIndent(),
             skipPackages = emptySet(),
         )
-        assertContains(js, """$.Msg("hello panorama")""")
-        assertFalse(js.contains("console.log"), "V8 target must use \$.Msg, not console.log")
+        // V8 target defaults to console.log — Panorama-specific $.Msg is configured by ktox-panorama
+        assertContains(js, """console.log("hello v8")""")
         assertFalse(js.contains("println("), "println must be remapped in V8 output")
     }
 
@@ -153,8 +153,8 @@ class JsV8PanoramaTest {
             """.trimIndent(),
             skipPackages = emptySet(),
         )
-        // Panorama V8 does not support optional chaining (ES2020)
-        assertFalse(js.contains("?."), "Panorama must not use optional chaining")
+        // V8 does not support optional chaining (ES2020)
+        assertFalse(js.contains("?."), "V8 must not use optional chaining")
         assertContains(js, "s != null")
     }
 }
