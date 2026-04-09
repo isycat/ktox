@@ -437,15 +437,18 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
         if (receiverType == null) return null
 
+        // Strip trailing `?` — nullable types share the same import as non-nullable.
+        val normalizedType = receiverType.trimEnd('?')
+
         // If the type is already a fully-qualified name (contains '.') — e.g. returned by
         // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
-        if (receiverType.contains('.')) return receiverType
+        if (normalizedType.contains('.')) return normalizedType
 
-        val f = getSourceFile() ?: return receiverType
+        val f = getSourceFile() ?: return normalizedType
         val imports = f.importDirectives
-        val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+        val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
         return imported?.importedFqName?.asString()
-            ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
+            ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
     }
 
     /**
@@ -487,12 +490,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val resolved = resolveSourceSymbol(funcName)
         val receiverFqn =
             if (receiverType != null) {
+                // Strip trailing `?` — nullable types (e.g. `Panel?`) share the same import
+                // as their non-nullable counterpart (`Panel`).
+                val normalizedType = receiverType.trimEnd('?')
                 getSourceFile()?.let { f ->
                     val imports = f.importDirectives
-                    val imported = imports.find { it.importedFqName?.shortName()?.asString() == receiverType }
+                    val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
                     imported?.importedFqName?.asString()
-                        ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$receiverType" else receiverType
-                } ?: receiverType
+                        ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
+                } ?: normalizedType
             } else {
                 getReceiverFqn(receiverExpr)
             }

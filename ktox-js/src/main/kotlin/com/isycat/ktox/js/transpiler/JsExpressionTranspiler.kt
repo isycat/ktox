@@ -8,7 +8,10 @@ import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.resolvePropertyAccess
+import com.isycat.ktox.core.resolveArrayReceiverType
+import com.isycat.ktox.core.isLocalVariableName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -738,6 +741,25 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val array = asExpression(e.arrayExpression, context)
+        // Check whether the `get` operator has a @NativeName annotation, e.g. Panel.get →
+        // @NativeName("FindChild").  If so, emit a direct method call on the receiver instead
+        // of the plain bracket syntax, so that `panel["id"]` becomes `panel.FindChild("id")`
+        // in the Panorama JS output.
+        //
+        // Guard: only apply when the receiver type can be concretely determined so that
+        // plain array / list accesses (e.g. `parts[1]`) are not accidentally matched against
+        // a same-file extension `get` whose receiver type is different.
+        val receiverType = e.resolveArrayReceiverType(getOwnerClass())
+        if (receiverType != null) {
+            val nativeName = resolveCallNativeName("get", e.arrayExpression)
+            if (nativeName != null && nativeName != "get") {
+                val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+                // Use null-safe access when the resolved receiver type is nullable (ends with `?`)
+                // so that `panel?.FindChild("id")` is emitted for `Panel?` receivers.
+                val accessOp = if (receiverType.endsWith("?")) "?." else "."
+                return "$array$accessOp$nativeName($args)"
+            }
+        }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
     }
@@ -1248,6 +1270,35 @@ class JsExpressionTranspiler(
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
 
+        // Map Kotlin collection/sequence constructors to native JS equivalents using
+        // the canonical KotlinMetadata sets to avoid scattered magic strings.
+        if (calleeName != null) {
+            when {
+                // setOf/mutableSetOf → JS Set (checked before LIST_CONSTRUCTORS which also contains them)
+                calleeName == "setOf" || calleeName == "mutableSetOf" ->
+                    return if (args.isEmpty()) "new Set([])" else "new Set([$args])"
+
+                // listOf/arrayOf/emptyList/emptySet/emptyArray → native JS array literal
+                calleeName in KotlinMetadata.LIST_CONSTRUCTORS -> {
+                    val isEmpty = calleeName.startsWith("empty")
+                    return if (isEmpty) "[]" else "[$args]"
+                }
+
+                // mapOf/mutableMapOf/emptyMap → JS Map
+                calleeName in KotlinMetadata.MAP_CONSTRUCTORS ->
+                    return if (args.isEmpty()) "new Map()" else "new Map([$args])"
+
+                // sequenceOf → KtoxSequence.of([])
+                calleeName == "sequenceOf" -> return "KtoxSequence.of([$args])"
+                calleeName == "emptySequence" -> return "KtoxSequence.of([])"
+                calleeName == "generateSequence" -> return "ktox_generateSequence($args)"
+
+                // listOfNotNull → compact filter expression
+                calleeName == "listOfNotNull" ->
+                    return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+            }
+        }
+
         // Resolve NativeName for simple (unqualified) calls
         val resolvedCallee =
             if (calleeName != null) {
@@ -1255,6 +1306,16 @@ class JsExpressionTranspiler(
             } else {
                 callee
             }
+
+        // Detect `localVar(args)` — the `invoke()` operator called on a local variable
+        // that is not a named function.  Emit `invoke(localVar, args)` so that the
+        // library-defined free function (e.g. Panel.invoke selector engine) is called.
+        if (calleeName != null &&
+            resolveSourceSymbol(calleeName) == null &&
+            calleeRef.isLocalVariableName(calleeName)
+        ) {
+            return if (args.isEmpty()) "invoke($callee)" else "invoke($callee, $args)"
+        }
 
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
     }
