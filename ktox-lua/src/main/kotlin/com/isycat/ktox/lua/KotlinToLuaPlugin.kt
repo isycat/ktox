@@ -41,7 +41,14 @@ class KotlinToLuaPlugin : Plugin<Project> {
             if (sourceSets != null) {
                 val mainSourceSet = sourceSets.findByName("main")
                 if (mainSourceSet != null) {
-                    task.sourceDirectories.from(mainSourceSet.allSource.srcDirs)
+                    // Use only Kotlin source directories (not allSource which includes resource
+                    // directories) so that library-resources dirs added by other language plugins
+                    // via wireKtoxLibraryResources are not picked up as implicit task inputs,
+                    // avoiding Gradle's implicit task dependency violation.
+                    val kotlinSrcDirs =
+                        (mainSourceSet.extensions.findByName("kotlin") as? org.gradle.api.file.SourceDirectorySet)
+                            ?.srcDirs
+                    task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
                     task.classpath.from(mainSourceSet.compileClasspath)
                 }
             }
