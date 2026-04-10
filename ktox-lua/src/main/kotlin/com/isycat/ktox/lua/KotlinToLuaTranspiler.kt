@@ -16,6 +16,12 @@ import java.io.File
  */
 class KotlinToLuaTranspiler(
     classpath: Iterable<File> = emptyList(),
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
+     * error message.  Set to `false` to restore the legacy runtime-error-call behaviour.
+     */
+    val failOnUnsupported: Boolean = true,
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
@@ -51,6 +57,7 @@ class KotlinToLuaTranspiler(
                 kotlinRelativePath,
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
+                failOnUnsupported = failOnUnsupported,
             ).transpile()
         }
 
@@ -81,6 +88,7 @@ class KotlinToLuaTranspiler(
                 kotlinRelativePath,
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
+                failOnUnsupported = failOnUnsupported,
             ).transpile()
         }
 
@@ -110,6 +118,7 @@ class KotlinToLuaTranspiler(
                 kotlinRelativePath,
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
+                failOnUnsupported = failOnUnsupported,
             ).transpileWithMapping()
         }
 
@@ -141,6 +150,7 @@ class KotlinToLuaTranspiler(
                 kotlinRelativePath,
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
+                failOnUnsupported = failOnUnsupported,
             ).transpileWithMapping()
         }
 

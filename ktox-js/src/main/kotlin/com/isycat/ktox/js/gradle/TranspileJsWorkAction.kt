@@ -57,7 +57,7 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
 
             val allKtFiles = parsedFiles.keys.toList()
             val allParsedList = parsedFiles.values.toList()
-            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig)
+            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig, failOnUnsupported = p.failOnUnsupported.get())
             transpiler.use {
                 // Build the symbol index from ALL source files so that cross-file
                 // import paths in the transpiled output remain correct even when only

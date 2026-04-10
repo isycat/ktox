@@ -30,7 +30,8 @@ class CppFileTranspiler(
     private val rootNamespace: String = "",
     private val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile>,
-) : KtFileTranspiler(file, allFiles) {
+    failOnUnsupported: Boolean = true,
+) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
     internal val writer = CppWriter()
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }

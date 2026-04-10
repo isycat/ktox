@@ -46,7 +46,7 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
             }),
         ) { parsedFiles, filesToProcess ->
-            val transpiler = KotlinToLuaTranspiler(p.classpath.files)
+            val transpiler = KotlinToLuaTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
 
             if (filesToProcess.isEmpty()) {
                 transpiler.close()

@@ -47,7 +47,7 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
             if (filesToProcess.isEmpty()) return@run
 
             val allKtFiles = parsedFiles.keys.toList()
-            val transpiler = KotlinToCppTranspiler(p.classpath.files)
+            val transpiler = KotlinToCppTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
             transpiler.use {
                 // Build the symbol index from ALL source files so that cross-file
                 // include paths remain correct even during incremental rebuilds.

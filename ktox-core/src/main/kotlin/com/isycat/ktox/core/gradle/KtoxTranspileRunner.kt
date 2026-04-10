@@ -105,6 +105,12 @@ object KtoxTranspileRunner {
          */
         val treatAllAsLibrarySource: Boolean = false,
         /**
+         * When `true` (the default), unsupported Kotlin constructs throw
+         * [com.isycat.ktox.core.KtoxUnsupportedException] instead of emitting a
+         * comment or runtime-error call in the transpiled output.
+         */
+        val failOnUnsupported: Boolean = true,
+        /**
          * Language-specific companion-library detector.  Called with the full set of
          * parsed [KtFile] objects when [copyKtoxLib] is `true`; should return the base
          * names (without extension) of any companion stdlib files that are needed by the

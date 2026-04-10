@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -512,6 +513,9 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return "nil"
+        if (fileTranspiler?.failOnUnsupported == true) {
+            throw KtoxUnsupportedException.forElement(e)
+        }
         val snippet =
             e.text
                 .take(80)

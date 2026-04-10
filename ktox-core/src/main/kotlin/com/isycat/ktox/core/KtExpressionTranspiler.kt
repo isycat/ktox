@@ -214,15 +214,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpiles a destructuring declaration statement.
      * Example: `val (a, b) = pair` -> `local a = pair[1]; local b = pair[2]`
+     *
+     * The default implementation throws a [KtoxUnsupportedException] (or emits a
+     * language-specific runtime error string when the file transpiler has
+     * [KtFileTranspiler.failOnUnsupported] set to `false`).
+     * Language-specific subclasses must override this to provide correct output.
      */
     fun transpileDestructuringDeclaration(
         declaration: KtDestructuringDeclaration,
         context: TranspilerContext,
     ) {
-        // Default: emit an unsupported error.
-        getTranspilerWriter().line(
-            "error(\"ktox: unsupported destructuring declaration\")",
-        )
+        throw KtoxUnsupportedException.forElement(declaration)
     }
 
     /**
