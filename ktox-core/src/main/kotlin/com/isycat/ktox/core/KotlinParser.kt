@@ -84,7 +84,7 @@ open class KotlinParser(
      * The file is read from disk on each call.  Callers that need to parse
      * the same file multiple times should cache the result themselves.
      */
-    fun parseFile(sourceFile: File): KtFile = psiFactory.createFile(sourceFile.name, sourceFile.readText())
+    fun parseFile(sourceFile: File): KtFile = psiFactory.createFile(sourceFile.absolutePath, sourceFile.readText())
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],

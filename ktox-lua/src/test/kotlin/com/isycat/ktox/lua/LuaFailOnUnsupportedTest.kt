@@ -67,6 +67,7 @@ class LuaFailOnUnsupportedTest {
             )
         }
         val msg = ex.message ?: ""
+        assertContains(msg, "file://")
         assertContains(msg, "Test.kt")
         assertContains(msg, "failOnUnsupported.set(false)")
     }
