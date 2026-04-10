@@ -9,6 +9,11 @@ dependencies {
     compileOnly(project(":shared"))
 }
 
-ktoxPanorama {
-    rootNamespace = "com.isycat.dotaaddon.panorama"
+tasks.register("printClasspath") {
+    doLast {
+        val t = tasks.withType<com.isycat.ktox.js.gradle.TranspileKotlinToJsTask>().named("transpileKotlinToV8Js").get()
+        t.classpath.files.forEach { f ->
+            println("CLASSPATH: ${f.absolutePath} (exists=${f.exists()}, isFile=${f.isFile}, isDir=${f.isDirectory})")
+        }
+    }
 }
