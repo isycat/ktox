@@ -49,12 +49,49 @@ object KtoxLibrarySources {
         overwrite: Boolean = true,
     ) {
         val descriptorPath = descriptorResourcePath(languageType)
+        // Track visited directories to avoid double-scanning when both a classes dir and
+        // its sibling resources dir happen to be on the classpath.
+        val visitedDirs = mutableSetOf<File>()
         for (entry in classpath) {
             when {
                 entry.isFile && entry.extension == "jar" -> copyFromJar(entry, descriptorPath, outputDir, overwrite)
-                entry.isDirectory -> copyFromDirectory(entry, descriptorPath, outputDir, overwrite)
+                entry.isDirectory -> {
+                    if (visitedDirs.add(entry)) {
+                        copyFromDirectory(entry, descriptorPath, outputDir, overwrite)
+                    }
+                    // In a Gradle composite build, compile classpath entries for project
+                    // dependencies are classes directories (e.g. build/classes/kotlin/main),
+                    // NOT JARs.  The corresponding resources directory
+                    // (build/resources/main) is NOT separately listed on the classpath even
+                    // though it contains the ktox library descriptor and transpiled sources.
+                    // Detect the standard Gradle layout: <build>/classes/<lang>/<sourceSet>
+                    // and also scan the sibling <build>/resources/<sourceSet> directory.
+                    val sibling = siblingResourcesDir(entry)
+                    if (sibling != null && sibling.isDirectory && visitedDirs.add(sibling)) {
+                        copyFromDirectory(sibling, descriptorPath, outputDir, overwrite)
+                    }
+                }
             }
         }
+    }
+
+    /**
+     * Given a Gradle classes output directory (e.g. `build/classes/kotlin/main`),
+     * returns the sibling resources output directory (`build/resources/main`), or
+     * `null` when [dir] does not match the expected pattern.
+     *
+     * Pattern: `<root>/classes/<language>/<sourceSet>` → `<root>/resources/<sourceSet>`
+     */
+    private fun siblingResourcesDir(dir: File): File? {
+        // dir           = .../build/classes/kotlin/main
+        // dir.parent    = .../build/classes/kotlin
+        // dir.parent²   = .../build/classes
+        // dir.parent³   = .../build
+        val langDir = dir.parentFile ?: return null           // .../build/classes/kotlin
+        val classesDir = langDir.parentFile ?: return null    // .../build/classes
+        if (classesDir.name != "classes") return null
+        val buildDir = classesDir.parentFile ?: return null   // .../build
+        return File(buildDir, "resources/${dir.name}")        // .../build/resources/main
     }
 
     private fun copyFromJar(
@@ -154,6 +191,12 @@ object KtoxLibrarySources {
                         classpathEntry.isDirectory -> {
                             val src = File(classpathEntry, resourcePath)
                             if (src.exists()) return src
+                            // Also check the sibling resources directory (composite build pattern).
+                            val sibling = siblingResourcesDir(classpathEntry)
+                            if (sibling != null) {
+                                val sibSrc = File(sibling, resourcePath)
+                                if (sibSrc.exists()) return sibSrc
+                            }
                         }
                     }
                 }
