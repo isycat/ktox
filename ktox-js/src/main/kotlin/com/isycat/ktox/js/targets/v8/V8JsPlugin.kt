@@ -43,6 +43,9 @@ class V8JsPlugin : Plugin<Project> {
             task.copyKtoxLib.convention(false)
             task.treatAllAsLibrarySource.convention(false)
             task.useV8Target.convention(true)
+            task.printlnFunctionName.convention("console.log")
+            task.printFunctionName.convention("process.stdout.write")
+            task.useOptionalChaining.convention(false)
             task.description = "Transpiles Kotlin source files to V8/Panorama JavaScript."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)

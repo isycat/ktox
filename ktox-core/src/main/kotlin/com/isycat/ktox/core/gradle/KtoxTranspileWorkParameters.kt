@@ -5,6 +5,7 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.workers.WorkParameters
+import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
 /**
@@ -99,8 +100,15 @@ interface KtoxTranspileWorkParameters : WorkParameters {
  *     }
  * }
  * ```
+ *
+ * @param detectCompanionLibs Optional language-specific companion-library detector.
+ *   Passed through to [KtoxTranspileRunner.Params.detectCompanionLibs].  The runner
+ *   calls this when [KtoxTranspileWorkParameters.copyKtoxLib] is `true` and copies
+ *   the returned lib files into the output directory.  Defaults to no companion libs.
  */
-fun KtoxTranspileWorkParameters.toRunnerParams(): KtoxTranspileRunner.Params =
+fun KtoxTranspileWorkParameters.toRunnerParams(
+    detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
+): KtoxTranspileRunner.Params =
     KtoxTranspileRunner.Params(
         allSourceFiles = allSourceFiles.files,
         changedFiles = changedFiles.files,
@@ -117,4 +125,5 @@ fun KtoxTranspileWorkParameters.toRunnerParams(): KtoxTranspileRunner.Params =
         outputFileExtension = outputFileExtension.get(),
         temporaryDir = File(temporaryDirPath.get()),
         treatAllAsLibrarySource = treatAllAsLibrarySource.get(),
+        detectCompanionLibs = detectCompanionLibs,
     )

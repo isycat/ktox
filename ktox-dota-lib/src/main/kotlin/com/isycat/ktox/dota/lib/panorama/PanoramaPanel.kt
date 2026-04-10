@@ -8,7 +8,7 @@ import com.isycat.ktox.annotations.KtoxLibrarySource
 import com.isycat.ktox.annotations.NativeName
 import com.isycat.ktox.js.Js
 
-/**
+/*
  * Panorama panel access operators for the ktox Dota library.
  *
  * Provides two syntactic sugar operators for navigating the Dota 2 Panorama UI
@@ -50,10 +50,6 @@ import com.isycat.ktox.js.Js
  * ```
  */
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ["id"] operators — find panel by ID
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * Returns the panel with [id] in the Panorama UI context, or `null` if not found.
  * The null-safe receiver (`?.`) ensures a null panorama context yields `null` rather
@@ -70,15 +66,15 @@ operator fun DollarStatic?.get(id: String): Panel? = this?.findChildInContext(id
 @NativeName("FindChild")
 operator fun Panel?.get(id: String): Panel? = this?.findChild(id)
 
-// ─────────────────────────────────────────────────────────────────────────────
-// ("selector") operator — CSS-like multi-step traversal
-// ─────────────────────────────────────────────────────────────────────────────
-
 /**
  * True when this panel matches the given segment criteria.
  * A null criterion always passes.
  */
-private fun Panel.matchesSegment(segId: String?, segClasses: List<String>, segTag: String?): Boolean {
+private fun Panel.matchesSegment(
+    segId: String?,
+    segClasses: List<String>,
+    segTag: String?,
+): Boolean {
     if (segId != null && this.id != segId) return false
     if (segTag != null && this.paneltype != segTag) return false
     for (cls in segClasses) {
@@ -115,7 +111,11 @@ private fun Panel.collectMatchingChildren(
  * Segment syntax: `[TagName][.Class1[.Class2...]][#id]`
  * Examples: `.PlayerName`, `.Name.Bold`, `Label`, `Label.Active`, `#HeroLabel`
  */
-private fun applySegment(sources: List<Panel>, segment: String, deep: Boolean): List<Panel> {
+private fun applySegment(
+    sources: List<Panel>,
+    segment: String,
+    deep: Boolean,
+): List<Panel> {
     var rest = segment
     var segId: String? = null
     var segTag: String? = null
@@ -167,14 +167,15 @@ operator fun Panel.invoke(selector: String): List<Panel> {
     // Normalize combinators so ">" always starts the token that follows it.
     // "A > B"  → "A >B"  (after replace " > " → " >")
     // "A  >  B" → handle by collapsing spaces after normalization
-    val tokens = selector
-        .trim()
-        .replace(" > ", " >")
-        .replace("> ", ">")
-        .replace(" >", " >")
-        .split(' ')
+    val tokens =
+        selector
+            .trim()
+            .replace(" > ", " >")
+            .replace("> ", ">")
+            .replace(" >", " >")
+            .split(' ')
 
-    var current = mutableListOf<Panel>()
+    var current = mutableListOf<Panel>(this)
     current.add(this)
 
     // Track pending ">" combinator from a bare ">" token
@@ -203,5 +204,3 @@ operator fun Panel.invoke(selector: String): List<Panel> {
 
     return current
 }
-
-

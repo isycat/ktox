@@ -104,6 +104,16 @@ object KtoxTranspileRunner {
          * Defaults to `false`.
          */
         val treatAllAsLibrarySource: Boolean = false,
+        /**
+         * Language-specific companion-library detector.  Called with the full set of
+         * parsed [KtFile] objects when [copyKtoxLib] is `true`; should return the base
+         * names (without extension) of any companion stdlib files that are needed by the
+         * source (e.g. `"ktox_sequence"`).  The runner copies each returned file from
+         * the worker classloader into [outDir].
+         *
+         * Defaults to returning an empty set (no companion libs).
+         */
+        val detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
     )
 
     /**
@@ -156,13 +166,36 @@ object KtoxTranspileRunner {
             // KtFile instances without redundant disk I/O or repeated parsing.
             val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
 
-            // Step 1 — JAR extraction (full builds only).
-            // Copies target-language source files bundled in dependency JARs that
-            // carry a META-INF/ktox-<lang>-library.properties descriptor.  Skipped
-            // on incremental builds because the JAR contents haven't changed.
-            if (!params.incremental) {
-                KtoxLibrarySources.copyFromJars(languageType, params.classpath, outDir)
+            // Step 0.5 — Companion stdlib libs copy.
+            // Called after parsing so detectCompanionLibs can inspect file content.
+            // On full builds, always overwrite so an updated lib is deployed;
+            // on incremental builds, copy only when the file is absent (e.g. first
+            // use of sequenceOf after a previous build that did not need it).
+            if (params.copyKtoxLib) {
+                val neededLibs = params.detectCompanionLibs(parsedFiles.values)
+                val ext = params.outputFileExtension
+                for (lib in neededLibs) {
+                    val libFile = File(outDir, "$lib.$ext")
+                    if (!params.incremental || !libFile.exists()) {
+                        KtoxTranspileRunner::class.java.classLoader
+                            .getResourceAsStream("$lib.$ext")
+                            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
+                    }
+                }
             }
+
+            // Step 1 — JAR extraction.
+            // Copies target-language source files bundled in dependency JARs that
+            // carry a META-INF/ktox-<lang>-library.properties descriptor.  Runs on
+            // every build; on incremental runs, existing files are preserved so only
+            // files that are absent (e.g. a newly added dependency or partially cleaned
+            // output) are extracted.
+            KtoxLibrarySources.copyFromJars(
+                languageType,
+                params.classpath,
+                outDir,
+                overwrite = !params.incremental,
+            )
 
             // Step 2 — @KtoxLibrarySource annotation handling.
             // Scans every parsed KtFile for @KtoxLibrarySource annotations:
@@ -357,14 +390,20 @@ object KtoxTranspileRunner {
         if (libResDir == null) return
         libResDir.mkdirs()
 
+        val copiedPaths = mutableListOf<String>()
         for (outputPath in libraryOutputPaths) {
             val src = File(outDir, outputPath)
             if (!src.exists()) continue
             val dest = File(libResDir, outputPath)
             dest.parentFile?.mkdirs()
             src.copyTo(dest, overwrite = true)
+            copiedPaths.add(outputPath)
         }
 
+        // Only emit descriptor entries for files that were actually copied — if
+        // transpilation failed for a source (e.g. caught exception, empty output),
+        // the file won't exist in outDir and must not be listed in the descriptor,
+        // otherwise consumers will silently fail to extract it from the JAR.
         val descriptorFile = File(libResDir, KtoxLibrarySources.descriptorResourcePath(languageType))
         descriptorFile.parentFile?.mkdirs()
         val sb = StringBuilder()
@@ -375,13 +414,13 @@ object KtoxTranspileRunner {
             }}",
         )
         sb.appendLine("# Format: <output-relative-path>=<classpath-resource-path>")
-        for (outputPath in libraryOutputPaths.sorted()) {
+        for (outputPath in copiedPaths.sorted()) {
             val normalised = outputPath.replace('\\', '/')
             sb.appendLine("$normalised=$normalised")
         }
         descriptorFile.writeText(sb.toString())
         logger.lifecycle(
-            "[ktox] Generated ${languageType.id} library descriptor with ${libraryOutputPaths.size} source(s)",
+            "[ktox] Generated ${languageType.id} library descriptor with ${copiedPaths.size} source(s)",
         )
     }
 

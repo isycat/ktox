@@ -12,6 +12,7 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
+import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -754,10 +755,16 @@ class JsExpressionTranspiler(
             val nativeName = resolveCallNativeName("get", e.arrayExpression)
             if (nativeName != null && nativeName != "get") {
                 val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
-                // Use null-safe access when the resolved receiver type is nullable (ends with `?`)
-                // so that `panel?.FindChild("id")` is emitted for `Panel?` receivers.
-                val accessOp = if (receiverType.endsWith("?")) "?." else "."
-                return "$array$accessOp$nativeName($args)"
+                // For nullable receiver types, use null-safe or ternary access based on the flag.
+                return if (receiverType.endsWith("?")) {
+                    if (fileTranspiler.useOptionalChaining) {
+                        "$array?.$nativeName($args)"
+                    } else {
+                        "($array != null ? $array.$nativeName($args) : null)"
+                    }
+                } else {
+                    "$array.$nativeName($args)"
+                }
             }
         }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
@@ -804,27 +811,39 @@ class JsExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
                 val args = buildCallArgList(selector, context)
-                if (args.isEmpty()) {
-                    "$receiver?.$nativeName()"
+                val callExpr = if (args.isEmpty()) "$nativeName()" else "$nativeName($args)"
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$callExpr"
                 } else {
-                    "$receiver?.$nativeName($args)"
+                    "($receiver != null ? $receiver.$callExpr : null)"
                 }
             }
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val resolved = transpileDotProperty(receiver, propName, e.receiverExpression)
-                // transpileDotProperty returns "$receiver.$propName" in the base case;
-                // re-emit as safe access by replacing the first "." with "?."
-                if (resolved == "$receiver.$propName") {
-                    "$receiver?.$propName"
+                // transpileDotProperty always returns "$receiver.XXX"; strip the receiver
+                // prefix to get just the member part (e.g. "length", "GetHealth()").
+                // The fallback to propName is intentionally defensive: if resolved ever
+                // does not start with the prefix (unexpected), we still emit a valid
+                // JS property access rather than silently producing malformed output.
+                val prefix = "$receiver."
+                val memberPart =
+                    if (resolved.startsWith(prefix)) resolved.removePrefix(prefix) else propName
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$memberPart"
                 } else {
-                    resolved.replaceFirst("$receiver.", "$receiver?.")
+                    "($receiver != null ? $receiver.$memberPart : null)"
                 }
             }
 
             else -> {
-                "$receiver?.${selector?.text ?: ""}"
+                val sel = selector?.text ?: ""
+                if (fileTranspiler.useOptionalChaining) {
+                    "$receiver?.$sel"
+                } else {
+                    "($receiver != null ? $receiver.$sel : null)"
+                }
             }
         }
     }
@@ -840,7 +859,11 @@ class JsExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         return if (qualified is KtSafeQualifiedExpression) {
-            "$receiver?.${access.name}()"
+            if (fileTranspiler.useOptionalChaining) {
+                "$receiver?.${access.name}()"
+            } else {
+                "($receiver != null ? $receiver.${access.name}() : null)"
+            }
         } else {
             "$receiver.${access.name}()"
         }
@@ -1210,11 +1233,11 @@ class JsExpressionTranspiler(
 
             // println / print
             "println" -> {
-                "console.log($args)"
+                "${fileTranspiler.printlnFunctionName}($args)"
             }
 
             "print" -> {
-                "process.stdout.write($args)"
+                "${fileTranspiler.printFunctionName}($args)"
             }
 
             else -> {
@@ -1296,6 +1319,10 @@ class JsExpressionTranspiler(
                 // listOfNotNull → compact filter expression
                 calleeName == "listOfNotNull" ->
                     return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
+
+                // println / print — map to the target-specific output function
+                calleeName == "println" -> return emitPrintCall(fileTranspiler.printlnFunctionName, args)
+                calleeName == "print" -> return emitPrintCall(fileTranspiler.printFunctionName, args)
             }
         }
 
@@ -1308,13 +1335,30 @@ class JsExpressionTranspiler(
             }
 
         // Detect `localVar(args)` — the `invoke()` operator called on a local variable
-        // that is not a named function.  Emit `invoke(localVar, args)` so that the
-        // library-defined free function (e.g. Panel.invoke selector engine) is called.
+        // that is not a named function.  Resolve the variable's declared Kotlin type via
+        // PSI-based type inference (same approach as ktox-lua) to find the scoped
+        // extension-function name, e.g.:
+        //   mainPanel(".AddonNameLabel")  →  Panel_N_ext_invoke(mainPanel, ".AddonNameLabel")
+        //
+        // resolveLocalVariableType handles:
+        //   - explicit type annotations: `val p: Panel = ...`
+        //   - constructor calls: `val p = Panel()`
+        //   - typed parameters: `fun f(p: Panel) { p("selector") }`
+        //   - Elvis + constructor: `val p = Panel() ?: throw ...`
+        //   - dot-method return types (via classpath reflection)
+        //   - array-access return types via imported extension `get` (via classpath scan)
         if (calleeName != null &&
             resolveSourceSymbol(calleeName) == null &&
             calleeRef.isLocalVariableName(calleeName)
         ) {
-            return if (args.isEmpty()) "invoke($callee)" else "invoke($callee, $args)"
+            val receiverTypeName = calleeRef.resolveLocalVariableType(calleeName)
+            val invokeJsName =
+                if (receiverTypeName != null) {
+                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
+                } else {
+                    "invoke"
+                }
+            return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
@@ -1432,4 +1476,7 @@ class JsExpressionTranspiler(
             }
         return allArgExprs.joinToString(", ")
     }
+
+    /** Emits a `functionName(args)` call. */
+    private fun emitPrintCall(functionName: String, args: String): String = "$functionName($args)"
 }
