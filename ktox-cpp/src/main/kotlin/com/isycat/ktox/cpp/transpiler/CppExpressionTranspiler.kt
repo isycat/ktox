@@ -50,7 +50,6 @@ import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
-import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -464,25 +463,24 @@ class CppExpressionTranspiler(
         return ""
     }
 
-    override fun transpileCallableReference(
+    override fun transpileBoundCallableReference(
         e: KtCallableReferenceExpression,
+        name: String,
         context: TranspilerContext,
     ): String {
-        val name = e.callableReference.getReferencedName()
-        val receiver = e.receiverExpression
-        if (receiver != null) {
-            val r = asExpression(receiver, context)
-            val sep = if (r == "this") "->" else "."
-            return "[&](auto& it){ return $r${sep}$name(it); }"
-        }
-        val resolved = resolveSourceSymbol(name)
-        val isStaticOrTopLevel =
-            resolved?.parent is KtFile ||
-                resolved?.parent?.parent is KtObjectDeclaration
-        if (isStaticOrTopLevel) return name
         val thisRef = receiverAlias ?: "this"
         val sep = if (thisRef == "this") "->" else "."
-        return "[this](auto& it){ return ${thisRef}${sep}$name(it); }"
+        return "[this](auto it){ return ${thisRef}${sep}$name(it); }"
+    }
+
+    override fun transpileExplicitReceiverCallableReference(
+        e: KtCallableReferenceExpression,
+        receiver: String,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val sep = if (receiver == "this") "->" else "."
+        return "[&](auto it){ return $receiver${sep}$name(it); }"
     }
 
     override fun transpileConstant(

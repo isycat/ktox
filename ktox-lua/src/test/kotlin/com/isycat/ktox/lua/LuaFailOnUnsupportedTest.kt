@@ -51,7 +51,7 @@ class LuaFailOnUnsupportedTest {
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
                     """
-                    val x = [1, 2, 3]
+                    val x = String::class
                     """.trimIndent(),
                 )
             }

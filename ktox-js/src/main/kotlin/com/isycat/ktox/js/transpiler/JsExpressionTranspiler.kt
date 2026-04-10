@@ -495,24 +495,21 @@ class JsExpressionTranspiler(
         return ""
     }
 
-    override fun transpileCallableReference(
+    override fun transpileBoundCallableReference(
         e: KtCallableReferenceExpression,
+        name: String,
         context: TranspilerContext,
     ): String {
-        val name = e.callableReference.getReferencedName()
-        val receiver = e.receiverExpression
-        if (receiver != null) {
-            val r = asExpression(receiver, context)
-            return "(..._args) => $r.$name(..._args)"
-        }
-        val resolved = resolveSourceSymbol(name)
-        val isStaticOrTopLevel =
-            resolved?.parent is KtFile ||
-                resolved?.parent?.parent is KtObjectDeclaration
-        if (isStaticOrTopLevel) return name
         val thisRef = receiverAlias ?: "this"
         return "(..._args) => $thisRef.$name(..._args)"
     }
+
+    override fun transpileExplicitReceiverCallableReference(
+        e: KtCallableReferenceExpression,
+        receiver: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "(..._args) => $receiver.$name(..._args)"
 
     override fun transpileConstant(
         constantExpression: KtConstantExpression,

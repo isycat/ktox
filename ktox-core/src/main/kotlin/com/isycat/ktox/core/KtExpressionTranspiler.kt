@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -1206,14 +1207,166 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileNull(): String
 
     /**
-     * Transpiles a callable reference expression.
-     * Example: `::name` or `Receiver::name`
+     * Classifies the target of a [KtCallableReferenceExpression] (bare `::name`)
+     * as one of three cases based on PSI structure (for source symbols) and import FQN
+     * analysis (for classpath/JAR symbols).
      *
-     * Default implementation delegates to [transpileOther], preserving the unsupported
-     * comment/error behaviour for language modules that do not override this method.
+     * This is used by the default [transpileCallableReference] implementation so that the
+     * language-specific logic only needs to care about *how* to render each case, not
+     * *what* case it is.
+     */
+    sealed class CallableReferenceKind {
+        /** `::topLevelFun` — top-level or package-level function; emit bare name. */
+        data class TopLevel(val name: String) : CallableReferenceKind()
+
+        /**
+         * `::companionFun` or `::objectMemberFun` — member of a Kotlin `object` or
+         * `companion object`; emit as `OwnerName.memberName`.
+         */
+        data class ObjectMember(val ownerName: String, val name: String) : CallableReferenceKind()
+
+        /**
+         * `::instanceMethod` — instance method of the enclosing class (or an unresolved
+         * name that may be an instance method); wrap with a language-specific lambda that
+         * captures the implicit receiver (`this` / `self`).
+         */
+        data class InstanceMethod(val name: String) : CallableReferenceKind()
+    }
+
+    /**
+     * Resolves the [CallableReferenceKind] for a bare `::name` callable reference.
+     *
+     * Resolution order:
+     * 1. **PSI (source files)**: [resolveSourceSymbol] finds the declaration.
+     *    - `parent is KtFile`  → [CallableReferenceKind.TopLevel]
+     *    - `parent.parent is KtObjectDeclaration`  → [CallableReferenceKind.ObjectMember]
+     *      (uses the companion's enclosing class name or the object's own name)
+     *    - anything else  → [CallableReferenceKind.InstanceMethod]
+     * 2. **Import FQN (classpath/JAR)**: when PSI has no useful parent (e.g., a mock
+     *    created from a compiled JAR), look at the import via [resolveFqn] on
+     *    [getSourceFile].
+     *    - FQN contains `.Companion.`  → [CallableReferenceKind.ObjectMember] with the
+     *      class name extracted from the FQN
+     *    - FQN prefix ends with `Kt`  → [CallableReferenceKind.TopLevel] (Kotlin JVM
+     *      convention for file-level functions)
+     *    - otherwise  → [CallableReferenceKind.InstanceMethod] (safest fallback)
+     */
+    fun resolveCallableReferenceKind(name: String): CallableReferenceKind {
+        // ── 1. PSI-based (source files) ──────────────────────────────────────
+        val resolved = resolveSourceSymbol(name)
+        if (resolved != null) {
+            when {
+                resolved.parent is KtFile ->
+                    return CallableReferenceKind.TopLevel(name)
+
+                resolved.parent?.parent is KtObjectDeclaration -> {
+                    val obj = resolved.parent!!.parent as KtObjectDeclaration
+                    val ownerName =
+                        if (obj.isCompanion()) {
+                            (obj.parent?.parent as? KtClassOrObject)?.name
+                        } else {
+                            obj.name
+                        }
+                    if (ownerName != null) {
+                        return CallableReferenceKind.ObjectMember(ownerName, name)
+                    }
+                }
+            }
+            // Resolved but parent is not KtFile or KtObjectDeclaration
+            // (e.g. a PSI mock created from a classpath JAR method — no real parent chain)
+            // Fall through to FQN check before giving up.
+        }
+
+        // ── 2. FQN-based (classpath / import resolution) ──────────────────────
+        val sourceFile = getSourceFile()
+        if (sourceFile != null) {
+            val fqn = resolveFqn(name, sourceFile)
+            if (fqn != null) {
+                // Companion member: `com.example.Cat.Companion.methodName`
+                val companionIdx = fqn.indexOf(".Companion.")
+                if (companionIdx >= 0) {
+                    val className = fqn.substring(0, companionIdx).substringAfterLast('.')
+                    return CallableReferenceKind.ObjectMember(className, name)
+                }
+                // Top-level Kotlin function: owner class is a `*Kt` file facade
+                val ownerFqn = fqn.substringBeforeLast('.', missingDelimiterValue = "")
+                if (ownerFqn.isNotEmpty() && ownerFqn.endsWith("Kt")) {
+                    return CallableReferenceKind.TopLevel(name)
+                }
+            }
+        }
+
+        // ── 3. Fallback: treat as instance method of the implicit receiver ────
+        return CallableReferenceKind.InstanceMethod(name)
+    }
+
+    /**
+     * Transpiles a callable reference expression (`::name` or `Receiver::name`).
+     *
+     * Core handles all resolution and dispatches to three rendering hooks that
+     * language modules override:
+     * - [transpileBoundCallableReference] — bare `::instanceMethod`
+     * - [transpileObjectMemberCallableReference] — bare `::companionFun` / `::objectFun`
+     * - [transpileExplicitReceiverCallableReference] — `receiver::method`
+     *
+     * For [CallableReferenceKind.TopLevel], core emits the bare name directly (no
+     * language-specific rendering needed — bare names are valid in all targets).
+     * For [CallableReferenceKind.ObjectMember], core emits `ownerName.memberName` —
+     * a language-agnostic qualified-name form that all three targets support.
      */
     fun transpileCallableReference(
         e: KtCallableReferenceExpression,
+        context: TranspilerContext,
+    ): String {
+        val name = e.callableReference.getReferencedName()
+        val receiver = e.receiverExpression
+        return if (receiver != null) {
+            transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
+        } else {
+            when (val kind = resolveCallableReferenceKind(name)) {
+                is CallableReferenceKind.TopLevel -> kind.name
+                is CallableReferenceKind.ObjectMember -> "${ kind.ownerName }.${ kind.name }"
+                is CallableReferenceKind.InstanceMethod ->
+                    transpileBoundCallableReference(e, kind.name, context)
+            }
+        }
+    }
+
+    /**
+     * Transpiles a bare `::instanceMethod` callable reference where [name] refers to an
+     * instance method of the enclosing class / implicit receiver.
+     *
+     * Language modules must override this to emit a lambda that captures the implicit
+     * receiver (`this`, `self`, or the `receiverAlias`) and delegates to the method:
+     * - **JS**:   `(..._args) => this.methodName(..._args)`
+     * - **Lua**:  `function(...) return self:methodName(...) end`
+     * - **C++**:  `[this](auto it){ return this->methodName(it); }`
+     *
+     * The default falls back to [transpileOther], which emits the language's existing
+     * "unsupported" output (preserving backwards compatibility for language modules that
+     * have not yet added support).
+     */
+    fun transpileBoundCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String = transpileOther(e, context)
+
+    /**
+     * Transpiles a callable reference with an explicit receiver (`receiver::method`).
+     *
+     * [receiver] is the already-transpiled string for the receiver expression.
+     * Language modules override this to emit a lambda that calls the method on the receiver:
+     * - **JS**:  `(..._args) => receiver.method(..._args)`
+     * - **Lua**: `function(...) return receiver:method(...) end`
+     * - **C++**: `[&](auto it){ return receiver.method(it); }`
+     *
+     * The default falls back to [transpileOther].
+     */
+    fun transpileExplicitReceiverCallableReference(
+        e: KtCallableReferenceExpression,
+        receiver: String,
+        name: String,
         context: TranspilerContext,
     ): String = transpileOther(e, context)
 
