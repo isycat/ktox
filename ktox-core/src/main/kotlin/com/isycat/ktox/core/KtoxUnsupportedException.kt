@@ -20,7 +20,9 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
  * }
  * ```
  */
-class KtoxUnsupportedException(message: String) : RuntimeException(message) {
+class KtoxUnsupportedException(
+    message: String,
+) : RuntimeException(message) {
     companion object {
         /**
          * Returns an IntelliJ-clickable location string for [element].
@@ -36,15 +38,28 @@ class KtoxUnsupportedException(message: String) : RuntimeException(message) {
             val col = runCatching { element.kotlinColumn() }.getOrDefault(-1)
             // virtualFile is null for non-physical (light) PSI files; fall back to
             // viewProvider.virtualFile which is always set for KtPsiFactory-created files.
-            val virtualPath = (element.containingFile?.virtualFile
-                ?: element.containingFile?.viewProvider?.virtualFile)?.path
+            val virtualPath =
+                (
+                    element.containingFile?.virtualFile
+                        ?: element.containingFile?.viewProvider?.virtualFile
+                )?.path
             return when {
-                virtualPath != null && (virtualPath.startsWith("/") || virtualPath.contains(":\\") || virtualPath.contains(":/")) -> {
+                virtualPath != null &&
+                    (
+                        virtualPath.startsWith("/") ||
+                            virtualPath.contains(":\\") ||
+                            virtualPath.contains(":/")
+                    ) -> {
                     val filePart = "file:///${virtualPath.replace('\\', '/')}".replace("////", "///")
-                    if (line > 0 && col > 0) "$filePart:$line:$col"
-                    else if (line > 0) "$filePart:$line"
-                    else filePart
+                    if (line > 0 && col > 0) {
+                        "$filePart:$line:$col"
+                    } else if (line > 0) {
+                        "$filePart:$line"
+                    } else {
+                        filePart
+                    }
                 }
+
                 else -> {
                     val name = element.containingFile?.name ?: "?"
                     if (line > 0) "$name:$line" else name
@@ -78,11 +93,16 @@ class KtoxUnsupportedException(message: String) : RuntimeException(message) {
         fun forDeclaration(element: KtNamedDeclaration): KtoxUnsupportedException {
             val typeName = element::class.simpleName ?: "UnknownDeclaration"
             val name = element.name ?: "?"
+            val snippet =
+                element.text
+                    .take(120)
+                    .replace("\n", "\\n")
+                    .replace("\r", "")
+                    .trim()
             return KtoxUnsupportedException(
                 "ktox: unsupported Kotlin declaration: $typeName `$name`\n" +
                     "  Location : ${locationOf(element)}\n" +
-                    "To suppress this error and keep legacy warning output, set " +
-                    "`failOnUnsupported.set(false)` in your language module's Gradle config.",
+                    "  Source   : $snippet",
             )
         }
     }
