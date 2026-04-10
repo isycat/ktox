@@ -67,9 +67,7 @@ class KtoxUnsupportedException(message: String) : RuntimeException(message) {
             return KtoxUnsupportedException(
                 "ktox: unsupported Kotlin construct: $typeName\n" +
                     "  Location : ${locationOf(element)}\n" +
-                    "  Source   : $snippet\n" +
-                    "To suppress this error and keep legacy comment/runtime-error output, set " +
-                    "`failOnUnsupported.set(false)` in your language module's Gradle config.",
+                    "  Source   : $snippet",
             )
         }
 
