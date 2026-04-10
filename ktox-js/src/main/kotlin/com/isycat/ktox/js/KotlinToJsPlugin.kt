@@ -51,6 +51,7 @@ class KotlinToJsPlugin : Plugin<Project> {
             task.includePackages.convention(extension.includePackages)
             task.copyKtoxLib.convention(false)
             task.treatAllAsLibrarySource.convention(false)
+            task.failOnUnsupported.convention(extension.failOnUnsupported)
             task.useV8Target.convention(false)
             task.printlnFunctionName.convention("console.log")
             task.printFunctionName.convention("process.stdout.write")
@@ -110,6 +111,20 @@ abstract class KotlinToJsExtension {
     abstract val failOnKotlinErrors: Property<Boolean>
 
     /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation fails the build with a [com.isycat.ktox.core.KtoxUnsupportedException]
+     * instead of emitting a `/* unsupported: … */` comment in the generated JS output.
+     *
+     * Set to `false` to restore the legacy behaviour:
+     * ```kotlin
+     * kotlinToJs {
+     *     failOnUnsupported.set(false)
+     * }
+     * ```
+     */
+    abstract val failOnUnsupported: Property<Boolean>
+
+    /**
      * Directory where generated `.js` files are written.
      * Defaults to `<buildDir>/generated/js`.
      *
@@ -128,5 +143,7 @@ abstract class KotlinToJsExtension {
         rootNamespace.convention("")
         @Suppress("UNCHECKED_CAST")
         failOnKotlinErrors.convention(true)
+        @Suppress("UNCHECKED_CAST")
+        failOnUnsupported.convention(true)
     }
 }

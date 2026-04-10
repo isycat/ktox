@@ -27,6 +27,12 @@ class KotlinToJsTranspiler(
     classpath: Iterable<File> = emptyList(),
     private val useV8: Boolean = false,
     private val envConfig: JsEnvConfig = JsEnvConfig(),
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
+     * error message.  Set to `false` to restore the legacy `/* unsupported */` comment behaviour.
+     */
+    val failOnUnsupported: Boolean = true,
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
@@ -93,9 +99,9 @@ class KotlinToJsTranspiler(
         allFiles: List<KtFile>,
     ): JsFileTranspiler =
         if (useV8) {
-            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
+            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig, failOnUnsupported)
         } else {
-            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
+            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig, failOnUnsupported)
         }
 
     companion object {

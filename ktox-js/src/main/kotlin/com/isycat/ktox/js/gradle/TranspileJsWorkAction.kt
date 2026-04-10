@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.gradle
 
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -57,7 +58,7 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
 
             val allKtFiles = parsedFiles.keys.toList()
             val allParsedList = parsedFiles.values.toList()
-            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig)
+            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig, failOnUnsupported = p.failOnUnsupported.get())
             transpiler.use {
                 // Build the symbol index from ALL source files so that cross-file
                 // import paths in the transpiled output remain correct even when only
@@ -81,6 +82,8 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
                         }
+                    } catch (e: KtoxUnsupportedException) {
+                        throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
                     }

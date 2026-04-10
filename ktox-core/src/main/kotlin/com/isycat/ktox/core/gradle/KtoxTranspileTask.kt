@@ -94,6 +94,23 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:Input
     abstract val treatAllAsLibrarySource: Property<Boolean>
 
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
+     * error message, failing the build immediately.
+     *
+     * Set to `false` to restore the legacy behaviour where unsupported constructs produce
+     * comment placeholders or runtime-error calls in the generated output instead of aborting.
+     *
+     * ```kotlin
+     * kotlinToLua {         // or kotlinToJs / kotlinToCpp
+     *     failOnUnsupported.set(false)
+     * }
+     * ```
+     */
+    @get:Input
+    abstract val failOnUnsupported: Property<Boolean>
+
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
     @get:Internal
     abstract val languageType: LanguageType

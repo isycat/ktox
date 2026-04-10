@@ -1,0 +1,89 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+
+/**
+ * Thrown during transpilation when an unsupported Kotlin construct is encountered
+ * and [KtFileTranspiler.failOnUnsupported] is `true` (the default).
+ *
+ * The error message includes:
+ * - The PSI node type of the unsupported construct (e.g. `KtCallableReferenceExpression`)
+ * - The source text snippet so you can locate the offending code
+ * - A clickable `file:///absolute/path:line:col` location reference (IntelliJ-compatible)
+ *
+ * To suppress this error and fall back to legacy comment/runtime-error output, set
+ * `failOnUnsupported = false` in the language module's Gradle configuration:
+ * ```kotlin
+ * kotlinToLua {         // or kotlinToJs / kotlinToCpp
+ *     failOnUnsupported.set(false)
+ * }
+ * ```
+ */
+class KtoxUnsupportedException(message: String) : RuntimeException(message) {
+    companion object {
+        /**
+         * Returns an IntelliJ-clickable location string for [element].
+         *
+         * When the PSI virtual file carries an absolute path (the normal case
+         * for files parsed via [KotlinParser.parseFile]), the format is
+         * `file:///absolute/path/Foo.kt:line:col`.  When only a bare name is
+         * available (e.g. in-memory PSI created by tests), the format falls
+         * back to `name:line`.
+         */
+        private fun locationOf(element: KtElement): String {
+            val line = runCatching { element.kotlinLine() }.getOrDefault(-1)
+            val col = runCatching { element.kotlinColumn() }.getOrDefault(-1)
+            // virtualFile is null for non-physical (light) PSI files; fall back to
+            // viewProvider.virtualFile which is always set for KtPsiFactory-created files.
+            val virtualPath = (element.containingFile?.virtualFile
+                ?: element.containingFile?.viewProvider?.virtualFile)?.path
+            return when {
+                virtualPath != null && (virtualPath.startsWith("/") || virtualPath.contains(":\\") || virtualPath.contains(":/")) -> {
+                    val filePart = "file:///${virtualPath.replace('\\', '/')}".replace("////", "///")
+                    if (line > 0 && col > 0) "$filePart:$line:$col"
+                    else if (line > 0) "$filePart:$line"
+                    else filePart
+                }
+                else -> {
+                    val name = element.containingFile?.name ?: "?"
+                    if (line > 0) "$name:$line" else name
+                }
+            }
+        }
+
+        /**
+         * Constructs a [KtoxUnsupportedException] from a PSI element, including its
+         * type name, source snippet, and a clickable file+line+column location.
+         */
+        fun forElement(element: KtElement): KtoxUnsupportedException {
+            val typeName = element::class.simpleName ?: "UnknownElement"
+            val snippet =
+                element.text
+                    .take(120)
+                    .replace("\n", "\\n")
+                    .replace("\r", "")
+                    .trim()
+            return KtoxUnsupportedException(
+                "ktox: unsupported Kotlin construct: $typeName\n" +
+                    "  Location : ${locationOf(element)}\n" +
+                    "  Source   : $snippet",
+            )
+        }
+
+        /**
+         * Constructs a [KtoxUnsupportedException] for an unsupported named declaration,
+         * including the declaration's name and a clickable file+line+column location.
+         */
+        fun forDeclaration(element: KtNamedDeclaration): KtoxUnsupportedException {
+            val typeName = element::class.simpleName ?: "UnknownDeclaration"
+            val name = element.name ?: "?"
+            return KtoxUnsupportedException(
+                "ktox: unsupported Kotlin declaration: $typeName `$name`\n" +
+                    "  Location : ${locationOf(element)}\n" +
+                    "To suppress this error and keep legacy warning output, set " +
+                    "`failOnUnsupported.set(false)` in your language module's Gradle config.",
+            )
+        }
+    }
+}

@@ -8,6 +8,7 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
@@ -452,7 +453,11 @@ class CppExpressionTranspiler(
         e: KtExpression?,
         context: TranspilerContext,
     ): String {
-        if (e != null) writer.line("/* unsupported: ${e::class.simpleName} */")
+        if (e == null) return ""
+        if (fileTranspiler.failOnUnsupported) {
+            throw KtoxUnsupportedException.forElement(e)
+        }
+        writer.line("/* unsupported: ${e::class.simpleName} */")
         return ""
     }
 

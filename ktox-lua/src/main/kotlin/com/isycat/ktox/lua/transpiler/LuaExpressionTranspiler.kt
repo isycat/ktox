@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -512,6 +513,13 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return "nil"
+        // fileTranspiler is nullable by design — it can be absent when the expression
+        // transpiler is created outside the normal file-transpilation pipeline (e.g.
+        // in tests that instantiate LuaExpressionTranspiler directly).  When absent,
+        // fall back to the legacy runtime-error behaviour to avoid false positives.
+        if (fileTranspiler?.failOnUnsupported == true) {
+            throw KtoxUnsupportedException.forElement(e)
+        }
         val snippet =
             e.text
                 .take(80)
