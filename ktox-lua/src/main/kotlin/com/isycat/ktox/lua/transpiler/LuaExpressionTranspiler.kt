@@ -513,6 +513,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (e == null) return "nil"
+        // fileTranspiler is nullable by design — it can be absent when the expression
+        // transpiler is created outside the normal file-transpilation pipeline (e.g.
+        // in tests that instantiate LuaExpressionTranspiler directly).  When absent,
+        // fall back to the legacy runtime-error behaviour to avoid false positives.
         if (fileTranspiler?.failOnUnsupported == true) {
             throw KtoxUnsupportedException.forElement(e)
         }
