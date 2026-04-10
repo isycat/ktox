@@ -83,10 +83,10 @@ object KtoxLibrarySources {
      * Pattern: `<root>/classes/<language>/<sourceSet>` → `<root>/resources/<sourceSet>`
      */
     private fun siblingResourcesDir(dir: File): File? {
-        // dir           = .../build/classes/kotlin/main
-        // dir.parent    = .../build/classes/kotlin
-        // dir.parent²   = .../build/classes
-        // dir.parent³   = .../build
+        // dir                  = .../build/classes/kotlin/main
+        // dir.parentFile       = .../build/classes/kotlin    (language dir)
+        // dir.parentFile x2    = .../build/classes           (must be named "classes")
+        // dir.parentFile x3    = .../build                   (project build dir)
         val langDir = dir.parentFile ?: return null           // .../build/classes/kotlin
         val classesDir = langDir.parentFile ?: return null    // .../build/classes
         if (classesDir.name != "classes") return null
