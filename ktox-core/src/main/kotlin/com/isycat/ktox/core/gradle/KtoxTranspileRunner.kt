@@ -390,14 +390,20 @@ object KtoxTranspileRunner {
         if (libResDir == null) return
         libResDir.mkdirs()
 
+        val copiedPaths = mutableListOf<String>()
         for (outputPath in libraryOutputPaths) {
             val src = File(outDir, outputPath)
             if (!src.exists()) continue
             val dest = File(libResDir, outputPath)
             dest.parentFile?.mkdirs()
             src.copyTo(dest, overwrite = true)
+            copiedPaths.add(outputPath)
         }
 
+        // Only emit descriptor entries for files that were actually copied — if
+        // transpilation failed for a source (e.g. caught exception, empty output),
+        // the file won't exist in outDir and must not be listed in the descriptor,
+        // otherwise consumers will silently fail to extract it from the JAR.
         val descriptorFile = File(libResDir, KtoxLibrarySources.descriptorResourcePath(languageType))
         descriptorFile.parentFile?.mkdirs()
         val sb = StringBuilder()
@@ -408,13 +414,13 @@ object KtoxTranspileRunner {
             }}",
         )
         sb.appendLine("# Format: <output-relative-path>=<classpath-resource-path>")
-        for (outputPath in libraryOutputPaths.sorted()) {
+        for (outputPath in copiedPaths.sorted()) {
             val normalised = outputPath.replace('\\', '/')
             sb.appendLine("$normalised=$normalised")
         }
         descriptorFile.writeText(sb.toString())
         logger.lifecycle(
-            "[ktox] Generated ${languageType.id} library descriptor with ${libraryOutputPaths.size} source(s)",
+            "[ktox] Generated ${languageType.id} library descriptor with ${copiedPaths.size} source(s)",
         )
     }
 

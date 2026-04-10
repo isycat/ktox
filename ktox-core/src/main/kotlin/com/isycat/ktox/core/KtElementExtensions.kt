@@ -560,6 +560,9 @@ private fun inferTypeFromElvisArrayAccess(
     val file = context.containingKtFile
 
     // Resolve the receiver's declared type (e.g. "DollarStatic").
+    // When the receiver is a top-level property (imported by name, not a local variable),
+    // use the canonical class name returned by classpath reflection so that the FQN is
+    // immediately available without a second import-lookup step.
     val arrType =
         context.resolveLocalVariableType(arrName) ?: run {
             file.importDirectives
@@ -567,7 +570,7 @@ private fun inferTypeFromElvisArrayAccess(
                     !it.isAllUnder && it.importedFqName?.shortName()?.asString() == arrName
                 }?.importedFqName
                 ?.asString()
-                ?.let { fqn -> resolveTopLevelPropertyClass(fqn)?.simpleName }
+                ?.let { fqn -> resolveTopLevelPropertyClass(fqn)?.canonicalName }
         } ?: return null
 
     // Build the FQN of the receiver type from imports.

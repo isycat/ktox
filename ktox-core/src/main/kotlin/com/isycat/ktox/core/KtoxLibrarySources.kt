@@ -22,9 +22,14 @@ object KtoxLibrarySources {
         "META-INF/ktox-${languageType.id}-library.properties"
 
     /**
-     * Scans all [classpath] JARs for the descriptor named
+     * Scans all [classpath] entries for the descriptor named
      * [descriptorResourcePath] and copies listed sources to [outputDir],
      * preserving the output-relative paths recorded in the descriptor.
+     *
+     * Handles both JAR files and directories.  Directories appear on the compile
+     * classpath when the dependency is resolved from a Gradle composite build (i.e.
+     * `includeBuild`) — in that case Gradle provides the output directories directly
+     * instead of building a JAR artifact first.
      *
      * Called on every build (including incremental) so that library sources are
      * always present alongside the transpiled project sources.  On incremental
@@ -44,27 +49,63 @@ object KtoxLibrarySources {
         overwrite: Boolean = true,
     ) {
         val descriptorPath = descriptorResourcePath(languageType)
-        for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
-            try {
-                JarFile(jar).use { zipFile ->
-                    val descriptorEntry = zipFile.getEntry(descriptorPath) ?: return@use
-                    val props = java.util.Properties()
-                    zipFile.getInputStream(descriptorEntry).use { props.load(it) }
-                    for ((outputPath, resourcePath) in props) {
-                        val outFile = File(outputDir, outputPath as String)
-                        if (!overwrite && outFile.exists()) continue
-                        val entry = zipFile.getEntry(resourcePath as String) ?: continue
-                        outFile.parentFile?.mkdirs()
-                        zipFile.getInputStream(entry).use { input ->
-                            outFile.outputStream().use { out -> input.copyTo(out) }
-                        }
+        for (entry in classpath) {
+            when {
+                entry.isFile && entry.extension == "jar" -> copyFromJar(entry, descriptorPath, outputDir, overwrite)
+                entry.isDirectory -> copyFromDirectory(entry, descriptorPath, outputDir, overwrite)
+            }
+        }
+    }
+
+    private fun copyFromJar(
+        jar: File,
+        descriptorPath: String,
+        outputDir: File,
+        overwrite: Boolean,
+    ) {
+        try {
+            JarFile(jar).use { zipFile ->
+                val descriptorEntry = zipFile.getEntry(descriptorPath) ?: return
+                val props = java.util.Properties()
+                zipFile.getInputStream(descriptorEntry).use { props.load(it) }
+                for ((outputPath, resourcePath) in props) {
+                    val outFile = File(outputDir, outputPath as String)
+                    if (!overwrite && outFile.exists()) continue
+                    val resourceEntry = zipFile.getEntry(resourcePath as String) ?: continue
+                    outFile.parentFile?.mkdirs()
+                    zipFile.getInputStream(resourceEntry).use { input ->
+                        outFile.outputStream().use { out -> input.copyTo(out) }
                     }
                 }
-            } catch (_: java.util.zip.ZipException) {
-                // Malformed JARs should not break the build — skip them silently.
-            } catch (_: java.io.IOException) {
-                // I/O failures reading a single JAR should not abort the overall build.
             }
+        } catch (_: java.util.zip.ZipException) {
+            // Malformed JARs should not break the build — skip them silently.
+        } catch (_: java.io.IOException) {
+            // I/O failures reading a single JAR should not abort the overall build.
+        }
+    }
+
+    private fun copyFromDirectory(
+        dir: File,
+        descriptorPath: String,
+        outputDir: File,
+        overwrite: Boolean,
+    ) {
+        val descriptorFile = File(dir, descriptorPath)
+        if (!descriptorFile.exists()) return
+        val props = java.util.Properties()
+        try {
+            descriptorFile.inputStream().use { props.load(it) }
+            for ((outputPath, resourcePath) in props) {
+                val outFile = File(outputDir, outputPath as String)
+                if (!overwrite && outFile.exists()) continue
+                val src = File(dir, resourcePath as String)
+                if (!src.exists()) continue
+                outFile.parentFile?.mkdirs()
+                src.copyTo(outFile, overwrite = true)
+            }
+        } catch (_: java.io.IOException) {
+            // I/O failures reading a classpath directory should not abort the overall build.
         }
     }
 
@@ -90,21 +131,30 @@ object KtoxLibrarySources {
         when {
             source.startsWith("classpath:") -> {
                 val resourcePath = source.removePrefix("classpath:")
-                for (jar in classpath.filter { it.isFile && it.extension == "jar" }) {
-                    try {
-                        JarFile(jar).use { zipFile ->
-                            val entry = zipFile.getEntry(resourcePath) ?: return@use
-                            val tmp = File(downloadCacheDir, "ktox-lib-${resourcePath.replace('/', '_')}")
-                            tmp.parentFile?.mkdirs()
-                            zipFile.getInputStream(entry).use { input ->
-                                tmp.outputStream().use { out -> input.copyTo(out) }
+                for (classpathEntry in classpath) {
+                    when {
+                        classpathEntry.isFile && classpathEntry.extension == "jar" -> {
+                            try {
+                                JarFile(classpathEntry).use { zipFile ->
+                                    val entry = zipFile.getEntry(resourcePath) ?: return@use
+                                    val tmp =
+                                        File(downloadCacheDir, "ktox-lib-${resourcePath.replace('/', '_')}")
+                                    tmp.parentFile?.mkdirs()
+                                    zipFile.getInputStream(entry).use { input ->
+                                        tmp.outputStream().use { out -> input.copyTo(out) }
+                                    }
+                                    return tmp
+                                }
+                            } catch (_: java.util.zip.ZipException) {
+                                // Malformed JAR — try the next one.
+                            } catch (_: java.io.IOException) {
+                                // I/O failure reading this JAR — try the next one.
                             }
-                            return tmp
                         }
-                    } catch (_: java.util.zip.ZipException) {
-                        // Malformed JAR — try the next one.
-                    } catch (_: java.io.IOException) {
-                        // I/O failure reading this JAR — try the next one.
+                        classpathEntry.isDirectory -> {
+                            val src = File(classpathEntry, resourcePath)
+                            if (src.exists()) return src
+                        }
                     }
                 }
                 null
