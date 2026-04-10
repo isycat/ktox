@@ -10,6 +10,7 @@ import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
@@ -65,7 +66,8 @@ class LuaFileTranspiler(
      * environments where the annotations are not consumed).
      */
     val emitLuaLsAnnotations: Boolean = true,
-) : KtFileTranspiler(file, allFiles) {
+    failOnUnsupported: Boolean = true,
+) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
@@ -93,6 +95,9 @@ class LuaFileTranspiler(
 
     override fun onUnsupportedElement(element: KtElement) {
         if (element is KtDeclaration) {
+            if (failOnUnsupported) {
+                throw KtoxUnsupportedException.forElement(element)
+            }
             val name = (element as? KtNamedDeclaration)?.name ?: "?"
             writer.line(
                 "error(\"ktox: unsupported declaration (${element::class.simpleName}): $name\")",

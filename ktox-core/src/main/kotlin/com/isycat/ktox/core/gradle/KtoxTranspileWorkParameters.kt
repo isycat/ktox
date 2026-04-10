@@ -84,6 +84,24 @@ interface KtoxTranspileWorkParameters : WorkParameters {
      * Defaults to `false`.
      */
     val treatAllAsLibrarySource: Property<Boolean>
+
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
+     * error message, failing the build immediately.
+     *
+     * Set to `false` to restore the legacy behaviour where unsupported constructs produce
+     * comment placeholders (C++/JS: `/* unsupported: … */`) or runtime-error calls
+     * (Lua: `error("ktox: unsupported …")`) in the generated output instead of aborting.
+     *
+     * Controlled via the Gradle DSL:
+     * ```kotlin
+     * kotlinToLua {         // or kotlinToJs / kotlinToCpp
+     *     failOnUnsupported.set(false)
+     * }
+     * ```
+     */
+    val failOnUnsupported: Property<Boolean>
 }
 
 /**
@@ -125,5 +143,6 @@ fun KtoxTranspileWorkParameters.toRunnerParams(
         outputFileExtension = outputFileExtension.get(),
         temporaryDir = File(temporaryDirPath.get()),
         treatAllAsLibrarySource = treatAllAsLibrarySource.get(),
+        failOnUnsupported = failOnUnsupported.get(),
         detectCompanionLibs = detectCompanionLibs,
     )

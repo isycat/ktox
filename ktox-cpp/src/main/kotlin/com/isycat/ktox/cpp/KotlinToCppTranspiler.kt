@@ -8,6 +8,12 @@ import java.io.File
 
 class KotlinToCppTranspiler(
     classpath: Iterable<File> = emptyList(),
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
+     * error message.  Set to `false` to restore the legacy `/* unsupported */` comment behaviour.
+     */
+    val failOnUnsupported: Boolean = true,
 ) : KotlinParser(classpath) {
     fun transpile(
         sourceFile: File,
@@ -27,6 +33,7 @@ class KotlinToCppTranspiler(
                 rootNamespace,
                 symbolIndex,
                 allFiles,
+                failOnUnsupported = failOnUnsupported,
             ).transpile()
         }
 
@@ -47,6 +54,7 @@ class KotlinToCppTranspiler(
                 rootNamespace,
                 symbolIndex,
                 allFiles,
+                failOnUnsupported = failOnUnsupported,
             ).transpileWithMapping()
         }
 }

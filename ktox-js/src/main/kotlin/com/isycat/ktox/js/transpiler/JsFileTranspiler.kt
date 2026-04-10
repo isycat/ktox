@@ -41,7 +41,8 @@ open class JsFileTranspiler(
     protected val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
     val envConfig: JsEnvConfig = JsEnvConfig(),
-) : KtFileTranspiler(file, allFiles) {
+    failOnUnsupported: Boolean = true,
+) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
     internal val writer = JsWriter()
 
     /** The module system to use when emitting imports.  Defaults to ESModules. */

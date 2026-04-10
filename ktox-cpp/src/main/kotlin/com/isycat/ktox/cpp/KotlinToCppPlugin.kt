@@ -38,6 +38,7 @@ class KotlinToCppPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.treatAllAsLibrarySource.convention(false)
+            task.failOnUnsupported.convention(extension.failOnUnsupported)
             task.description = "Transpiles Kotlin source files to C++."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToCppPlugin::class.java)
@@ -100,6 +101,19 @@ abstract class KotlinToCppExtension {
     abstract val copyKtoxLib: Property<Boolean>
     abstract val failOnKotlinErrors: Property<Boolean>
     abstract val failOnCppErrors: Property<Boolean>
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation fails the build with a [com.isycat.ktox.core.KtoxUnsupportedException]
+     * instead of emitting a `/* unsupported: … */` comment in the generated C++ output.
+     *
+     * Set to `false` to restore the legacy behaviour:
+     * ```kotlin
+     * kotlinToCpp {
+     *     failOnUnsupported.set(false)
+     * }
+     * ```
+     */
+    abstract val failOnUnsupported: Property<Boolean>
     abstract val outputDirectory: DirectoryProperty
     abstract val mainFunction: Property<String>
     abstract val mainHeader: Property<String>
@@ -112,6 +126,7 @@ abstract class KotlinToCppExtension {
         copyKtoxLib.convention(true)
         failOnKotlinErrors.convention(true)
         failOnCppErrors.convention(true)
+        failOnUnsupported.convention(true)
         mainFunction.convention("")
         mainHeader.convention("Main.hpp")
         cppStandard.convention("c++17")

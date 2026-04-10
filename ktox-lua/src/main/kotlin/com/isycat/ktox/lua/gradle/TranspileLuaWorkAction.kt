@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -46,7 +47,7 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
             }),
         ) { parsedFiles, filesToProcess ->
-            val transpiler = KotlinToLuaTranspiler(p.classpath.files)
+            val transpiler = KotlinToLuaTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
 
             if (filesToProcess.isEmpty()) {
                 transpiler.close()
@@ -101,6 +102,8 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                             outFile.writeText(result.content)
                             allMappings[luaRelative] = relativePath to result.mapping
                         }
+                    } catch (e: KtoxUnsupportedException) {
+                        throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to transpile ${sourceFile.absolutePath}: ${e.message}")
                     }

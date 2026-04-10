@@ -26,6 +26,15 @@ import java.io.File as JFile
 abstract class KtFileTranspiler(
     val file: KtFile,
     val allFiles: List<KtFile>,
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation throws a [KtoxUnsupportedException] with a clear error message
+     * instead of silently emitting a comment or a runtime error call.
+     *
+     * Set to `false` to restore the legacy behaviour (comment / runtime-error output).
+     * Controlled via `failOnUnsupported` in the language module's Gradle config.
+     */
+    val failOnUnsupported: Boolean = true,
 ) {
     /**
      * Whether a `fun main()` was encountered during transpilation.
@@ -406,12 +415,18 @@ abstract class KtFileTranspiler(
     /**
      * Called by [transpileElement] when no transpiler is registered for [element].
      *
-     * The default implementation prints a warning to stderr for named declarations.
+     * When [failOnUnsupported] is `true` (the default), throws a [KtoxUnsupportedException]
+     * with a clear error message for named declarations.  When `false`, falls back to
+     * the legacy behaviour: a warning printed to stderr.
+     *
      * Language-specific subclasses may override this to emit a target-language error
      * expression (e.g. a Lua `error(...)` call or a C++ `static_assert(false, ...)`).
      */
     protected open fun onUnsupportedElement(element: KtElement) {
         if (element is KtNamedDeclaration) {
+            if (failOnUnsupported) {
+                throw KtoxUnsupportedException.forDeclaration(element)
+            }
             val name = element.name ?: "?"
             System.err.println("Warning: unsupported declaration (${element::class.simpleName}): $name")
         }

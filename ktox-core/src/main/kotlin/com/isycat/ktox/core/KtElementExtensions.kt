@@ -40,6 +40,19 @@ fun KtElement.kotlinLine(): Int {
 }
 
 /**
+ * Returns the 1-based column number of this PSI element within its source line.
+ *
+ * Computed by finding the start of the line (the position after the last newline
+ * before [KtElement.getTextOffset]) and measuring the distance to the element.
+ */
+fun KtElement.kotlinColumn(): Int {
+    val text = containingFile.text ?: return 1
+    val offset = textOffset.coerceIn(0, text.length)
+    val lineStart = text.lastIndexOf('\n', offset - 1) + 1
+    return offset - lineStart + 1
+}
+
+/**
  * Returns `true` when [KtCallExpression] has a lambda argument whose first parameter is a
  * destructuring declaration – e.g. `{ (k, v) -> … }`.
  */

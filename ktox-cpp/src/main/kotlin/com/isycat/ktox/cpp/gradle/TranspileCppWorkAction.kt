@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.gradle
 
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -47,7 +48,7 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
             if (filesToProcess.isEmpty()) return@run
 
             val allKtFiles = parsedFiles.keys.toList()
-            val transpiler = KotlinToCppTranspiler(p.classpath.files)
+            val transpiler = KotlinToCppTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
             transpiler.use {
                 // Build the symbol index from ALL source files so that cross-file
                 // include paths remain correct even during incremental rebuilds.
@@ -70,6 +71,8 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
                         }
+                    } catch (e: KtoxUnsupportedException) {
+                        throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
                     }

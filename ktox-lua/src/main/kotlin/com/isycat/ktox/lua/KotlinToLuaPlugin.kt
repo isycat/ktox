@@ -58,6 +58,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.rootNamespace.convention(extension.rootNamespace)
             task.copyKtoxLib.convention(extension.copyKtoxLib)
             task.treatAllAsLibrarySource.convention(false)
+            task.failOnUnsupported.convention(extension.failOnUnsupported)
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
             task.description = "Transpiles Kotlin source files to Lua."
@@ -261,6 +262,20 @@ abstract class KotlinToLuaExtension {
      */
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
+    /**
+     * When `true` (the default), any unsupported Kotlin construct encountered during
+     * transpilation fails the build with a [com.isycat.ktox.core.KtoxUnsupportedException]
+     * instead of emitting a runtime `error(...)` call in the generated Lua output.
+     *
+     * Set to `false` to restore the legacy behaviour:
+     * ```kotlin
+     * kotlinToLua {
+     *     failOnUnsupported.set(false)
+     * }
+     * ```
+     */
+    abstract val failOnUnsupported: Property<Boolean>
+
     init {
         includePackages.convention(emptyList())
         skipRequirePackages.convention(LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
@@ -270,6 +285,8 @@ abstract class KotlinToLuaExtension {
         copyKtoxLib.convention(true)
         @Suppress("UNCHECKED_CAST")
         failOnKotlinErrors.convention(true)
+        @Suppress("UNCHECKED_CAST")
+        failOnUnsupported.convention(true)
         @Suppress("UNCHECKED_CAST")
         writeMappingsYaml.convention(false)
         @Suppress("UNCHECKED_CAST")
