@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -257,6 +258,7 @@ class JsExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -491,6 +493,25 @@ class JsExpressionTranspiler(
         }
         writer.line("/* unsupported: ${e::class.simpleName} */")
         return ""
+    }
+
+    override fun transpileCallableReference(
+        e: KtCallableReferenceExpression,
+        context: TranspilerContext,
+    ): String {
+        val name = e.callableReference.getReferencedName()
+        val receiver = e.receiverExpression
+        if (receiver != null) {
+            val r = asExpression(receiver, context)
+            return "(..._args) => $r.$name(..._args)"
+        }
+        val resolved = resolveSourceSymbol(name)
+        val isStaticOrTopLevel =
+            resolved?.parent is KtFile ||
+                resolved?.parent?.parent is KtObjectDeclaration
+        if (isStaticOrTopLevel) return name
+        val thisRef = receiverAlias ?: "this"
+        return "(..._args) => $thisRef.$name(..._args)"
     }
 
     override fun transpileConstant(

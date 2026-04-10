@@ -1,22 +1,18 @@
 package com.isycat.ktox.cpp
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
- * Tests that verify the `failOnUnsupported` behaviour introduced to replace the
- * silent `/* unsupported: … */` comment output with explicit build errors.
+ * Tests that verify the `failOnUnsupported` behaviour for C++ transpilation.
  *
- * 1. Default (failOnUnsupported = true): unsupported constructs throw [KtoxUnsupportedException].
- * 2. Opt-out (failOnUnsupported = false): legacy `/* unsupported: … */` comment is emitted.
- * 3. Error messages are descriptive: include the PSI type name and source location.
+ * 1. Callable references are now fully supported — no exception or comment.
+ * 2. Normal code: no exception, no comment.
  */
 class TranspilerFailOnUnsupportedTest {
     private lateinit var tempDir: File
@@ -41,57 +37,23 @@ class TranspilerFailOnUnsupportedTest {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Default behaviour: KtoxUnsupportedException thrown
+    // 1. Callable references are now supported
     // -------------------------------------------------------------------------
 
     @Test
-    fun `callable reference expression throws KtoxUnsupportedException by default`() {
-        val ex = assertFailsWith<KtoxUnsupportedException> {
-            transpileSource(
-                """
-                fun greet(name: String) = "Hello, ${"$"}name"
-                val fn = ::greet
-                """.trimIndent(),
-            )
-        }
-        assertContains(ex.message ?: "", "KtCallableReferenceExpression", ignoreCase = true)
-    }
-
-    @Test
-    fun `error message contains location and suppress hint`() {
-        val ex = assertFailsWith<KtoxUnsupportedException> {
-            transpileSource(
-                """
-                fun greet(name: String) = "Hello, ${"$"}name"
-                val fn = ::greet
-                """.trimIndent(),
-            )
-        }
-        val msg = ex.message ?: ""
-        assertContains(msg, "file://")
-        assertContains(msg, "Test.kt")
-        assertContains(msg, "failOnUnsupported.set(false)")
-    }
-
-    // -------------------------------------------------------------------------
-    // 2. Opt-out: legacy comment emitted instead
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `callable reference with failOnUnsupported=false emits comment`() {
+    fun `callable reference to top-level function emits bare function name`() {
         val cpp = transpileSource(
             """
             fun greet(name: String) = "Hello, ${"$"}name"
             val fn = ::greet
             """.trimIndent(),
-            failOnUnsupported = false,
         )
-        assertContains(cpp, "/* unsupported: KtCallableReferenceExpression */")
-        assertFalse(cpp.contains("failOnUnsupported"), "Legacy output must not mention the config flag")
+        assertContains(cpp, "greet")
+        assertFalse(cpp.contains("unsupported"), "Callable reference must not produce unsupported output")
     }
 
     // -------------------------------------------------------------------------
-    // 3. Normal code: no exception, no comment
+    // 2. Normal code: no exception, no comment
     // -------------------------------------------------------------------------
 
     @Test

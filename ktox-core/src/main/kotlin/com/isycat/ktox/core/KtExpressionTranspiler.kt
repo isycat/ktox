@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -173,6 +174,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -1202,6 +1204,18 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Example: `null` -> `nil`
      */
     fun transpileNull(): String
+
+    /**
+     * Transpiles a callable reference expression.
+     * Example: `::name` or `Receiver::name`
+     *
+     * Default implementation delegates to [transpileOther], preserving the unsupported
+     * comment/error behaviour for language modules that do not override this method.
+     */
+    fun transpileCallableReference(
+        e: KtCallableReferenceExpression,
+        context: TranspilerContext,
+    ): String = transpileOther(e, context)
 
     /**
      * Transpiles any other expression that doesn't have a specialized method.

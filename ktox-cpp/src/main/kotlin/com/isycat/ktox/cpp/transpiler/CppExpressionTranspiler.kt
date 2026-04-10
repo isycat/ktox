@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -49,6 +50,7 @@ import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -195,6 +197,7 @@ class CppExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -459,6 +462,27 @@ class CppExpressionTranspiler(
         }
         writer.line("/* unsupported: ${e::class.simpleName} */")
         return ""
+    }
+
+    override fun transpileCallableReference(
+        e: KtCallableReferenceExpression,
+        context: TranspilerContext,
+    ): String {
+        val name = e.callableReference.getReferencedName()
+        val receiver = e.receiverExpression
+        if (receiver != null) {
+            val r = asExpression(receiver, context)
+            val sep = if (r == "this") "->" else "."
+            return "[&](auto& it){ return $r${sep}$name(it); }"
+        }
+        val resolved = resolveSourceSymbol(name)
+        val isStaticOrTopLevel =
+            resolved?.parent is KtFile ||
+                resolved?.parent?.parent is KtObjectDeclaration
+        if (isStaticOrTopLevel) return name
+        val thisRef = receiverAlias ?: "this"
+        val sep = if (thisRef == "this") "->" else "."
+        return "[this](auto& it){ return ${thisRef}${sep}$name(it); }"
     }
 
     override fun transpileConstant(

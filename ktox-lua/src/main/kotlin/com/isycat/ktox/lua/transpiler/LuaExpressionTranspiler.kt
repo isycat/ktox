@@ -528,6 +528,24 @@ class LuaExpressionTranspiler(
         return "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
     }
 
+    override fun transpileCallableReference(
+        e: KtCallableReferenceExpression,
+        context: TranspilerContext,
+    ): String {
+        val name = e.callableReference.getReferencedName()
+        val receiver = e.receiverExpression
+        if (receiver != null) {
+            val r = asExpression(receiver, context)
+            return "function(it) return $r.$name(it) end"
+        }
+        val resolved = resolveSourceSymbol(name)
+        val isStaticOrTopLevel =
+            resolved?.parent is KtFile ||
+                resolved?.parent?.parent is KtObjectDeclaration
+        if (isStaticOrTopLevel) return name
+        return "function(it) return self:$name(it) end"
+    }
+
     /**
      * Transpiles a local property declaration statement.
      * Example: `val x = 1` -> `local x = 1`

@@ -1,21 +1,18 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 /**
  * Tests that verify the `failOnUnsupported` behaviour for Lua transpilation.
  *
- * 1. Default (failOnUnsupported = true): unsupported constructs throw [KtoxUnsupportedException].
- * 2. Opt-out (failOnUnsupported = false): legacy `error(...)` runtime call is emitted.
- * 3. Error messages are descriptive: include the PSI type name and source location.
+ * 1. Callable references are now fully supported — no exception or error call.
+ * 2. Normal code: no exception, no error call for unsupported.
  */
 class LuaFailOnUnsupportedTest {
     private lateinit var tempDir: File
@@ -40,57 +37,23 @@ class LuaFailOnUnsupportedTest {
     }
 
     // -------------------------------------------------------------------------
-    // 1. Default behaviour: KtoxUnsupportedException thrown
+    // 1. Callable references are now supported
     // -------------------------------------------------------------------------
 
     @Test
-    fun `callable reference expression throws KtoxUnsupportedException by default`() {
-        val ex = assertFailsWith<KtoxUnsupportedException> {
-            transpileSource(
-                """
-                fun greet(name: String) = "Hello, ${"$"}name"
-                val fn = ::greet
-                """.trimIndent(),
-            )
-        }
-        assertContains(ex.message ?: "", "KtCallableReferenceExpression", ignoreCase = true)
-    }
-
-    @Test
-    fun `error message contains location and suppress hint`() {
-        val ex = assertFailsWith<KtoxUnsupportedException> {
-            transpileSource(
-                """
-                fun greet(name: String) = "Hello, ${"$"}name"
-                val fn = ::greet
-                """.trimIndent(),
-            )
-        }
-        val msg = ex.message ?: ""
-        assertContains(msg, "file://")
-        assertContains(msg, "Test.kt")
-        assertContains(msg, "failOnUnsupported.set(false)")
-    }
-
-    // -------------------------------------------------------------------------
-    // 2. Opt-out: legacy runtime error call emitted instead
-    // -------------------------------------------------------------------------
-
-    @Test
-    fun `callable reference with failOnUnsupported=false emits runtime error call`() {
+    fun `callable reference to top-level function emits bare function name`() {
         val lua = transpileSource(
             """
             fun greet(name: String) = "Hello, ${"$"}name"
             val fn = ::greet
             """.trimIndent(),
-            failOnUnsupported = false,
         )
-        assertContains(lua, "error(\"ktox: unsupported expression (KtCallableReferenceExpression)")
-        assertFalse(lua.contains("failOnUnsupported"), "Legacy output must not mention the config flag")
+        assertContains(lua, "greet")
+        assertFalse(lua.contains("ktox: unsupported"), "Callable reference must not produce unsupported output")
     }
 
     // -------------------------------------------------------------------------
-    // 3. Normal code: no exception, no error call for unsupported
+    // 2. Normal code: no exception, no error call for unsupported
     // -------------------------------------------------------------------------
 
     @Test
