@@ -5,6 +5,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
 import com.isycat.ktox.js.transpiler.JsFileTranspiler
+import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
 /**
@@ -17,10 +18,15 @@ import java.io.File
  * @param classpath Classpath used for Kotlin compilation / annotation resolution.
  * @param useV8 When `true`, uses [V8JsFileTranspiler] (inline scripts, no module system).
  *              When `false` (default), uses [JsFileTranspiler] (ESModules output).
+ * @param envConfig JS environment configuration: print functions, optional chaining, etc.
+ *        Defaults to [JsEnvConfig] which targets standard modern JS.
+ *        Pass a customised config (e.g. from `ktox-panorama`) to tailor behaviour for
+ *        specific runtime environments.
  */
 class KotlinToJsTranspiler(
     classpath: Iterable<File> = emptyList(),
     private val useV8: Boolean = false,
+    private val envConfig: JsEnvConfig = JsEnvConfig(),
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting JavaScript source as a string.
@@ -62,40 +68,54 @@ class KotlinToJsTranspiler(
                 .transpileWithMapping()
         }
 
-    private fun makeFileTranspiler(
-        file: org.jetbrains.kotlin.psi.KtFile,
+    /**
+     * Like [transpileWithMapping] but accepts pre-parsed [KtFile] instances.
+     * Used by [com.isycat.ktox.js.gradle.TranspileJsWorkAction] to avoid reparsing
+     * files already parsed by [com.isycat.ktox.core.gradle.KtoxTranspileRunner].
+     */
+    fun transpileWithMapping(
+        ktFile: KtFile,
         skipImportPackages: Set<String>,
         rootNamespace: String,
         symbolIndex: Map<String, String>,
-        allFiles: List<org.jetbrains.kotlin.psi.KtFile>,
-    ): JsFileTranspiler =
-        if (useV8) {
-            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
-        } else {
-            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+        allFiles: List<KtFile>,
+    ): TranspileResult =
+        withTranspilerClassLoader(classpathClassLoader) {
+            makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allFiles)
+                .transpileWithMapping()
         }
 
-    /**
-     * Scans [parsedFiles] and returns the set of JS companion library names needed at
-     * runtime by the transpiled code.
-     *
-     * Currently the only companion lib is `ktox_sequence` (for `.asSequence()` / sequence
-     * constructors).  This mirrors the Lua [com.isycat.ktox.lua.KotlinToLuaTranspiler.detectStdlibLibs]
-     * approach; callers should copy the corresponding `.js` resource file to the output directory
-     * when [com.isycat.ktox.core.gradle.KtoxTranspileRunner.Params.copyKtoxLib] is `true`.
-     */
-    fun detectStdlibLibs(parsedFiles: Collection<org.jetbrains.kotlin.psi.KtFile>): Set<String> {
-        val libs = mutableSetOf<String>()
-        for (ktFile in parsedFiles) {
-            val text = ktFile.text
-            if (text.contains(".asSequence()") ||
-                text.contains("sequenceOf(") ||
-                text.contains("emptySequence") ||
-                text.contains("generateSequence(")
-            ) {
-                libs.add("ktox_sequence")
-            }
+    private fun makeFileTranspiler(
+        file: KtFile,
+        skipImportPackages: Set<String>,
+        rootNamespace: String,
+        symbolIndex: Map<String, String>,
+        allFiles: List<KtFile>,
+    ): JsFileTranspiler =
+        if (useV8) {
+            V8JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
+        } else {
+            JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig)
         }
-        return libs
+
+    companion object {
+        /**
+         * Scans [parsedFiles] and returns the set of JS companion library names needed at
+         * runtime by the transpiled code.  Does not require a transpiler instance.
+         */
+        fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
+            val libs = mutableSetOf<String>()
+            for (ktFile in parsedFiles) {
+                val text = ktFile.text
+                if (text.contains(".asSequence()") ||
+                    text.contains("sequenceOf(") ||
+                    text.contains("emptySequence") ||
+                    text.contains("generateSequence(")
+                ) {
+                    libs.add("ktox_sequence")
+                }
+            }
+            return libs
+        }
     }
 }

@@ -24,6 +24,30 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     @get:Input
     abstract val useV8Target: Property<Boolean>
 
+    /**
+     * JS function name emitted for Kotlin's `println(...)`.
+     * Defaults to `console.log`.
+     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     */
+    @get:Input
+    abstract val printlnFunctionName: Property<String>
+
+    /**
+     * JS function name emitted for Kotlin's `print(...)`.
+     * Defaults to `process.stdout.write`.
+     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     */
+    @get:Input
+    abstract val printFunctionName: Property<String>
+
+    /**
+     * When `true`, emit ES2020+ `?.` optional-chaining syntax for safe calls.
+     * When `false` (the default), emit ternary expressions for pre-ES2020 compatibility.
+     * Set to `false` by `ktox-panorama` since Panorama's V8 does not support optional chaining.
+     */
+    @get:Input
+    abstract val useOptionalChaining: Property<Boolean>
+
     override fun submitWork(
         workQueue: WorkQueue,
         allSourceFiles: Set<File>,
@@ -49,6 +73,9 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.temporaryDirPath.set(temporaryDir.absolutePath)
             p.skipImportPackages.set(skipImportPackages)
             p.useV8Target.set(useV8Target.orElse(false))
+            p.printlnFunctionName.set(printlnFunctionName.orElse("console.log"))
+            p.printFunctionName.set(printFunctionName.orElse("process.stdout.write"))
+            p.useOptionalChaining.set(useOptionalChaining.orElse(false))
         }
     }
 }

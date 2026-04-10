@@ -15,4 +15,5 @@ fun panoramaInit() {
     mainPanel(".AddonNameLabel").forEach {
         (it as Label).text = AddonInfo.NAME
     }
+    sequenceOf(1,2,3).forEach { println(it) }
 }

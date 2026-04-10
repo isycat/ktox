@@ -804,6 +804,42 @@ private fun resolveMethodReturnTypeFromClasspathUncached(
 }
 
 /**
+ * Scans all classes in [packageName] for a **static** method named [methodName] whose
+ * first parameter is assignable from [receiverFqn].  Returns the canonical return-type
+ * name of the first matching method, or `null` if none is found.
+ *
+ * Used to resolve the element type of a Kotlin extension operator like
+ * `operator fun DollarStatic?.get(id: String): Panel?` which is compiled as a static
+ * method in a file-level class (e.g. `PanoramaPanelKt`) rather than on the receiver class
+ * itself.  Classic classpath reflection on the receiver class misses such extensions;
+ * this scan finds them by checking every class in the package where the extension is
+ * declared (known from the import directive in the source file).
+ */
+fun resolveExtensionMethodReturnTypeFromPackage(
+    packageName: String,
+    methodName: String,
+    receiverFqn: String,
+): String? {
+    val cl = transpilerClassLoader.get() ?: return null
+    val urlClassLoader = cl as? URLClassLoader ?: return null
+    val receiverClass = forName(receiverFqn) ?: return null
+    for (className in classpathClassesForPackage(urlClassLoader, packageName)) {
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+        val method =
+            candidate.methods.firstOrNull { m ->
+                m.name == methodName &&
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount >= 1 &&
+                    m.parameterTypes[0].isAssignableFrom(receiverClass)
+            } ?: continue
+        val returnType = method.returnType
+        if (returnType == Void.TYPE || returnType == Any::class.java) continue
+        return returnType.canonicalName ?: returnType.name
+    }
+    return null
+}
+
+/**
  * Resolves a native name for a symbol, either from PSI or classpath.
  */
 fun resolveNativeName(

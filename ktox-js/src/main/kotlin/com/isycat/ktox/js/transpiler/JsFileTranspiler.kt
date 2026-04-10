@@ -14,6 +14,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.js.JsEnvConfig
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
@@ -31,6 +32,7 @@ import kotlin.reflect.KClass
  * @param skipImportPackages import FQN prefixes that should NOT generate an import statement.
  * @param rootNamespace package prefix stripped from import paths.
  * @param symbolIndex project-wide map from declaration FQN to relative module path.
+ * @param envConfig JS environment configuration (print functions, optional chaining, etc.).
  */
 open class JsFileTranspiler(
     file: KtFile,
@@ -38,6 +40,7 @@ open class JsFileTranspiler(
     protected val rootNamespace: String = "",
     protected val symbolIndex: Map<String, String> = emptyMap(),
     allFiles: List<KtFile> = listOf(file),
+    val envConfig: JsEnvConfig = JsEnvConfig(),
 ) : KtFileTranspiler(file, allFiles) {
     internal val writer = JsWriter()
 
@@ -52,15 +55,31 @@ open class JsFileTranspiler(
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
-    /** Extension functions declared in this file: Kotlin name → JS function name. */
+    // Convenience accessors so expression transpiler code can read these directly.
+    val printlnFunctionName: String get() = envConfig.printlnFunctionName
+    val printFunctionName: String get() = envConfig.printFunctionName
+    val useOptionalChaining: Boolean get() = envConfig.useOptionalChaining
+
+    /**
+     * Extension functions declared in this file: Kotlin name → scoped JS function name.
+     *
+     * Functions annotated with `@NativeName` are excluded — those refer to pre-existing
+     * runtime functions and must never generate a new declaration.  Call sites for
+     * `@NativeName` extension functions are handled by [resolveCallNativeName] which routes
+     * the invocation directly to the native method on the receiver.
+     */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
 
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
-            func.receiverTypeReference ?: continue
+            val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
-            val jsName = func.nativeName() ?: kotlinName
+            // @NativeName extension functions refer to something already in the environment —
+            // skip them here so no declaration is generated.  Call sites fall through to
+            // resolveCallNativeName which routes to the native method on the receiver.
+            if (func.nativeName() != null) continue
+            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             result[kotlinName] = jsName
         }
         return result
@@ -258,6 +277,28 @@ open class JsFileTranspiler(
                 return "$jsBase<${t.substring(angleBracket + 1, t.length - 1)}>"
             }
             return KOTLIN_TYPE_TO_JS[t] ?: t
+        }
+
+        /**
+         * Builds the scoped JS name for an extension function, e.g.
+         * `Panel?.get` → `Panel_N_ext_get`.
+         *
+         * Sanitisation steps applied to the receiver type text:
+         * 1. Generic type parameters (everything from `<` onwards) are stripped — e.g.
+         *    `List<String>` becomes `List`.
+         * 2. Nullable markers (`?`) are removed.
+         * 3. Any remaining characters that are not valid in a JS identifier (i.e. not
+         *    `[A-Za-z0-9_]`) are replaced with `_`.  For the common case this is a no-op;
+         *    it guards against unusual receiver types that contain spaces or punctuation.
+         */
+        fun scopedExtensionFunctionName(receiverTypeText: String, kotlinName: String): String {
+            val sanitizedReceiver =
+                receiverTypeText
+                    .substringBefore("<")
+                    .replace("?", "")
+                    .trim()
+                    .replace(Regex("[^A-Za-z0-9_]"), "_")
+            return "${sanitizedReceiver}_N_ext_$kotlinName"
         }
     }
 }

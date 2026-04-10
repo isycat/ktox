@@ -50,8 +50,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
         // Panorama is a *consuming* project (not a library), so the runtime helper libs
         // (e.g. ktox_sequence.js) must be copied to the output directory when needed.
+        // Also, Panorama uses $.Msg for both println and print (there is no console.log or stdout),
+        // and Panorama's V8 does not support ES2020+ optional chaining syntax.
         project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
             task.copyKtoxLib.convention(true)
+            task.printlnFunctionName.convention("$.Msg")
+            task.printFunctionName.convention("$.Msg")
+            task.useOptionalChaining.convention(false)
         }
 
         ext.outputDirectory.convention(
