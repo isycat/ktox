@@ -40,7 +40,7 @@ class KtoxUnsupportedException(message: String) : RuntimeException(message) {
                 ?: element.containingFile?.viewProvider?.virtualFile)?.path
             return when {
                 virtualPath != null && (virtualPath.startsWith("/") || virtualPath.contains(":\\") || virtualPath.contains(":/")) -> {
-                    val filePart = "file:///$virtualPath".replace("////", "///")
+                    val filePart = "file:///${virtualPath.replace('\\', '/')}".replace("////", "///")
                     if (line > 0 && col > 0) "$filePart:$line:$col"
                     else if (line > 0) "$filePart:$line"
                     else filePart
