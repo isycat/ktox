@@ -334,8 +334,6 @@ class JsNativeNameTest {
             }
             """.trimIndent().trim(),
         )
-        assertFalse(js.contains("this.health ="), "Should not assign field directly")
-        assertFalse(js.contains("= this.health"), "Should not read field directly")
     }
 
     @Test

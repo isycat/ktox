@@ -415,9 +415,20 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(cpp, "this->SetAcceptsFocus(true)")
-        assertContains(cpp, "this->BAcceptsFocus()")
-        assertFalse(cpp.contains("acceptsfocus ="), "Should not assign field directly in method body")
+        assertContains(
+            cpp,
+            """
+            class GoodDayHud : public Panel {
+            public:
+
+                auto onLoad() {
+                    this->SetAcceptsFocus(true);
+                    const auto focusval = this->BAcceptsFocus();
+                }
+
+            };
+            """.trimIndent().trim(),
+        )
     }
 
     @Test
@@ -443,7 +454,20 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(cpp, "this->SetHealth(200)")
-        assertContains(cpp, "this->GetHealth()")
+        assertContains(
+            cpp,
+            """
+            class Entity {
+            public:
+                int32_t health;
+
+                auto useHealth() {
+                    this->SetHealth(200);
+                    const auto h = this->GetHealth();
+                }
+
+            };
+            """.trimIndent().trim(),
+        )
     }
 }

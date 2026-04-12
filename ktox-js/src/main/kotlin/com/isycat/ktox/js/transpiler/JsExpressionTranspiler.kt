@@ -1483,17 +1483,8 @@ class JsExpressionTranspiler(
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr =
             if (getter.isFunctionCall) "$receiver.${getter.name}()" else "$receiver.${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "$receiver.${setter.name}($getterExpr $op $rhsStr)"
+        val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        return "$receiver.${setter.name}($newVal)"
     }
 
     /**
@@ -1509,39 +1500,14 @@ class JsExpressionTranspiler(
     /**
      * Emits a JS setter call for a bare property assignment with `@set:NativeName`.
      * Example: `acceptsfocus = true` (in class body)  →  `this.SetAcceptsFocus(true)`
+     * For compound assignments the [rhsStr] is the pre-computed new-value expression.
      */
     override fun transpileBareMemberPropertyFunctionAssignment(
         leftExpr: KtNameReferenceExpression,
         setter: PropertyAccessInfo,
-        rhs: KtExpression,
+        rhsStr: String,
         context: TranspilerContext,
-    ): String = "this.${setter.name}(${asExpression(rhs, context)})"
-
-    /**
-     * Emits a JS read–modify–write setter call for a bare compound assignment with `@set:NativeName`.
-     * Example: `acceptsfocus += x` (in class body)  →  `this.SetAcceptsFocus(this.BAcceptsFocus() + x)`
-     */
-    override fun transpileCompoundAssignWithBareSetter(
-        leftExpr: KtNameReferenceExpression,
-        getter: PropertyAccessInfo,
-        setter: PropertyAccessInfo,
-        rhs: KtExpression,
-        token: IElementType,
-        context: TranspilerContext,
-    ): String {
-        val getterExpr = if (getter.isFunctionCall) "this.${getter.name}()" else "this.${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "this.${setter.name}($getterExpr $op $rhsStr)"
-    }
+    ): String = "this.${setter.name}($rhsStr)"
 
     private fun buildCallArgList(
         call: KtCallExpression,

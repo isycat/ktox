@@ -356,59 +356,41 @@ class LuaExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr = if (getter.isFunctionCall) "$receiver:${getter.name}()" else "$receiver.${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-
-        val newVal =
-            when (token) {
-                KtTokens.PLUSEQ -> {
-                    when {
-                        rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
-                            "ktox_mapPlus($getterExpr, $rhsStr)"
-                        }
-
-                        rhs.isMapConstructor -> {
-                            "ktox_mapPlus($getterExpr, $rhsStr)"
-                        }
-
-                        rhs.isListConstructor -> {
-                            "ktox_plus($getterExpr, $rhsStr)"
-                        }
-
-                        rhs is KtStringTemplateExpression -> {
-                            "$getterExpr .. $rhsStr"
-                        }
-
-                        else -> {
-                            "$getterExpr + $rhsStr"
-                        }
-                    }
-                }
-
-                KtTokens.MINUSEQ -> {
-                    "$getterExpr - $rhsStr"
-                }
-
-                KtTokens.MULTEQ -> {
-                    "$getterExpr * $rhsStr"
-                }
-
-                KtTokens.DIVEQ -> {
-                    "$getterExpr / $rhsStr"
-                }
-
-                KtTokens.PERCEQ -> {
-                    "$getterExpr % $rhsStr"
-                }
-
-                else -> {
-                    "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
-                }
-            }
-
+        val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
         return if (qualified is KtSafeQualifiedExpression) {
             "$receiver ~= nil and $receiver:${setter.name}($newVal) or nil"
         } else {
             "$receiver:${setter.name}($newVal)"
+        }
+    }
+
+    /**
+     * Lua-specific compound-assign new-value computation.
+     *
+     * Overrides the core default to handle Lua's string concatenation (`..`),
+     * `ktox_mapPlus` for map `+=`, and `ktox_plus` for list `+=`.
+     */
+    override fun computeCompoundAssignNewValue(
+        getterExpr: String,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val rhsStr = asExpression(rhs, context)
+        return when (token) {
+            KtTokens.PLUSEQ -> when {
+                rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO ->
+                    "ktox_mapPlus($getterExpr, $rhsStr)"
+                rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
+                rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
+                rhs is KtStringTemplateExpression -> "$getterExpr .. $rhsStr"
+                else -> "$getterExpr + $rhsStr"
+            }
+            KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
+            KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
+            KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
+            KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
+            else -> "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
         }
     }
 
@@ -425,51 +407,14 @@ class LuaExpressionTranspiler(
     /**
      * Emits a Lua setter call for a bare property assignment with `@set:NativeName`.
      * Example: `acceptsfocus = true` (in class body)  →  `self:SetAcceptsFocus(true)`
+     * For compound assignments the [rhsStr] is the pre-computed new-value expression.
      */
     override fun transpileBareMemberPropertyFunctionAssignment(
         leftExpr: KtNameReferenceExpression,
         setter: PropertyAccessInfo,
-        rhs: KtExpression,
+        rhsStr: String,
         context: TranspilerContext,
-    ): String = "self:${setter.name}(${asExpression(rhs, context)})"
-
-    /**
-     * Emits a Lua read–modify–write setter call for a bare compound assignment with `@set:NativeName`.
-     * Example: `health += 25` (in class body)  →  `self:SetHealth(self:GetHealth() + 25)`
-     */
-    override fun transpileCompoundAssignWithBareSetter(
-        leftExpr: KtNameReferenceExpression,
-        getter: PropertyAccessInfo,
-        setter: PropertyAccessInfo,
-        rhs: KtExpression,
-        token: IElementType,
-        context: TranspilerContext,
-    ): String {
-        val getterExpr = if (getter.isFunctionCall) "self:${getter.name}()" else "self.${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-
-        val newVal =
-            when (token) {
-                KtTokens.PLUSEQ -> {
-                    when {
-                        rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
-                            "ktox_mapPlus($getterExpr, $rhsStr)"
-                        }
-                        rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
-                        rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
-                        rhs is KtStringTemplateExpression -> "$getterExpr .. $rhsStr"
-                        else -> "$getterExpr + $rhsStr"
-                    }
-                }
-                KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
-                KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
-                KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
-                KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
-                else -> "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
-            }
-
-        return "self:${setter.name}($newVal)"
-    }
+    ): String = "self:${setter.name}($rhsStr)"
 
     /**
      * Transpiles a `null` literal.

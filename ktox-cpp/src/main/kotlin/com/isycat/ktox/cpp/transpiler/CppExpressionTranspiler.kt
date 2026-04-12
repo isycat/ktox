@@ -1840,17 +1840,8 @@ class CppExpressionTranspiler(
             }
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr = if (getter.isFunctionCall) "$receiver$sep${getter.name}()" else "$receiver$sep${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "$receiver$sep${setter.name}($getterExpr $op $rhsStr)"
+        val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        return "$receiver$sep${setter.name}($newVal)"
     }
 
     /**
@@ -1866,39 +1857,14 @@ class CppExpressionTranspiler(
     /**
      * Emits a C++ setter call for a bare property assignment with `@set:NativeName`.
      * Example: `acceptsfocus = true` (in class body)  →  `this->SetAcceptsFocus(true)`
+     * For compound assignments the [rhsStr] is the pre-computed new-value expression.
      */
     override fun transpileBareMemberPropertyFunctionAssignment(
         leftExpr: KtNameReferenceExpression,
         setter: PropertyAccessInfo,
-        rhs: KtExpression,
+        rhsStr: String,
         context: TranspilerContext,
-    ): String = "this->${setter.name}(${asExpression(rhs, context)})"
-
-    /**
-     * Emits a C++ read–modify–write setter call for a bare compound assignment with `@set:NativeName`.
-     * Example: `health += 25` (in class body)  →  `this->SetHealth(this->GetHealth() + 25)`
-     */
-    override fun transpileCompoundAssignWithBareSetter(
-        leftExpr: KtNameReferenceExpression,
-        getter: PropertyAccessInfo,
-        setter: PropertyAccessInfo,
-        rhs: KtExpression,
-        token: IElementType,
-        context: TranspilerContext,
-    ): String {
-        val getterExpr = if (getter.isFunctionCall) "this->${getter.name}()" else "this->${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "this->${setter.name}($getterExpr $op $rhsStr)"
-    }
+    ): String = "this->${setter.name}($rhsStr)"
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
         CppExpressionTranspiler(

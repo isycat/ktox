@@ -634,10 +634,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Renders a bare (implicit-receiver) property assignment whose setter is a function call
      * due to `@set:NativeName`.
      *
-     * Called by core from [transpileBinary] when the LHS of a bare `=` assignment refers to a
-     * class-member property (or inherited constructor parameter) carrying `@set:NativeName`, and
-     * that name is not shadowed by a closer local binding.  Language modules override this to add
-     * the appropriate implicit receiver:
+     * Called by core from [transpileBinary] for both simple assignments (`=`) and compound
+     * assignments (`+=`, `-=`, etc.).  For compound assignments the [rhsStr] is the
+     * already-computed new-value expression (produced by [computeCompoundAssignNewValue]).
+     * Language modules override this to add the appropriate implicit receiver:
      * - JS:   `"this.${setter.name}($rhsStr)"`
      * - Lua:  `"self:${setter.name}($rhsStr)"`
      * - C++:  `"this->${setter.name}($rhsStr)"`
@@ -647,35 +647,40 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileBareMemberPropertyFunctionAssignment(
         leftExpr: KtNameReferenceExpression,
         setter: PropertyAccessInfo,
-        rhs: KtExpression,
+        rhsStr: String,
         context: TranspilerContext,
-    ): String = "${setter.name}(${asExpression(rhs, context)})"
+    ): String = "${setter.name}($rhsStr)"
 
     /**
-     * Renders a bare (implicit-receiver) compound assignment (`+=`, `-=`, etc.) whose setter
-     * is a function call due to `@set:NativeName`.
+     * Computes the new value expression for a compound assignment (e.g. `+=`, `-=`).
      *
-     * Mirrors [transpileCompoundAssignWithSetter] but for bare names (no explicit receiver).
-     * Language modules override this to add the appropriate implicit receiver:
-     * - JS:   `"this.${setter.name}(this.${getter.name}() $op $rhsStr)"`
-     * - Lua:  `"self:${setter.name}(self:${getter.name}() $op $rhsStr)"`
-     * - C++:  `"this->${setter.name}(this->${getter.name}() $op $rhsStr)"`
+     * Used by [transpileBinary] for bare-name compound assignments that go through a
+     * function-call setter.  Language modules override this to handle target-specific
+     * operator semantics (e.g. Lua uses `..` for string concatenation and ktox helpers
+     * for map/list `+=`).
      *
-     * The default implementation throws — language modules that support compound assign must
-     * override this.
+     * The [getterExpr] is already the fully-rendered getter call string (e.g. `"this.GetHealth()"`).
+     *
+     * The default handles simple arithmetic: PLUSEQ→`+`, MINUSEQ→`-`, MULTEQ→`*`,
+     * DIVEQ→`/`, PERCEQ→`%`, and falls back to stripping the trailing `=` from the token.
      */
-    fun transpileCompoundAssignWithBareSetter(
-        leftExpr: KtNameReferenceExpression,
-        getter: PropertyAccessInfo,
-        setter: PropertyAccessInfo,
+    fun computeCompoundAssignNewValue(
+        getterExpr: String,
         rhs: KtExpression,
         token: IElementType,
         context: TranspilerContext,
-    ): String =
-        error(
-            "transpileCompoundAssignWithBareSetter not implemented — " +
-                "language module must override this when a bare name has @set:NativeName and compound assignment is used",
-        )
+    ): String {
+        val rhsStr = asExpression(rhs, context)
+        val op = when (token) {
+            KtTokens.PLUSEQ -> "+"
+            KtTokens.MINUSEQ -> "-"
+            KtTokens.MULTEQ -> "*"
+            KtTokens.DIVEQ -> "/"
+            KtTokens.PERCEQ -> "%"
+            else -> token.toString().removeSuffix("=")
+        }
+        return "$getterExpr $op $rhsStr"
+    }
 
     /**
      * Returns the target-language assignment statement for assigning [rhs] to a
@@ -963,7 +968,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     if (setter.isFunctionCall) {
                         val rhs = e.right ?: return ""
                         return if (token == KtTokens.EQ) {
-                            transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, rhs, context)
+                            transpileBareMemberPropertyFunctionAssignment(
+                                leftExpr, setter, asExpression(rhs, context), context)
                         } else {
                             val getter = resolvePropertyAccess(
                                 resolved,
@@ -972,7 +978,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                                 isSetter = false,
                                 getSourceFile(),
                             )
-                            transpileCompoundAssignWithBareSetter(leftExpr, getter, setter, rhs, token, context)
+                            val getterExpr = transpileBarePropertyFunctionRead(leftExpr, getter, context)
+                            val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+                            transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, newVal, context)
                         }
                     }
                 }
