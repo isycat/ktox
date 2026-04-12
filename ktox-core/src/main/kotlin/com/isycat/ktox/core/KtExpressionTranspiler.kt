@@ -619,7 +619,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * - Lua:  `"self:${access.name}()"`
      * - C++:  `"this->${access.name}()"`
      *
-     * The default returns the bare call form `"${access.name}()"` (no receiver prefix).
+     * The default returns the bare call form `"${access.name}()"` (no receiver prefix), which
+     * is only correct for top-level or free-function contexts.  **All language modules that
+     * generate class-aware output must override this method** to add the implicit receiver
+     * appropriate to their target language.
      */
     fun transpileBarePropertyFunctionRead(
         expression: KtNameReferenceExpression,
