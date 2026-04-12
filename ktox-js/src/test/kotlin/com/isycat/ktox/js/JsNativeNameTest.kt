@@ -392,4 +392,37 @@ class JsNativeNameTest {
             """.trimIndent().trim(),
         )
     }
+
+    @Test
+    fun `NativeName set and get on also lambda receiver resolves to getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Cat(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            )
+
+            fun main() {
+                val tc = Cat("teacup").also {
+                    it.name = "teacup"
+                    println(it.name)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function main() {
+                const tc = (() => { const it = new Cat("teacup"); (it) => {
+                    it.SetCatName("teacup");
+                    console.log(it.GetCatName());
+                }(it); return it; })();
+            }
+            """.trimIndent().trim(),
+        )
+    }
 }

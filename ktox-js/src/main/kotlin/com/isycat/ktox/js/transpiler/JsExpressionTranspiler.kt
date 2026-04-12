@@ -972,8 +972,10 @@ class JsExpressionTranspiler(
             }
 
             "also" -> {
-                val lambda = lambdaStr("it")
-                "(() => { $lambda($receiver); return $receiver; })()"
+                val params = trailingLambda?.valueParameters ?: emptyList()
+                val paramName = params.firstOrNull()?.name ?: "it"
+                val lambda = lambdaStr(paramName)
+                "(() => { const $paramName = $receiver; $lambda($paramName); return $paramName; })()"
             }
 
             "apply" -> {
