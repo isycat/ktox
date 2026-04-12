@@ -226,14 +226,14 @@ class TranspilerJsSequenceTest {
                     fun isCute(cat: Cat): Boolean = true
                 }
             }
-            fun test(cats: List<Cat>): List<Cat> = cats.filter(::isCute)
+            fun test(items: List<Cat>): List<Cat> = items.filter(::isCute)
             """.trimIndent()
         )
         assertContains(
             js,
             """
-            function test(cats) {
-                return cats.filter(Cat.isCute);
+            function test(items) {
+                return items.filter(Cat.isCute);
             }
             """.trimIndent().trim(),
         )
@@ -248,10 +248,10 @@ class TranspilerJsSequenceTest {
                     fun isCute(cat: Cat): Boolean = true
                 }
             }
-            fun test(cats: List<Cat>): Boolean = cats.any(::isCute)
+            fun test(items: List<Cat>): Boolean = items.any(::isCute)
             """.trimIndent()
         )
-        assertContains(js, "cats.some(Cat.isCute)")
+        assertContains(js, "items.some(Cat.isCute)")
     }
 
     @Test

@@ -916,6 +916,9 @@ class JsExpressionTranspiler(
             regularArgs.joinToString(", ") {
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
+        // True when the call site passes a callable reference or a plain function value as
+        // a positional (non-lambda) argument — e.g. `all(::isCute)` or `filter(Cat::isCute)`.
+        val hasFuncArg: Boolean = trailingLambda == null && regularArgs.isNotEmpty()
 
         fun lambdaStr(
             paramOverride: String? = null,
@@ -948,10 +951,13 @@ class JsExpressionTranspiler(
          *
          * When the call has a trailing lambda (most common Kotlin style), renders it as
          * an arrow-function via [lambdaStr].  When the argument is a callable reference
-         * or a plain function value (e.g. `all(::isCute)`, `filter(Cat::isCute)`), returns
+         * or a plain function value ([hasFuncArg] is true, e.g. `all(::isCute)`), returns
          * the already-transpiled [args] string directly — e.g. `Cat.isCute`.
          * This ensures that constructs like `sequenceOf(Cat()).all(::isCute)` correctly
          * emit `KtoxSequence.of([new Cat()]).every(Cat.isCute)` rather than `.every()`.
+         *
+         * Note: [implicitReturn] only applies to trailing-lambda path; it has no effect
+         * when [hasFuncArg] is true (callable ref is passed through as-is).
          */
         fun funcExpr(
             paramOverride: String? = "it",
@@ -1014,7 +1020,7 @@ class JsExpressionTranspiler(
             "any" -> {
                 when {
                     trailingLambda != null -> "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    args.isNotEmpty() -> "$receiver.some($args)"
+                    hasFuncArg -> "$receiver.some($args)"
                     else -> "$receiver.length > 0"
                 }
             }
@@ -1026,13 +1032,13 @@ class JsExpressionTranspiler(
             "none" -> {
                 when {
                     trailingLambda != null -> "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    args.isNotEmpty() -> "!$receiver.some($args)"
+                    hasFuncArg -> "!$receiver.some($args)"
                     else -> "$receiver.length === 0"
                 }
             }
 
             "count" -> {
-                if (trailingLambda != null || args.isNotEmpty()) {
+                if (trailingLambda != null || hasFuncArg) {
                     "$receiver.filter(${funcExpr("it")}).length"
                 } else {
                     "$receiver.length"
@@ -1048,7 +1054,7 @@ class JsExpressionTranspiler(
             }
 
             "first" -> {
-                if (trailingLambda != null || args.isNotEmpty()) {
+                if (trailingLambda != null || hasFuncArg) {
                     "$receiver.find(${funcExpr("it")})"
                 } else {
                     "$receiver[0]"
@@ -1056,7 +1062,7 @@ class JsExpressionTranspiler(
             }
 
             "last" -> {
-                if (trailingLambda != null || args.isNotEmpty()) {
+                if (trailingLambda != null || hasFuncArg) {
                     "$receiver.findLast(${funcExpr("it")})"
                 } else {
                     "$receiver[$receiver.length - 1]"
