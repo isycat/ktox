@@ -271,4 +271,224 @@ class JsNativeNameTest {
         assertContains(js, "b.GetHealth()")
         assertFalse(js.contains("b.health"), "Should use GetHealth() inside lambda")
     }
+
+    @Test
+    fun `get and set NativeName on source constructor param uses getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Panel(
+                @get:NativeName("BAcceptsFocus")
+                @set:NativeName("SetAcceptsFocus")
+                open var acceptsfocus: Boolean? = null,
+            )
+
+            class GoodDayHud : Panel() {
+                fun onLoad() {
+                    acceptsfocus = true
+                    val focusval = acceptsfocus
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class GoodDayHud extends Panel {
+                onLoad() {
+                    this.SetAcceptsFocus(true);
+                    const focusval = this.BAcceptsFocus();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `get and set NativeName on source body property uses getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Entity {
+                @get:NativeName("GetHealth")
+                @set:NativeName("SetHealth")
+                var health: Int = 100
+
+                fun useHealth() {
+                    health = 200
+                    val h = health
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class Entity {
+                useHealth() {
+                    this.SetHealth(200);
+                    const h = this.GetHealth();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `get NativeName only on source constructor param uses getter call for reads`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Widget(
+                @get:NativeName("IsVisible")
+                open var visible: Boolean = true,
+            )
+
+            class MyWidget : Widget() {
+                fun check() {
+                    val v = visible
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class MyWidget extends Widget {
+                check() {
+                    const v = this.IsVisible();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `local variable with same name as NativeName property is not intercepted`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Widget(
+                @get:NativeName("IsVisible")
+                @set:NativeName("SetVisible")
+                open var visible: Boolean = true,
+            )
+
+            fun process(visible: Boolean) {
+                val x = visible
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function process(visible) {
+                const x = visible;
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `NativeName set and get on also lambda receiver resolves to getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class TestCatOwooOo(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
+
+            fun main() {
+                val tc = TestCatOwooOo("teacup").also {
+                    it.name = "teacup"
+                    println(it.name)
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function main() {
+                const tc = (() => { const it = new TestCatOwooOo("teacup"); ((it) => {
+                    it.SetCatName("teacup");
+                    console.log(it.GetCatName());
+                })(it); return it; })();
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `NativeName constructor init emits setter call not field assign`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class TestCatOwooOo(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class TestCatOwooOo {
+                constructor(name) {
+                    this.SetCatName(name);
+                }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `NativeName in also inside sequenceOf all resolves correctly`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class TestCatOwooOo(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
+
+            fun main() {
+                val allCute = sequenceOf(
+                    TestCatOwooOo("teacup").also {
+                        it.name = "teacup"
+                        println(it.name)
+                    }
+                ).all(TestCatOwooOo.Companion::isCute)
+                val allCute2 = sequenceOf(
+                    TestCatOwooOo("teacup")
+                ).all(TestCatOwooOo.Companion::isCute)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "it.SetCatName(\"teacup\")")
+        assertContains(js, "it.GetCatName()")
+        assertContains(js, ".every(")
+    }
 }

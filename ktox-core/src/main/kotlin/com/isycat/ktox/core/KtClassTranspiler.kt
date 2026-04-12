@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 
 /**
@@ -97,5 +98,63 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
                 -> context.transpileDefault(member)
             }
         }
+    }
+
+    // ─── Constructor parameter initialization ────────────────────────────────
+
+    /**
+     * Core helper: iterates all `val`/`var` primary constructor parameters, resolves each
+     * parameter's `@set:NativeName` access via [resolvePropertyAccess], then delegates to
+     * [transpileConstructorParamInit] for each one.
+     *
+     * Language modules call this from within the constructor body block of their
+     * [transpileClassDeclaration].  The NativeName decision belongs to core; the
+     * target-language syntax belongs to the language module's override.
+     */
+    fun transpileConstructorParamInits(
+        cls: KtClass,
+        context: TranspilerContext,
+    ) {
+        for (param in cls.primaryConstructorParameters) {
+            if (!param.hasValOrVar()) continue
+            val paramName = param.name ?: "_"
+            val access = resolvePropertyAccess(param, paramName, null, isSetter = true, null)
+            transpileConstructorParamInit(param, access, paramName, context)
+        }
+    }
+
+    /**
+     * Emit the initialization of one `val`/`var` constructor parameter inside the constructor body.
+     *
+     * Core calls this with [access] already resolved: when [PropertyAccessInfo.isFunctionCall]
+     * is `true`, a `@set:NativeName` setter call must be emitted; when `false`, a direct
+     * field assignment must be emitted. [PropertyAccessInfo.name] is the setter method name
+     * or the (possibly `@NativeName`-renamed) field name.
+     *
+     * Language modules override this to emit the appropriate target-language statement.
+     * The default no-op implementation is safe for transpilers that do not emit constructors
+     * (e.g. [Dota2ClassTranspiler]).
+     */
+    fun transpileConstructorParamInit(
+        param: KtParameter,
+        access: PropertyAccessInfo,
+        paramName: String,
+        context: TranspilerContext,
+    ) { /* no-op — override in language modules that emit constructors */ }
+
+    /**
+     * Returns `true` when this `val`/`var` constructor parameter should have a backing
+     * field declaration in the class body.
+     *
+     * Returns `false` when `@set:NativeName` makes the setter a function call, meaning
+     * the native API owns storage and no target-language field should be declared.
+     *
+     * Languages without explicit class-body field declarations (JS, Lua) may ignore this.
+     * Statically-typed targets (C++) call this before emitting field declarations and
+     * constructor init-list entries.
+     */
+    fun shouldEmitConstructorParamBackingField(param: KtParameter): Boolean {
+        val paramName = param.name ?: "_"
+        return !resolvePropertyAccess(param, paramName, null, isSetter = true, null).isFunctionCall
     }
 }

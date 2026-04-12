@@ -972,13 +972,15 @@ class JsExpressionTranspiler(
             }
 
             "also" -> {
-                val lambda = lambdaStr("it")
-                "(() => { $lambda($receiver); return $receiver; })()"
+                val params = trailingLambda?.valueParameters ?: emptyList()
+                val paramName = params.firstOrNull()?.name ?: "it"
+                val lambda = lambdaStr(paramName)
+                "(() => { const $paramName = $receiver; ($lambda)($paramName); return $paramName; })()"
             }
 
             "apply" -> {
                 val lambda = lambdaStr("self")
-                "(() => { const self = $receiver; $lambda(self); return self; })()"
+                "(() => { const self = $receiver; ($lambda)(self); return self; })()"
             }
 
             "run" -> {
@@ -1483,18 +1485,31 @@ class JsExpressionTranspiler(
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr =
             if (getter.isFunctionCall) "$receiver.${getter.name}()" else "$receiver.${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "$receiver.${setter.name}($getterExpr $op $rhsStr)"
+        val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        return "$receiver.${setter.name}($newVal)"
     }
+
+    /**
+     * Emits a JS getter call for a bare property read with `@get:NativeName`.
+     * Example: `acceptsfocus` (in class body)  →  `this.BAcceptsFocus()`
+     */
+    override fun transpileBarePropertyFunctionRead(
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "this.${access.name}()"
+
+    /**
+     * Emits a JS setter call for a bare property assignment with `@set:NativeName`.
+     * Example: `acceptsfocus = true` (in class body)  →  `this.SetAcceptsFocus(true)`
+     * For compound assignments the [rhsStr] is the pre-computed new-value expression.
+     */
+    override fun transpileBareMemberPropertyFunctionAssignment(
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = "this.${setter.name}($rhsStr)"
 
     private fun buildCallArgList(
         call: KtCallExpression,

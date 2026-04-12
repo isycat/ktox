@@ -1840,18 +1840,31 @@ class CppExpressionTranspiler(
             }
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr = if (getter.isFunctionCall) "$receiver$sep${getter.name}()" else "$receiver$sep${getter.name}"
-        val rhsStr = asExpression(rhs, context)
-        val op =
-            when (token) {
-                KtTokens.PLUSEQ -> "+"
-                KtTokens.MINUSEQ -> "-"
-                KtTokens.MULTEQ -> "*"
-                KtTokens.DIVEQ -> "/"
-                KtTokens.PERCEQ -> "%"
-                else -> token.toString().removeSuffix("=")
-            }
-        return "$receiver$sep${setter.name}($getterExpr $op $rhsStr)"
+        val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        return "$receiver$sep${setter.name}($newVal)"
     }
+
+    /**
+     * Emits a C++ getter call for a bare property read with `@get:NativeName`.
+     * Example: `acceptsfocus` (in class body)  →  `this->BAcceptsFocus()`
+     */
+    override fun transpileBarePropertyFunctionRead(
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "this->${access.name}()"
+
+    /**
+     * Emits a C++ setter call for a bare property assignment with `@set:NativeName`.
+     * Example: `acceptsfocus = true` (in class body)  →  `this->SetAcceptsFocus(true)`
+     * For compound assignments the [rhsStr] is the pre-computed new-value expression.
+     */
+    override fun transpileBareMemberPropertyFunctionAssignment(
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = "this->${setter.name}($rhsStr)"
 
     override fun makeInner(writer: BaseTranspilerWriter): CppExpressionTranspiler =
         CppExpressionTranspiler(

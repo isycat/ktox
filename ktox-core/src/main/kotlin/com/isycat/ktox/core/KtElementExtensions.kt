@@ -6,12 +6,15 @@ import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -738,4 +741,44 @@ fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?):
         current = current.parent
     }
     return if (inInitBlock) prop else null
+}
+
+/**
+ * Returns `true` when [name] is shadowed at this expression's position by a local variable
+ * or function parameter introduced between the expression and the nearest enclosing class
+ * boundary.
+ *
+ * Unlike [isLocalVariableName], this function does **not** treat class constructor parameters
+ * as local bindings — it stops walking at a [KtClassOrObject] boundary.  This makes it
+ * suitable for checking whether a bare name still refers to a class-member property (direct
+ * or inherited) rather than a local binding, so that `@get:NativeName` / `@set:NativeName`
+ * function-call accessors can be applied unconditionally for any property that carries those
+ * annotations.
+ */
+fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (current != null) {
+        when (current) {
+            is KtClassOrObject -> return false // stop at class boundary — never shadowed by a member
+            is KtBlockExpression -> {
+                for (stmt in current.statements) {
+                    if (stmt.textOffset >= textOffset) break
+                    if (stmt is KtProperty && stmt.name == name) return true
+                    if (stmt is KtDestructuringDeclaration &&
+                        stmt.entries.any { it.name == name }
+                    ) return true
+                }
+            }
+            is KtNamedFunction -> if (current.valueParameters.any { it.name == name }) return true
+            is KtFunctionLiteral -> if (current.valueParameters.any { it.name == name }) return true
+            is KtForExpression -> {
+                val loop = current.loopParameter
+                if (loop?.name == name) return true
+                if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return true
+            }
+            is KtCatchClause -> if (current.catchParameter?.name == name) return true
+        }
+        current = current.parent
+    }
+    return false
 }
