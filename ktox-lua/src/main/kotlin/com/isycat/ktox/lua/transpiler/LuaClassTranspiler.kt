@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
@@ -79,11 +80,12 @@ object LuaClassTranspiler : KtClassTranspiler {
             } else {
                 writer.line("---@class $name")
             }
-            // @field for constructor params with val/var
+            // @field for constructor params with val/var (skip params accessed via native function calls)
             val ctor = cls.primaryConstructor
             val ctorParams = ctor?.valueParameters ?: emptyList()
             for (param in ctorParams) {
                 if (param.hasValOrVar()) {
+                    if (!shouldEmitConstructorParamBackingField(param)) continue
                     val fieldName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
                     val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(param.typeReference?.text)
                     writer.line("---@field $fieldName $luaType")
@@ -137,12 +139,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         // Property backing fields from constructor parameters
-        for (param in ctorParams) {
-            if (param.hasValOrVar()) {
-                val nativeName = resolveNativeName(param, param.name ?: "") ?: param.name
-                writer.line("self.$nativeName = ${param.name}")
-            }
-        }
+        transpileConstructorParamInits(cls, context)
 
         // Primary constructor body (init block) and non-constructor, non-function member properties
 
@@ -459,5 +456,19 @@ object LuaClassTranspiler : KtClassTranspiler {
         val exprTranspiler = context.expressionTranspiler as LuaExpressionTranspiler
         val args = exprTranspiler.transpileArgs(call, context)
         return "$callee:new($args)"
+    }
+
+    override fun transpileConstructorParamInit(
+        param: KtParameter,
+        access: PropertyAccessInfo,
+        paramName: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        if (access.isFunctionCall) {
+            writer.line("self:${access.name}($paramName)")
+        } else {
+            writer.line("self.${access.name} = $paramName")
+        }
     }
 }

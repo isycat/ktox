@@ -33,6 +33,7 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -364,6 +365,29 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }?.let { return renderReplacementLiteral(it) }
         }
 
+        // Core: detect @get:NativeName function-call getter on a class-member property or
+        // constructor parameter that is not shadowed by a closer local binding.
+        // When isFunctionCall=true the name cannot be used as a bare identifier — the language
+        // module must emit a method call on the implicit receiver (e.g. `this.Foo()` in JS,
+        // `self:Foo()` in Lua).  We skip this fast-path when the symbol is null (classpath-only
+        // symbols) because resolvePropertyAccess already handles the qualified-access path and
+        // there is no implicit-receiver call to make for a top-level symbol.
+        if (resolved != null &&
+            (resolved is KtProperty || resolved is KtParameter) &&
+            !expression.isShadowedByLocalBinding(name)
+        ) {
+            val access = resolvePropertyAccess(resolved, name, null, isSetter = false, getSourceFile())
+            if (access.isFunctionCall) {
+                return transpileBarePropertyFunctionRead(expression, access, context)
+            }
+            // For non-function-call case the access name may still differ (simple @NativeName
+            // rename without get/set targets).  Fall through to the general path below so that
+            // transpileResolvedName receives the already-resolved name.
+            if (access.name != name) {
+                return transpileResolvedName(expression, access.name, context)
+            }
+        }
+
         val nativeName =
             resolveNativeName(resolved, name, null, null, getSourceFile())
                 // A native name containing '(' is a function-call getter expression (e.g.
@@ -582,6 +606,81 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         resolvedName: String,
         context: TranspilerContext,
     ): String = resolvedName
+
+    /**
+     * Renders a bare (implicit-receiver) property read whose getter is a function call due to
+     * `@get:NativeName`.
+     *
+     * Called by core from [transpileName] when a bare name refers to a class-member property
+     * (or inherited constructor parameter) carrying `@get:NativeName`, and that name is not
+     * shadowed by a closer local binding.  Language modules override this to add the appropriate
+     * implicit receiver:
+     * - JS:   `"this.${access.name}()"`
+     * - Lua:  `"self:${access.name}()"`
+     * - C++:  `"this->${access.name}()"`
+     *
+     * The default returns the bare call form `"${access.name}()"` (no receiver prefix), which
+     * is only correct for top-level or free-function contexts.  **All language modules that
+     * generate class-aware output must override this method** to add the implicit receiver
+     * appropriate to their target language.
+     */
+    fun transpileBarePropertyFunctionRead(
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "${access.name}()"
+
+    /**
+     * Renders a bare (implicit-receiver) property assignment whose setter is a function call
+     * due to `@set:NativeName`.
+     *
+     * Called by core from [transpileBinary] for both simple assignments (`=`) and compound
+     * assignments (`+=`, `-=`, etc.).  For compound assignments the [rhsStr] is the
+     * already-computed new-value expression (produced by [computeCompoundAssignNewValue]).
+     * Language modules override this to add the appropriate implicit receiver:
+     * - JS:   `"this.${setter.name}($rhsStr)"`
+     * - Lua:  `"self:${setter.name}($rhsStr)"`
+     * - C++:  `"this->${setter.name}($rhsStr)"`
+     *
+     * The default returns the bare call form `"${setter.name}($rhsStr)"` (no receiver prefix).
+     */
+    fun transpileBareMemberPropertyFunctionAssignment(
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhsStr: String,
+        context: TranspilerContext,
+    ): String = "${setter.name}($rhsStr)"
+
+    /**
+     * Computes the new value expression for a compound assignment (e.g. `+=`, `-=`).
+     *
+     * Used by [transpileBinary] for bare-name compound assignments that go through a
+     * function-call setter.  Language modules override this to handle target-specific
+     * operator semantics (e.g. Lua uses `..` for string concatenation and ktox helpers
+     * for map/list `+=`).
+     *
+     * The [getterExpr] is already the fully-rendered getter call string (e.g. `"this.GetHealth()"`).
+     *
+     * The default handles simple arithmetic: PLUSEQ→`+`, MINUSEQ→`-`, MULTEQ→`*`,
+     * DIVEQ→`/`, PERCEQ→`%`, and falls back to stripping the trailing `=` from the token.
+     */
+    fun computeCompoundAssignNewValue(
+        getterExpr: String,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val rhsStr = asExpression(rhs, context)
+        val op = when (token) {
+            KtTokens.PLUSEQ -> "+"
+            KtTokens.MINUSEQ -> "-"
+            KtTokens.MULTEQ -> "*"
+            KtTokens.DIVEQ -> "/"
+            KtTokens.PERCEQ -> "%"
+            else -> token.toString().removeSuffix("=")
+        }
+        return "$getterExpr $op $rhsStr"
+    }
 
     /**
      * Returns the target-language assignment statement for assigning [rhs] to a
@@ -812,16 +911,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *
      * Before delegating to the registered [KtBinaryExpressionTranspiler], this default
      * implementation intercepts assignments and compound assignments (`=`, `+=`, `-=`, etc.)
-     * whose left-hand side is a qualified property (`a.prop` / `a?.prop`) with a
-     * **function-call setter** (e.g. `@set:NativeName("SetFoo")`).
+     * whose left-hand side is:
+     * 1. A qualified property (`a.prop` / `a?.prop`) with a **function-call setter**
+     *    (e.g. `@set:NativeName("SetFoo")`).
+     * 2. A bare name that refers to a class-member property (direct or inherited) carrying
+     *    `@set:NativeName`, and is not shadowed by a closer local binding.
      *
-     * Detection is language-agnostic: core calls [resolveQualifiedPropertyAccess] on the
-     * language module, which has access to the source-file symbol table and classpath.
-     * Rendering is also delegated to the language module via
-     * [transpileQualifiedPropertyAssignment] (for `=`) or
-     * [transpileCompoundAssignWithSetter] (for `+=` / `-=` / etc.).
+     * Detection is language-agnostic: core calls [resolveQualifiedPropertyAccess] or
+     * [resolvePropertyAccess] depending on the LHS form.
+     * Rendering is delegated to [transpileQualifiedPropertyAssignment] /
+     * [transpileBareMemberPropertyFunctionAssignment] (for `=`) or
+     * [transpileCompoundAssignWithSetter] / [transpileCompoundAssignWithBareSetter]
+     * (for `+=` / `-=` / etc.).
      *
-     * When the setter is NOT a function call, or the LHS is not a qualified expression,
+     * When the setter is NOT a function call, or none of the above conditions apply,
      * the call falls through to the registered [KtBinaryExpressionTranspiler] as before.
      */
     fun transpileBinary(
@@ -848,6 +951,37 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                                     isFunctionCall = false,
                                 )
                         transpileCompoundAssignWithSetter(leftExpr, getter, setter, rhs, token, context)
+                    }
+                }
+            }
+
+            // Bare-name assignment: handle @set:NativeName on class-member properties and
+            // inherited constructor parameters that are not shadowed by a local binding.
+            if (leftExpr is KtNameReferenceExpression) {
+                val propName = leftExpr.getReferencedName()
+                val resolved = resolveSourceSymbol(propName)
+                if (resolved != null &&
+                    (resolved is KtProperty || resolved is KtParameter) &&
+                    !leftExpr.isShadowedByLocalBinding(propName)
+                ) {
+                    val setter = resolvePropertyAccess(resolved, propName, null, isSetter = true, getSourceFile())
+                    if (setter.isFunctionCall) {
+                        val rhs = e.right ?: return ""
+                        return if (token == KtTokens.EQ) {
+                            transpileBareMemberPropertyFunctionAssignment(
+                                leftExpr, setter, asExpression(rhs, context), context)
+                        } else {
+                            val getter = resolvePropertyAccess(
+                                resolved,
+                                propName,
+                                null,
+                                isSetter = false,
+                                getSourceFile(),
+                            )
+                            val getterExpr = transpileBarePropertyFunctionRead(leftExpr, getter, context)
+                            val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+                            transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, newVal, context)
+                        }
                     }
                 }
             }

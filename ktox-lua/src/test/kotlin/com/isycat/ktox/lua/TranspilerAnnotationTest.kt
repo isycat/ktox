@@ -303,4 +303,64 @@ class TranspilerAnnotationTest {
             "Classpath-replaced symbol must not appear as a bare Lua identifier, got:\n$lua",
         )
     }
+
+    @Test
+    fun `get and set NativeName on constructor param uses getter and setter calls in Lua`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Panel(
+                @get:NativeName("BAcceptsFocus")
+                @set:NativeName("SetAcceptsFocus")
+                open var acceptsfocus: Boolean? = null,
+            )
+
+            class GoodDayHud : Panel() {
+                fun onLoad() {
+                    acceptsfocus = true
+                    val focusval = acceptsfocus
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function GoodDayHud:onLoad()
+                self:SetAcceptsFocus(true)
+                local focusval = self:BAcceptsFocus()
+            end
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `get and set NativeName on body property uses getter and setter calls in Lua`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Entity {
+                @get:NativeName("GetHealth")
+                @set:NativeName("SetHealth")
+                var health: Int = 100
+
+                fun useHealth() {
+                    health = 200
+                    val h = health
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(
+            lua,
+            """
+            function Entity:useHealth()
+                self:SetHealth(200)
+                local h = self:GetHealth()
+            end
+            """.trimIndent().trim(),
+        )
+    }
 }

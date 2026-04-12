@@ -1,6 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
@@ -9,6 +10,7 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 
@@ -56,7 +58,6 @@ object JsClassTranspiler : KtClassTranspiler {
 
         // Constructor
         val ctorParams = cls.primaryConstructorParameters
-        val fieldParams = ctorParams.filter { it.hasValOrVar() }
         val initBlocks = cls.body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
 
         if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
@@ -72,10 +73,7 @@ object JsClassTranspiler : KtClassTranspiler {
                 writer.line("super($superCtorArgs);")
             }
 
-            for (param in fieldParams) {
-                val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
-                writer.line("this.$pName = ${param.name ?: "_"};")
-            }
+            transpileConstructorParamInits(cls, context)
 
             for (initBlock in initBlocks) {
                 val blockBody = initBlock.body as? KtBlockExpression ?: continue
@@ -173,5 +171,19 @@ object JsClassTranspiler : KtClassTranspiler {
     ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return call.text
         return expr.transpileConstructorCall(call, context)
+    }
+
+    override fun transpileConstructorParamInit(
+        param: KtParameter,
+        access: PropertyAccessInfo,
+        paramName: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer as? JsWriter ?: return
+        if (access.isFunctionCall) {
+            writer.line("this.${access.name}($paramName);")
+        } else {
+            writer.line("this.${access.name} = $paramName;")
+        }
     }
 }
