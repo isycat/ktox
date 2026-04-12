@@ -943,6 +943,21 @@ class JsExpressionTranspiler(
             return "($jsParams) => {\n$innerWriter${writer.indentOf(writer.currentIndent)}}"
         }
 
+        /**
+         * Returns the predicate/mapper expression for higher-order functions.
+         *
+         * When the call has a trailing lambda (most common Kotlin style), renders it as
+         * an arrow-function via [lambdaStr].  When the argument is a callable reference
+         * or a plain function value (e.g. `all(::isCute)`, `filter(Cat::isCute)`), returns
+         * the already-transpiled [args] string directly — e.g. `Cat.isCute`.
+         * This ensures that constructs like `sequenceOf(Cat()).all(::isCute)` correctly
+         * emit `KtoxSequence.of([new Cat()]).every(Cat.isCute)` rather than `.every()`.
+         */
+        fun funcExpr(
+            paramOverride: String? = "it",
+            implicitReturn: Boolean = true,
+        ): String = if (trailingLambda != null) lambdaStr(paramOverride, implicitReturn) else args
+
         return when (funcName) {
             // Scope functions
             "let" -> {
@@ -977,15 +992,15 @@ class JsExpressionTranspiler(
 
             // Collection operations
             "forEach" -> {
-                "$receiver.forEach(${lambdaStr("it")})"
+                "$receiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
             "map" -> {
-                "$receiver.map(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.map(${funcExpr("it")})"
             }
 
             "filter" -> {
-                "$receiver.filter(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.filter(${funcExpr("it")})"
             }
 
             "filterNotNull" -> {
@@ -993,36 +1008,32 @@ class JsExpressionTranspiler(
             }
 
             "mapNotNull" -> {
-                "$receiver.map(${lambdaStr("it", implicitReturn = true)}).filter((it) => it != null)"
+                "$receiver.map(${funcExpr("it")}).filter((it) => it != null)"
             }
 
             "any" -> {
-                if (trailingLambda !=
-                    null
-                ) {
-                    "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                } else {
-                    "$receiver.length > 0"
+                when {
+                    trailingLambda != null -> "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    args.isNotEmpty() -> "$receiver.some($args)"
+                    else -> "$receiver.length > 0"
                 }
             }
 
             "all" -> {
-                "$receiver.every(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.every(${funcExpr("it")})"
             }
 
             "none" -> {
-                if (trailingLambda !=
-                    null
-                ) {
-                    "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                } else {
-                    "$receiver.length === 0"
+                when {
+                    trailingLambda != null -> "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    args.isNotEmpty() -> "!$receiver.some($args)"
+                    else -> "$receiver.length === 0"
                 }
             }
 
             "count" -> {
-                if (trailingLambda != null) {
-                    "$receiver.filter(${lambdaStr("it", implicitReturn = true)}).length"
+                if (trailingLambda != null || args.isNotEmpty()) {
+                    "$receiver.filter(${funcExpr("it")}).length"
                 } else {
                     "$receiver.length"
                 }
@@ -1037,27 +1048,27 @@ class JsExpressionTranspiler(
             }
 
             "first" -> {
-                if (trailingLambda != null) {
-                    "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+                if (trailingLambda != null || args.isNotEmpty()) {
+                    "$receiver.find(${funcExpr("it")})"
                 } else {
                     "$receiver[0]"
                 }
             }
 
             "last" -> {
-                if (trailingLambda != null) {
-                    "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+                if (trailingLambda != null || args.isNotEmpty()) {
+                    "$receiver.findLast(${funcExpr("it")})"
                 } else {
                     "$receiver[$receiver.length - 1]"
                 }
             }
 
             "find" -> {
-                "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.find(${funcExpr("it")})"
             }
 
             "findLast" -> {
-                "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.findLast(${funcExpr("it")})"
             }
 
             "sorted" -> {
@@ -1065,16 +1076,13 @@ class JsExpressionTranspiler(
             }
 
             "sortedWith" -> {
-                "[...$receiver].sort(${lambdaStr("a, b", implicitReturn = true)})"
+                val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
+                "[...$receiver].sort($comparator)"
             }
 
             "sortedBy" -> {
-                "[...$receiver].sort((a, b) => (${
-                    lambdaStr(
-                        "it",
-                        implicitReturn = true,
-                    )
-                })(a) < (${lambdaStr("it", implicitReturn = true)})(b) ? -1 : 1)"
+                val key = funcExpr("it")
+                "[...$receiver].sort((a, b) => ($key)(a) < ($key)(b) ? -1 : 1)"
             }
 
             "reversed" -> {
