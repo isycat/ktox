@@ -12,56 +12,90 @@
 /**
  * Find a single child panel matching the given filters.
  *
+ * Filters are applied as a cascade: tag is always required, then id and cls
+ * are applied in order only when the current candidate set still has more than
+ * one match.  This means a reliable tag+id pair will win without ever needing
+ * the class, while cls acts as a tie-breaker for panels whose classes may be
+ * dynamically added or removed.  If a filter step would eliminate all
+ * remaining candidates it is skipped to preserve resilience.
+ *
  * Returns null when parent is null/undefined so callers can safely chain calls
  * without extra null guards.
  *
  * @param {Panel|null|undefined} parent  The parent panel to search.
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
- * @param {string|null} [id]             Optional panel id to match (exact equality).
- * @param {string|null} [cls]            Optional CSS class to match via BHasClass.
- * @param {number} [index=0]             Zero-based index into the filtered results.
+ * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
+ * @param {string|null} [cls]            Optional CSS class for disambiguation (BHasClass partial match).
+ * @param {number} [index=0]             Zero-based index into the final candidate set.
  * @returns {Panel|null}                 Matching child at the given index, or null.
  */
 function ktoxFindChild(parent, tag, id, cls, index) {
     if (parent == null) return null;
     if (index === undefined) index = 0;
     var children = parent.Children();
-    var n = 0;
+    var candidates = [];
     for (var i = 0; i < children.length; i++) {
-        var c = children[i];
-        if (c.paneltype !== tag) continue;
-        if (id != null && c.id !== id) continue;
-        if (cls != null && !(c.BHasClass && c.BHasClass(cls))) continue;
-        if (n === index) return c;
-        n++;
+        if (children[i].paneltype === tag) candidates.push(children[i]);
     }
-    return null;
+    if (candidates.length > 1 && id != null) {
+        var byId = [];
+        for (var i = 0; i < candidates.length; i++) {
+            if (candidates[i].id === id) byId.push(candidates[i]);
+        }
+        if (byId.length > 0) candidates = byId;
+    }
+    if (candidates.length > 1 && cls != null) {
+        var byCls = [];
+        for (var i = 0; i < candidates.length; i++) {
+            var c = candidates[i];
+            if (c.BHasClass && c.BHasClass(cls)) byCls.push(c);
+        }
+        if (byCls.length > 0) candidates = byCls;
+    }
+    return candidates.length > index ? candidates[index] : null;
 }
 
 /**
  * Find all child panels matching the given filters.
+ *
+ * Filters are applied as a cascade: tag is always required, then id and cls
+ * are applied in order only when the current candidate set still has more than
+ * one match.  If a filter step would eliminate all remaining candidates it is
+ * skipped to preserve resilience (cls in particular may be absent due to
+ * dynamic class changes).
  *
  * Returns null (not []) when parent is null/undefined — null signals
  * "parent not found" and is distinct from "no matching children" ([]).
  *
  * @param {Panel|null|undefined} parent  The parent panel to search.
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
- * @param {string|null} [id]             Optional panel id to match (exact equality).
- * @param {string|null} [cls]            Optional CSS class to match via BHasClass.
+ * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
+ * @param {string|null} [cls]            Optional CSS class for disambiguation (BHasClass partial match).
  * @returns {Panel[]|null}               Filtered array of children, or null if parent is null.
  */
 function ktoxFindChildren(parent, tag, id, cls) {
     if (parent == null) return null;
     var children = parent.Children();
-    var result = [];
+    var candidates = [];
     for (var i = 0; i < children.length; i++) {
-        var c = children[i];
-        if (c.paneltype !== tag) continue;
-        if (id != null && c.id !== id) continue;
-        if (cls != null && !(c.BHasClass && c.BHasClass(cls))) continue;
-        result.push(c);
+        if (children[i].paneltype === tag) candidates.push(children[i]);
     }
-    return result;
+    if (candidates.length > 1 && id != null) {
+        var byId = [];
+        for (var i = 0; i < candidates.length; i++) {
+            if (candidates[i].id === id) byId.push(candidates[i]);
+        }
+        if (byId.length > 0) candidates = byId;
+    }
+    if (candidates.length > 1 && cls != null) {
+        var byCls = [];
+        for (var i = 0; i < candidates.length; i++) {
+            var c = candidates[i];
+            if (c.BHasClass && c.BHasClass(cls)) byCls.push(c);
+        }
+        if (byCls.length > 0) candidates = byCls;
+    }
+    return candidates;
 }
 
 /**
