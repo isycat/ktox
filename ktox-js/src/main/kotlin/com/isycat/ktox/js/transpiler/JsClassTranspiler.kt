@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvePropertyAccess
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -73,8 +74,13 @@ object JsClassTranspiler : KtClassTranspiler {
             }
 
             for (param in fieldParams) {
-                val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
-                writer.line("this.$pName = ${param.name ?: "_"};")
+                val paramName = param.name ?: "_"
+                val setterAccess = resolvePropertyAccess(param, paramName, null, isSetter = true, null)
+                if (setterAccess.isFunctionCall) {
+                    writer.line("this.${setterAccess.name}($paramName);")
+                } else {
+                    writer.line("this.${setterAccess.name} = $paramName;")
+                }
             }
 
             for (initBlock in initBlocks) {

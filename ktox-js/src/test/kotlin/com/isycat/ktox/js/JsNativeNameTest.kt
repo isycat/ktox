@@ -399,14 +399,18 @@ class JsNativeNameTest {
             """
             import com.isycat.ktox.annotations.NativeName
 
-            class Cat(
+            class TestCatOwooOo(
                 @get:NativeName("GetCatName")
                 @set:NativeName("SetCatName")
                 var name: String,
-            )
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
 
             fun main() {
-                val tc = Cat("teacup").also {
+                val tc = TestCatOwooOo("teacup").also {
                     it.name = "teacup"
                     println(it.name)
                 }
@@ -417,12 +421,74 @@ class JsNativeNameTest {
             js,
             """
             function main() {
-                const tc = (() => { const it = new Cat("teacup"); ((it) => {
+                const tc = (() => { const it = new TestCatOwooOo("teacup"); ((it) => {
                     it.SetCatName("teacup");
                     console.log(it.GetCatName());
                 })(it); return it; })();
             }
             """.trimIndent().trim(),
         )
+    }
+
+    @Test
+    fun `NativeName constructor init emits setter call not field assign`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class TestCatOwooOo(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class TestCatOwooOo {
+                constructor(name) {
+                    this.SetCatName(name);
+                }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `NativeName in also inside sequenceOf all resolves correctly`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class TestCatOwooOo(
+                @get:NativeName("GetCatName")
+                @set:NativeName("SetCatName")
+                var name: String,
+            ) {
+                companion object {
+                    fun isCute(cat: TestCatOwooOo): Boolean = true
+                }
+            }
+
+            fun main() {
+                val allCute = sequenceOf(
+                    TestCatOwooOo("teacup").also {
+                        it.name = "teacup"
+                        println(it.name)
+                    }
+                ).all(TestCatOwooOo.Companion::isCute)
+                val allCute2 = sequenceOf(
+                    TestCatOwooOo("teacup")
+                ).all(TestCatOwooOo.Companion::isCute)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "it.SetCatName(\"teacup\")")
+        assertContains(js, "it.GetCatName()")
+        assertContains(js, ".every(")
     }
 }

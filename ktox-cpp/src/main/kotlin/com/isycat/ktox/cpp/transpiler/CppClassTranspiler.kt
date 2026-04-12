@@ -5,6 +5,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvePropertyAccess
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -98,9 +99,15 @@ object CppClassTranspiler : KtClassTranspiler {
 
         // Only val/var constructor parameters become member fields.
         // Plain constructor parameters (no val/var) are only used in the initializer list.
+        // Params whose setter is a NativeName function call don't get a backing field —
+        // the native API handles storage; the constructor initializes via the setter call.
         val ctorParams = cls.primaryConstructorParameters
         val fieldParams = ctorParams.filter { it.hasValOrVar() }
-        for (param in fieldParams) {
+        val (setterCallParams, plainFieldParams) = fieldParams.partition { param ->
+            val paramName = param.name ?: "_"
+            resolvePropertyAccess(param, paramName, null, isSetter = true, null).isFunctionCall
+        }
+        for (param in plainFieldParams) {
             val pName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
             val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
             writer.line("$pType $pName;")
@@ -160,9 +167,12 @@ object CppClassTranspiler : KtClassTranspiler {
         val initBlocks = body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
 
         // Constructor initializer list.
-        // All ctor params appear in the C++ parameter list; only val/var ones appear in the init list.
+        // All ctor params appear in the C++ parameter list; only plain val/var ones appear in the
+        // init list. Params with @set:NativeName function-call setters are initialized via body calls.
         // If there is a super-class, its constructor call is prepended to the init list.
-        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
+        val needsConstructor = ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() ||
+            initBlocks.isNotEmpty() || setterCallParams.isNotEmpty()
+        if (needsConstructor) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
@@ -170,7 +180,7 @@ object CppClassTranspiler : KtClassTranspiler {
                     "$pType $pName"
                 }
             val fieldInitList =
-                fieldParams.joinToString(", ") {
+                plainFieldParams.joinToString(", ") {
                     val pName = it.nativeName() ?: it.name ?: "_"
                     "$pName(${it.name ?: "_"})"
                 }
@@ -190,7 +200,8 @@ object CppClassTranspiler : KtClassTranspiler {
                 listOfNotNull(superInit.takeIf { it.isNotEmpty() }, fieldInitList.takeIf { it.isNotEmpty() })
             val initList = initParts.joinToString(", ")
             writer.line()
-            if (initBlocks.isNotEmpty()) {
+            val needsBody = initBlocks.isNotEmpty() || setterCallParams.isNotEmpty()
+            if (needsBody) {
                 val ctorHeader =
                     if (ctorParams.isNotEmpty()) {
                         if (initList.isNotEmpty()) "$name($paramList) : $initList" else "$name($paramList)"
@@ -198,6 +209,11 @@ object CppClassTranspiler : KtClassTranspiler {
                         "$name()"
                     }
                 writer.beginBlock(ctorHeader)
+                for (param in setterCallParams) {
+                    val paramName = param.name ?: "_"
+                    val setterAccess = resolvePropertyAccess(param, paramName, null, isSetter = true, null)
+                    writer.line("this->${setterAccess.name}($paramName);")
+                }
                 for (initBlock in initBlocks) {
                     val blockBody = initBlock.body as? KtBlockExpression ?: continue
                     expr.transpileBlock(blockBody, context)

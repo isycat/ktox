@@ -5,6 +5,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.resolvePropertyAccess
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -79,12 +80,15 @@ object LuaClassTranspiler : KtClassTranspiler {
             } else {
                 writer.line("---@class $name")
             }
-            // @field for constructor params with val/var
+            // @field for constructor params with val/var (skip params accessed via native function calls)
             val ctor = cls.primaryConstructor
             val ctorParams = ctor?.valueParameters ?: emptyList()
             for (param in ctorParams) {
                 if (param.hasValOrVar()) {
-                    val fieldName = resolveNativeName(param, param.name ?: "") ?: param.name ?: continue
+                    val paramName = param.name ?: continue
+                    val getterAccess = resolvePropertyAccess(param, paramName, null, isSetter = false, null)
+                    if (getterAccess.isFunctionCall) continue
+                    val fieldName = getterAccess.name
                     val luaType = LuaFileTranspiler.kotlinTypeToLuaLs(param.typeReference?.text)
                     writer.line("---@field $fieldName $luaType")
                 }
@@ -139,8 +143,13 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Property backing fields from constructor parameters
         for (param in ctorParams) {
             if (param.hasValOrVar()) {
-                val nativeName = resolveNativeName(param, param.name ?: "") ?: param.name
-                writer.line("self.$nativeName = ${param.name}")
+                val paramName = param.name ?: continue
+                val setterAccess = resolvePropertyAccess(param, paramName, null, isSetter = true, null)
+                if (setterAccess.isFunctionCall) {
+                    writer.line("self:${setterAccess.name}($paramName)")
+                } else {
+                    writer.line("self.${setterAccess.name} = $paramName")
+                }
             }
         }
 

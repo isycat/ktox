@@ -6,7 +6,6 @@ import com.isycat.dota.panorama.DollarStatic
 import com.isycat.dota.panorama.Panel
 import com.isycat.ktox.annotations.KtoxLibrarySource
 import com.isycat.ktox.annotations.NativeName
-import com.isycat.ktox.dota.lib.panorama.Cat.Companion.isCute
 import com.isycat.ktox.js.Js
 
 /*
@@ -105,16 +104,6 @@ private fun Panel.collectMatchingChildren(
     }
 }
 
-class Cat (
-    @get:NativeName("GetCatName")
-    @set:NativeName("SetCatName")
-    var name: String,
-) {
-    companion object {
-        fun isCute(cat: Cat): Boolean = true
-    }
-}
-
 /**
  * Parses a single selector segment (no combinators) and applies it: collects all
  * panels from [sources] that have matching children, returning the matched set.
@@ -160,20 +149,6 @@ private fun applySegment(
                 }
             }
         }
-    }
-
-    val allCute = sequenceOf(
-        Cat("teacup").also {
-            it.name = "teacup"
-            println(it.name)
-        }
-    ).all(::isCute)
-    val allCute2 = sequenceOf(
-        Cat("teacup")
-    ).all(::isCute)
-    val tc = Cat("teacup").also {
-        it.name = "teacup"
-        println(it.name)
     }
 
     val result = mutableListOf<Panel>()
