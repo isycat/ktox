@@ -20,6 +20,7 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -257,6 +258,7 @@ class JsExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -492,6 +494,22 @@ class JsExpressionTranspiler(
         writer.line("/* unsupported: ${e::class.simpleName} */")
         return ""
     }
+
+    override fun transpileBoundCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val thisRef = receiverAlias ?: "this"
+        return "(..._args) => $thisRef.$name(..._args)"
+    }
+
+    override fun transpileExplicitReceiverCallableReference(
+        e: KtCallableReferenceExpression,
+        receiver: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "(..._args) => $receiver.$name(..._args)"
 
     override fun transpileConstant(
         constantExpression: KtConstantExpression,
@@ -898,6 +916,9 @@ class JsExpressionTranspiler(
             regularArgs.joinToString(", ") {
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
+        // True when the call site passes a callable reference or a plain function value as
+        // a positional (non-lambda) argument — e.g. `all(::isCute)` or `filter(Cat::isCute)`.
+        val hasFuncArg: Boolean = trailingLambda == null && regularArgs.isNotEmpty()
 
         fun lambdaStr(
             paramOverride: String? = null,
@@ -924,6 +945,24 @@ class JsExpressionTranspiler(
             }
             return "($jsParams) => {\n$innerWriter${writer.indentOf(writer.currentIndent)}}"
         }
+
+        /**
+         * Returns the predicate/mapper expression for higher-order functions.
+         *
+         * When the call has a trailing lambda (most common Kotlin style), renders it as
+         * an arrow-function via [lambdaStr].  When the argument is a callable reference
+         * or a plain function value ([hasFuncArg] is true, e.g. `all(::isCute)`), returns
+         * the already-transpiled [args] string directly — e.g. `Cat.isCute`.
+         * This ensures that constructs like `sequenceOf(Cat()).all(::isCute)` correctly
+         * emit `KtoxSequence.of([new Cat()]).every(Cat.isCute)` rather than `.every()`.
+         *
+         * Note: [implicitReturn] only applies to trailing-lambda path; it has no effect
+         * when [hasFuncArg] is true (callable ref is passed through as-is).
+         */
+        fun funcExpr(
+            paramOverride: String? = "it",
+            implicitReturn: Boolean = true,
+        ): String = if (trailingLambda != null) lambdaStr(paramOverride, implicitReturn) else args
 
         return when (funcName) {
             // Scope functions
@@ -959,15 +998,15 @@ class JsExpressionTranspiler(
 
             // Collection operations
             "forEach" -> {
-                "$receiver.forEach(${lambdaStr("it")})"
+                "$receiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
             "map" -> {
-                "$receiver.map(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.map(${funcExpr("it")})"
             }
 
             "filter" -> {
-                "$receiver.filter(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.filter(${funcExpr("it")})"
             }
 
             "filterNotNull" -> {
@@ -975,36 +1014,32 @@ class JsExpressionTranspiler(
             }
 
             "mapNotNull" -> {
-                "$receiver.map(${lambdaStr("it", implicitReturn = true)}).filter((it) => it != null)"
+                "$receiver.map(${funcExpr("it")}).filter((it) => it != null)"
             }
 
             "any" -> {
-                if (trailingLambda !=
-                    null
-                ) {
-                    "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                } else {
-                    "$receiver.length > 0"
+                when {
+                    trailingLambda != null -> "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "$receiver.some($args)"
+                    else -> "$receiver.length > 0"
                 }
             }
 
             "all" -> {
-                "$receiver.every(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.every(${funcExpr("it")})"
             }
 
             "none" -> {
-                if (trailingLambda !=
-                    null
-                ) {
-                    "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                } else {
-                    "$receiver.length === 0"
+                when {
+                    trailingLambda != null -> "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "!$receiver.some($args)"
+                    else -> "$receiver.length === 0"
                 }
             }
 
             "count" -> {
-                if (trailingLambda != null) {
-                    "$receiver.filter(${lambdaStr("it", implicitReturn = true)}).length"
+                if (trailingLambda != null || hasFuncArg) {
+                    "$receiver.filter(${funcExpr("it")}).length"
                 } else {
                     "$receiver.length"
                 }
@@ -1019,27 +1054,27 @@ class JsExpressionTranspiler(
             }
 
             "first" -> {
-                if (trailingLambda != null) {
-                    "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+                if (trailingLambda != null || hasFuncArg) {
+                    "$receiver.find(${funcExpr("it")})"
                 } else {
                     "$receiver[0]"
                 }
             }
 
             "last" -> {
-                if (trailingLambda != null) {
-                    "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+                if (trailingLambda != null || hasFuncArg) {
+                    "$receiver.findLast(${funcExpr("it")})"
                 } else {
                     "$receiver[$receiver.length - 1]"
                 }
             }
 
             "find" -> {
-                "$receiver.find(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.find(${funcExpr("it")})"
             }
 
             "findLast" -> {
-                "$receiver.findLast(${lambdaStr("it", implicitReturn = true)})"
+                "$receiver.findLast(${funcExpr("it")})"
             }
 
             "sorted" -> {
@@ -1047,16 +1082,13 @@ class JsExpressionTranspiler(
             }
 
             "sortedWith" -> {
-                "[...$receiver].sort(${lambdaStr("a, b", implicitReturn = true)})"
+                val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
+                "[...$receiver].sort($comparator)"
             }
 
             "sortedBy" -> {
-                "[...$receiver].sort((a, b) => (${
-                    lambdaStr(
-                        "it",
-                        implicitReturn = true,
-                    )
-                })(a) < (${lambdaStr("it", implicitReturn = true)})(b) ? -1 : 1)"
+                val key = funcExpr("it")
+                "[...$receiver].sort((a, b) => ($key)(a) < ($key)(b) ? -1 : 1)"
             }
 
             "reversed" -> {

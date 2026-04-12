@@ -23,6 +23,7 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -195,6 +196,7 @@ class CppExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -459,6 +461,26 @@ class CppExpressionTranspiler(
         }
         writer.line("/* unsupported: ${e::class.simpleName} */")
         return ""
+    }
+
+    override fun transpileBoundCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val thisRef = receiverAlias ?: "this"
+        val sep = if (thisRef == "this") "->" else "."
+        return "[this](auto it){ return ${thisRef}${sep}$name(it); }"
+    }
+
+    override fun transpileExplicitReceiverCallableReference(
+        e: KtCallableReferenceExpression,
+        receiver: String,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val sep = if (receiver == "this") "->" else "."
+        return "[&](auto it){ return $receiver${sep}$name(it); }"
     }
 
     override fun transpileConstant(
