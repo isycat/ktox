@@ -105,7 +105,11 @@ private fun Panel.collectMatchingChildren(
     }
 }
 
-class Cat {
+class Cat (
+    @get:NativeName("GetCatName")
+    @set:NativeName("SetCatName")
+    var name: String,
+) {
     companion object {
         fun isCute(cat: Cat): Boolean = true
     }
@@ -158,7 +162,19 @@ private fun applySegment(
         }
     }
 
-    sequenceOf(Cat()).all(::isCute)
+    val allCute = sequenceOf(
+        Cat("teacup").also {
+            it.name = "teacup"
+            println(it.name)
+        }
+    ).all(::isCute)
+    val allCute2 = sequenceOf(
+        Cat("teacup")
+    ).all(::isCute)
+    val tc = Cat("teacup").also {
+        it.name = "teacup"
+        println(it.name)
+    }
 
     val result = mutableListOf<Panel>()
     for (panel in sources) {
