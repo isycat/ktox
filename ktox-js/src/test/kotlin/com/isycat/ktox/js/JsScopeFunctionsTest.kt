@@ -58,9 +58,9 @@ class JsScopeFunctionsTest {
             js,
             """
             function test() {
-                const m = (() => { const it = new Msg("hi"); (it) => {
+                const m = (() => { const it = new Msg("hi"); ((it) => {
                     console.log(it.text);
-                }(it); return it; })();
+                })(it); return it; })();
             }
             """.trimIndent().trim(),
         )
@@ -82,9 +82,9 @@ class JsScopeFunctionsTest {
             js,
             """
             function test() {
-                const m = (() => { const msg = new Msg("hi"); (msg) => {
+                const m = (() => { const msg = new Msg("hi"); ((msg) => {
                     console.log(msg.text);
-                }(msg); return msg; })();
+                })(msg); return msg; })();
             }
             """.trimIndent().trim(),
         )

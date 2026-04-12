@@ -417,10 +417,10 @@ class JsNativeNameTest {
             js,
             """
             function main() {
-                const tc = (() => { const it = new Cat("teacup"); (it) => {
+                const tc = (() => { const it = new Cat("teacup"); ((it) => {
                     it.SetCatName("teacup");
                     console.log(it.GetCatName());
-                }(it); return it; })();
+                })(it); return it; })();
             }
             """.trimIndent().trim(),
         )

@@ -975,12 +975,12 @@ class JsExpressionTranspiler(
                 val params = trailingLambda?.valueParameters ?: emptyList()
                 val paramName = params.firstOrNull()?.name ?: "it"
                 val lambda = lambdaStr(paramName)
-                "(() => { const $paramName = $receiver; $lambda($paramName); return $paramName; })()"
+                "(() => { const $paramName = $receiver; ($lambda)($paramName); return $paramName; })()"
             }
 
             "apply" -> {
                 val lambda = lambdaStr("self")
-                "(() => { const self = $receiver; $lambda(self); return self; })()"
+                "(() => { const self = $receiver; ($lambda)(self); return self; })()"
             }
 
             "run" -> {
