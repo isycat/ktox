@@ -483,6 +483,17 @@ abstract class KtFileTranspiler(
                 if (decl is KtClassOrObject) {
                     for (member in decl.declarations) {
                         if (member is KtNamedDeclaration && member.name == name) return member
+                        // Also scan one level deeper for companion object / nested object members.
+                        // This ensures bare names like `::isCute` resolve when `isCute` is defined
+                        // inside a companion object in the same source file (even without an explicit
+                        // import).
+                        if (member is KtClassOrObject) {
+                            for (innerMember in member.declarations) {
+                                if (innerMember is KtNamedDeclaration && innerMember.name == name) {
+                                    return innerMember
+                                }
+                            }
+                        }
                     }
                     for (param in decl.primaryConstructorParameters) {
                         if (param.name == name) return param

@@ -190,4 +190,78 @@ class TranspilerJsSequenceTest {
             """.trimIndent()
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Callable-reference arguments (e.g. all(::isCute), filter(Cat::isCute))
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `all with callable reference emits every with function value — not empty every`() {
+        val js = transpileSource(
+            """
+            class Cat {
+                companion object {
+                    fun isCute(cat: Cat): Boolean = true
+                }
+            }
+            fun test(cats: List<Cat>): Boolean = sequenceOf(Cat()).all(::isCute)
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(cats) {
+                return KtoxSequence.of([new Cat()]).every(Cat.isCute);
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `filter with callable reference emits filter with function value`() {
+        val js = transpileSource(
+            """
+            class Cat {
+                companion object {
+                    fun isCute(cat: Cat): Boolean = true
+                }
+            }
+            fun test(items: List<Cat>): List<Cat> = items.filter(::isCute)
+            """.trimIndent()
+        )
+        assertContains(
+            js,
+            """
+            function test(items) {
+                return items.filter(Cat.isCute);
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `any with callable reference emits some with function value`() {
+        val js = transpileSource(
+            """
+            class Cat {
+                companion object {
+                    fun isCute(cat: Cat): Boolean = true
+                }
+            }
+            fun test(items: List<Cat>): Boolean = items.any(::isCute)
+            """.trimIndent()
+        )
+        assertContains(js, "items.some(Cat.isCute)")
+    }
+
+    @Test
+    fun `map with callable reference emits map with function value`() {
+        val js = transpileSource(
+            """
+            fun toLen(s: String): Int = s.length
+            fun test(items: List<String>): List<Int> = items.map(::toLen)
+            """.trimIndent()
+        )
+        assertContains(js, "items.map(toLen)")
+    }
 }
