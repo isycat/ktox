@@ -108,9 +108,12 @@ class KotlinToJsTranspiler(
         /**
          * Scans [parsedFiles] and returns the set of JS companion library names needed at
          * runtime by the transpiled code.  Does not require a transpiler instance.
+         *
+         * `ktox_panorama` is always included — Panorama panel-binding helpers must be
+         * deployed alongside every transpiled build regardless of source content.
          */
         fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
-            val libs = mutableSetOf<String>()
+            val libs = mutableSetOf("ktox_panorama")
             for (ktFile in parsedFiles) {
                 val text = ktFile.text
                 if (text.contains(".asSequence()") ||
