@@ -1496,6 +1496,53 @@ class JsExpressionTranspiler(
         return "$receiver.${setter.name}($getterExpr $op $rhsStr)"
     }
 
+    /**
+     * Emits a JS getter call for a bare property read with `@get:NativeName`.
+     * Example: `acceptsfocus` (in class body)  →  `this.BAcceptsFocus()`
+     */
+    override fun transpileBarePropertyFunctionRead(
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "this.${access.name}()"
+
+    /**
+     * Emits a JS setter call for a bare property assignment with `@set:NativeName`.
+     * Example: `acceptsfocus = true` (in class body)  →  `this.SetAcceptsFocus(true)`
+     */
+    override fun transpileBareMemberPropertyFunctionAssignment(
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String = "this.${setter.name}(${asExpression(rhs, context)})"
+
+    /**
+     * Emits a JS read–modify–write setter call for a bare compound assignment with `@set:NativeName`.
+     * Example: `acceptsfocus += x` (in class body)  →  `this.SetAcceptsFocus(this.BAcceptsFocus() + x)`
+     */
+    override fun transpileCompoundAssignWithBareSetter(
+        leftExpr: KtNameReferenceExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val getterExpr = if (getter.isFunctionCall) "this.${getter.name}()" else "this.${getter.name}"
+        val rhsStr = asExpression(rhs, context)
+        val op =
+            when (token) {
+                KtTokens.PLUSEQ -> "+"
+                KtTokens.MINUSEQ -> "-"
+                KtTokens.MULTEQ -> "*"
+                KtTokens.DIVEQ -> "/"
+                KtTokens.PERCEQ -> "%"
+                else -> token.toString().removeSuffix("=")
+            }
+        return "this.${setter.name}($getterExpr $op $rhsStr)"
+    }
+
     private fun buildCallArgList(
         call: KtCallExpression,
         context: TranspilerContext,

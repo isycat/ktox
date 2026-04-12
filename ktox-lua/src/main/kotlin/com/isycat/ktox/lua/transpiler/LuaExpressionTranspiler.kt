@@ -413,6 +413,65 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * Emits a Lua getter call for a bare property read with `@get:NativeName`.
+     * Example: `acceptsfocus` (in class body)  →  `self:BAcceptsFocus()`
+     */
+    override fun transpileBarePropertyFunctionRead(
+        expression: KtNameReferenceExpression,
+        access: PropertyAccessInfo,
+        context: TranspilerContext,
+    ): String = "self:${access.name}()"
+
+    /**
+     * Emits a Lua setter call for a bare property assignment with `@set:NativeName`.
+     * Example: `acceptsfocus = true` (in class body)  →  `self:SetAcceptsFocus(true)`
+     */
+    override fun transpileBareMemberPropertyFunctionAssignment(
+        leftExpr: KtNameReferenceExpression,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String = "self:${setter.name}(${asExpression(rhs, context)})"
+
+    /**
+     * Emits a Lua read–modify–write setter call for a bare compound assignment with `@set:NativeName`.
+     * Example: `health += 25` (in class body)  →  `self:SetHealth(self:GetHealth() + 25)`
+     */
+    override fun transpileCompoundAssignWithBareSetter(
+        leftExpr: KtNameReferenceExpression,
+        getter: PropertyAccessInfo,
+        setter: PropertyAccessInfo,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val getterExpr = if (getter.isFunctionCall) "self:${getter.name}()" else "self.${getter.name}"
+        val rhsStr = asExpression(rhs, context)
+
+        val newVal =
+            when (token) {
+                KtTokens.PLUSEQ -> {
+                    when {
+                        rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
+                            "ktox_mapPlus($getterExpr, $rhsStr)"
+                        }
+                        rhs.isMapConstructor -> "ktox_mapPlus($getterExpr, $rhsStr)"
+                        rhs.isListConstructor -> "ktox_plus($getterExpr, $rhsStr)"
+                        rhs is KtStringTemplateExpression -> "$getterExpr .. $rhsStr"
+                        else -> "$getterExpr + $rhsStr"
+                    }
+                }
+                KtTokens.MINUSEQ -> "$getterExpr - $rhsStr"
+                KtTokens.MULTEQ -> "$getterExpr * $rhsStr"
+                KtTokens.DIVEQ -> "$getterExpr / $rhsStr"
+                KtTokens.PERCEQ -> "$getterExpr % $rhsStr"
+                else -> "$getterExpr ${token.toString().removeSuffix("=")} $rhsStr"
+            }
+
+        return "self:${setter.name}($newVal)"
+    }
+
+    /**
      * Transpiles a `null` literal.
      * Example: `null` -> `nil`
      */

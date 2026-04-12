@@ -389,4 +389,61 @@ class TranspilerNativeNameTest {
         assertContains(cpp, "b.GetHealth()")
         assertFalse(cpp.contains("b.health"), "Should not access health field directly in lambda")
     }
+
+    @Test
+    fun `get and set NativeName on constructor param uses getter and setter calls in C++`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                open class Panel(
+                    @get:NativeName("BAcceptsFocus")
+                    @set:NativeName("SetAcceptsFocus")
+                    open var acceptsfocus: Boolean? = null,
+                )
+
+                class GoodDayHud : Panel() {
+                    fun onLoad() {
+                        acceptsfocus = true
+                        val focusval = acceptsfocus
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(cpp, "this->SetAcceptsFocus(true)")
+        assertContains(cpp, "this->BAcceptsFocus()")
+        assertFalse(cpp.contains("acceptsfocus ="), "Should not assign field directly in method body")
+    }
+
+    @Test
+    fun `get and set NativeName on body property uses getter and setter calls in C++`() {
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                class Entity {
+                    @get:NativeName("GetHealth")
+                    @set:NativeName("SetHealth")
+                    var health: Int = 100
+
+                    fun useHealth() {
+                        health = 200
+                        val h = health
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(cpp, "this->SetHealth(200)")
+        assertContains(cpp, "this->GetHealth()")
+    }
 }

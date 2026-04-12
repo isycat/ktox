@@ -271,4 +271,127 @@ class JsNativeNameTest {
         assertContains(js, "b.GetHealth()")
         assertFalse(js.contains("b.health"), "Should use GetHealth() inside lambda")
     }
+
+    @Test
+    fun `get and set NativeName on source constructor param uses getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Panel(
+                @get:NativeName("BAcceptsFocus")
+                @set:NativeName("SetAcceptsFocus")
+                open var acceptsfocus: Boolean? = null,
+            )
+
+            class GoodDayHud : Panel() {
+                fun onLoad() {
+                    acceptsfocus = true
+                    val focusval = acceptsfocus
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class GoodDayHud extends Panel {
+                onLoad() {
+                    this.SetAcceptsFocus(true);
+                    const focusval = this.BAcceptsFocus();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `get and set NativeName on source body property uses getter and setter calls`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Entity {
+                @get:NativeName("GetHealth")
+                @set:NativeName("SetHealth")
+                var health: Int = 100
+
+                fun useHealth() {
+                    health = 200
+                    val h = health
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class Entity {
+                useHealth() {
+                    this.SetHealth(200);
+                    const h = this.GetHealth();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+        assertFalse(js.contains("this.health ="), "Should not assign field directly")
+        assertFalse(js.contains("= this.health"), "Should not read field directly")
+    }
+
+    @Test
+    fun `get NativeName only on source constructor param uses getter call for reads`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Widget(
+                @get:NativeName("IsVisible")
+                open var visible: Boolean = true,
+            )
+
+            class MyWidget : Widget() {
+                fun check() {
+                    val v = visible
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            class MyWidget extends Widget {
+                check() {
+                    const v = this.IsVisible();
+                }
+            }
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `local variable with same name as NativeName property is not intercepted`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Widget(
+                @get:NativeName("IsVisible")
+                @set:NativeName("SetVisible")
+                open var visible: Boolean = true,
+            )
+
+            fun process(visible: Boolean) {
+                val x = visible
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function process(visible) {
+                const x = visible;
+            }
+            """.trimIndent().trim(),
+        )
+    }
 }

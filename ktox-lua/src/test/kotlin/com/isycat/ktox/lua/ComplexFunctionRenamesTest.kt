@@ -82,7 +82,7 @@ class ComplexFunctionRenamesTest {
             function Potato:new()
                 local self = setmetatable({}, Potato)
                 self.name = nil
-                self.name = "Potato"
+                self:SetName("Potato")
                 self._address = ""
                 return self
             end
