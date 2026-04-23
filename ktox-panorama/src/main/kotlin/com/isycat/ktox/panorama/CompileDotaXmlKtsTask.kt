@@ -15,7 +15,6 @@ import org.gradle.api.tasks.TaskAction
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
-import java.nio.file.Path
 
 /**
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
@@ -450,46 +449,55 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
         fun resolveSassCompileFunction(): Pair<AutoCloseable, (File) -> String> {
             var compiler = createBundledSassCompilerWithRecovery()
             var closed = false
+            val compilerLock = Any()
 
             val handle =
                 AutoCloseable {
-                    if (!closed) {
-                        closed = true
-                        compiler.close()
+                    synchronized(compilerLock) {
+                        if (!closed) {
+                            closed = true
+                            compiler.close()
+                        }
                     }
                 }
 
             val compile: (File) -> String = { file ->
-                if (closed) {
-                    throw IllegalStateException("Sass compiler has already been closed")
-                }
+                synchronized(compilerLock) {
+                    if (closed) {
+                        throw IllegalStateException("Sass compiler has already been closed")
+                    }
 
-                try {
-                    compiler.compileFile(file).css
-                } catch (failure: Throwable) {
-                    if (!deleteBrokenBundledSassExecutableDir(failure)) throw failure
+                    try {
+                        compiler.compileFile(file).css
+                    } catch (failure: Throwable) {
+                        if (!deleteBrokenBundledSassExecutableDir(failure)) throw failure
 
-                    val previousCompiler = compiler
-                    runCatching { previousCompiler.close() }
-                    compiler = createBundledSassCompilerWithRecovery()
-                    compiler.compileFile(file).css
+                        val previousCompiler = compiler
+                        val closeFailure = runCatching { previousCompiler.close() }.exceptionOrNull()
+                        compiler =
+                            runCatching { createBundledSassCompilerWithRecovery(allowRecovery = false) }
+                                .getOrElse { recreateFailure ->
+                                    if (closeFailure != null) recreateFailure.addSuppressed(closeFailure)
+                                    throw recreateFailure
+                                }
+                        compiler.compileFile(file).css
+                    }
                 }
             }
 
             return Pair(handle, compile)
         }
 
-        private fun createBundledSassCompilerWithRecovery() =
+        private fun createBundledSassCompilerWithRecovery(allowRecovery: Boolean = true) =
             runCatching { SassCompilerFactory.bundled() }
                 .recoverCatching { failure ->
-                    if (!deleteBrokenBundledSassExecutableDir(failure)) throw failure
+                    if (!allowRecovery || !deleteBrokenBundledSassExecutableDir(failure)) throw failure
                     SassCompilerFactory.bundled()
                 }.getOrThrow()
 
         internal fun deleteBrokenBundledSassExecutableDir(failure: Throwable): Boolean {
             val dir = extractBundledSassExecutableDir(failure) ?: return false
-            val dirPath = runCatching { dir.toPath().toAbsolutePath().normalize() }.getOrNull() ?: return false
-            if (!isBundledProviderTempPath(dirPath)) return false
+            if (!isBundledProviderTempPath(dir)) return false
             if (!dir.exists()) return true
             return runCatching { dir.deleteRecursively() }.getOrDefault(false)
         }
@@ -515,8 +523,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             return File(rawPath)
         }
 
-        internal fun isBundledProviderTempPath(path: Path): Boolean {
-            val normalizedPath = path.toAbsolutePath().normalize()
+        internal fun isBundledProviderTempPath(file: File): Boolean {
+            val normalizedPath =
+                runCatching { file.toPath().toAbsolutePath().normalize() }.getOrNull()
+                    ?: return false
             val tmpPath =
                 runCatching {
                     File(System.getProperty("java.io.tmpdir")).toPath().toAbsolutePath().normalize()

@@ -36,7 +36,7 @@ kotlin {
 }
 
 tasks.named<Test>("test") {
-    useJUnit()
+    useJUnitPlatform()
 }
 
 tasks.register<Exec>("docs") {
