@@ -150,17 +150,17 @@ function ktoxFindChild(parent, tag, id, cls, index, tagIndex) {
  * earlier-listed classes are considered more identifying.  A full match (all
  * tokens present) always outranks any partial match.
  *
- * Returns null (not []) when parent is null/undefined — null signals
- * "parent not found" and is distinct from "no matching children" ([]).
+ * Always returns an array (never null); returns [] when parent is null/undefined
+ * or when no children match.
  *
  * @param {Panel|null|undefined} parent  The parent panel to search.
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
  * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
  * @param {string|null} [cls]            Optional CSS classes for disambiguation (weighted partial match).
- * @returns {Panel[]|null}               Filtered array of children, or null if parent is null.
+ * @returns {Panel[]}                    Filtered array of matching children (may be empty).
  */
 function ktoxFindChildren(parent, tag, id, cls) {
-    if (parent == null) return null;
+    if (parent == null) return [];
     var children = parent.Children();
     var n = children.length;
     var candidates = [];
