@@ -42,6 +42,10 @@ class KotlinToJsPlugin : Plugin<Project> {
                         (mainSourceSet.extensions.findByName("kotlin") as? org.gradle.api.file.SourceDirectorySet)
                             ?.srcDirs
                     task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
+                    // Include the project's own compiled classes so transpilation can
+                    // load/instantiate project types (e.g. annotation-driven views) at
+                    // transpile time without extra consumer build-script wiring.
+                    task.classpath.from(mainSourceSet.output.classesDirs)
                     task.classpath.from(mainSourceSet.compileClasspath)
                 }
             }
