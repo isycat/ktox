@@ -470,4 +470,32 @@ class TranspilerNativeNameTest {
             """.trimIndent().trim(),
         )
     }
+
+    @Test
+    fun `plain constructor parameter is NOT confused with a same-named getter on an imported class`() {
+        // Regression: `val hero: CScriptHeroList` (plain property, no @NativeName) was being
+        // incorrectly treated as `GetHero()` because the last-resort import scan matched the
+        // `getHero()` method on the imported CScriptHeroList class.  The bare name `hero` must
+        // remain a plain field access, not `this->GetHero()`.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                class HeroStats(val hero: CScriptHeroList) {
+                    fun getPotato(): String {
+                        return hero.potato
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            cpp,
+            "hero.GetPotato()",
+        )
+        assertFalse(cpp.contains("GetHero()"), "hero is a plain val — GetHero() must never appear, got:\n$cpp")
+    }
 }

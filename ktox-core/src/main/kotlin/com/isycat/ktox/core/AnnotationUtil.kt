@@ -865,6 +865,13 @@ fun resolveNativeName(
                     return getterNativeName.substringBefore('(')
                 }
             }
+
+            // PSI source declaration found but carries no @NativeName annotation: this symbol
+            // is a plain field, not a native-accessor.  Return null immediately so we do NOT
+            // fall through to the last-resort import scan, which would incorrectly match
+            // properties like `val hero: Foo` to `getHero()` / `isHero()` methods on imported
+            // classes that happen to share the same name pattern.
+            return null
         } else if (resolved is KtNamedFunction || resolved is KtClass ||
             resolved is org.jetbrains.kotlin.psi.KtParameter
         ) {

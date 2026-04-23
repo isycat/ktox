@@ -423,6 +423,53 @@ class TranspilerNativeNameExternalTest {
     }
 
     @Test
+    fun `plain constructor parameter is NOT confused with a same-named getter on an imported class`() {
+        // Regression: `val hero: CScriptHeroList` (plain property, no @NativeName) was being
+        // incorrectly treated as `GetHero()` because the last-resort import scan matched the
+        // `getHero()` method on the imported CScriptHeroList class.  The bare name `hero` must
+        // remain a plain field access (`self.hero`), not a function call (`self:GetHero()`).
+        val lua = transpileSource(
+            """
+            import game.CScriptHeroList
+            class HeroStats(val hero: CScriptHeroList) {
+                fun getPotato(): String {
+                    return hero.potato
+                }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(
+            lua.contains("self.hero:GetPotato()"),
+            "hero is a plain val — must be self.hero:GetPotato(), not self:GetHero():GetPotato()\nGot:\n$lua",
+        )
+        assertFalse(lua.contains("GetHero()"), "hero is a plain val — GetHero() must never appear, got:\n$lua")
+    }
+
+    @Test
+    fun `plain constructor parameter of classpath type used bare in class body is plain field access`() {
+        // A plain `val hero: Base` with no @NativeName must transpile bare `hero` inside the
+        // class body to `self.hero` — not to `self:GetHero()` or any other function call.
+        val lua = transpileSource(
+            """
+            import lua.Base
+            class HeroStats(val hero: Base) {
+                fun getHealth(): Int {
+                    return hero.health
+                }
+            }
+            """.trimIndent(),
+        )
+        assertTrue(
+            lua.contains("self.hero:GetHealth()"),
+            "Expected self.hero:GetHealth() — hero is a plain field, health has @get:NativeName\nGot:\n$lua",
+        )
+        assertFalse(
+            lua.contains("self:"),
+            "self: (function call on implicit receiver) must never appear for plain field\nGot:\n$lua",
+        )
+    }
+
+    @Test
     fun `NativeName on property call from classpath uses native name but meta af`() {
         val lua =
             transpileSource(
