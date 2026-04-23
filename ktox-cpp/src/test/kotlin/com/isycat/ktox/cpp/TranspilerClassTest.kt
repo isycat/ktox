@@ -377,4 +377,48 @@ class TranspilerClassTest {
             """.trimIndent(),
         )
     }
+
+    @Test
+    fun `bare access to custom-getter property inside class method routes through getter in C++`() {
+        // Regression guard: a property with a custom getter body must be accessed via
+        // this->getXxx() when read bare inside a class method — NOT via direct field access.
+        val cpp = transpileSource(
+            """
+            class Foo {
+                var counter: Int
+                    get() { return 0 }
+                    set(value) { println(value) }
+                val computed: Int get() = 42
+                fun test(): Int {
+                    val c = counter
+                    counter = 5
+                    val v = computed
+                    return c + v
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "this->getCounter()")
+        assertContains(cpp, "this->setCounter(5)")
+        assertContains(cpp, "this->getComputed()")
+        assertFalse(cpp.contains("this->counter"), "direct field read must not be emitted for a custom-getter property")
+    }
+
+    @Test
+    fun `plain property without getter or setter in class body is direct field access in C++`() {
+        // Plain properties must remain direct field access — not routed through getter/setter.
+        val cpp = transpileSource(
+            """
+            class Foo {
+                var plainProp: String = "hello"
+                fun test() {
+                    val p = plainProp
+                    plainProp = "world"
+                }
+            }
+            """.trimIndent(),
+        )
+        assertFalse(cpp.contains("getPlainProp()"), "getXxx() must not be emitted for a plain property")
+        assertFalse(cpp.contains("setPlainProp("), "setXxx() must not be emitted for a plain property")
+    }
 }

@@ -506,4 +506,97 @@ class TranspilerClassTest {
         assertContains(lua, "AddonInfo.getWelcomeMessage()")
         assertFalse(lua.contains("AddonInfo:getWelcomeMessage()"), "cross-file object method must NOT use colon syntax")
     }
+
+    @Test
+    fun `bare access to custom-getter property inside class method routes through getter`() {
+        // Regression guard: a property with a custom getter body must be accessed via
+        // self:getXxx() when read bare inside a class method — NOT via self.xxx (direct field).
+        val lua = transpileSource(
+            """
+            class Foo {
+                var counter: Int
+                    get() { return 0 }
+                    set(value) { println(value) }
+                val computed: Int get() = 42
+                fun test(): Int {
+                    val c = counter
+                    counter = 5
+                    val v = computed
+                    return c + v
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            function Foo:test()
+                local c = self:getCounter()
+                self:setCounter(5)
+                local v = self:getComputed()
+                return c + v
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("self.counter"), "direct field read must not be emitted for a custom-getter property")
+        assertFalse(lua.contains("self.counter ="), "direct field write must not be emitted for a custom-setter property")
+    }
+
+    @Test
+    fun `bare access to boolean custom-getter property inside class method routes through getter`() {
+        // Boolean properties with custom getter/setter bodies use getXxx()/setXxx() naming,
+        // exactly like non-boolean properties — there is no special isXxx() shortcut for
+        // source-defined custom getters (only @get:NativeName can produce isXxx names).
+        val lua = transpileSource(
+            """
+            class Foo {
+                var isActive: Boolean
+                    get() = false
+                    set(value) { println(value) }
+                fun test() {
+                    val a = isActive
+                    isActive = true
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            function Foo:test()
+                local a = self:getIsActive()
+                self:setIsActive(true)
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("self.isActive"), "direct field access must not be emitted for a boolean custom-getter property")
+    }
+
+    @Test
+    fun `plain property without getter or setter in class body is direct field access`() {
+        // Plain properties (no custom getter/setter body, no @NativeName) MUST remain direct
+        // field access — this is the counter-example that must never regress.
+        val lua = transpileSource(
+            """
+            class Foo {
+                var plainProp: String = "hello"
+                fun test() {
+                    val p = plainProp
+                    plainProp = "world"
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            function Foo:test()
+                local p = self.plainProp
+                self.plainProp = "world"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("self:getPlainProp()"), "getXxx() must not be emitted for a plain property")
+        assertFalse(lua.contains("self:setPlainProp("), "setXxx() must not be emitted for a plain property")
+    }
 }

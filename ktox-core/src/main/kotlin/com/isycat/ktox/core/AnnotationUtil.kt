@@ -1041,6 +1041,31 @@ fun resolvePropertyAccess(
         return PropertyAccessInfo(nativeName, false)
     }
 
+    // PSI source: a property with a custom getter/setter body is ALWAYS accessed via a
+    // generated function call — `getXxx()` for readers, `setXxx(v)` for writers.
+    // This mirrors what Kotlin compiles to on the JVM and is language-agnostic: every
+    // target language (Lua, C++, JS, …) that emits getter/setter bodies must call them
+    // at usage sites, not do direct field access.  Language modules decide *how* to
+    // render the call (e.g. `self:getXxx()` in Lua, `this->getXxx()` in C++); core
+    // decides *that* the call is needed.
+    //
+    // Note: extension properties (with a receiverTypeReference) are excluded because
+    // their getter bodies are free functions, not members that require an accessor call.
+    if (resolved is KtProperty && resolved.receiverTypeReference == null) {
+        val hasAccessorBody = if (isSetter) {
+            resolved.setter?.bodyExpression != null
+        } else {
+            resolved.getter?.bodyExpression != null
+        }
+        if (hasAccessorBody) {
+            val prefix = if (isSetter) "set" else "get"
+            return PropertyAccessInfo(
+                "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
+                isFunctionCall = true,
+            )
+        }
+    }
+
     val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)
     // Default: use the native name (if any) or original name, and it's a field access
     return PropertyAccessInfo(generalNativeName ?: name, false)
