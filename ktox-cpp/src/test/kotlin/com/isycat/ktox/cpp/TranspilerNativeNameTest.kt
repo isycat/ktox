@@ -492,11 +492,21 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        println("DEBUG_CPP_HERO_STATS:\n$cpp")
         assertContains(
             cpp,
-            "hero.GetPotato()",
+            """
+            class HeroStats {
+            public:
+                CScriptHeroList hero;
+
+                HeroStats(CScriptHeroList hero) : hero(hero) {}
+
+                std::string getPotato() {
+                    return hero.GetPotato();
+                }
+
+            };
+            """.trimIndent().trim(),
         )
-        assertFalse(cpp.contains("GetHero()"), "hero is a plain val — GetHero() must never appear, got:\n$cpp")
     }
 }

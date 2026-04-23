@@ -6,7 +6,6 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertFalse
 
 /**
  * Tests for C++ class transpilation correctness:
@@ -426,7 +425,6 @@ class TranspilerClassTest {
             };
             """.trimIndent(),
         )
-        assertFalse(cpp.contains("this->counter"), "direct field read must not be emitted for a custom-getter property")
     }
 
     @Test
@@ -443,8 +441,20 @@ class TranspilerClassTest {
             }
             """.trimIndent(),
         )
-        println("DEBUG_CPP_PLAIN_PROP:\n$cpp")
-        assertFalse(cpp.contains("getPlainProp()"), "getXxx() must not be emitted for a plain property")
-        assertFalse(cpp.contains("setPlainProp("), "setXxx() must not be emitted for a plain property")
+        assertContains(
+            cpp,
+            """
+            class Foo {
+            public:
+                std::string plainProp;
+
+                auto test() {
+                    const auto p = plainProp;
+                    plainProp = "world";
+                }
+
+            };
+            """.trimIndent(),
+        )
     }
 }

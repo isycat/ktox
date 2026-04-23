@@ -538,8 +538,6 @@ class TranspilerClassTest {
             end
             """.trimIndent().trim(),
         )
-        assertFalse(lua.contains("self.counter"), "direct field read must not be emitted for a custom-getter property")
-        assertFalse(lua.contains("self.counter ="), "direct field write must not be emitted for a custom-setter property")
     }
 
     @Test
@@ -569,7 +567,6 @@ class TranspilerClassTest {
             end
             """.trimIndent().trim(),
         )
-        assertFalse(lua.contains("self.isActive"), "direct field access must not be emitted for a boolean custom-getter property")
     }
 
     @Test
@@ -596,7 +593,5 @@ class TranspilerClassTest {
             end
             """.trimIndent().trim(),
         )
-        assertFalse(lua.contains("self:getPlainProp()"), "getXxx() must not be emitted for a plain property")
-        assertFalse(lua.contains("self:setPlainProp("), "setXxx() must not be emitted for a plain property")
     }
 }

@@ -438,12 +438,26 @@ class TranspilerNativeNameExternalTest {
             }
             """.trimIndent(),
         )
-        println("DEBUG_LUA_HERO_STATS_CSHL:\n$lua")
-        assertTrue(
-            lua.contains("self.hero:GetPotato()"),
-            "hero is a plain val — must be self.hero:GetPotato(), not self:GetHero():GetPotato()\nGot:\n$lua",
+        assertContains(
+            lua,
+            """
+            ---@class HeroStats
+            ---@field hero CScriptHeroList
+            HeroStats = {}
+            HeroStats.__index = HeroStats
+
+            function HeroStats:new(hero)
+                local self = setmetatable({}, HeroStats)
+                self.hero = hero
+                return self
+            end
+
+            ---@return string
+            function HeroStats:getPotato()
+                return self.hero:GetPotato()
+            end
+            """.trimIndent().trim(),
         )
-        assertFalse(lua.contains("GetHero()"), "hero is a plain val — GetHero() must never appear, got:\n$lua")
     }
 
     @Test
@@ -460,15 +474,25 @@ class TranspilerNativeNameExternalTest {
             }
             """.trimIndent(),
         )
-        println("DEBUG_LUA_HERO_STATS_BASE:\n$lua")
-        assertTrue(
-            lua.contains("self.hero:GetHealth()"),
-            "Expected self.hero:GetHealth() — hero is a plain field, health has @get:NativeName\nGot:\n$lua",
-        )
-        // The bug would produce self:SomeGetter():GetHealth() — check it doesn't happen.
-        assertFalse(
-            lua.contains("self:GetHealth()"),
-            "GetHealth() must be called on self.hero, not directly on self\nGot:\n$lua",
+        assertContains(
+            lua,
+            """
+            ---@class HeroStats
+            ---@field hero Base
+            HeroStats = {}
+            HeroStats.__index = HeroStats
+
+            function HeroStats:new(hero)
+                local self = setmetatable({}, HeroStats)
+                self.hero = hero
+                return self
+            end
+
+            ---@return number
+            function HeroStats:getHealth()
+                return self.hero:GetHealth()
+            end
+            """.trimIndent().trim(),
         )
     }
 
