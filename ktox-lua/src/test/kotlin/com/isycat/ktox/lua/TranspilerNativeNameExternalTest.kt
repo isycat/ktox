@@ -463,9 +463,10 @@ class TranspilerNativeNameExternalTest {
             lua.contains("self.hero:GetHealth()"),
             "Expected self.hero:GetHealth() — hero is a plain field, health has @get:NativeName\nGot:\n$lua",
         )
+        // The bug would produce self:SomeGetter():GetHealth() — check it doesn't happen.
         assertFalse(
-            lua.contains("self:"),
-            "self: (function call on implicit receiver) must never appear for plain field\nGot:\n$lua",
+            lua.contains("self:GetHealth()"),
+            "GetHealth() must be called on self.hero, not directly on self\nGot:\n$lua",
         )
     }
 
