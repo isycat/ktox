@@ -226,6 +226,7 @@ class DotaAddonPlugin : Plugin<Project> {
                     ?.findByName("main")
                     ?.let { mainSS ->
                         task.panoramaSourceDirectories.from(mainSS.allSource.srcDirs)
+                        task.panoramaCompileClasspath.from(mainSS.output.classesDirs)
                     }
                 // Same rationale as luaCompileClasspath above.
                 task.panoramaCompileClasspath.from(

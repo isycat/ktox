@@ -1,0 +1,52 @@
+package com.isycat.ktox.js
+
+import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
+import com.isycat.ktox.js.targets.v8.V8JsPlugin
+import org.gradle.api.tasks.SourceSetContainer
+import org.gradle.testfixtures.ProjectBuilder
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+class JsPluginClasspathWiringTest {
+    @Test
+    fun `kotlinToJs task classpath includes main output classes`() {
+        val project = ProjectBuilder.builder().build()
+        project.pluginManager.apply("java")
+        project.plugins.apply(KotlinToJsPlugin::class.java)
+
+        val mainSourceSet =
+            project.extensions
+                .getByType(SourceSetContainer::class.java)
+                .getByName("main")
+        val task = project.tasks.getByName("transpileKotlinToJs") as TranspileKotlinToJsTask
+
+        val classpathPaths = task.classpath.files.map { it.absolutePath }.toSet()
+        val outputClassPaths = mainSourceSet.output.classesDirs.files.map { it.absolutePath }.toSet()
+
+        assertTrue(
+            classpathPaths.containsAll(outputClassPaths),
+            "transpileKotlinToJs classpath must include main source set output classes",
+        )
+    }
+
+    @Test
+    fun `kotlinToV8Js task classpath includes main output classes`() {
+        val project = ProjectBuilder.builder().build()
+        project.pluginManager.apply("java")
+        project.plugins.apply(V8JsPlugin::class.java)
+
+        val mainSourceSet =
+            project.extensions
+                .getByType(SourceSetContainer::class.java)
+                .getByName("main")
+        val task = project.tasks.getByName("transpileKotlinToV8Js") as TranspileKotlinToJsTask
+
+        val classpathPaths = task.classpath.files.map { it.absolutePath }.toSet()
+        val outputClassPaths = mainSourceSet.output.classesDirs.files.map { it.absolutePath }.toSet()
+
+        assertTrue(
+            classpathPaths.containsAll(outputClassPaths),
+            "transpileKotlinToV8Js classpath must include main source set output classes",
+        )
+    }
+}
