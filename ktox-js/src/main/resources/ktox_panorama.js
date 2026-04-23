@@ -88,6 +88,14 @@ function ktoxFilterByClass(candidates, cls) {
  * earlier-listed classes are considered more identifying.  A full match (all
  * tokens present) always outranks any partial match.
  *
+ * Two index parameters are supported:
+ *  - index      Scoped index: zero-based position within the fully-filtered
+ *               (tag + id + cls) candidate set.  This is the primary selector.
+ *  - labelIndex Labelled index: zero-based position within the id-filtered
+ *               ("labelled") set, used as the final fallback when the scoped
+ *               index yields no result.  If id is null the labelled set is the
+ *               tag-filtered set.
+ *
  * Returns null when parent is null/undefined so callers can safely chain calls
  * without extra null guards.
  *
@@ -95,10 +103,11 @@ function ktoxFilterByClass(candidates, cls) {
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
  * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
  * @param {string|null} [cls]            Optional CSS classes for disambiguation (weighted partial match).
- * @param {number} [index=0]             Zero-based index into the final candidate set.
- * @returns {Panel|null}                 Matching child at the given index, or null.
+ * @param {number} [index=0]             Zero-based scoped index into the fully-filtered candidate set.
+ * @param {number} [labelIndex]          Zero-based labelled index into the id-filtered set (fallback).
+ * @returns {Panel|null}                 Matching child, or null.
  */
-function ktoxFindChild(parent, tag, id, cls, index) {
+function ktoxFindChild(parent, tag, id, cls, index, labelIndex) {
     if (parent == null) return null;
     if (index === undefined) index = 0;
     var children = parent.Children();
@@ -106,17 +115,20 @@ function ktoxFindChild(parent, tag, id, cls, index) {
     for (var i = 0; i < children.length; i++) {
         if (children[i].paneltype === tag) candidates.push(children[i]);
     }
+    var byLabel = candidates;
     if (candidates.length > 1 && id != null) {
         var byId = [];
         for (var i = 0; i < candidates.length; i++) {
             if (candidates[i].id === id) byId.push(candidates[i]);
         }
-        if (byId.length > 0) candidates = byId;
+        if (byId.length > 0) { byLabel = byId; candidates = byId; }
     }
     if (candidates.length > 1 && cls != null) {
         candidates = ktoxFilterByClass(candidates, cls);
     }
-    return candidates.length > index ? candidates[index] : null;
+    if (candidates.length > index) return candidates[index];
+    if (labelIndex !== undefined && byLabel.length > labelIndex) return byLabel[labelIndex];
+    return null;
 }
 
 /**
