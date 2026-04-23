@@ -386,6 +386,7 @@ abstract class DevAddonTask : DefaultTask() {
                 skipImportPackages = panoramaSkipImportPackages.getOrElse(emptySet()),
                 outDir = panoOutDir,
                 useV8 = true,
+                copyKtoxLib = true,
                 logger = logger,
                 detailedPerformanceLogging =
                     detailedPerformanceLogging.getOrElse(

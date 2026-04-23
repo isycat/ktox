@@ -48,6 +48,17 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     @get:Input
     abstract val useOptionalChaining: Property<Boolean>
 
+    /**
+     * Extra companion library base names (without extension) to always copy into the
+     * output directory when [copyKtoxLib] is `true`, regardless of source content.
+     *
+     * Populated by `ktox-panorama` to add `ktox_panorama`.  Plain `ktox-js` / `ktox-js-v8`
+     * projects leave this empty so that no Panorama-specific code is shipped to
+     * non-Panorama targets.
+     */
+    @get:Input
+    abstract val additionalCompanionLibs: SetProperty<String>
+
     override fun submitWork(
         workQueue: WorkQueue,
         allSourceFiles: Set<File>,
@@ -77,6 +88,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
             p.printlnFunctionName.set(printlnFunctionName.orElse("console.log"))
             p.printFunctionName.set(printFunctionName.orElse("process.stdout.write"))
             p.useOptionalChaining.set(useOptionalChaining.orElse(false))
+            p.additionalCompanionLibs.set(additionalCompanionLibs)
         }
     }
 }
