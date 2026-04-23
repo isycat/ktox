@@ -49,9 +49,10 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         // Companion lib detection is handled centrally by KtoxTranspileRunner (step 0.5).
         // The runner calls detectCompanionLibs with the parsed files and copies the result
         // into the output directory — no per-language duplication here.
+        val extraLibs = p.additionalCompanionLibs.get()
         KtoxTranspileRunner.run(
             p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
-                KotlinToJsTranspiler.detectStdlibLibs(parsedFiles)
+                KotlinToJsTranspiler.detectStdlibLibs(parsedFiles) + extraLibs
             }),
         ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run

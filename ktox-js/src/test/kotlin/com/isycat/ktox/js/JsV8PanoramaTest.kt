@@ -204,14 +204,15 @@ class JsV8PanoramaTest {
     // ── ktox_panorama companion lib detection ─────────────────────────────
 
     @Test
-    fun `detectStdlibLibs always includes ktox_panorama`() {
-        // ktox_panorama must be deployed on every panorama build regardless of source content.
+    fun `detectStdlibLibs does not include ktox_panorama`() {
+        // ktox_panorama is Panorama-specific and must NOT be included for non-panorama builds.
+        // It is added exclusively by KtoxPanoramaPlugin via additionalCompanionLibs.
         val libs = KotlinToJsTranspiler.detectStdlibLibs(emptyList())
-        assertTrue("ktox_panorama" in libs, "ktox_panorama must always be in detectStdlibLibs result")
+        assertFalse("ktox_panorama" in libs, "ktox_panorama must NOT be in detectStdlibLibs — added by ktox-panorama only")
     }
 
     @Test
-    fun `detectStdlibLibs includes ktox_panorama even without sequence usage`() {
+    fun `detectStdlibLibs returns empty set for plain source without sequences`() {
         val transpiler = KotlinToJsTranspiler()
         transpiler.use {
             val file = File(tempDir, "NoPanorama.kt").apply {
@@ -225,9 +226,9 @@ class JsV8PanoramaTest {
             }
             val parsed = transpiler.parseFile(file)
             val libs = KotlinToJsTranspiler.detectStdlibLibs(listOf(parsed))
-            assertTrue(
+            assertFalse(
                 "ktox_panorama" in libs,
-                "ktox_panorama must be present even when source has no panorama calls",
+                "ktox_panorama must not be added by detectStdlibLibs",
             )
             assertFalse(
                 "ktox_sequence" in libs,
@@ -237,7 +238,7 @@ class JsV8PanoramaTest {
     }
 
     @Test
-    fun `detectStdlibLibs includes both ktox_panorama and ktox_sequence when sequences are used`() {
+    fun `detectStdlibLibs includes ktox_sequence when sequences are used`() {
         val transpiler = KotlinToJsTranspiler()
         transpiler.use {
             val file = File(tempDir, "WithSeq.kt").apply {
@@ -249,7 +250,7 @@ class JsV8PanoramaTest {
             }
             val parsed = transpiler.parseFile(file)
             val libs = KotlinToJsTranspiler.detectStdlibLibs(listOf(parsed))
-            assertTrue("ktox_panorama" in libs, "ktox_panorama must always be included")
+            assertFalse("ktox_panorama" in libs, "ktox_panorama must not be added by detectStdlibLibs")
             assertTrue("ktox_sequence" in libs, "ktox_sequence must be included when asSequence() is used")
         }
     }
