@@ -10,6 +10,70 @@
 //   ktoxGraftClass(MyPanelClass, panel);
 
 /**
+ * Compute a class-match score for a panel against a space-separated class selector.
+ *
+ * cls may contain multiple space-separated tokens (e.g. "button bg-green py-4").
+ * Each token is tested individually via BHasClass so that a panel still matches
+ * even when some classes have been dynamically added or removed at runtime.
+ *
+ * Scoring rules:
+ *  - Full match (every non-empty token present): returns Infinity so that panels
+ *    with all specified classes always outrank any partial match.
+ *  - Partial match: weighted sum where the i-th token (0-based) contributes
+ *    (n - i) points when present; earlier-listed tokens therefore carry more
+ *    weight, reflecting that the caller considers them more identifying.
+ *  - No match (no token found): returns 0.
+ *
+ * A score of 0 means the class selector should be treated as unapplicable for
+ * this candidate (preserved for resilience when all classes are absent).
+ *
+ * @param {Panel}  panel  The panel to score.
+ * @param {string} cls    Space-separated list of CSS classes.
+ * @returns {number}      Infinity for a full match, >0 for partial, 0 for none.
+ */
+function ktoxClassScore(panel, cls) {
+    if (!panel.BHasClass) return 0;
+    var tokens = cls.split(' ');
+    var n = tokens.length;
+    var allMatch = true;
+    for (var i = 0; i < n; i++) {
+        if (tokens[i] && !panel.BHasClass(tokens[i])) { allMatch = false; break; }
+    }
+    if (allMatch) return Infinity;
+    var score = 0;
+    for (var i = 0; i < n; i++) {
+        if (tokens[i] && panel.BHasClass(tokens[i])) score += (n - i);
+    }
+    return score;
+}
+
+/**
+ * Filter candidates by class using ktoxClassScore, keeping only those with the
+ * highest score.  If no candidate scores above 0 the original array is returned
+ * unchanged, preserving resilience when all specified classes are absent at the
+ * time of the call.
+ *
+ * @param {Panel[]} candidates  Current candidate panels.
+ * @param {string}  cls         Space-separated class selector.
+ * @returns {Panel[]}           Best-scoring subset, or the original array.
+ */
+function ktoxFilterByClass(candidates, cls) {
+    var best = 0;
+    var scores = [];
+    for (var i = 0; i < candidates.length; i++) {
+        var s = ktoxClassScore(candidates[i], cls);
+        scores.push(s);
+        if (s > best) best = s;
+    }
+    if (best === 0) return candidates;
+    var result = [];
+    for (var i = 0; i < candidates.length; i++) {
+        if (scores[i] === best) result.push(candidates[i]);
+    }
+    return result;
+}
+
+/**
  * Find a single child panel matching the given filters.
  *
  * Filters are applied as a cascade: tag is always required, then id and cls
@@ -19,13 +83,18 @@
  * dynamically added or removed.  If a filter step would eliminate all
  * remaining candidates it is skipped to preserve resilience.
  *
+ * cls may be a space-separated list of tokens (e.g. "button secondary disabled").
+ * Tokens are matched individually via BHasClass and weighted by position so that
+ * earlier-listed classes are considered more identifying.  A full match (all
+ * tokens present) always outranks any partial match.
+ *
  * Returns null when parent is null/undefined so callers can safely chain calls
  * without extra null guards.
  *
  * @param {Panel|null|undefined} parent  The parent panel to search.
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
  * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
- * @param {string|null} [cls]            Optional CSS class for disambiguation (BHasClass partial match).
+ * @param {string|null} [cls]            Optional CSS classes for disambiguation (weighted partial match).
  * @param {number} [index=0]             Zero-based index into the final candidate set.
  * @returns {Panel|null}                 Matching child at the given index, or null.
  */
@@ -45,12 +114,7 @@ function ktoxFindChild(parent, tag, id, cls, index) {
         if (byId.length > 0) candidates = byId;
     }
     if (candidates.length > 1 && cls != null) {
-        var byCls = [];
-        for (var i = 0; i < candidates.length; i++) {
-            var c = candidates[i];
-            if (c.BHasClass && c.BHasClass(cls)) byCls.push(c);
-        }
-        if (byCls.length > 0) candidates = byCls;
+        candidates = ktoxFilterByClass(candidates, cls);
     }
     return candidates.length > index ? candidates[index] : null;
 }
@@ -64,13 +128,18 @@ function ktoxFindChild(parent, tag, id, cls, index) {
  * skipped to preserve resilience (cls in particular may be absent due to
  * dynamic class changes).
  *
+ * cls may be a space-separated list of tokens (e.g. "button secondary disabled").
+ * Tokens are matched individually via BHasClass and weighted by position so that
+ * earlier-listed classes are considered more identifying.  A full match (all
+ * tokens present) always outranks any partial match.
+ *
  * Returns null (not []) when parent is null/undefined — null signals
  * "parent not found" and is distinct from "no matching children" ([]).
  *
  * @param {Panel|null|undefined} parent  The parent panel to search.
  * @param {string} tag                   Required panel type (e.g. "Label", "Panel", "Image").
  * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
- * @param {string|null} [cls]            Optional CSS class for disambiguation (BHasClass partial match).
+ * @param {string|null} [cls]            Optional CSS classes for disambiguation (weighted partial match).
  * @returns {Panel[]|null}               Filtered array of children, or null if parent is null.
  */
 function ktoxFindChildren(parent, tag, id, cls) {
@@ -88,12 +157,7 @@ function ktoxFindChildren(parent, tag, id, cls) {
         if (byId.length > 0) candidates = byId;
     }
     if (candidates.length > 1 && cls != null) {
-        var byCls = [];
-        for (var i = 0; i < candidates.length; i++) {
-            var c = candidates[i];
-            if (c.BHasClass && c.BHasClass(cls)) byCls.push(c);
-        }
-        if (byCls.length > 0) candidates = byCls;
+        candidates = ktoxFilterByClass(candidates, cls);
     }
     return candidates;
 }
