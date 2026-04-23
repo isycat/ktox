@@ -398,9 +398,34 @@ class TranspilerClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "this->getCounter()")
-        assertContains(cpp, "this->setCounter(5)")
-        assertContains(cpp, "this->getComputed()")
+        assertContains(
+            cpp,
+            """
+            class Foo {
+            public:
+
+                int32_t getCounter() const {
+                    return 0;
+                }
+
+                void setCounter(int32_t value) {
+                    println(value);
+                }
+
+                int32_t getComputed() const {
+                    return 42;
+                }
+
+                int32_t test() {
+                    const auto c = this->getCounter();
+                    this->setCounter(5);
+                    const auto v = this->getComputed();
+                    return c + v;
+                }
+
+            };
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("this->counter"), "direct field read must not be emitted for a custom-getter property")
     }
 
