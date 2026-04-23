@@ -15,6 +15,7 @@ import org.gradle.api.tasks.TaskAction
 import java.io.File
 import java.net.URL
 import java.net.URLClassLoader
+import java.nio.file.Path
 
 /**
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
@@ -98,6 +99,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
     }
 
     companion object {
+        private const val SASS_EXECUTABLE_MISSING_PREFIX = "No (unique) executable file found in "
+        private const val BUNDLED_PACKAGE_PROVIDER_SEGMENT =
+            "de.larsgrefer.sass.embedded.connection.BundledPackageProvider"
+
         /**
          * Builds a `(File) -> String` evaluator that:
          * 1. Evaluates a `.dota.xml.kts` Kotlin script via `BasicJvmScriptingHost` with
@@ -443,8 +448,83 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
          * @throws java.io.IOException if the bundled Dart Sass binary cannot be unpacked.
          */
         fun resolveSassCompileFunction(): Pair<AutoCloseable, (File) -> String> {
-            val compiler = SassCompilerFactory.bundled()
-            return Pair(compiler as AutoCloseable) { file: File -> compiler.compileFile(file).css }
+            var compiler = createBundledSassCompilerWithRecovery()
+            var closed = false
+
+            val handle =
+                AutoCloseable {
+                    if (!closed) {
+                        closed = true
+                        compiler.close()
+                    }
+                }
+
+            val compile: (File) -> String = { file ->
+                if (closed) {
+                    throw IllegalStateException("Sass compiler has already been closed")
+                }
+
+                try {
+                    compiler.compileFile(file).css
+                } catch (failure: Throwable) {
+                    if (!deleteBrokenBundledSassExecutableDir(failure)) throw failure
+
+                    val previousCompiler = compiler
+                    runCatching { previousCompiler.close() }
+                    compiler = createBundledSassCompilerWithRecovery()
+                    compiler.compileFile(file).css
+                }
+            }
+
+            return Pair(handle, compile)
+        }
+
+        private fun createBundledSassCompilerWithRecovery() =
+            runCatching { SassCompilerFactory.bundled() }
+                .recoverCatching { failure ->
+                    if (!deleteBrokenBundledSassExecutableDir(failure)) throw failure
+                    SassCompilerFactory.bundled()
+                }.getOrThrow()
+
+        internal fun deleteBrokenBundledSassExecutableDir(failure: Throwable): Boolean {
+            val dir = extractBundledSassExecutableDir(failure) ?: return false
+            val dirPath = runCatching { dir.toPath().toAbsolutePath().normalize() }.getOrNull() ?: return false
+            if (!isBundledProviderTempPath(dirPath)) return false
+            if (!dir.exists()) return true
+            return runCatching { dir.deleteRecursively() }.getOrDefault(false)
+        }
+
+        internal fun extractBundledSassExecutableDir(failure: Throwable): File? {
+            val matchingMessage =
+                generateSequence(failure) { it.cause }
+                    .mapNotNull { it.message }
+                    .firstOrNull { it.contains(SASS_EXECUTABLE_MISSING_PREFIX) }
+                    ?: return null
+
+            val rawPath =
+                matchingMessage
+                    .substringAfter(SASS_EXECUTABLE_MISSING_PREFIX, "")
+                    .lineSequence()
+                    .firstOrNull()
+                    ?.trim()
+                    ?.trim('"', '\'', '`')
+                    ?.trimEnd('.', ',', ';', ':')
+                    .orEmpty()
+
+            if (rawPath.isEmpty()) return null
+            return File(rawPath)
+        }
+
+        internal fun isBundledProviderTempPath(path: Path): Boolean {
+            val normalizedPath = path.toAbsolutePath().normalize()
+            val tmpPath =
+                runCatching {
+                    File(System.getProperty("java.io.tmpdir")).toPath().toAbsolutePath().normalize()
+                }.getOrNull()
+                    ?: return false
+            if (!normalizedPath.startsWith(tmpPath)) return false
+
+            return normalizedPath.toString().contains(BUNDLED_PACKAGE_PROVIDER_SEGMENT)
         }
     }
 }

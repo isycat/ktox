@@ -28,10 +28,15 @@ dependencies {
     implementation(project(":ktox-js"))
     implementation(gradleApi())
     implementation("io.freefair.sass-java:io.freefair.sass-java.gradle.plugin:9.2.0")
+    testImplementation(kotlin("test"))
 }
 
 kotlin {
     jvmToolchain(21)
+}
+
+tasks.named<Test>("test") {
+    useJUnit()
 }
 
 tasks.register<Exec>("docs") {
