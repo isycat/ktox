@@ -443,6 +443,7 @@ class TranspilerClassTest {
             }
             """.trimIndent(),
         )
+        println("DEBUG_CPP_PLAIN_PROP:\n$cpp")
         assertFalse(cpp.contains("getPlainProp()"), "getXxx() must not be emitted for a plain property")
         assertFalse(cpp.contains("setPlainProp("), "setXxx() must not be emitted for a plain property")
     }

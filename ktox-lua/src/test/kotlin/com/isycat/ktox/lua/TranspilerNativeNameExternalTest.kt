@@ -438,6 +438,7 @@ class TranspilerNativeNameExternalTest {
             }
             """.trimIndent(),
         )
+        println("DEBUG_LUA_HERO_STATS_CSHL:\n$lua")
         assertTrue(
             lua.contains("self.hero:GetPotato()"),
             "hero is a plain val — must be self.hero:GetPotato(), not self:GetHero():GetPotato()\nGot:\n$lua",
@@ -459,6 +460,7 @@ class TranspilerNativeNameExternalTest {
             }
             """.trimIndent(),
         )
+        println("DEBUG_LUA_HERO_STATS_BASE:\n$lua")
         assertTrue(
             lua.contains("self.hero:GetHealth()"),
             "Expected self.hero:GetHealth() — hero is a plain field, health has @get:NativeName\nGot:\n$lua",

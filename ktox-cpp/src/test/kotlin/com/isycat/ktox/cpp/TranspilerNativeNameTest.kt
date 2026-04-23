@@ -492,6 +492,7 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
+        println("DEBUG_CPP_HERO_STATS:\n$cpp")
         assertContains(
             cpp,
             "hero.GetPotato()",
