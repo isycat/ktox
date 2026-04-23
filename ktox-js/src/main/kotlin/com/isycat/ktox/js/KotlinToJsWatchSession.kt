@@ -17,6 +17,10 @@ import java.io.File
  *
  * @param useV8 When `true` (the default for Panorama) the session uses
  *   [V8JsFileTranspiler]; when `false` it uses the ESModule [JsFileTranspiler].
+ * @param copyKtoxLib When `true` (the default for Panorama), companion runtime
+ *   libraries detected by [KotlinToJsTranspiler.detectStdlibLibs] are copied into
+ *   [outDir] during [initialBuild].  Set to `false` for shared/library modules that
+ *   do not need the runtime helpers deployed alongside their output.
  */
 class KotlinToJsWatchSession(
     classpath: Iterable<File> = emptyList(),
@@ -25,6 +29,7 @@ class KotlinToJsWatchSession(
     private val skipImportPackages: Set<String>,
     private val outDir: File,
     private val useV8: Boolean = true,
+    private val copyKtoxLib: Boolean = true,
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
@@ -44,6 +49,9 @@ class KotlinToJsWatchSession(
     /**
      * Parse every source file, build the initial symbol index, and transpile all
      * files.  Must be called before any file-change callbacks.
+     *
+     * When [copyKtoxLib] is `true`, companion runtime libraries returned by
+     * [KotlinToJsTranspiler.detectStdlibLibs] are also copied into [outDir].
      */
     fun initialBuild() {
         outDir.mkdirs()
@@ -53,6 +61,12 @@ class KotlinToJsWatchSession(
         for (f in allFiles) fileCache[f.absolutePath] = f to transpiler.parseFile(f)
 
         symbolIndex = buildIndexFromCache()
+
+        if (copyKtoxLib) {
+            for (lib in KotlinToJsTranspiler.detectStdlibLibs(fileCache.values.map { it.second })) {
+                copyResource("$lib.js")
+            }
+        }
 
         for (f in allFiles) transpileFile(f)
     }
@@ -153,5 +167,11 @@ class KotlinToJsWatchSession(
             }
         }
         return file.name
+    }
+
+    private fun copyResource(name: String) {
+        KotlinToJsWatchSession::class.java.classLoader.getResourceAsStream(name)?.use { stream ->
+            File(outDir, name).outputStream().use { stream.copyTo(it) }
+        }
     }
 }

@@ -54,6 +54,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // and Panorama's V8 does not support ES2020+ optional chaining syntax.
         project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
             task.copyKtoxLib.convention(true)
+            task.additionalCompanionLibs.add("ktox_panorama")
             task.printlnFunctionName.convention("$.Msg")
             task.printFunctionName.convention("$.Msg")
             task.useOptionalChaining.convention(false)

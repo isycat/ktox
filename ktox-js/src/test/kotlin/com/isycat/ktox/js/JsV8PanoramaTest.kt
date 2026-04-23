@@ -7,6 +7,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Tests for the V8/Panorama-specific output target.
@@ -198,5 +199,66 @@ class JsV8PanoramaTest {
         )
         assertContains(js, "?.")
         assertFalse(js.contains("s != null"), "Modern config must not emit ternary for safe calls")
+    }
+
+    // ── ktox_panorama companion lib detection ─────────────────────────────
+
+    @Test
+    fun `detectStdlibLibs does not include ktox_panorama`() {
+        // ktox_panorama is Panorama-specific and must NOT be included for non-panorama builds.
+        // It is added exclusively by KtoxPanoramaPlugin via additionalCompanionLibs.
+        val libs = KotlinToJsTranspiler.detectStdlibLibs(emptyList())
+        assertFalse("ktox_panorama" in libs, "ktox_panorama must NOT be in detectStdlibLibs — added by ktox-panorama only")
+    }
+
+    @Test
+    fun `detectStdlibLibs returns empty set for plain source without sequences`() {
+        val transpiler = KotlinToJsTranspiler()
+        transpiler.use {
+            val file = File(tempDir, "NoPanorama.kt").apply {
+                writeText(
+                    """
+                    fun onActivate() {
+                        val x = 1 + 2
+                    }
+                    """.trimIndent(),
+                )
+            }
+            val parsed = transpiler.parseFile(file)
+            val libs = KotlinToJsTranspiler.detectStdlibLibs(listOf(parsed))
+            assertFalse(
+                "ktox_panorama" in libs,
+                "ktox_panorama must not be added by detectStdlibLibs",
+            )
+            assertFalse(
+                "ktox_sequence" in libs,
+                "ktox_sequence must not appear without sequence usage",
+            )
+        }
+    }
+
+    @Test
+    fun `detectStdlibLibs includes ktox_sequence when sequences are used`() {
+        val transpiler = KotlinToJsTranspiler()
+        transpiler.use {
+            val file = File(tempDir, "WithSeq.kt").apply {
+                writeText(
+                    """
+                    fun test(t: List<Int>): List<Int> = t.asSequence().toList()
+                    """.trimIndent(),
+                )
+            }
+            val parsed = transpiler.parseFile(file)
+            val libs = KotlinToJsTranspiler.detectStdlibLibs(listOf(parsed))
+            assertFalse("ktox_panorama" in libs, "ktox_panorama must not be added by detectStdlibLibs")
+            assertTrue("ktox_sequence" in libs, "ktox_sequence must be included when asSequence() is used")
+        }
+    }
+
+    @Test
+    fun `ktox_panorama resource exists on classpath`() {
+        val stream = KotlinToJsTranspiler::class.java.classLoader.getResourceAsStream("ktox_panorama.js")
+        assertTrue(stream != null, "ktox_panorama.js resource must exist on the classpath")
+        stream.close()
     }
 }

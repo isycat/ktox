@@ -43,4 +43,14 @@ interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
      * Panorama's V8 does not support optional chaining; `ktox-panorama` keeps this `false`.
      */
     val useOptionalChaining: Property<Boolean>
+
+    /**
+     * Extra companion library base names (without extension) to always copy into the
+     * output directory when [copyKtoxLib] is `true`, regardless of source content.
+     *
+     * Used by `ktox-panorama` to ensure `ktox_panorama` is deployed alongside every
+     * Panorama build.  Plain `ktox-js` / `ktox-js-v8` projects leave this empty so
+     * that no Panorama-specific code is shipped to non-Panorama targets.
+     */
+    val additionalCompanionLibs: SetProperty<String>
 }
