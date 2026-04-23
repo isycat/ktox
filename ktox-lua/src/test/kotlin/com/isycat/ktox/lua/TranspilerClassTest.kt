@@ -317,7 +317,14 @@ class TranspilerClassTest {
             fun test(): Int = Counter.getCount()
             """.trimIndent()
         )
-        assertContains(lua, "Counter.getCount()")
+        assertContains(
+            lua,
+            """
+            function test()
+                return Counter.getCount()
+            end
+            """.trimIndent().trim(),
+        )
         assertFalse(lua.contains("Counter:getCount()"))
     }
 
@@ -333,8 +340,18 @@ class TranspilerClassTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "MyClass.TAG = \"MyClass\"")
-        assertContains(lua, "function MyClass.create(v)")
+        assertContains(
+            lua,
+            """
+            MyClass.TAG = "MyClass"
+
+            ---@param v number
+            ---@return MyClass
+            function MyClass.create(v)
+                return MyClass:new(v)
+            end
+            """.trimIndent().trim(),
+        )
         assertFalse(lua.contains("local MyClass = {}"))
     }
 
@@ -350,7 +367,14 @@ class TranspilerClassTest {
             fun test(): Factory = Factory.build()
             """.trimIndent()
         )
-        assertContains(lua, "Factory.build()")
+        assertContains(
+            lua,
+            """
+            function test()
+                return Factory.build()
+            end
+            """.trimIndent().trim(),
+        )
         assertFalse(lua.contains("Factory:build()"))
     }
 
@@ -361,16 +385,30 @@ class TranspilerClassTest {
             data class Point(val x: Int, val y: Int)
             """.trimIndent()
         )
-        assertContains(lua, "function Point:equals(other)")
-        assertContains(lua, "return self.x == other.x and self.y == other.y")
-        assertContains(lua, "Point.__eq = function(a, b) return a:equals(b) end")
-        assertContains(lua, "function Point:toString()")
-        assertContains(lua, "Point.__tostring = function(a) return a:toString() end")
-        assertContains(lua, "function Point:copy(x, y)")
-        assertContains(lua, "function Point:component1()")
-        assertContains(lua, "return self.x")
-        assertContains(lua, "function Point:component2()")
-        assertContains(lua, "return self.y")
+        assertContains(
+            lua,
+            """
+            function Point:equals(other)
+                return self.x == other.x and self.y == other.y
+            end
+            Point.__eq = function(a, b) return a:equals(b) end
+            function Point:toString()
+                return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+            end
+            Point.__tostring = function(a) return a:toString() end
+            function Point:copy(x, y)
+                if x == nil then x = self.x end
+                if y == nil then y = self.y end
+                return Point:new(x, y)
+            end
+            function Point:component1()
+                return self.x
+            end
+            function Point:component2()
+                return self.y
+            end
+            """.trimIndent().trim(),
+        )
     }
 
     @Test
@@ -380,9 +418,16 @@ class TranspilerClassTest {
             data class Point(val x: Int, val y: Int)
             """.trimIndent()
         )
-        assertContains(lua, "if x == nil then x = self.x end")
-        assertContains(lua, "if y == nil then y = self.y end")
-        assertContains(lua, "return Point:new(x, y)")
+        assertContains(
+            lua,
+            """
+            function Point:copy(x, y)
+                if x == nil then x = self.x end
+                if y == nil then y = self.y end
+                return Point:new(x, y)
+            end
+            """.trimIndent().trim(),
+        )
     }
 
     @Test
@@ -392,9 +437,15 @@ class TranspilerClassTest {
             data class Point(val x: Int, val y: Int)
             """.trimIndent()
         )
-        assertContains(lua, "\"Point(\" ..")
-        assertContains(lua, "\"x=\" .. tostring(self.x)")
-        assertContains(lua, "\"y=\" .. tostring(self.y)")
+        assertContains(
+            lua,
+            """
+            function Point:toString()
+                return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+            end
+            Point.__tostring = function(a) return a:toString() end
+            """.trimIndent().trim(),
+        )
     }
 
     @Test
@@ -414,8 +465,18 @@ class TranspilerClassTest {
         val equalsCount = lua.split("function Item:equals(").size - 1
         assert(equalsCount == 1) { "Expected exactly 1 Item:equals() but found $equalsCount in:\n$lua" }
         // copy() and componentN() should still be generated
-        assertContains(lua, "function Item:copy(name)")
-        assertContains(lua, "function Item:component1()")
+        assertContains(
+            lua,
+            """
+            function Item:copy(name)
+                if name == nil then name = self.name end
+                return Item:new(name)
+            end
+            function Item:component1()
+                return self.name
+            end
+            """.trimIndent().trim(),
+        )
     }
 
     // -------------------------------------------------------------------------
@@ -435,7 +496,17 @@ class TranspilerClassTest {
             """.trimIndent(),
         )
         // The init block statement should appear inside the constructor, before `return self`
-        assertContains(lua, "count = 42")
+        assertContains(
+            lua,
+            """
+            function Counter:new()
+                local self = setmetatable({}, Counter)
+                self.count = 0
+                self.count = 42
+                return self
+            end
+            """.trimIndent().trim(),
+        )
         val constructorIdx = lua.indexOf("function Counter:new(")
         val initIdx = lua.indexOf("count = 42")
         assert(constructorIdx >= 0) { "Expected Counter:new() constructor" }
@@ -477,7 +548,14 @@ class TranspilerClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "Config.getValue()")
+        assertContains(
+            lua,
+            """
+            function test()
+                local v = Config.getValue()
+            end
+            """.trimIndent().trim(),
+        )
         assertFalse(lua.contains("Config:getValue()"), "object method must NOT use colon syntax")
     }
 
@@ -503,7 +581,14 @@ class TranspilerClassTest {
             )
         }
         val lua = transpiler.transpile(mainFile, allSourceFiles = listOf(sharedFile, mainFile))
-        assertContains(lua, "AddonInfo.getWelcomeMessage()")
+        assertContains(
+            lua,
+            """
+            local function main()
+                println(AddonInfo.getWelcomeMessage())
+            end
+            """.trimIndent().trim(),
+        )
         assertFalse(lua.contains("AddonInfo:getWelcomeMessage()"), "cross-file object method must NOT use colon syntax")
     }
 

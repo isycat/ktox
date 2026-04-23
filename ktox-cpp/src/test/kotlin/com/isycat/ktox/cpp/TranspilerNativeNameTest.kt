@@ -67,14 +67,15 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile, dependencyFile)
         )
 
-        assertContains(cpp,  """#include "ktox-lib.hpp"""")
         assertFalse { cpp.contains("""/PotatoHaver.hpp"""") }
 
         assertContains(
             cpp,
             """
+            #include "ktox-lib.hpp"
+
             #include "cpp/Base.hpp"
-            
+
             class PoTayToeHaver {
             public:
                 std::string poTayToe;
@@ -386,7 +387,16 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(cpp, "b.GetHealth()")
+        assertContains(
+            cpp,
+            """
+            auto test(std::vector<Base> items) {
+                ktox::forEach(items, [&](Base b) {
+                const auto h = b.GetHealth();
+            });
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("b.health"), "Should not access health field directly in lambda")
     }
 
