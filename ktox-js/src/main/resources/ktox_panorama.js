@@ -91,10 +91,11 @@ function ktoxFilterByClass(candidates, cls) {
  * Two index parameters are supported:
  *  - index      Scoped index: zero-based position within the fully-filtered
  *               (tag + id + cls) candidate set.  This is the primary selector.
- *  - labelIndex Labelled index: zero-based position within the id-filtered
- *               ("labelled") set, used as the final fallback when the scoped
- *               index yields no result.  If id is null the labelled set is the
- *               tag-filtered set.
+ *  - labelIndex Labelled index: zero-based position within the tag-only set,
+ *               used as the final fallback when the scoped index yields no result.
+ *               Only the tag filter is applied when resolving labelIndex; id and
+ *               cls are intentionally ignored so the fallback is the nth panel of
+ *               the given type regardless of its id or classes.
  *
  * Returns null when parent is null/undefined so callers can safely chain calls
  * without extra null guards.
@@ -104,30 +105,30 @@ function ktoxFilterByClass(candidates, cls) {
  * @param {string|null} [id]             Optional panel id for disambiguation (exact match).
  * @param {string|null} [cls]            Optional CSS classes for disambiguation (weighted partial match).
  * @param {number} [index=0]             Zero-based scoped index into the fully-filtered candidate set.
- * @param {number} [labelIndex]          Zero-based labelled index into the id-filtered set (fallback).
+ * @param {number} [labelIndex]          Zero-based index into the tag-only set (fallback, ignores id/cls).
  * @returns {Panel|null}                 Matching child, or null.
  */
 function ktoxFindChild(parent, tag, id, cls, index, labelIndex) {
     if (parent == null) return null;
     if (index === undefined) index = 0;
     var children = parent.Children();
-    var candidates = [];
+    var byTag = [];
     for (var i = 0; i < children.length; i++) {
-        if (children[i].paneltype === tag) candidates.push(children[i]);
+        if (children[i].paneltype === tag) byTag.push(children[i]);
     }
-    var byLabel = candidates;
+    var candidates = byTag;
     if (candidates.length > 1 && id != null) {
         var byId = [];
         for (var i = 0; i < candidates.length; i++) {
             if (candidates[i].id === id) byId.push(candidates[i]);
         }
-        if (byId.length > 0) { byLabel = byId; candidates = byId; }
+        if (byId.length > 0) candidates = byId;
     }
     if (candidates.length > 1 && cls != null) {
         candidates = ktoxFilterByClass(candidates, cls);
     }
     if (candidates.length > index) return candidates[index];
-    if (labelIndex !== undefined && byLabel.length > labelIndex) return byLabel[labelIndex];
+    if (labelIndex !== undefined && byTag.length > labelIndex) return byTag[labelIndex];
     return null;
 }
 
