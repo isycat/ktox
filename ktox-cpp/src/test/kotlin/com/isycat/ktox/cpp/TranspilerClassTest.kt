@@ -6,7 +6,6 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
-import kotlin.test.assertFalse
 
 /**
  * Tests for C++ class transpilation correctness:
@@ -374,6 +373,87 @@ class TranspilerClassTest {
             cpp,
             """
             class Dog : public Animal {
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `bare access to custom-getter property inside class method routes through getter in C++`() {
+        // Regression guard: a property with a custom getter body must be accessed via
+        // this->getXxx() when read bare inside a class method — NOT via direct field access.
+        val cpp = transpileSource(
+            """
+            class Foo {
+                var counter: Int
+                    get() { return 0 }
+                    set(value) { println(value) }
+                val computed: Int get() = 42
+                fun test(): Int {
+                    val c = counter
+                    counter = 5
+                    val v = computed
+                    return c + v
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Foo {
+            public:
+
+                int32_t getCounter() const {
+                    return 0;
+                }
+
+                void setCounter(int32_t value) {
+                    println(value);
+                }
+
+                int32_t getComputed() const {
+                    return 42;
+                }
+
+                int32_t test() {
+                    const auto c = this->getCounter();
+                    this->setCounter(5);
+                    const auto v = this->getComputed();
+                    return c + v;
+                }
+
+            };
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `plain property without getter or setter in class body is direct field access in C++`() {
+        // Plain properties must remain direct field access — not routed through getter/setter.
+        val cpp = transpileSource(
+            """
+            class Foo {
+                var plainProp: String = "hello"
+                fun test() {
+                    val p = plainProp
+                    plainProp = "world"
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            class Foo {
+            public:
+                std::string plainProp;
+
+                auto test() {
+                    const auto p = plainProp;
+                    plainProp = "world";
+                }
+
+            };
             """.trimIndent(),
         )
     }

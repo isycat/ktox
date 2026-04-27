@@ -865,6 +865,13 @@ fun resolveNativeName(
                     return getterNativeName.substringBefore('(')
                 }
             }
+
+            // PSI source declaration found but carries no @NativeName annotation: this symbol
+            // is a plain field, not a native-accessor.  Return null immediately so we do NOT
+            // fall through to the last-resort import scan, which would incorrectly match
+            // properties like `val hero: Foo` to `getHero()` / `isHero()` methods on imported
+            // classes that happen to share the same name pattern.
+            return null
         } else if (resolved is KtNamedFunction || resolved is KtClass ||
             resolved is org.jetbrains.kotlin.psi.KtParameter
         ) {
@@ -1032,6 +1039,31 @@ fun resolvePropertyAccess(
             return PropertyAccessInfo(nativeName, true)
         }
         return PropertyAccessInfo(nativeName, false)
+    }
+
+    // PSI source: a property with a custom getter/setter body is ALWAYS accessed via a
+    // generated function call — `getXxx()` for readers, `setXxx(v)` for writers.
+    // This mirrors what Kotlin compiles to on the JVM and is language-agnostic: every
+    // target language (Lua, C++, JS, …) that emits getter/setter bodies must call them
+    // at usage sites, not do direct field access.  Language modules decide *how* to
+    // render the call (e.g. `self:getXxx()` in Lua, `this->getXxx()` in C++); core
+    // decides *that* the call is needed.
+    //
+    // Note: extension properties (with a receiverTypeReference) are excluded because
+    // their getter bodies are free functions, not members that require an accessor call.
+    if (resolved is KtProperty && resolved.receiverTypeReference == null) {
+        val hasAccessorBody = if (isSetter) {
+            resolved.setter?.bodyExpression != null
+        } else {
+            resolved.getter?.bodyExpression != null
+        }
+        if (hasAccessorBody) {
+            val prefix = if (isSetter) "set" else "get"
+            return PropertyAccessInfo(
+                "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
+                isFunctionCall = true,
+            )
+        }
     }
 
     val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)

@@ -67,14 +67,15 @@ class TranspilerNativeNameTest {
             allSourceFiles = listOf(sourceFile, dependencyFile)
         )
 
-        assertContains(cpp,  """#include "ktox-lib.hpp"""")
         assertFalse { cpp.contains("""/PotatoHaver.hpp"""") }
 
         assertContains(
             cpp,
             """
+            #include "ktox-lib.hpp"
+
             #include "cpp/Base.hpp"
-            
+
             class PoTayToeHaver {
             public:
                 std::string poTayToe;
@@ -386,7 +387,16 @@ class TranspilerNativeNameTest {
 
         val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
 
-        assertContains(cpp, "b.GetHealth()")
+        assertContains(
+            cpp,
+            """
+            auto test(std::vector<Base> items) {
+                ktox::forEach(items, [&](Base b) {
+                const auto h = b.GetHealth();
+            });
+            }
+            """.trimIndent(),
+        )
         assertFalse(cpp.contains("b.health"), "Should not access health field directly in lambda")
     }
 
@@ -464,6 +474,45 @@ class TranspilerNativeNameTest {
                 auto useHealth() {
                     this->SetHealth(200);
                     const auto h = this->GetHealth();
+                }
+
+            };
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `plain constructor parameter is NOT confused with a same-named getter on an imported class`() {
+        // Regression: `val hero: CScriptHeroList` (plain property, no @NativeName) was being
+        // incorrectly treated as `GetHero()` because the last-resort import scan matched the
+        // `getHero()` method on the imported CScriptHeroList class.  The bare name `hero` must
+        // remain a plain field access, not `this->GetHero()`.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import game.CScriptHeroList
+                class HeroStats(val hero: CScriptHeroList) {
+                    fun getPotato(): String {
+                        return hero.potato
+                    }
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            cpp,
+            """
+            class HeroStats {
+            public:
+                CScriptHeroList hero;
+
+                HeroStats(CScriptHeroList hero) : hero(hero) {}
+
+                std::string getPotato() {
+                    return hero.GetPotato();
                 }
 
             };
