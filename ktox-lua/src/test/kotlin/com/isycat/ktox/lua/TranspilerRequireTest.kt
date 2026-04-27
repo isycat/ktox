@@ -356,8 +356,10 @@ class TranspilerRequireTest {
             writeText(
                 """
                 import lua.Base
+                import com.isycat.ktox.annotations.NativeName
+                import com.isycat.ktox.annotations.TranspileBehavior
                 
-                @NativeName("PoTayToeHaver")
+                @NativeName("PoTayToeHaver", TranspileBehavior.NORMAL)
                 class PotatoHaver {
                     @NativeName("poTayToe")
                     var potato: String = "potato"
@@ -597,15 +599,16 @@ class TranspilerRequireTest {
 
     @Test
     fun `NativeName on interface declaration uses native name`() {
-        // A source file declares @NativeName("PoTayToe") interface Potato.
+        // A source file declares @NativeName("PoTayToe", NORMAL) interface Potato.
         // The transpiled Lua output must use PoTayToe (not Potato) as the interface name.
         val interfaceFile = File(tempDir, "Potato.kt").apply {
             writeText(
                 """
                 package food
                 import com.isycat.ktox.annotations.NativeName
+                import com.isycat.ktox.annotations.TranspileBehavior
 
-                @NativeName("PoTayToe")
+                @NativeName("PoTayToe", TranspileBehavior.NORMAL)
                 interface Potato {
                     fun eat(): String
                 }
@@ -628,15 +631,16 @@ class TranspilerRequireTest {
 
     @Test
     fun `NativeName on class declaration uses native name`() {
-        // A source file declares @NativeName("PoTayToe") class Potato.
+        // A source file declares @NativeName("PoTayToe", NORMAL) class Potato.
         // The transpiled Lua output must use PoTayToe (not Potato) as the class name.
         val classFile = File(tempDir, "Potato.kt").apply {
             writeText(
                 """
                 package food
                 import com.isycat.ktox.annotations.NativeName
+                import com.isycat.ktox.annotations.TranspileBehavior
 
-                @NativeName("PoTayToe")
+                @NativeName("PoTayToe", TranspileBehavior.NORMAL)
                 class Potato {
                     fun eat(): String = "yum"
                 }

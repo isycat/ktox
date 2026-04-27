@@ -45,8 +45,9 @@ class TranspilerNativeNameTest {
                 """
                 import cpp.Base
                 import com.isycat.ktox.annotations.NativeName
+                import com.isycat.ktox.annotations.TranspileBehavior
                 
-                @NativeName("PoTayToeHaver")
+                @NativeName("PoTayToeHaver", TranspileBehavior.NORMAL)
                 class PotatoHaver {
                     @NativeName("poTayToe")
                     var potato: String = "potato"

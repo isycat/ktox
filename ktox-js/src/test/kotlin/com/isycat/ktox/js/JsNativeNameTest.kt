@@ -80,7 +80,7 @@ class JsNativeNameTest {
     }
 
     @Test
-    fun `NativeName renames function declaration`() {
+    fun `NativeName NONE suppresses function declaration`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -91,7 +91,25 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // The declaration uses the native name.
+        // NONE (default): the definition must NOT be emitted.
+        assertFalse(js.contains("function nativeGetHealth"), "NONE: native function definition must be suppressed")
+        assertFalse(js.contains("function getHealth"), "NONE: kotlin function definition must be suppressed")
+    }
+
+    @Test
+    fun `NativeName NORMAL emits function declaration with native name`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("nativeGetHealth", TranspileBehavior.NORMAL)
+            fun getHealth(): Int {
+                return 100
+            }
+            """.trimIndent(),
+        )
+        // NORMAL: the definition IS emitted using the native name.
         assertContains(
             js,
             """
@@ -100,15 +118,32 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
+        assertFalse(js.contains("function getHealth"), "NORMAL: kotlin name must not appear in declaration")
     }
 
     @Test
-    fun `NativeName on class renames the class`() {
+    fun `NativeName NONE suppresses class declaration`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
 
             @NativeName("CDOTABaseNPC")
+            class Hero(val health: Int)
+            """.trimIndent(),
+        )
+        // NONE (default): the class definition must NOT be emitted.
+        assertFalse(js.contains("class CDOTABaseNPC"), "NONE: native class definition must be suppressed")
+        assertFalse(js.contains("class Hero"), "NONE: kotlin class definition must be suppressed")
+    }
+
+    @Test
+    fun `NativeName NORMAL emits class declaration with native name`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("CDOTABaseNPC", TranspileBehavior.NORMAL)
             class Hero(val health: Int)
             """.trimIndent(),
         )
@@ -122,7 +157,51 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        assertFalse(js.contains("class Hero"), "Original class name must not appear")
+        assertFalse(js.contains("class Hero"), "NORMAL: original class name must not appear")
+    }
+
+    @Test
+    fun `issue example NONE suppresses definition and NORMAL emits definition with native name`() {
+        // End-to-end example from the issue description
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE)
+            fun dollar(): String = "hello"
+
+            @NativeName("d2", TranspileBehavior.NORMAL)
+            fun dollarTwo(): String = "!"
+
+            fun test() {
+                val d = dollar()
+                val f = d + dollarTwo()
+            }
+            """.trimIndent(),
+        )
+        // NONE: dollar() definition must NOT be emitted
+        assertFalse(js.contains("function dollar"), "NONE: dollar definition must be suppressed")
+        assertFalse(js.contains("""function ${'$'}"""), "NONE: native dollar definition must be suppressed")
+        // NORMAL: dollarTwo() definition IS emitted as d2()
+        assertContains(
+            js,
+            """
+            function d2() {
+                return "!";
+            }
+            """.trimIndent(),
+        )
+        // Call sites use native names
+        assertContains(
+            js,
+            """
+            function test() {
+                const d = ${'$'}();
+                const f = d + d2();
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test

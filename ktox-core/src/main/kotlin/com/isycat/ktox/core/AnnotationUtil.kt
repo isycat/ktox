@@ -368,6 +368,35 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
 }
 
 /**
+ * Returns `true` when the `@NativeName` (or `@get:NativeName` / `@set:NativeName`)
+ * annotation on this PSI element specifies `TranspileBehavior.NORMAL`.
+ *
+ * A missing `transpileBehavior` argument or `TranspileBehavior.NONE` both return `false`.
+ * Returns `false` when no `@NativeName` annotation is present.
+ *
+ * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
+ *   `"set"` matches property accessor targets.
+ */
+fun KtAnnotated.nativeNameIsNormal(useSiteTarget: String? = null): Boolean {
+    val entries = annotationEntries
+
+    val entry =
+        entries.firstOrNull { entry ->
+            val shortName = entry.shortName?.asString()
+            if (shortName != NATIVE_NAME) return@firstOrNull false
+            val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
+            if (useSiteTarget == null) actual == null else actual == useSiteTarget
+        } ?: return false
+
+    // Try named argument "transpileBehavior" first, then positional argument at index 1.
+    val behaviorArg =
+        entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == "transpileBehavior" }
+            ?: entry.valueArguments.getOrNull(1)?.takeIf { it.getArgumentName() == null }
+    val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.') ?: return false
+    return behaviorText == "NORMAL"
+}
+
+/**
  * Read the `@NativeName` value from a reflected JVM element, returning `null`
  * when the annotation is absent.
  */

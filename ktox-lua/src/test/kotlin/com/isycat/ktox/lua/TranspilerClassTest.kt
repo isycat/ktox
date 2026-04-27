@@ -117,8 +117,9 @@ class TranspilerClassTest {
         val lua = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
             class Unit {
-                @NativeName("GetHealth")
+                @NativeName("GetHealth", TranspileBehavior.NORMAL)
                 fun getHealth(): Int = 0
             }
             """.trimIndent()
