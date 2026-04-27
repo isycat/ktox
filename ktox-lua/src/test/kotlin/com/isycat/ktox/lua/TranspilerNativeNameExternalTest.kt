@@ -423,6 +423,80 @@ class TranspilerNativeNameExternalTest {
     }
 
     @Test
+    fun `plain constructor parameter is NOT confused with a same-named getter on an imported class`() {
+        // Regression: `val hero: CScriptHeroList` (plain property, no @NativeName) was being
+        // incorrectly treated as `GetHero()` because the last-resort import scan matched the
+        // `getHero()` method on the imported CScriptHeroList class.  The bare name `hero` must
+        // remain a plain field access (`self.hero`), not a function call (`self:GetHero()`).
+        val lua = transpileSource(
+            """
+            import game.CScriptHeroList
+            class HeroStats(val hero: CScriptHeroList) {
+                fun getPotato(): String {
+                    return hero.potato
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            ---@class HeroStats
+            ---@field hero CScriptHeroList
+            HeroStats = {}
+            HeroStats.__index = HeroStats
+
+            function HeroStats:new(hero)
+                local self = setmetatable({}, HeroStats)
+                self.hero = hero
+                return self
+            end
+
+            ---@return string
+            function HeroStats:getPotato()
+                return self.hero:GetPotato()
+            end
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
+    fun `plain constructor parameter of classpath type used bare in class body is plain field access`() {
+        // A plain `val hero: Base` with no @NativeName must transpile bare `hero` inside the
+        // class body to `self.hero` — not to `self:GetHero()` or any other function call.
+        val lua = transpileSource(
+            """
+            import lua.Base
+            class HeroStats(val hero: Base) {
+                fun getHealth(): Int {
+                    return hero.health
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            ---@class HeroStats
+            ---@field hero Base
+            HeroStats = {}
+            HeroStats.__index = HeroStats
+
+            function HeroStats:new(hero)
+                local self = setmetatable({}, HeroStats)
+                self.hero = hero
+                return self
+            end
+
+            ---@return number
+            function HeroStats:getHealth()
+                return self.hero:GetHealth()
+            end
+            """.trimIndent().trim(),
+        )
+    }
+
+    @Test
     fun `NativeName on property call from classpath uses native name but meta af`() {
         val lua =
             transpileSource(
