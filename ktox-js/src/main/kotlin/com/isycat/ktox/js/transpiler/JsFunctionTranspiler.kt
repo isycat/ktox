@@ -73,6 +73,11 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             // Extension functions without @NativeName get a scoped name to avoid polluting the
             // global namespace.  Extension functions with @NativeName(NORMAL) use the native name
             // directly (the developer has explicitly chosen a target-language name).
+            //
+            // Note: `element.nativeName() == null` correctly identifies "no @NativeName" here
+            // because core's KtFunctionTranspiler.transpile() already filtered out NONE-behavior
+            // functions before calling transpileNamedFunction().  If we reach this point and
+            // nativeName() is non-null, the function must have TranspileBehavior.NORMAL.
             val jsName =
                 if (receiverTypeRef != null && element.nativeName() == null) {
                     JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
