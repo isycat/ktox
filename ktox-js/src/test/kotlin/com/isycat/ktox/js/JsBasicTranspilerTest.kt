@@ -612,6 +612,44 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `NativeName NORMAL extension function emits scoped declaration and routes call sites to it`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("Shout", TranspileBehavior.NORMAL)
+            fun String.shout(): String = this + "!"
+
+            fun test(s: String) {
+                val result = s.shout()
+            }
+            """.trimIndent(),
+        )
+        // Declaration must be emitted using the scoped native name
+        assertContains(
+            js,
+            """
+            function String_N_ext_Shout(self) {
+                return self + "!";
+            }
+            """.trimIndent(),
+        )
+        // Call site must route to the same scoped function
+        assertContains(
+            js,
+            """
+            function test(s) {
+                const result = String_N_ext_Shout(s);
+            }
+            """.trimIndent(),
+        )
+        // Must not emit with either the bare native name or the Kotlin name
+        assertFalse(js.contains("function Shout("), "Bare native name must not be used for declaration")
+        assertFalse(js.contains("function shout("), "Kotlin name must not be used for declaration")
+    }
+
+    @Test
     fun `safe call uses ternary by default (pre-ES2020)`() {
         val js = transpileSource(
             """

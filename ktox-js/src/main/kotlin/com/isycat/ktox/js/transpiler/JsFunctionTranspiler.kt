@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.nativeNameIsNormal
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -70,19 +71,20 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             }
         } else {
             // Top-level or extension function → `function` declaration.
-            // Extension functions without @NativeName get a scoped name to avoid polluting the
-            // global namespace.  Extension functions with @NativeName(NORMAL) use the native name
-            // directly (the developer has explicitly chosen a target-language name).
-            //
-            // Note: `element.nativeName() == null` correctly identifies "no @NativeName" here
-            // because core's KtFunctionTranspiler.transpile() already filtered out NONE-behavior
-            // functions before calling transpileNamedFunction().  If we reach this point and
-            // nativeName() is non-null, the function must have TranspileBehavior.NORMAL.
+            // For extension functions the declaration name is chosen based on the @NativeName
+            // transpile behavior so it always matches what collectExtensionFunctions() puts in
+            // the routing map:
+            //   • No @NativeName        → scope with the Kotlin name  (standard extension)
+            //   • @NativeName(NORMAL)   → scope with the native name   (declaration matches map)
+            //   • Any other behavior    → use `name` directly (future behaviors own their routing)
             val jsName =
-                if (receiverTypeRef != null && element.nativeName() == null) {
-                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
-                } else {
-                    name
+                when {
+                    receiverTypeRef == null -> name
+                    element.nativeName() == null ->
+                        JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
+                    element.nativeNameIsNormal() ->
+                        JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, name)
+                    else -> name
                 }
             val params = buildParamList(element, fileTranspiler, isExtension = receiverTypeRef != null)
             if (element.bodyExpression is KtBlockExpression || element.bodyExpression != null) {
