@@ -18,20 +18,13 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
      * Transpile a class declaration.
      * Resolves the target-language name from `@NativeName` (if present) **before** delegating
      * to the language-specific method, so language modules never need to inspect `@NativeName`.
-     *
-     * When `@NativeName` is present with `transpileBehavior = NONE` (the default), the class
-     * definition is suppressed entirely — the native class is assumed to already exist in the
-     * target environment.  References to the class (e.g. constructor calls) still use the
-     * native name.
      */
     override fun transpile(
         element: KtClass,
         context: TranspilerContext,
     ) {
         // ktox-core resolves @NativeName BEFORE calling language module methods.
-        val nativeName = element.nativeName()
-        if (nativeName != null && !element.nativeNameIsNormal()) return
-        val name = nativeName ?: element.name ?: return
+        val name = element.nativeName() ?: element.name ?: return
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> transpileEnumClassDeclaration(element, name, context)

@@ -80,7 +80,7 @@ class JsNativeNameTest {
     }
 
     @Test
-    fun `NativeName NONE suppresses function declaration`() {
+    fun `NativeName renames function declaration`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -91,25 +91,7 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // NONE (default): the definition must NOT be emitted.
-        assertFalse(js.contains("function nativeGetHealth"), "NONE: native function definition must be suppressed")
-        assertFalse(js.contains("function getHealth"), "NONE: kotlin function definition must be suppressed")
-    }
-
-    @Test
-    fun `NativeName NORMAL emits function declaration with native name`() {
-        val js = transpileSource(
-            """
-            import com.isycat.ktox.annotations.NativeName
-            import com.isycat.ktox.annotations.TranspileBehavior
-
-            @NativeName("nativeGetHealth", TranspileBehavior.NORMAL)
-            fun getHealth(): Int {
-                return 100
-            }
-            """.trimIndent(),
-        )
-        // NORMAL: the definition IS emitted using the native name.
+        // The declaration uses the native name (same behavior for NONE and NORMAL on non-extension functions).
         assertContains(
             js,
             """
@@ -118,32 +100,16 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        assertFalse(js.contains("function getHealth"), "NORMAL: kotlin name must not appear in declaration")
+        assertFalse(js.contains("function getHealth"), "Kotlin name must not appear in declaration")
     }
 
     @Test
-    fun `NativeName NONE suppresses class declaration`() {
+    fun `NativeName on class renames the class`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
 
             @NativeName("CDOTABaseNPC")
-            class Hero(val health: Int)
-            """.trimIndent(),
-        )
-        // NONE (default): the class definition must NOT be emitted.
-        assertFalse(js.contains("class CDOTABaseNPC"), "NONE: native class definition must be suppressed")
-        assertFalse(js.contains("class Hero"), "NONE: kotlin class definition must be suppressed")
-    }
-
-    @Test
-    fun `NativeName NORMAL emits class declaration with native name`() {
-        val js = transpileSource(
-            """
-            import com.isycat.ktox.annotations.NativeName
-            import com.isycat.ktox.annotations.TranspileBehavior
-
-            @NativeName("CDOTABaseNPC", TranspileBehavior.NORMAL)
             class Hero(val health: Int)
             """.trimIndent(),
         )
@@ -157,18 +123,20 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        assertFalse(js.contains("class Hero"), "NORMAL: original class name must not appear")
+        assertFalse(js.contains("class Hero"), "Original class name must not appear")
     }
 
     @Test
-    fun `issue example NONE suppresses definition and NORMAL emits definition with native name`() {
-        // End-to-end example from the issue description
+    fun `NativeName on top-level function renames declaration and call sites`() {
+        // Demonstrates that @NativeName always renames call sites regardless of TranspileBehavior.
+        // For top-level (non-extension) functions, NONE and NORMAL both emit the renamed definition.
+        // For extension functions (tested in JsBasicTranspilerTest), NONE suppresses the definition.
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
             import com.isycat.ktox.annotations.TranspileBehavior
 
-            @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE)
+            @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE) — same for non-extension
             fun dollar(): String = "hello"
 
             @NativeName("d2", TranspileBehavior.NORMAL)
@@ -180,10 +148,15 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // NONE: dollar() definition must NOT be emitted
-        assertFalse(js.contains("function dollar"), "NONE: dollar definition must be suppressed")
-        assertFalse(js.contains("""function ${'$'}"""), "NONE: native dollar definition must be suppressed")
-        // NORMAL: dollarTwo() definition IS emitted as d2()
+        // Both NONE and NORMAL: non-extension definitions are emitted using the native name.
+        assertContains(
+            js,
+            """
+            function ${'$'}() {
+                return "hello";
+            }
+            """.trimIndent(),
+        )
         assertContains(
             js,
             """
@@ -202,6 +175,8 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
+        assertFalse(js.contains("function dollar"), "Kotlin name dollar must not appear in declaration")
+        assertFalse(js.contains("function dollarTwo"), "Kotlin name dollarTwo must not appear in declaration")
     }
 
     @Test
