@@ -593,7 +593,7 @@ class JsBasicTranspilerTest {
     }
 
     @Test
-    fun `NativeName extension function suppresses declaration`() {
+    fun `NativeName extension function suppresses declaration but renames call sites`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -609,10 +609,19 @@ class JsBasicTranspilerTest {
         // Declaration must NOT be emitted — FindChild already exists in the native environment
         assertFalse(js.contains("function FindChild("), "@NativeName extension must not emit a declaration")
         assertFalse(js.contains("function findChild("), "@NativeName extension must not emit a declaration")
+        // Call site MUST use the native name
+        assertContains(
+            js,
+            """
+            function test(panel) {
+                const child = panel.FindChild("child_id");
+            }
+            """.trimIndent().trim(),
+        )
     }
 
     @Test
-    fun `NativeName NORMAL extension function emits scoped declaration and routes call sites to it`() {
+    fun `NativeName NORMAL extension function emits definition with native name and renames call sites`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -626,26 +635,26 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        // Declaration must be emitted using the scoped native name
+        // Declaration IS emitted, using the native name directly (no receiver-type scoping)
         assertContains(
             js,
             """
-            function String_N_ext_Shout(self) {
+            function Shout(self) {
                 return self + "!";
             }
-            """.trimIndent(),
+            """.trimIndent().trim(),
         )
-        // Call site must route to the same scoped function
+        // Call site routes to receiver.NativeName() — same convention as NONE
         assertContains(
             js,
             """
             function test(s) {
-                const result = String_N_ext_Shout(s);
+                const result = s.Shout();
             }
-            """.trimIndent(),
+            """.trimIndent().trim(),
         )
-        // Must not emit with either the bare native name or the Kotlin name
-        assertFalse(js.contains("function Shout("), "Bare native name must not be used for declaration")
+        // Must not use a scoped or Kotlin name
+        assertFalse(js.contains("String_N_ext_Shout"), "Receiver-scoped name must not be used")
         assertFalse(js.contains("function shout("), "Kotlin name must not be used for declaration")
     }
 

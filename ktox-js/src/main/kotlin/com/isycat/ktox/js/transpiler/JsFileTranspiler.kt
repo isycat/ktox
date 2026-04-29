@@ -14,7 +14,6 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.nativeNameIsNormal
 import com.isycat.ktox.js.JsEnvConfig
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
@@ -65,12 +64,14 @@ open class JsFileTranspiler(
     /**
      * Extension functions declared in this file: Kotlin name → scoped JS function name.
      *
-     * Functions annotated with `@NativeName(NONE)` (the default) are excluded — those refer
-     * to pre-existing runtime functions; core suppresses their declarations and call sites
-     * route to the native method via [resolveCallNativeName].
+     * Functions annotated with `@NativeName` are excluded from this map regardless of
+     * [TranspileBehavior].  Both NONE and NORMAL must rename call-site references the same
+     * way: core's [resolveCallNativeName] finds the PSI `@NativeName` annotation and routes
+     * the call to `receiver.NativeName(args)` — method-style with the native name.
      *
-     * Functions annotated with `@NativeName(NORMAL)` ARE included, mapped to a scoped name
-     * built from the native name, so their declarations and call-site routing stay consistent.
+     * The only difference between behaviors is whether a definition is emitted:
+     * - NONE  → definition suppressed; call sites route via [resolveCallNativeName]
+     * - NORMAL → definition emitted (with the native name); call sites also route via [resolveCallNativeName]
      *
      * Unannotated extension functions are included with a scoped name built from the Kotlin name.
      */
@@ -81,14 +82,10 @@ open class JsFileTranspiler(
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
             val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
-            // @NativeName(NONE) extension functions are native-only: no declaration is emitted
-            // and call sites route directly to the receiver method via resolveCallNativeName.
-            // Any other @NativeName behavior (e.g. NORMAL) means we DO emit a declaration;
-            // include those in the map so call sites use the scoped function name.
-            val nativeName = func.nativeName()
-            if (nativeName != null && !func.nativeNameIsNormal()) continue
-            val baseName = nativeName ?: kotlinName
-            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, baseName)
+            // @NativeName extension functions are excluded from the routing map regardless of
+            // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
+            if (func.nativeName() != null) continue
+            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             result[kotlinName] = jsName
         }
         return result
