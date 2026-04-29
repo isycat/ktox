@@ -598,6 +598,63 @@ class TranspilerRequireTest {
     }
 
     @Test
+    fun `NativeName NORMAL on classpath dependency class uses native name for member access`() {
+        // lua.Baker is a compiled class with @NativeName("LuaBaker", TranspileBehavior.NORMAL)
+        // and property accessors @get:NativeName("GetBread") / @set:NativeName("SetBread").
+        // Verifies that the reflection-based reader correctly reads @NativeName from compiled
+        // annotations that carry a non-default `transpileBehavior` — the "across JARs" path
+        // handles TranspileBehavior.NORMAL the same way as TranspileBehavior.NONE (default).
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import lua.Baker
+
+                fun useBaker(b: Baker) {
+                    val x = b.bread
+                    b.bread = "rye"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, "b:GetBread()")
+        assertFalse(lua.contains("b.bread"))
+        assertContains(lua, "b:SetBread(\"rye\")")
+    }
+
+    @Test
+    fun `NativeName NORMAL on classpath top-level function uses native name at call sites`() {
+        // game.NormalNativeFn is a compiled top-level function with
+        // @NativeName("NormalNativeFn", TranspileBehavior.NORMAL).
+        // Verifies that reflection-based call-site resolution uses "NormalNativeFn" even
+        // when the compiled annotation carries a non-default `transpileBehavior` field.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import game.normalNativeFn
+
+                fun test() {
+                    val result = normalNativeFn(42)
+                }
+                """.trimIndent()
+            )
+        }
+
+        val lua = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(lua, "NormalNativeFn(42)")
+        assertFalse(lua.contains("normalNativeFn(42)"), "Kotlin name must not appear in output")
+    }
+
+    @Test
     fun `NativeName on interface declaration uses native name`() {
         // A source file declares @NativeName("PoTayToe", NORMAL) interface Potato.
         // The transpiled Lua output must use PoTayToe (not Potato) as the interface name.

@@ -205,6 +205,38 @@ class JsNativeNameTest {
     }
 
     @Test
+    fun `NativeName NORMAL on classpath dependency uses native name for member access`() {
+        // js.Baker is a compiled class with @NativeName("JsBaker", TranspileBehavior.NORMAL)
+        // and property accessors @get:NativeName("getBread") / @set:NativeName("setBread").
+        // Verifies that the reflection-based native-name reader correctly reads
+        // both class-level and member-level @NativeName from compiled annotations that
+        // carry a non-default `transpileBehavior` — confirming "across JARs" works for NORMAL.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Baker
+                fun useBaker(b: Baker) {
+                    val x = b.bread
+                    b.bread = "rye"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            js,
+            """
+            function useBaker(b) {
+                const x = b.getBread();
+                b.setBread("rye");
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `ReplaceReferencesWithLiteral suppresses declaration and replaces references`() {
         val js = transpileSource(
             """
