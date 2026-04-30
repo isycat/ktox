@@ -31,7 +31,7 @@ class TranspilerNativeNameExternalTest {
     }
 
     @Test
-    fun `NativeName on top-level external function uses native name`() {
+    fun `NativeName NONE on top-level external function suppresses declaration`() {
         val lua =
             transpileSource(
                 """
@@ -41,14 +41,18 @@ class TranspilerNativeNameExternalTest {
                 """.trimIndent(),
             )
 
-        assertTrue(
-            lua.contains("function Msg(message) end"),
-            "Should contain function Msg declaration, but found:\n$lua",
+        assertFalse(
+            lua.contains("function Msg"),
+            "NONE: external function declaration must be suppressed, but found:\n$lua",
+        )
+        assertFalse(
+            lua.contains("function msg"),
+            "NONE: external function declaration must be suppressed, but found:\n$lua",
         )
     }
 
     @Test
-    fun `NativeName NORMAL on top-level external function also uses native name`() {
+    fun `NativeName NORMAL on top-level external function emits declaration with native name`() {
         val lua =
             transpileSource(
                 """
