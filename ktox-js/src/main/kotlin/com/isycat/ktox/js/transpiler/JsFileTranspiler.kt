@@ -64,10 +64,16 @@ open class JsFileTranspiler(
     /**
      * Extension functions declared in this file: Kotlin name → scoped JS function name.
      *
-     * Functions annotated with `@NativeName` are excluded — those refer to pre-existing
-     * runtime functions and must never generate a new declaration.  Call sites for
-     * `@NativeName` extension functions are handled by [resolveCallNativeName] which routes
-     * the invocation directly to the native method on the receiver.
+     * Functions annotated with `@NativeName` are excluded from this map regardless of
+     * [TranspileBehavior].  Both NONE and NORMAL must rename call-site references the same
+     * way: core's [resolveCallNativeName] finds the PSI `@NativeName` annotation and routes
+     * the call to `receiver.NativeName(args)` — method-style with the native name.
+     *
+     * The only difference between behaviors is whether a definition is emitted:
+     * - NONE  → definition suppressed; call sites route via [resolveCallNativeName]
+     * - NORMAL → definition emitted (with the native name); call sites also route via [resolveCallNativeName]
+     *
+     * Unannotated extension functions are included with a scoped name built from the Kotlin name.
      */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
 
@@ -76,9 +82,8 @@ open class JsFileTranspiler(
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
             val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
-            // @NativeName extension functions refer to something already in the environment —
-            // skip them here so no declaration is generated.  Call sites fall through to
-            // resolveCallNativeName which routes to the native method on the receiver.
+            // @NativeName extension functions are excluded from the routing map regardless of
+            // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
             if (func.nativeName() != null) continue
             val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             result[kotlinName] = jsName

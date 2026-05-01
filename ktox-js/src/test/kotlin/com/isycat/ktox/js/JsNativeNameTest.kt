@@ -80,7 +80,7 @@ class JsNativeNameTest {
     }
 
     @Test
-    fun `NativeName renames function declaration`() {
+    fun `NativeName NONE suppresses function declaration`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -91,7 +91,25 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // The declaration uses the native name.
+        // NONE (default): definition must NOT be emitted.
+        assertFalse(js.contains("function nativeGetHealth"), "NONE: native function definition must be suppressed")
+        assertFalse(js.contains("function getHealth"), "NONE: Kotlin function definition must be suppressed")
+    }
+
+    @Test
+    fun `NativeName NORMAL emits function declaration with native name`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("nativeGetHealth", TranspileBehavior.NORMAL)
+            fun getHealth(): Int {
+                return 100
+            }
+            """.trimIndent(),
+        )
+        // NORMAL: definition IS emitted using the native name.
         assertContains(
             js,
             """
@@ -100,15 +118,32 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
+        assertFalse(js.contains("function getHealth"), "NORMAL: Kotlin name must not appear in declaration")
     }
 
     @Test
-    fun `NativeName on class renames the class`() {
+    fun `NativeName NONE suppresses class declaration`() {
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
 
             @NativeName("CDOTABaseNPC")
+            class Hero(val health: Int)
+            """.trimIndent(),
+        )
+        // NONE (default): class definition must NOT be emitted.
+        assertFalse(js.contains("class CDOTABaseNPC"), "NONE: native class definition must be suppressed")
+        assertFalse(js.contains("class Hero"), "NONE: Kotlin class definition must be suppressed")
+    }
+
+    @Test
+    fun `NativeName NORMAL emits class declaration with native name`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("CDOTABaseNPC", TranspileBehavior.NORMAL)
             class Hero(val health: Int)
             """.trimIndent(),
         )
@@ -122,7 +157,84 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        assertFalse(js.contains("class Hero"), "Original class name must not appear")
+        assertFalse(js.contains("class Hero"), "NORMAL: original class name must not appear")
+    }
+
+    @Test
+    fun `NativeName NONE suppresses definition and NORMAL emits definition with native name`() {
+        // End-to-end example: NONE suppresses definition, NORMAL emits it, both rename call sites.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE)
+            fun dollar(): String = "hello"
+
+            @NativeName("d2", TranspileBehavior.NORMAL)
+            fun dollarTwo(): String = "!"
+
+            fun test() {
+                val d = dollar()
+                val f = d + dollarTwo()
+            }
+            """.trimIndent(),
+        )
+        // NONE: dollar() definition must NOT be emitted
+        assertFalse(js.contains("function dollar"), "NONE: dollar definition must be suppressed")
+        assertFalse(js.contains("""function ${'$'}"""), "NONE: native dollar definition must be suppressed")
+        // NORMAL: dollarTwo() definition IS emitted as d2()
+        assertContains(
+            js,
+            """
+            function d2() {
+                return "!";
+            }
+            """.trimIndent(),
+        )
+        // Call sites use native names regardless of behavior
+        assertContains(
+            js,
+            """
+            function test() {
+                const d = ${'$'}();
+                const f = d + d2();
+            }
+            """.trimIndent(),
+        )
+    }
+
+
+    @Test
+    fun `NativeName NORMAL on classpath dependency uses native name for member access`() {
+        // js.Baker is a compiled class with @NativeName("JsBaker", TranspileBehavior.NORMAL)
+        // and property accessors @get:NativeName("getBread") / @set:NativeName("setBread").
+        // Verifies that the reflection-based native-name reader correctly reads
+        // both class-level and member-level @NativeName from compiled annotations that
+        // carry a non-default `transpileBehavior` — confirming "across JARs" works for NORMAL.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Baker
+                fun useBaker(b: Baker) {
+                    val x = b.bread
+                    b.bread = "rye"
+                }
+                """.trimIndent()
+            )
+        }
+
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+
+        assertContains(
+            js,
+            """
+            function useBaker(b) {
+                const x = b.getBread();
+                b.setBread("rye");
+            }
+            """.trimIndent(),
+        )
     }
 
     @Test

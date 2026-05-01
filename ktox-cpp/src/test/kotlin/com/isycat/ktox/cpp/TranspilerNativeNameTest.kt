@@ -45,8 +45,9 @@ class TranspilerNativeNameTest {
                 """
                 import cpp.Base
                 import com.isycat.ktox.annotations.NativeName
+                import com.isycat.ktox.annotations.TranspileBehavior
                 
-                @NativeName("PoTayToeHaver")
+                @NativeName("PoTayToeHaver", TranspileBehavior.NORMAL)
                 class PotatoHaver {
                     @NativeName("poTayToe")
                     var potato: String = "potato"
@@ -317,6 +318,38 @@ class TranspilerNativeNameTest {
             """.trimIndent(),
         )
         assertFalse(cpp.contains("PotatoVendor v"))
+    }
+
+    @Test
+    fun `NativeName NORMAL on classpath dependency class uses native name for type references`() {
+        // food.Baker is a compiled class on the test classpath with
+        // @NativeName("CookMaster", TranspileBehavior.NORMAL).
+        // This verifies the reflection-based native-name reader correctly reads
+        // `value` when the compiled annotation also has a non-default `transpileBehavior`
+        // field — i.e. the "across JARs" path works for TranspileBehavior.NORMAL.
+        val sourceFile = File(tempDir, "Main.kt").apply {
+            writeText(
+                """
+                import food.Baker
+                fun useBaker(b: Baker) {
+                }
+                """.trimIndent()
+            )
+        }
+
+        val cpp = transpiler.transpile(
+            sourceFile,
+            allSourceFiles = listOf(sourceFile),
+        )
+
+        assertContains(
+            cpp,
+            """
+            auto useBaker(CookMaster b) {
+            }
+            """.trimIndent(),
+        )
+        assertFalse(cpp.contains("Baker b"), "Original Kotlin class name must not appear in output")
     }
 
     @Test

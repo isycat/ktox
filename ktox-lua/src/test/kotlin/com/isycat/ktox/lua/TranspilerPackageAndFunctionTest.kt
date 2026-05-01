@@ -86,7 +86,8 @@ class TranspilerPackageAndFunctionTest {
         val lua = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
-            @NativeName("AddNewModifier")
+            import com.isycat.ktox.annotations.TranspileBehavior
+            @NativeName("AddNewModifier", TranspileBehavior.NORMAL)
             fun addNewModifier() {}
             """.trimIndent()
         )

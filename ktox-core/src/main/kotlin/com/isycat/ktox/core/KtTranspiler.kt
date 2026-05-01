@@ -93,7 +93,10 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
     /**
      * Core dispatch:
      * 1. Skip `@ReplaceReferencesWithLiteral`-annotated functions.
-     * 2. Resolve `@NativeName` and pass the result as [name] to [transpileNamedFunction],
+     * 2. Skip `@NativeName`-annotated functions whose `transpileBehavior` is `NONE` (the default):
+     *    the native symbol is assumed to already exist in the target environment, so no definition
+     *    should be emitted.  References to such functions are still transpiled using the native name.
+     * 3. Resolve `@NativeName` and pass the result as [name] to [transpileNamedFunction],
      *    so language modules never need to call `nativeName()` on the element themselves.
      */
     override fun transpile(
@@ -101,6 +104,7 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         context: TranspilerContext,
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
+        if (element.isDefinitionSuppressed()) return
         val name = element.nativeName() ?: element.name ?: "unknown"
         transpileNamedFunction(element, name, context)
     }

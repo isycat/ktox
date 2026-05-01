@@ -18,7 +18,8 @@ import org.jetbrains.kotlin.psi.KtObjectDeclaration
  * Key decisions:
  * - Top-level functions → `function` declarations
  * - Extension functions WITHOUT `@NativeName` → scoped `function` declarations with receiver as `self`
- * - Extension functions WITH `@NativeName` → declaration suppressed (the native already exists)
+ * - Extension functions WITH `@NativeName(NONE)` → suppressed by core before this is called
+ * - Extension functions WITH `@NativeName(NORMAL)` → emitted using the native name directly (not scoped)
  * - Member methods → method shorthand in class body
  * - Abstract methods → not emitted (JS has no abstract)
  * - The `name` parameter is already resolved by core (includes `@NativeName` substitution).
@@ -42,12 +43,6 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
 
         // Abstract methods have no body — skip them in JS (no runtime representation).
         if (isAbstract && element.bodyExpression == null) return
-
-        // @NativeName extension functions refer to something that already exists in the
-        // runtime environment.  We must never generate a new declaration for them —
-        // call sites are handled by resolveCallNativeName which routes the invocation
-        // to the native method on the receiver.
-        if (receiverTypeRef != null && element.nativeName() != null) return
 
         val bodyExpr =
             if (receiverTypeRef != null) {
@@ -75,9 +70,14 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             }
         } else {
             // Top-level or extension function → `function` declaration.
-            // Extension functions get a scoped name to avoid polluting the global namespace.
+            //
+            // For extension functions, the declaration name is scoped unless @NativeName is present:
+            //   • No @NativeName   → scope with the Kotlin name so it doesn't pollute globals
+            //   • Has @NativeName  → `name` is already the native name (core resolves before calling here);
+            //                        emit with that name directly.  NONE extensions are suppressed above;
+            //                        NORMAL extensions reach this point and emit with the native name.
             val jsName =
-                if (receiverTypeRef != null) {
+                if (receiverTypeRef != null && element.nativeName() == null) {
                     JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
                 } else {
                     name

@@ -141,7 +141,8 @@ class TranspilerAnnotationTest {
         val lua = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
-            @NativeName("PoTayToeHaver")
+            import com.isycat.ktox.annotations.TranspileBehavior
+            @NativeName("PoTayToeHaver", TranspileBehavior.NORMAL)
             class PotatoHaver {
                 var potato: String = "potato"
             }

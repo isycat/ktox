@@ -368,6 +368,41 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
 }
 
 /**
+ * Returns `true` when the definition of this `@NativeName`-annotated element should be
+ * suppressed (i.e., not emitted by the transpiler).
+ *
+ * A definition is suppressed when `@NativeName` is present and `transpileBehavior` is
+ * `NONE` (the default) — meaning the native symbol is assumed to already exist in the
+ * target runtime environment.
+ *
+ * Returns `false` when:
+ * - no `@NativeName` annotation is present, or
+ * - `transpileBehavior` is explicitly set to `NORMAL` (definition should be emitted).
+ *
+ * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
+ *   `"set"` matches property accessor targets.
+ */
+fun KtAnnotated.isDefinitionSuppressed(useSiteTarget: String? = null): Boolean {
+    val entries = annotationEntries
+
+    val entry =
+        entries.firstOrNull { entry ->
+            val shortName = entry.shortName?.asString()
+            if (shortName != NATIVE_NAME) return@firstOrNull false
+            val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
+            if (useSiteTarget == null) actual == null else actual == useSiteTarget
+        } ?: return false
+
+    // Try named argument "transpileBehavior" first, then positional argument at index 1.
+    val behaviorArg =
+        entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == "transpileBehavior" }
+            ?: entry.valueArguments.getOrNull(1)?.takeIf { it.getArgumentName() == null }
+    val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.')
+    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition.
+    return behaviorText != "NORMAL"
+}
+
+/**
  * Read the `@NativeName` value from a reflected JVM element, returning `null`
  * when the annotation is absent.
  */
