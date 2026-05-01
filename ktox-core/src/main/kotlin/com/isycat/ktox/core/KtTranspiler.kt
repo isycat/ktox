@@ -104,9 +104,8 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         context: TranspilerContext,
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
-        val nativeName = element.nativeName()
-        if (nativeName != null && !element.nativeNameIsNormal()) return
-        val name = nativeName ?: element.name ?: "unknown"
+        if (element.isDefinitionSuppressed()) return
+        val name = element.nativeName() ?: element.name ?: "unknown"
         transpileNamedFunction(element, name, context)
     }
 

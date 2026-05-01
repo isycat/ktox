@@ -368,16 +368,21 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
 }
 
 /**
- * Returns `true` when the `@NativeName` (or `@get:NativeName` / `@set:NativeName`)
- * annotation on this PSI element specifies `TranspileBehavior.NORMAL`.
+ * Returns `true` when the definition of this `@NativeName`-annotated element should be
+ * suppressed (i.e., not emitted by the transpiler).
  *
- * A missing `transpileBehavior` argument or `TranspileBehavior.NONE` both return `false`.
- * Returns `false` when no `@NativeName` annotation is present.
+ * A definition is suppressed when `@NativeName` is present and `transpileBehavior` is
+ * `NONE` (the default) — meaning the native symbol is assumed to already exist in the
+ * target runtime environment.
+ *
+ * Returns `false` when:
+ * - no `@NativeName` annotation is present, or
+ * - `transpileBehavior` is explicitly set to `NORMAL` (definition should be emitted).
  *
  * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
  *   `"set"` matches property accessor targets.
  */
-fun KtAnnotated.nativeNameIsNormal(useSiteTarget: String? = null): Boolean {
+fun KtAnnotated.isDefinitionSuppressed(useSiteTarget: String? = null): Boolean {
     val entries = annotationEntries
 
     val entry =
@@ -392,8 +397,9 @@ fun KtAnnotated.nativeNameIsNormal(useSiteTarget: String? = null): Boolean {
     val behaviorArg =
         entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == "transpileBehavior" }
             ?: entry.valueArguments.getOrNull(1)?.takeIf { it.getArgumentName() == null }
-    val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.') ?: return false
-    return behaviorText == "NORMAL"
+    val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.')
+    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition.
+    return behaviorText != "NORMAL"
 }
 
 /**

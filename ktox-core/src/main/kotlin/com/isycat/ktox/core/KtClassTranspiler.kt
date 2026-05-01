@@ -29,9 +29,8 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
         context: TranspilerContext,
     ) {
         // ktox-core resolves @NativeName BEFORE calling language module methods.
-        val nativeName = element.nativeName()
-        if (nativeName != null && !element.nativeNameIsNormal()) return
-        val name = nativeName ?: element.name ?: return
+        if (element.isDefinitionSuppressed()) return
+        val name = element.nativeName() ?: element.name ?: return
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> transpileEnumClassDeclaration(element, name, context)
