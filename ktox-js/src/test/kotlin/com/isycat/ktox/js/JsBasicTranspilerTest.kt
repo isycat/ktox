@@ -671,4 +671,38 @@ class JsBasicTranspilerTest {
         assertFalse(js.contains("?."), "Optional chaining must not be used by default")
         assertContains(js, "s != null")
     }
+
+    @Test
+    fun `unsigned integer types map to number in TypeScript`() {
+        val js = transpileSource(
+            """
+            fun foo(a: UInt, b: ULong, c: UShort, d: UByte) {}
+            """.trimIndent(),
+        )
+        assertContains(
+            js,
+            """
+            function foo(a, b, c, d) {
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `unsigned integer literals have suffix stripped`() {
+        val js = transpileSource(
+            """
+            fun foo() {
+                val a = 42u
+                val b = 100uL
+                val c = 255U
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "42")
+        assertContains(js, "100")
+        assertContains(js, "255")
+        assertFalse(js.contains("42u"), "unsigned suffix must be stripped in JS")
+        assertFalse(js.contains("100uL"), "unsigned long suffix must be stripped in JS")
+        assertFalse(js.contains("255U"), "uppercase unsigned suffix must be stripped in JS")
+    }
 }

@@ -1053,6 +1053,11 @@ class LuaExpressionTranspiler(
                 text.dropLast(1)
             }
 
+            // Unsigned integer suffixes (42u, 42U, 42uL, 42UL) — strip all; Lua has no unsigned.
+            text.contains(Regex("[uU]")) -> {
+                text.replace(Regex("[uUlL]+$"), "")
+            }
+
             // Float/double suffix (1.0f, 1.0F) — strip the f; Lua uses plain numbers.
             text.endsWith("f") || text.endsWith("F") -> {
                 text.dropLast(1)
