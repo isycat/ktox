@@ -1,16 +1,17 @@
 package com.isycat.ktox.annotations
 
 /**
- * Annotation to preserve the original native function/property/enum name from the Dota 2 API.
- *
- * This annotation is used to mark generated properties, functions, and enum entries with their original
- * names from the Dota 2 API (VScripts Lua and Panorama JavaScript), allowing for proper mapping when
- * Kotlin naming conventions differ from the native API.
+ * Assigns a native target-language name to a Kotlin element (function, class, property, etc.),
+ * and controls whether the element's definition is transpiled.
  *
  * Usage:
- * - For enum entries: `@NativeName("DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR")`
- * - For properties: `@get:NativeName("GetHealth")` or `@set:NativeName("SetHealth")`
- * - For functions: `@NativeName("AddNewModifier")`
+ * - Suppress definition, rename references (default / NONE):
+ *   `@NativeName("AddNewModifier")` — the element is assumed to already exist in the
+ *   target runtime; no definition is emitted, but all references use the native name.
+ * - Emit definition with renamed identifier (NORMAL):
+ *   `@NativeName("AddNewModifier", TranspileBehavior.NORMAL)` — the definition is transpiled
+ *   using the native name, and all references also use the native name.
+ * - For property accessors: `@get:NativeName("GetHealth")` or `@set:NativeName("SetHealth")`
  */
 @Target(
     AnnotationTarget.PROPERTY,
@@ -23,4 +24,5 @@ package com.isycat.ktox.annotations
 @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeName(
     val value: String,
+    val transpileBehavior: TranspileBehavior = TranspileBehavior.NONE,
 )
