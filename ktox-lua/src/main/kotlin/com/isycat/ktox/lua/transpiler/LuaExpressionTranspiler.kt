@@ -1054,7 +1054,7 @@ class LuaExpressionTranspiler(
             }
 
             // Unsigned integer suffixes (42u, 42U, 42uL, 42UL) — strip all; Lua has no unsigned.
-            text.contains(Regex("[uU]")) -> {
+            text.contains(Regex("[uU][lL]?$")) -> {
                 text.replace(Regex("[uUlL]+$"), "")
             }
 
