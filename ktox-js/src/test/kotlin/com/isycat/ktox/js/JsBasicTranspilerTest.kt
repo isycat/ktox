@@ -683,6 +683,7 @@ class JsBasicTranspilerTest {
             js,
             """
             function foo(a, b, c, d) {
+            }
             """.trimIndent(),
         )
     }
@@ -698,11 +699,15 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "42")
-        assertContains(js, "100")
-        assertContains(js, "255")
-        assertFalse(js.contains("42u"), "unsigned suffix must be stripped in JS")
-        assertFalse(js.contains("100uL"), "unsigned long suffix must be stripped in JS")
-        assertFalse(js.contains("255U"), "uppercase unsigned suffix must be stripped in JS")
+        assertContains(
+            js,
+            """
+            function foo() {
+                const a = 42;
+                const b = 100;
+                const c = 255;
+            }
+            """.trimIndent(),
+        )
     }
 }

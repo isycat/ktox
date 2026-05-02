@@ -282,6 +282,7 @@ class TranspilerPackageAndFunctionTest {
             lua,
             """
             function foo(a, b, c, d)
+            end
             """.trimIndent(),
         )
     }
@@ -297,11 +298,15 @@ class TranspilerPackageAndFunctionTest {
             }
             """.trimIndent(),
         )
-        assertContains(lua, "42")
-        assertContains(lua, "100")
-        assertContains(lua, "255")
-        assertFalse(lua.contains("42u"), "unsigned suffix must be stripped in Lua")
-        assertFalse(lua.contains("100uL"), "unsigned long suffix must be stripped in Lua")
-        assertFalse(lua.contains("255U"), "uppercase unsigned suffix must be stripped in Lua")
+        assertContains(
+            lua,
+            """
+            function foo()
+                local a = 42
+                local b = 100
+                local c = 255
+            end
+            """.trimIndent(),
+        )
     }
 }

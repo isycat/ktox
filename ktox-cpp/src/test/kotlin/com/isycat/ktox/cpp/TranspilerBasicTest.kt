@@ -442,6 +442,8 @@ class TranspilerBasicTest {
             cpp,
             """
             uint32_t foo(uint32_t a, uint64_t b, uint16_t c, uint8_t d) {
+                return a;
+            }
             """.trimIndent(),
         )
     }
@@ -456,6 +458,14 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "42u")
+        assertContains(
+            cpp,
+            """
+            uint32_t foo() {
+                const uint32_t x = 42u;
+                return x;
+            }
+            """.trimIndent(),
+        )
     }
 }

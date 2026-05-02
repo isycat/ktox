@@ -1048,14 +1048,15 @@ class LuaExpressionTranspiler(
                 binaryStr.toLongOrNull(2)?.toString() ?: text
             }
 
+            // Unsigned integer suffixes (42u, 42U, 42uL, 42UL) — strip all; Lua has no unsigned.
+            // Must come before the Long check so that `100uL` is fully stripped (not just the L).
+            text.contains(Regex("[uU][lL]?$")) -> {
+                text.replace(Regex("[uUlL]+$"), "")
+            }
+
             // Long literal suffix (42L) — strip the L; Lua numbers are always double/int64.
             text.endsWith("L") || text.endsWith("l") -> {
                 text.dropLast(1)
-            }
-
-            // Unsigned integer suffixes (42u, 42U, 42uL, 42UL) — strip all; Lua has no unsigned.
-            text.contains(Regex("[uU][lL]?$")) -> {
-                text.replace(Regex("[uUlL]+$"), "")
             }
 
             // Float/double suffix (1.0f, 1.0F) — strip the f; Lua uses plain numbers.
