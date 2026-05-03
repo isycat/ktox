@@ -1,6 +1,8 @@
 package com.isycat.ktox.core.gradle
 
 import org.gradle.api.Project
+import org.gradle.api.file.SourceDirectorySet
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
 
 /**
@@ -167,5 +169,71 @@ object KtoxPluginSupport {
         // classpath is first consumed (at task execution, not at configuration time).
         task.workerClasspath.from(pluginClasspathFiles)
         task.workerClasspath.from(kceConfig)
+    }
+
+    /**
+     * Wires the Kotlin source directories from the project's `main` source set to
+     * [task]'s [KtoxTranspileTask.sourceDirectories] and [KtoxTranspileTask.classpath].
+     *
+     * Only the Kotlin-specific source directories are wired (not `allSource`) to avoid
+     * picking up library-resources directories added by other ktox language plugins as
+     * implicit task inputs, which would violate Gradle's task-output validation.
+     *
+     * @param project             The Gradle project whose `main` source set is inspected.
+     * @param task                The transpile task to configure.
+     * @param includeClassesOutput When `true`, the compiled class output directories are
+     *                            also added to [KtoxTranspileTask.classpath] so that the
+     *                            worker can load/instantiate project types at transpile time.
+     *                            Set to `true` for JS targets; `false` for Lua/C++.
+     */
+    fun wireSourceDirectories(
+        project: Project,
+        task: KtoxTranspileTask,
+        includeClassesOutput: Boolean = false,
+    ) {
+        val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
+        if (sourceSets != null) {
+            val mainSourceSet = sourceSets.findByName("main")
+            if (mainSourceSet != null) {
+                val kotlinSrcDirs =
+                    (mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet)?.srcDirs
+                task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
+                if (includeClassesOutput) {
+                    task.classpath.from(mainSourceSet.output.classesDirs)
+                }
+                task.classpath.from(mainSourceSet.compileClasspath)
+            }
+        }
+    }
+
+    /**
+     * Wires the `compileKotlin` task as a dependency of [transpileTaskName] when
+     * [failOnKotlinErrors] resolves to `true`.
+     *
+     * Called inside `afterEvaluate` so that the `compileKotlin` task existence check
+     * and the [failOnKotlinErrors] provider evaluation both happen after the full
+     * project configuration is complete.
+     *
+     * @param project            The Gradle project.
+     * @param failOnKotlinErrors A [Provider] that returns `true` when the transpile task
+     *                           should be made to depend on `compileKotlin`.  Typically
+     *                           wired directly from [KtoxTranspileExtension.failOnKotlinErrors].
+     * @param transpileTaskName  Name of the transpile task to wire (e.g.
+     *                           `"transpileKotlinToLua"`).
+     */
+    fun wireFailOnKotlinErrors(
+        project: Project,
+        failOnKotlinErrors: Provider<Boolean>,
+        transpileTaskName: String,
+    ) {
+        project.afterEvaluate {
+            if (failOnKotlinErrors.get()) {
+                if (project.tasks.findByName("compileKotlin") != null) {
+                    project.tasks.named(transpileTaskName).configure { task ->
+                        task.dependsOn("compileKotlin")
+                    }
+                }
+            }
+        }
     }
 }

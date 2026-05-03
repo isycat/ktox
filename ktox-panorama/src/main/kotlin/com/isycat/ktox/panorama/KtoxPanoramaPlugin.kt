@@ -1,5 +1,6 @@
 package com.isycat.ktox.panorama
 
+import com.isycat.ktox.core.gradle.KtoxExtension
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import io.freefair.gradle.plugins.sass.SassCompile
@@ -7,7 +8,6 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.SourceDirectorySet
-import org.gradle.api.provider.Property
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
 
@@ -243,16 +243,7 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 }
 
 /** Extension DSL exposed as `ktoxPanorama { }` in the consumer build script. */
-abstract class KtoxPanoramaExtension {
-    /**
-     * Directory where generated Panorama JS files are written.
-     * Defaults to `<buildDir>/generated/panorama/scripts/custom_game`.
-     *
-     * When consumed via DotaAddonPlugin, this is automatically
-     * redirected to `<rootProject>/content/panorama/scripts/custom_game/`.
-     */
-    abstract val outputDirectory: DirectoryProperty
-
+abstract class KtoxPanoramaExtension : KtoxExtension() {
     /**
      * Source directory for Panorama XML layout files.
      * Defaults to `src/main/layout` in the panorama project directory.
@@ -288,16 +279,4 @@ abstract class KtoxPanoramaExtension {
      * redirected to `<rootProject>/content/panorama/styles/custom_game/`.
      */
     abstract val stylesOutputDir: DirectoryProperty
-
-    /**
-     * Root package namespace for the Panorama project. When set, this prefix is stripped
-     * from output file paths so generated JS is relative to the project root.
-     *
-     * Example: `rootNamespace.set("com.example.myaddon.panorama")`
-     */
-    abstract val rootNamespace: Property<String>
-
-    init {
-        rootNamespace.convention("")
-    }
 }
