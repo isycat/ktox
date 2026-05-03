@@ -270,4 +270,43 @@ class TranspilerPackageAndFunctionTest {
         """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `unsigned integer types map to number in Lua annotations`() {
+        val lua = transpileSource(
+            """
+            fun foo(a: UInt, b: ULong, c: UShort, d: UByte) {}
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            function foo(a, b, c, d)
+            end
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `unsigned integer literals have suffix stripped`() {
+        val lua = transpileSource(
+            """
+            fun foo() {
+                val a = 42u
+                val b = 100uL
+                val c = 255U
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            function foo()
+                local a = 42
+                local b = 100
+                local c = 255
+            end
+            """.trimIndent(),
+        )
+    }
 }

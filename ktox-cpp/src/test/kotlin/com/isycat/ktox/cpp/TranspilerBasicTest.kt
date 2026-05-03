@@ -428,4 +428,44 @@ class TranspilerBasicTest {
             """.trimIndent(),
         )
     }
+
+    @Test
+    fun `unsigned integer types map to correct C++ unsigned types`() {
+        val cpp = transpileSource(
+            """
+            fun foo(a: UInt, b: ULong, c: UShort, d: UByte): UInt {
+                return a
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            uint32_t foo(uint32_t a, uint64_t b, uint16_t c, uint8_t d) {
+                return a;
+            }
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `unsigned integer literal constants are emitted with unsigned suffix`() {
+        val cpp = transpileSource(
+            """
+            fun foo(): UInt {
+                val x: UInt = 42u
+                return x
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            cpp,
+            """
+            uint32_t foo() {
+                const uint32_t x = 42u;
+                return x;
+            }
+            """.trimIndent(),
+        )
+    }
 }
