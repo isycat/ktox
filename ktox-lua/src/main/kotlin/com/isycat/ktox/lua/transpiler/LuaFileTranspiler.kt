@@ -234,7 +234,9 @@ class LuaFileTranspiler(
                 when (baseName) {
                     "String", "Char" -> "string"
 
-                    "Int", "Long", "Short", "Byte", "Float", "Double", "Number" -> "number"
+                    "Int", "Long", "Short", "Byte",
+                    "UInt", "ULong", "UShort", "UByte",
+                    "Float", "Double", "Number" -> "number"
 
                     "Boolean" -> "boolean"
 

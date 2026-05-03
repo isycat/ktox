@@ -517,7 +517,7 @@ class JsExpressionTranspiler(
     ): String {
         if (constantExpression.text == "null") return "null"
         return when (constantExpression.elementType) {
-            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.trimEnd('L', 'l')
+            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.replace(Regex("[uUlL]+$"), "")
             KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
             KtTokens.NULL_KEYWORD -> "null"
             KtTokens.TRUE_KEYWORD -> "true"
