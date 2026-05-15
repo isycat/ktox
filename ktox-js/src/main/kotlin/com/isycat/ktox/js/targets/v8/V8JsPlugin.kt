@@ -1,13 +1,11 @@
 package com.isycat.ktox.js.targets.v8
 
 import com.isycat.ktox.core.gradle.KtoxPluginSupport
+import com.isycat.ktox.core.gradle.KtoxTranspileExtension
 import com.isycat.ktox.js.gradle.TranspileKotlinToJsTask
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
-import org.gradle.api.tasks.SourceSetContainer
 
 /**
  * Gradle plugin that adds Kotlin-to-JavaScript transpilation targeting the V8 engine
@@ -25,25 +23,11 @@ class V8JsPlugin : Plugin<Project> {
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/js-v8"))
 
         project.tasks.register("transpileKotlinToV8Js", TranspileKotlinToJsTask::class.java) { task ->
-            val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
-            if (sourceSets != null) {
-                val mainSourceSet = sourceSets.findByName("main")
-                if (mainSourceSet != null) {
-                    val kotlinSrcDirs =
-                        (mainSourceSet.extensions.findByName("kotlin") as? org.gradle.api.file.SourceDirectorySet)
-                            ?.srcDirs
-                    task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
-                    // Include the project's own compiled classes so transpilation can
-                    // load/instantiate project types (e.g. annotation-driven views) at
-                    // transpile time without extra consumer build-script wiring.
-                    task.classpath.from(mainSourceSet.output.classesDirs)
-                    task.classpath.from(mainSourceSet.compileClasspath)
-                }
-            }
+            KtoxPluginSupport.wireSourceDirectories(project, task, includeClassesOutput = true)
             task.outputDirectory.convention(extension.outputDirectory)
             task.skipImportPackages.convention(extension.skipImportPackages)
             task.rootNamespace.convention(extension.rootNamespace)
-            task.includePackages.convention(emptyList())
+            task.includePackages.convention(extension.includePackages)
             task.copyKtoxLib.convention(false)
             task.treatAllAsLibrarySource.convention(false)
             task.failOnUnsupported.convention(extension.failOnUnsupported)
@@ -62,65 +46,19 @@ class V8JsPlugin : Plugin<Project> {
         }
 
         KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToV8Js")
-
-        project.afterEvaluate {
-            if (extension.failOnKotlinErrors.get()) {
-                if (project.tasks.findByName("compileKotlin") != null) {
-                    project.tasks.named("transpileKotlinToV8Js").configure { task ->
-                        task.dependsOn("compileKotlin")
-                    }
-                }
-            }
-        }
+        KtoxPluginSupport.wireFailOnKotlinErrors(project, extension.failOnKotlinErrors, "transpileKotlinToV8Js")
     }
 }
 
 /** Extension DSL exposed as `kotlinToV8Js { }` in the consumer build script. */
-abstract class KotlinToV8JsExtension {
+abstract class KotlinToV8JsExtension : KtoxTranspileExtension() {
     /**
      * Import FQN prefixes that should NOT generate an import statement.
      * Defaults to an empty set.
      */
     abstract val skipImportPackages: SetProperty<String>
 
-    /**
-     * Root package namespace for this project. When set, this prefix is stripped from
-     * output file paths so generated JS is relative to the project root.
-     */
-    abstract val rootNamespace: Property<String>
-
-    /**
-     * When `true` (the default), `transpileKotlinToV8Js` is wired to depend on
-     * `compileKotlin` so that the build fails fast on Kotlin compilation errors.
-     */
-    abstract val failOnKotlinErrors: Property<Boolean>
-
-    /**
-     * Directory where generated `.js` files are written.
-     * Defaults to `<buildDir>/generated/js-v8`.
-     */
-    abstract val outputDirectory: DirectoryProperty
-
-    /**
-     * When `true` (the default), any unsupported Kotlin construct encountered during
-     * transpilation fails the build with a [com.isycat.ktox.core.KtoxUnsupportedException]
-     * instead of emitting a `/* unsupported: … */` comment in the generated JS output.
-     *
-     * Set to `false` to restore the legacy behaviour:
-     * ```kotlin
-     * kotlinToV8Js {
-     *     failOnUnsupported.set(false)
-     * }
-     * ```
-     */
-    abstract val failOnUnsupported: Property<Boolean>
-
     init {
         skipImportPackages.convention(emptySet())
-        rootNamespace.convention("")
-        @Suppress("UNCHECKED_CAST")
-        failOnKotlinErrors.convention(true)
-        @Suppress("UNCHECKED_CAST")
-        failOnUnsupported.convention(true)
     }
 }
