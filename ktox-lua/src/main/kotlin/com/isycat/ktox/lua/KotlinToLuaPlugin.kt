@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua
 
 import com.isycat.ktox.core.gradle.KtoxPluginSupport
+import com.isycat.ktox.core.gradle.KtoxTranspileExtension
 import com.isycat.ktox.lua.gradle.RunLuaTask
 import com.isycat.ktox.lua.gradle.RunLuaTestsTask
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
@@ -8,7 +9,6 @@ import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.SourceSetContainer
@@ -37,21 +37,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
         extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/test/lua"))
 
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
-            val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
-            if (sourceSets != null) {
-                val mainSourceSet = sourceSets.findByName("main")
-                if (mainSourceSet != null) {
-                    // Use only Kotlin source directories (not allSource which includes resource
-                    // directories) so that library-resources dirs added by other language plugins
-                    // via wireKtoxLibraryResources are not picked up as implicit task inputs,
-                    // avoiding Gradle's implicit task dependency violation.
-                    val kotlinSrcDirs =
-                        (mainSourceSet.extensions.findByName("kotlin") as? org.gradle.api.file.SourceDirectorySet)
-                            ?.srcDirs
-                    task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
-                    task.classpath.from(mainSourceSet.compileClasspath)
-                }
-            }
+            KtoxPluginSupport.wireSourceDirectories(project, task)
             task.outputDirectory.convention(extension.outputDirectory)
             task.includePackages.convention(extension.includePackages)
             task.skipRequirePackages.convention(extension.skipRequirePackages)
@@ -124,15 +110,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
         // When failOnKotlinErrors is true (default), make transpileKotlinToLua
         // depend on compileKotlin so that the transpiler task is skipped (and
         // the build fails) when there are Kotlin compilation errors.
-        project.afterEvaluate {
-            if (extension.failOnKotlinErrors.get()) {
-                if (project.tasks.findByName("compileKotlin") != null) {
-                    project.tasks.named("transpileKotlinToLua").configure { task ->
-                        task.dependsOn("compileKotlin")
-                    }
-                }
-            }
+        KtoxPluginSupport.wireFailOnKotlinErrors(project, extension.failOnKotlinErrors, "transpileKotlinToLua")
 
+        project.afterEvaluate {
             // Register luaTestDirectory as a test source directory so that IDEs
             // (like IntelliJ) pick it up automatically.
             val sourceSets = project.extensions.findByType(SourceSetContainer::class.java)
@@ -155,24 +135,12 @@ class KotlinToLuaPlugin : Plugin<Project> {
 }
 
 /** Extension DSL exposed as `kotlinToLua { }` in the consumer build script. */
-abstract class KotlinToLuaExtension {
-    /** Optional list of package prefixes to include; empty means include all. */
-    abstract val includePackages: ListProperty<String>
-
+abstract class KotlinToLuaExtension : KtoxTranspileExtension() {
     /**
      * Import FQN prefixes that should NOT generate a `require()` call.
      * Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     abstract val skipRequirePackages: SetProperty<String>
-
-    /**
-     * Root package namespace for this project. When set, this prefix is
-     * stripped from `require()` paths and output file paths so generated Lua
-     * is relative to the project root rather than the full package hierarchy.
-     *
-     * Example: `rootNamespace.set("com.isycat.pocket")`
-     */
-    abstract val rootNamespace: Property<String>
 
     /**
      * When `true` (the default), the `ktox-lib.lua` runtime support file is
@@ -185,36 +153,12 @@ abstract class KotlinToLuaExtension {
     abstract val copyKtoxLib: Property<Boolean>
 
     /**
-     * When `true` (the default), `transpileKotlinToLua` is wired to depend on
-     * `compileKotlin` so that the build fails fast when there are Kotlin
-     * compilation errors instead of producing Lua from broken sources.
-     *
-     * Set to `false` to decouple the transpiler from Kotlin compilation (e.g.
-     * if you want transpilation to succeed even when the project does not
-     * compile fully).
-     */
-    abstract val failOnKotlinErrors: Property<Boolean>
-
-    /**
      * Entry-point Lua file (relative to [outputDirectory]) that the `runLua`
      * task will execute.
      *
      * Example: `luaEntryPoint.set("Main.lua")`
      */
     abstract val luaEntryPoint: Property<String>
-
-    /**
-     * Directory where generated `.lua` files are written and where `runLua`
-     * executes scripts from.  Defaults to `<buildDir>/generated/lua`.
-     *
-     * Override to place Lua output anywhere convenient:
-     * ```kotlin
-     * kotlinToLua {
-     *     outputDirectory.set(layout.projectDirectory.dir("lua"))
-     * }
-     * ```
-     */
-    abstract val outputDirectory: DirectoryProperty
 
     /**
      * Directory containing Lua test files (`.lua`) executed by `runLuaTests`.
@@ -262,31 +206,11 @@ abstract class KotlinToLuaExtension {
      */
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
-    /**
-     * When `true` (the default), any unsupported Kotlin construct encountered during
-     * transpilation fails the build with a [com.isycat.ktox.core.KtoxUnsupportedException]
-     * instead of emitting a runtime `error(...)` call in the generated Lua output.
-     *
-     * Set to `false` to restore the legacy behaviour:
-     * ```kotlin
-     * kotlinToLua {
-     *     failOnUnsupported.set(false)
-     * }
-     * ```
-     */
-    abstract val failOnUnsupported: Property<Boolean>
-
     init {
-        includePackages.convention(emptyList())
         skipRequirePackages.convention(LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
-        rootNamespace.convention("")
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")
         copyKtoxLib.convention(true)
-        @Suppress("UNCHECKED_CAST")
-        failOnKotlinErrors.convention(true)
-        @Suppress("UNCHECKED_CAST")
-        failOnUnsupported.convention(true)
         @Suppress("UNCHECKED_CAST")
         writeMappingsYaml.convention(false)
         @Suppress("UNCHECKED_CAST")
