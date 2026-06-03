@@ -27,11 +27,10 @@ repositories {
 dependencies {
     api(project(":ktox-annotations"))
     // kotlin-compiler-embeddable provides the PSI / KtPsiFactory APIs used by
-    // KotlinParser (and downstream tools such as ktox-lua). `compileOnly` is correct
-    // here: at task execution time, KCE is loaded by the classloader-isolated Worker
-    // (see KtoxPluginSupport.wireWorkerClasspath), so it must NOT be on the plugin's
-    // own build classpath (which would re-trigger the KGP duplicate-artifact warning).
-    compileOnly("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
+    // KotlinParser (and downstream tools such as ktox-lua).
+    // Note: This was previously compileOnly to avoid KGP duplicate artifact warnings,
+    // but was changed to implementation to support in-process execution of 'dev' tasks.
+    implementation("org.jetbrains.kotlin:kotlin-compiler-embeddable:2.3.10")
     implementation(kotlin("reflect"))
     // Gradle API is needed for the abstract KtoxTranspileTask base class.
     compileOnly(gradleApi())
