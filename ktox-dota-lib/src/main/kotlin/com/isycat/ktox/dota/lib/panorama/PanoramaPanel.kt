@@ -94,7 +94,7 @@ private fun Panel.collectMatchingChildren(
     deep: Boolean,
     result: MutableList<Panel>,
 ) {
-    val count = this.getChildCount()
+    val count = this.childCount
     for (i in 0 until count) {
         val child = this.getChild(i)
         if (child != null) {

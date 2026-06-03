@@ -42,7 +42,7 @@ import org.gradle.api.tasks.Sync
  */
 class KtoxPanoramaPlugin : Plugin<Project> {
     override fun apply(project: Project) {
-        val dslVersion = project.findProperty("dotaPanoramaTypesVersion") as? String ?: "0.0.14"
+        val dslVersion = project.findProperty("dotaPanoramaTypesVersion") as? String ?: "0.0.16"
 
         project.pluginManager.apply("com.isycat.ktox.js.v8")
 
