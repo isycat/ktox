@@ -20,7 +20,6 @@ on:
 
 jobs:
     publish:
-        permissions: {}
         uses: isycat/maven-central-publisher/.github/workflows/publish.yml@v1.1
         with:
             module: ktox-dota-lib
