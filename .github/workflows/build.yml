@@ -48,6 +48,10 @@ jobs:
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew build
 
+      - name: Build ktox-dota-lib
+        if: steps.diffcheck.outputs.empty != 'true'
+        run: ./gradlew --project-dir ktox-dota-lib build
+
       - name: Build and test example
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir example build
