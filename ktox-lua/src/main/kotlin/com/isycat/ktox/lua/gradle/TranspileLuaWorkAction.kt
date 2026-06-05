@@ -1,6 +1,8 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.KtoxUnsupportedException
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -63,12 +65,20 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 // Build the cross-file symbol index from ALL parsed files so that
                 // cross-file require() paths remain correct even during incremental
                 // runs where only a subset of files is being re-transpiled.
-                val symbolIndex =
+                val projectSymbolIndex =
                     transpiler.buildSymbolIndexFromParsed(
                         parsedFiles.entries.map { (f, ktf) -> f to ktf },
                         sourceDirs,
                         rootPkg,
                     )
+                // Merge the library symbol index so that imports of library sources
+                // (e.g. a top-level function in OnGameEvent.kt) resolve to the correct
+                // require path even when the file name differs from the FQN default.
+                val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
+                    LanguageType(p.languageId.get()),
+                    p.classpath.files,
+                )
+                val symbolIndex = projectSymbolIndex + librarySymbolIndex
 
                 // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { sourceFile ->

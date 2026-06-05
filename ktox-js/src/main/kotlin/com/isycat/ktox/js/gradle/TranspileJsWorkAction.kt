@@ -1,6 +1,8 @@
 package com.isycat.ktox.js.gradle
 
 import com.isycat.ktox.core.KtoxUnsupportedException
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -64,7 +66,14 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                 // Build the symbol index from ALL source files so that cross-file
                 // import paths in the transpiled output remain correct even when only
                 // a subset of files is being re-transpiled incrementally.
-                val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+                // Merge the library symbol index so that library imports resolve to the
+                // correct path even when the file name differs from the FQN default.
+                val projectSymbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+                val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
+                    LanguageType(p.languageId.get()),
+                    p.classpath.files,
+                )
+                val symbolIndex = projectSymbolIndex + librarySymbolIndex
                 filesToProcess.forEach { ktFile ->
                     try {
                         val parsedKtFile = parsedFiles[ktFile] ?: return@forEach
