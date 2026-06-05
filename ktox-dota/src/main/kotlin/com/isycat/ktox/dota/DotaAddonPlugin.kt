@@ -319,7 +319,13 @@ class DotaAddonPlugin : Plugin<Project> {
                 }
             }
             lp.tasks.withType(TranspileKotlinToLuaTask::class.java).configureEach { task ->
-                task.skipRequirePackages.add("com.isycat.ktox.")
+                // Use get()+set() instead of add() to correctly merge with the convention value.
+                // Gradle's SetProperty.add() silently discards the convention when any explicit
+                // element is added, which would cause user-configured skipRequirePackages entries
+                // (e.g. "com.isycat.dota.lua") to be lost. Resolving the current value eagerly
+                // and re-setting preserves whatever the user (or the default convention) provided.
+                val existing = task.skipRequirePackages.get()
+                task.skipRequirePackages.set(existing + "com.isycat.ktox.")
             }
         }
 
