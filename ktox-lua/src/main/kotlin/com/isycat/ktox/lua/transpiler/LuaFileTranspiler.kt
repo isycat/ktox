@@ -105,6 +105,19 @@ class LuaFileTranspiler(
         }
     }
 
+    /**
+     * Default set of import FQN prefixes that are **always** skipped when generating
+     * `require()` calls, regardless of the caller-supplied [skipRequirePackages].
+     * Covers the Kotlin / Java standard libraries and the ktox annotation library.
+     *
+     * Checked in addition to — not instead of — [skipRequirePackages] so that Gradle
+     * property wiring can never accidentally suppress these defaults.
+     *
+     * Symbol-index entries (library sources with real output files) are never filtered
+     * out by either list; see [emitRequires] for details.
+     */
+    protected open val defaultSkipRequirePackages: Set<String> = DEFAULT_SKIP_REQUIRE_PACKAGES
+
     companion object {
         /**
          * Default set of import FQN prefixes that are skipped when generating
@@ -378,13 +391,20 @@ class LuaFileTranspiler(
         for (import in file.importDirectives) {
             val fqn = import.importedFqName ?: continue
             val fqnStr = fqn.asString()
-            // Skip if the FQN (or its package for wildcard imports) is in skipRequirePackages.
-            // For wildcard imports, fqnStr is the package name.
-            if (skipRequirePackages.any { fqnStr.startsWith(it) }) continue
-
+            // Wildcard imports never map to a single file — skip unconditionally.
             if (import.isAllUnder) continue
-            // Symbol index wins (handles function/property imports correctly).
-            val path = symbolIndex[fqnStr] ?: requirePathFor(fqnStr)
+            // Symbol-index entries are library sources that have real output files.
+            // They must always emit a require(), even if their FQN falls inside a
+            // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
+            val indexedPath = symbolIndex[fqnStr]
+            if (indexedPath == null) {
+                // No library-source entry — apply skip-package filters.
+                // Both the always-on defaults and the caller-supplied packages are checked.
+                if (defaultSkipRequirePackages.any { fqnStr.startsWith(it) } ||
+                    skipRequirePackages.any { fqnStr.startsWith(it) }
+                ) continue
+            }
+            val path = indexedPath ?: requirePathFor(fqnStr)
             if (path != "ktox-lib") paths.add(path)
         }
         paths.forEach { writer.line("ktox_require(\"$it\")") }

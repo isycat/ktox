@@ -811,4 +811,90 @@ class TranspilerRequireTest {
         assertFalse(lua.contains("hero.potato2"), "direct field access must not appear")
         assertFalse(lua.contains("hero:GetPotato2() ="), "getter result must not be an assignment target")
     }
+
+    // -------------------------------------------------------------------------
+    // Symbol-index exemption from skip-package filtering
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `symbol-indexed import from a skip package still emits a require`() {
+        // Simulates a ktox-dota-lib function (e.g. onGameEvent) whose FQN starts with
+        // "com.isycat.ktox." — normally suppressed by the default skip list — but whose
+        // real Lua output file is registered in the symbol index.
+        val testFile = File(tempDir, "Test.kt")
+        val symbolIndex = mapOf(
+            "com.isycat.ktox.dota.lib.onGameEvent" to "com/isycat/ktox/dota/lib/OnGameEvent",
+        )
+        val lua = transpiler.transpile(
+            testFile.apply {
+                writeText(
+                    """
+                    import com.isycat.ktox.dota.lib.onGameEvent
+                    fun doThing() {}
+                    """.trimIndent()
+                )
+            },
+            skipRequirePackages = setOf("com.isycat.ktox."),
+            symbolIndex = symbolIndex,
+            allSourceFiles = listOf(testFile),
+        )
+        assertContains(
+            lua,
+            """ktox_require("com/isycat/ktox/dota/lib/OnGameEvent")""",
+        )
+    }
+
+    @Test
+    fun `non-indexed import from skip package is still suppressed`() {
+        // Annotation-only class in com.isycat.ktox.* has no Lua output and must NOT
+        // produce a require(), even though the package prefix is the same as above.
+        val testFile = File(tempDir, "Test.kt")
+        val lua = transpiler.transpile(
+            testFile.apply {
+                writeText(
+                    """
+                    import com.isycat.ktox.dota.Dota2Class
+                    fun doThing() {}
+                    """.trimIndent()
+                )
+            },
+            skipRequirePackages = setOf("com.isycat.ktox."),
+            symbolIndex = emptyMap(),
+            allSourceFiles = listOf(testFile),
+        )
+        assertFalse(
+            lua.contains("""ktox_require("com/isycat/ktox/dota/Dota2Class")"""),
+            "annotation-only import must not emit a require",
+        )
+    }
+
+    @Test
+    fun `user skip packages are not lost alongside dota plugin skip packages`() {
+        // Simulates the DotaAddonPlugin merging "com.isycat.ktox." into an existing
+        // user-configured set that already contains "com.isycat.dota.lua".
+        // Both entries must remain active in the final skip list.
+        val testFile = File(tempDir, "Test.kt")
+        val lua = transpiler.transpile(
+            testFile.apply {
+                writeText(
+                    """
+                    import com.isycat.dota.lua.CustomUI
+                    import com.isycat.ktox.dota.Dota2Class
+                    fun doThing() {}
+                    """.trimIndent()
+                )
+            },
+            skipRequirePackages = setOf("com.isycat.dota.lua", "com.isycat.ktox."),
+            symbolIndex = emptyMap(),
+            allSourceFiles = listOf(testFile),
+        )
+        assertFalse(
+            lua.contains("""ktox_require("com/isycat/dota/lua/CustomUI")"""),
+            "user-configured skip package must suppress the dota.lua require",
+        )
+        assertFalse(
+            lua.contains("""ktox_require("com/isycat/ktox/dota/Dota2Class")"""),
+            "dota-plugin skip package must suppress the Dota2Class require",
+        )
+    }
 }

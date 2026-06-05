@@ -22,6 +22,61 @@ object KtoxLibrarySources {
         "META-INF/ktox-${languageType.id}-library.properties"
 
     /**
+     * Returns the classpath resource path of the symbol-index descriptor for the
+     * given [languageType]: `META-INF/ktox-<languageId>-symbol-index.properties`.
+     *
+     * The symbol index maps declaration FQNs to the output-relative file path
+     * (without the target-language extension) of the file that contains that
+     * declaration.  Consuming projects load this index so that import resolution
+     * works correctly for library sources whose Kotlin file name differs from
+     * the default FQN-derived path (e.g. a top-level function `onGameEvent`
+     * declared in `OnGameEvent.kt`).
+     */
+    fun symbolIndexResourcePath(languageType: LanguageType): String =
+        "META-INF/ktox-${languageType.id}-symbol-index.properties"
+
+    /**
+     * Reads the FQN symbol index for [languageType] from all [classpath] entries
+     * that contain a `META-INF/ktox-<lang>-symbol-index.properties` descriptor.
+     *
+     * Handles both JAR files and directories, including the sibling-resources-dir
+     * pattern used by Gradle composite builds (see [copyFromJars]).
+     *
+     * @return a map from declaration FQN to the output-relative path of its
+     *   containing file (without the target-language extension), suitable for
+     *   merging into the project-level symbol index passed to the transpiler.
+     */
+    fun readLibrarySymbolIndex(
+        languageType: LanguageType,
+        classpath: Iterable<File>,
+    ): Map<String, String> {
+        val indexPath = symbolIndexResourcePath(languageType)
+        val result = mutableMapOf<String, String>()
+        val visitedDirs = mutableSetOf<File>()
+        for (entry in classpath) {
+            when {
+                entry.isFile && entry.extension == "jar" ->
+                    readPropertiesFromJar(entry, indexPath, result)
+                entry.isDirectory -> {
+                    if (visitedDirs.add(entry)) {
+                        readPropertiesFromDirectory(entry, indexPath, result)
+                    }
+                    val sibling = siblingResourcesDir(entry)
+                    if (sibling != null && sibling.isDirectory && visitedDirs.add(sibling)) {
+                        readPropertiesFromDirectory(sibling, indexPath, result)
+                    }
+                    // Also scan the raw transpile output directory (composite build pattern).
+                    val generated = siblingGeneratedLibResourcesDir(entry, languageType)
+                    if (generated != null && generated.isDirectory && visitedDirs.add(generated)) {
+                        readPropertiesFromDirectory(generated, indexPath, result)
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /**
      * Scans all [classpath] entries for the descriptor named
      * [descriptorResourcePath] and copies listed sources to [outputDir],
      * preserving the output-relative paths recorded in the descriptor.
@@ -70,6 +125,14 @@ object KtoxLibrarySources {
                     if (sibling != null && sibling.isDirectory && visitedDirs.add(sibling)) {
                         copyFromDirectory(sibling, descriptorPath, outputDir, overwrite)
                     }
+                    // In a composite build the processed resources (build/resources/main)
+                    // may not exist because processResources only runs when the JAR is
+                    // needed.  The raw transpile output lives in
+                    // build/generated/<lang>-library-resources instead — scan that too.
+                    val generated = siblingGeneratedLibResourcesDir(entry, languageType)
+                    if (generated != null && generated.isDirectory && visitedDirs.add(generated)) {
+                        copyFromDirectory(generated, descriptorPath, outputDir, overwrite)
+                    }
                 }
             }
         }
@@ -92,6 +155,63 @@ object KtoxLibrarySources {
         if (classesDir.name != "classes") return null
         val buildDir = classesDir.parentFile ?: return null   // .../build
         return File(buildDir, "resources/${dir.name}")        // .../build/resources/main
+    }
+
+    /**
+     * Given a Gradle classes output directory (e.g. `build/classes/kotlin/main`),
+     * returns the generated library-resources directory for [languageType]
+     * (`build/generated/<languageId>-library-resources`), or `null` when [dir]
+     * does not match the expected pattern.
+     *
+     * In a Gradle composite build, `processResources` (which copies files from
+     * `build/generated/<lang>-library-resources` to `build/resources/main`) only
+     * runs when the JAR is needed.  The raw transpile output lives in
+     * `build/generated/<lang>-library-resources` and must be scanned directly.
+     *
+     * Pattern: `<root>/classes/<language>/<sourceSet>` → `<root>/generated/<languageId>-library-resources`
+     */
+    private fun siblingGeneratedLibResourcesDir(dir: File, languageType: LanguageType): File? {
+        val langDir = dir.parentFile ?: return null
+        val classesDir = langDir.parentFile ?: return null
+        if (classesDir.name != "classes") return null
+        val buildDir = classesDir.parentFile ?: return null
+        return File(buildDir, "generated/${languageType.id}-library-resources")
+    }
+
+    private fun readPropertiesFromJar(
+        jar: File,
+        resourcePath: String,
+        result: MutableMap<String, String>,
+    ) {
+        try {
+            JarFile(jar).use { zipFile ->
+                val entry = zipFile.getEntry(resourcePath) ?: return
+                val props = java.util.Properties()
+                zipFile.getInputStream(entry).use { props.load(it) }
+                for ((k, v) in props) {
+                    if (k is String && v is String) result[k] = v
+                }
+            }
+        } catch (_: java.util.zip.ZipException) {
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    private fun readPropertiesFromDirectory(
+        dir: File,
+        resourcePath: String,
+        result: MutableMap<String, String>,
+    ) {
+        val propsFile = File(dir, resourcePath)
+        if (!propsFile.exists()) return
+        try {
+            val props = java.util.Properties()
+            propsFile.inputStream().use { props.load(it) }
+            for ((k, v) in props) {
+                if (k is String && v is String) result[k] = v
+            }
+        } catch (_: java.io.IOException) {
+        }
     }
 
     private fun copyFromJar(
