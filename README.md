@@ -3,7 +3,7 @@
 ![ktox logo](assets/ktox.png)
 </div>
 
-# `ktox 0.2.5`
+# `ktox 0.3.0`
 
 A modular Kotlin source-to-source transpiler framework. Feed it a `.kt` file, get valid target-language source back.
 
