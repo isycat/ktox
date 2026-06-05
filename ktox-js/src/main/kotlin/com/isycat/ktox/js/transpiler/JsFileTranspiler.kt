@@ -154,14 +154,19 @@ open class JsFileTranspiler(
         val included = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
-            if (skipImportPackages.any { fqn.startsWith(it) } ||
-                defaultSkipImportPackages.any { fqn.startsWith(it) }
+            // Symbol-index entries are library sources that have real output files.
+            // They must always emit an import, even if their FQN falls inside a
+            // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
+            val indexedPath = symbolIndex[fqn]
+            if (indexedPath == null &&
+                (skipImportPackages.any { fqn.startsWith(it) } ||
+                    defaultSkipImportPackages.any { fqn.startsWith(it) })
             ) {
                 continue
             }
 
             val rawPath =
-                symbolIndex[fqn] ?: run {
+                indexedPath ?: run {
                     val p = fqn.replace('.', '/')
                     if (rootNamespace.isNotEmpty()) {
                         val prefix = rootNamespace.replace('.', '/') + "/"

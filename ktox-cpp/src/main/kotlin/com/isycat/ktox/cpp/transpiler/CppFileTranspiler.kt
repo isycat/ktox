@@ -235,9 +235,13 @@ class CppFileTranspiler(
         val namespaces = mutableSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName?.asString() ?: continue
-            if (skipIncludePackages.any { fqn.startsWith(it) }) continue
+            // Symbol-index entries are library sources that have real output files.
+            // They must always emit an include, even if their FQN falls inside a
+            // skip-package prefix (e.g. a ktox lib in com.isycat.ktox.*).
+            val indexedPath = symbolIndex[fqn]
+            if (indexedPath == null && skipIncludePackages.any { fqn.startsWith(it) }) continue
             val rawPath =
-                symbolIndex[fqn] ?: run {
+                indexedPath ?: run {
                     val p = fqn.replace('.', '/')
                     if (rootNamespace.isNotEmpty()) {
                         val prefix = rootNamespace.replace('.', '/') + "/"

@@ -1,6 +1,8 @@
 package com.isycat.ktox.cpp.gradle
 
 import com.isycat.ktox.core.KtoxUnsupportedException
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.core.gradle.toRunnerParams
@@ -52,7 +54,14 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
             transpiler.use {
                 // Build the symbol index from ALL source files so that cross-file
                 // include paths remain correct even during incremental rebuilds.
-                val symbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+                // Merge the library symbol index so that library imports resolve to the
+                // correct path even when the file name differs from the FQN default.
+                val projectSymbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+                val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
+                    LanguageType(p.languageId.get()),
+                    p.classpath.files,
+                )
+                val symbolIndex = projectSymbolIndex + librarySymbolIndex
                 // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { ktFile ->
                     try {
