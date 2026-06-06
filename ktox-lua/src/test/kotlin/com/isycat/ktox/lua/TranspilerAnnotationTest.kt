@@ -258,6 +258,45 @@ class TranspilerAnnotationTest {
     }
 
     @Test
+    fun `AltConstructor annotation changes constructor call to ClassName()`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.AltConstructor
+            @AltConstructor
+            class Vector(val x: Double, val y: Double)
+
+            fun test() {
+                val v = Vector(1.0, 2.0)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local v = Vector(1.0, 2.0)")
+        assertFalse(lua.contains("Vector:new(1.0, 2.0)"))
+        // Class declaration emits a __call metamethod so ClassName(args) works at runtime.
+        assertContains(lua, "setmetatable(Vector, {__call = function(cls, ...) return cls:new(...) end})")
+    }
+
+    @Test
+    fun `AltConstructor on classpath dependency class applies across project boundaries`() {
+        // lua.AltConstructorLibClass is a compiled class on the test classpath (not a source file),
+        // annotated with @AltConstructor from ktox-annotations (no ktox-lua dependency).
+        // This test verifies that @AltConstructor annotations on dependency classes are resolved
+        // via classpath reflection and trigger the same transpiler as @CallConstructorClass.
+        val lua = transpileSource(
+            """
+            import lua.AltConstructorLibClass
+
+            fun test() {
+                val x = AltConstructorLibClass(42)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local x = AltConstructorLibClass(42)")
+        assertFalse(lua.contains("AltConstructorLibClass:new(42)"))
+    }
+
+
+    @Test
     fun `ReplaceReferencesWithLiteral on classpath dependency property inlines literal`() {
         // game.PLAYER_CHAT is a compiled property on the test classpath (not a source file),
         // annotated with @ReplaceReferencesWithLiteral("player_chat").

@@ -9,6 +9,7 @@ import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.lang.reflect.Parameter
 import java.net.URLClassLoader
+import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 import kotlin.reflect.KClass
 import java.io.File as JFile
@@ -280,6 +281,11 @@ abstract class KtFileTranspiler(
                     return Pair(transpilerClass, target)
                         as Pair<KClass<out KtElementTranspiler<out T>>, String>
                 }
+                // Check whether this annotation is a clean-annotation alias for a registered override.
+                cleanAnnotationRegistry[fqn]?.let { (transpilerClass, target) ->
+                    @Suppress("UNCHECKED_CAST")
+                    return Pair(transpilerClass, target) as Pair<KClass<out KtElementTranspiler<out T>>, String>
+                }
             } else {
                 val ktAnno =
                     allFiles
@@ -315,6 +321,8 @@ abstract class KtFileTranspiler(
             if (meta != null) {
                 return Pair(meta.transpilerClass, meta.target.name)
             }
+            // Check whether this annotation is a clean-annotation alias for a registered override.
+            cleanAnnotationRegistry[anno.annotationClass.java.name]?.let { return it }
         }
         // Check superclasses
         cls.superclass?.let { findTranspilerOverrideReflection(it) }?.let { return it }
@@ -764,5 +772,99 @@ abstract class KtFileTranspiler(
         }
 
         return result
+    }
+
+    companion object {
+        /**
+         * Global lazy registry mapping a "clean" annotation FQN to the
+         * `(transpilerClass, annotationTarget)` pair declared via
+         * [KtTranspilerOverride.cleanAnnotation].
+         *
+         * Built once per JVM by scanning all JARs and class directories visible to the plugin
+         * classloader (the classloader that loaded [KtFileTranspiler]) for annotation classes that
+         * carry [KtTranspilerOverride] with a non-default [KtTranspilerOverride.cleanAnnotation].
+         * The plugin classpath is fixed for the lifetime of a Gradle daemon, so the result is
+         * cached indefinitely.
+         *
+         * This enables cross-JAR annotation aliasing: a lightweight annotation in
+         * ktox-annotations (e.g. `@AltConstructor`) can trigger the same transpiler as a
+         * ktox-lua annotation (e.g. `@CallConstructorClass`) without any direct dependency
+         * between the two modules.
+         */
+        internal val cleanAnnotationRegistry:
+            ConcurrentHashMap<String, Pair<KClass<out KtElementTranspiler<*>>, String>> by lazy {
+            buildCleanAnnotationRegistry()
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun buildCleanAnnotationRegistry():
+            ConcurrentHashMap<String, Pair<KClass<out KtElementTranspiler<*>>, String>> {
+            val result = ConcurrentHashMap<String, Pair<KClass<out KtElementTranspiler<*>>, String>>()
+            val cl = KtFileTranspiler::class.java.classLoader ?: return result
+
+            // Collect all JAR/directory roots visible to this classloader and its parents
+            // (up to but not including the bootstrap loader).  URLClassLoader is the common
+            // case in Gradle workers; Java 9+ AppClassLoader is used in test environments and
+            // is NOT a URLClassLoader, so we fall back to java.class.path for those.
+            val urls: List<java.net.URL> = run {
+                val collected = mutableListOf<java.net.URL>()
+                var cur: ClassLoader? = cl
+                while (cur != null) {
+                    if (cur is URLClassLoader) collected.addAll(cur.urLs)
+                    cur = cur.parent
+                }
+                if (collected.isEmpty()) {
+                    System.getProperty("java.class.path")
+                        ?.split(JFile.pathSeparator)
+                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                        ?: emptyList()
+                } else {
+                    collected
+                }
+            }
+
+            for (url in urls) {
+                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
+                val classNames: List<String> =
+                    when {
+                        root.isFile && root.name.endsWith(".jar") ->
+                            runCatching {
+                                JarFile(root).use { jar ->
+                                    jar.entries().toList()
+                                        .filter {
+                                            !it.isDirectory &&
+                                                it.name.endsWith(".class") &&
+                                                !it.name.contains('$')
+                                        }.map { it.name.removeSuffix(".class").replace('/', '.') }
+                                }
+                            }.getOrDefault(emptyList())
+                        root.isDirectory ->
+                            root.walkTopDown()
+                                .filter { it.isFile && it.name.endsWith(".class") && !it.name.contains('$') }
+                                .map {
+                                    it.relativeTo(root).path
+                                        .removeSuffix(".class")
+                                        .replace(JFile.separatorChar, '.')
+                                }.toList()
+                        else -> emptyList()
+                    }
+
+                for (className in classNames) {
+                    val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+                    if (!cls.isAnnotation) continue
+                    val meta =
+                        runCatching { cls.getAnnotation(KtTranspilerOverride::class.java) }
+                            .getOrNull() ?: continue
+                    val cleanAnno = meta.cleanAnnotation
+                    if (cleanAnno == Annotation::class) continue
+                    result[cleanAnno.java.name] =
+                        Pair(
+                            meta.transpilerClass as KClass<out KtElementTranspiler<*>>,
+                            meta.target.name,
+                        )
+                }
+            }
+            return result
+        }
     }
 }
