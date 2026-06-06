@@ -1,17 +1,16 @@
 package com.isycat.ktox.annotations
 
 /**
- * Marks a class as using alternate constructor call syntax (`ClassName(...)`) instead of the
- * default `ClassName:new(...)` used by ktox-lua.
+ * Marks a class as using alternate constructor call syntax, e.g. for lua (`ClassName(...)`)
+ * instead of the default `ClassName:new(...)`.
  *
- * This annotation is a neutral alias for
- * `com.isycat.ktox.lua.CallConstructorClass` that lives entirely in ktox-annotations,
+ * In the ktox-lua example, this annotation is a neutral alias for
+ * `com.isycat.ktox.lua.CallConstructorClass` but lives entirely in ktox-annotations,
  * so projects that only depend on ktox-annotations (and not on ktox-lua or ktox-core)
  * can annotate classes without any additional transitive dependency on the ktox plugin suite.
  *
- * When ktox-lua transpiles a class carrying this annotation it applies the same transpiler as
- * `@CallConstructorClass`: constructor call sites are emitted as `ClassName(args)` and a
- * `__call` metamethod is added to Kotlin-defined class tables at runtime.
+ * This is intended for use in typings libraries such as dota-lua-types that should be declaritive
+ * and only depend on the stable ktox-annotations, not transpiler logic.
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
