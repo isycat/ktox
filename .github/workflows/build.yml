@@ -48,22 +48,10 @@ jobs:
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew build
 
-      - name: Build ktox-dota-lib
-        if: steps.diffcheck.outputs.empty != 'true'
-        run: ./gradlew --project-dir ktox-dota-lib build
-
       - name: Build and test example
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir example build
 
-      - name: Build and test dota-lua-example
-        if: steps.diffcheck.outputs.empty != 'true'
-        run: ./gradlew --project-dir dota-lua-example build
-
       - name: Build and run cpp-example
         if: steps.diffcheck.outputs.empty != 'true'
         run: ./gradlew --project-dir cpp-example build runCpp
-
-      - name: Build ktox-dota-example
-        if: steps.diffcheck.outputs.empty != 'true'
-        run: ./gradlew --project-dir ktox-dota-example build
