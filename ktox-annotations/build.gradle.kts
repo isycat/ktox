@@ -1,5 +1,5 @@
 group = "com.isycat"
-version = properties["version"] ?: "0.0.1"
+version = "1.0.0"
 
 plugins {
     `java-library`
