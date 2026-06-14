@@ -924,6 +924,12 @@ abstract class KtFileTranspiler(
                     }
 
                 for (className in classNames) {
+                    // Skip classes in compiler/stdlib/platform packages that can never
+                    // contain @KtTranspilerOverride.  Loading ~15 000 classes from
+                    // kotlin-compiler-embeddable fills metaspace and causes GC thrashing
+                    // on CI where the daemon's metaspace is already near capacity after
+                    // compileKotlin runs.
+                    if (isKnownIrrelevantPackage(className)) continue
                     val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
                     if (!cls.isAnnotation) continue
                     // Support repeatable @KtTranspilerOverride — each instance may have a different
@@ -944,5 +950,37 @@ abstract class KtFileTranspiler(
             }
             return result
         }
+
+        /**
+         * Package prefixes that can never contain a [KtTranspilerOverride] annotation.
+         * Classes in these packages are skipped by [buildCleanAnnotationRegistry] to
+         * avoid loading ~15 000 non-inner classes from `kotlin-compiler-embeddable`
+         * (and similar large JARs) into metaspace.
+         */
+        private val knownIrrelevantPrefixes: List<String> = listOf(
+            "kotlin.",
+            "org.jetbrains.",
+            "com.intellij.",
+            "org.apache.",
+            "net.jpountz.",
+            "com.google.",
+            "org.objectweb.",
+            "gnu.",
+            "io.netty.",
+            "com.sun.",
+            "sun.",
+            "jline.",
+            "org.jline.",
+        )
+
+        /**
+         * Returns `true` if the fully-qualified class name belongs to a well-known
+         * compiler, stdlib, or platform package that can never contain a
+         * [KtTranspilerOverride] annotation.  Used by [buildCleanAnnotationRegistry]
+         * to skip [Class.forName] for classes in [knownIrrelevantPrefixes] without
+         * sacrificing user-defined packages.
+         */
+        private fun isKnownIrrelevantPackage(className: String): Boolean =
+            knownIrrelevantPrefixes.any { className.startsWith(it) }
     }
 }
