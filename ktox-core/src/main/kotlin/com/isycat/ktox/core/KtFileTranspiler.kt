@@ -329,6 +329,12 @@ abstract class KtFileTranspiler(
      * - Score 2: shared class-or-object match ([KtClassOrObjectTranspiler])
      * - Score 1: any other match
      *
+     * Note: the `KtClassOrObject` branch (score 2) is intentionally reachable even when
+     * [element] is a [KtClass] or [KtObjectDeclaration], because the two compound conditions
+     * above it fail when the transpiler is *not* the exact-kind interface.  For example, a
+     * [KtClassOrObjectTranspiler] applied to a [KtClass] element will fall through lines 1–2
+     * (neither condition is fully satisfied) and match line 3, yielding score 2.
+     *
      * Used when multiple [KtTranspilerOverride] annotations are present on the same annotation class.
      */
     private fun scoreTranspilerMatch(
@@ -348,27 +354,16 @@ abstract class KtFileTranspiler(
      * Scores a [transpilerKClass] for use in [findClassTranspilerOverride], where no concrete
      * [KtAnnotated] element is available (only a class name is known).
      *
-     * This is intentionally different from [scoreTranspilerMatch]: instead of scoring against a
-     * specific element kind, it prefers the most-specific **class**-oriented transpiler interface,
-     * because [findClassTranspilerOverride] is exclusively called for constructor-call dispatch
-     * (which requires a [KtClassTranspiler]).  The scores rank by how strongly a transpiler
-     * signals that it can handle a class (as opposed to an object or a generic element):
-     * - Score 3: [KtClassTranspiler] (dedicated class handler — handles constructor calls)
-     * - Score 2: [KtObjectTranspiler] (dedicated object handler — less likely to handle classes)
-     * - Score 1: [KtClassOrObjectTranspiler] (shared handler — can handle classes but not constructor calls)
-     * - Score 0: any other transpiler
+     * This is intentionally different from [scoreTranspilerMatch]: it only signals whether the
+     * transpiler is a [KtClassTranspiler], because [findClassTranspilerOverride] is exclusively
+     * used for constructor-call dispatch and discards any result that is not a [KtClassTranspiler]
+     * via an explicit `isAssignableFrom` guard after this function is called.  The score therefore
+     * only needs to break ties between multiple [KtClassTranspiler] candidates (score 1) versus
+     * non-class-transpiler candidates (score 0) that will be filtered out regardless.
      */
     private fun scoreTranspilerForClassDispatch(
         transpilerKClass: KClass<out KtElementTranspiler<*>>,
-    ): Int {
-        val tClass = transpilerKClass.java
-        return when {
-            KtClassTranspiler::class.java.isAssignableFrom(tClass) -> 3
-            KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
-            KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass) -> 1
-            else -> 0
-        }
-    }
+    ): Int = if (KtClassTranspiler::class.java.isAssignableFrom(transpilerKClass.java)) 1 else 0
 
     private fun findTranspilerOverrideReflection(
         cls: Class<*>,
