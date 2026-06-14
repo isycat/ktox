@@ -2,6 +2,7 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
@@ -10,10 +11,11 @@ import org.jetbrains.kotlin.psi.KtProperty
 /**
  * Specialized interface for Kotlin-to-X class transpilers.
  *
- * Extends [KtElementTranspiler] for [KtClass] elements, and adds support
- * for overriding constructor call sites for the class.
+ * Extends [KtClassOrObjectTranspiler] (the shared supertype for class and object transpilers)
+ * and [KtElementTranspiler] for [KtClass] elements, and adds support for overriding
+ * constructor call sites for the class.
  */
-interface KtClassTranspiler : KtElementTranspiler<KtClass> {
+interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTranspiler {
     /**
      * Transpile a class declaration.
      * Resolves the target-language name from `@NativeName` (if present) **before** delegating
@@ -36,6 +38,18 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
             element.isEnum() -> transpileEnumClassDeclaration(element, name, context)
             else -> transpileClassDeclaration(element, name, context)
         }
+    }
+
+    /**
+     * Bridge from [KtClassOrObjectTranspiler] to [KtElementTranspiler]`<KtClass>`.
+     * Invoked when this transpiler is used as an annotation override for a [KtClass] element
+     * via the shared [KtClassOrObjectTranspiler] interface.
+     */
+    override fun transpile(
+        element: KtClassOrObject,
+        context: TranspilerContext,
+    ) {
+        if (element is KtClass) transpile(element, context)
     }
 
     /**
@@ -90,20 +104,16 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass> {
      * the core, not to individual language modules.  Language modules call this from
      * [transpileClassDeclaration] instead of duplicating the member-type filter and the
      * `context.transpileDefault(member)` loop.
+     *
+     * Delegates to the [KtClassOrObjectTranspiler] overload which accepts [KtClassOrObject].
+     * The explicit upcast is required to select that overload; without it the Kotlin compiler
+     * would resolve to this same method (more specific) and recurse infinitely.
      */
     fun transpileBodyDeclarations(
         cls: KtClass,
         context: TranspilerContext,
     ) {
-        cls.body?.declarations?.forEach { member ->
-            when (member) {
-                is KtNamedFunction,
-                is KtProperty,
-                is KtObjectDeclaration,
-                is KtClass,
-                -> context.transpileDefault(member)
-            }
-        }
+        transpileBodyDeclarations(cls as KtClassOrObject, context)
     }
 
     // ─── Constructor parameter initialization ────────────────────────────────

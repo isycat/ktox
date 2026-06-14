@@ -25,25 +25,35 @@ interface KtElementTranspiler<T : KtElement> {
 }
 
 /**
- * Shared interface for transpilers that handle both [KtClass] and [KtObjectDeclaration] elements.
+ * Common supertype for [KtClassTranspiler] and [KtObjectTranspiler].
  *
  * Because `object` is semantically a singleton class, there is significant overlap in how both
  * are transpiled (body member traversal, `@NativeName` resolution, definition suppression, etc.).
- * Language modules can implement this single interface to handle **both** element kinds, or use it
- * as a common base that individual [KtClassTranspiler] / [KtObjectTranspiler] implementations call.
+ * Both [KtClassTranspiler] and [KtObjectTranspiler] extend this interface, so every class or
+ * object transpiler IS-A [KtClassOrObjectTranspiler].
+ *
+ * A standalone transpiler that handles both element kinds without differentiating between them
+ * can implement this interface directly alongside [KtElementTranspiler]`<KtClassOrObject>` and
+ * override [transpileClassOrObject] to provide a single rendering path for both classes and
+ * objects.
  *
  * Override selection: when an annotation carries multiple [KtTranspilerOverride] entries, ktox
- * prefers a [KtClassTranspiler] over a [KtClassOrObjectTranspiler] for `KtClass` elements, and a
- * [KtObjectTranspiler] over a [KtClassOrObjectTranspiler] for `KtObjectDeclaration` elements.  A
- * [KtClassOrObjectTranspiler] therefore acts as a lower-priority fallback that matches both kinds.
+ * prefers a [KtClassTranspiler] (score 3) over a standalone [KtClassOrObjectTranspiler] (score 2)
+ * for `KtClass` elements, and a [KtObjectTranspiler] (score 3) over a standalone
+ * [KtClassOrObjectTranspiler] (score 2) for `KtObjectDeclaration` elements.  A standalone
+ * [KtClassOrObjectTranspiler] — one that is neither a [KtClassTranspiler] nor a
+ * [KtObjectTranspiler] — acts as a lower-priority fallback that matches both kinds.
  */
-interface KtClassOrObjectTranspiler : KtElementTranspiler<KtClassOrObject> {
+interface KtClassOrObjectTranspiler {
     /**
-     * Core dispatch: skips suppressed definitions, resolves `@NativeName`, then delegates to
-     * [transpileClassOrObject].  Identical logic for both classes and objects — no target language
-     * needs to duplicate these checks.
+     * Transpile [element] to the target language.
+     *
+     * The default implementation skips suppressed definitions, resolves `@NativeName`, then
+     * delegates to [transpileClassOrObject] — suitable for standalone "handles-both"
+     * implementations.  [KtClassTranspiler] and [KtObjectTranspiler] override this to bridge
+     * to their element-specific [KtElementTranspiler] `transpile` method instead.
      */
-    override fun transpile(
+    fun transpile(
         element: KtClassOrObject,
         context: TranspilerContext,
     ) {
@@ -53,17 +63,21 @@ interface KtClassOrObjectTranspiler : KtElementTranspiler<KtClassOrObject> {
     }
 
     /**
-     * Transpile a class-or-object declaration.
+     * Transpile a class-or-object declaration.  Called by the default [transpile] after
+     * suppression and `@NativeName` checks.
+     *
+     * **Standalone implementations must override this method.**  The default is a no-op,
+     * so forgetting to override it will silently produce no output.  [KtClassTranspiler]
+     * and [KtObjectTranspiler] do not use this method — they override [transpile] directly
+     * and delegate to their own element-specific dispatch.
      *
      * [name] is the already-resolved target-language name (honoring `@NativeName`).
-     * Language modules must use [name] directly and must not call `nativeName()` on [element]
-     * for the declaration name.
      */
     fun transpileClassOrObject(
         element: KtClassOrObject,
         name: String,
         context: TranspilerContext,
-    )
+    ) {}
 
     /**
      * Traverse and transpile all eligible body declarations of [element] using the registry.
@@ -91,6 +105,9 @@ interface KtClassOrObjectTranspiler : KtElementTranspiler<KtClassOrObject> {
 /**
  * Specialized interface for Kotlin-to-X object transpilers.
  *
+ * Extends [KtClassOrObjectTranspiler] (the shared supertype for class and object transpilers)
+ * and [KtElementTranspiler] for [KtObjectDeclaration] elements.
+ *
  * Provides a core default [transpile] implementation that handles the Kotlin-semantic
  * decision for companion objects: their members are always expanded inline into the
  * enclosing scope, regardless of target language.  Non-companion objects are delegated
@@ -100,7 +117,7 @@ interface KtClassOrObjectTranspiler : KtElementTranspiler<KtClassOrObject> {
  * via [TranspilerContext.transpileDefault].  Language modules call this from within their
  * [transpileObjectDeclaration] implementation to avoid duplicating AST traversal logic.
  */
-interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
+interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration>, KtClassOrObjectTranspiler {
     /**
      * Core dispatch: companion objects expand their members into the parent scope
      * (pure Kotlin semantics — identical for every target language); non-companion
@@ -116,6 +133,18 @@ interface KtObjectTranspiler : KtElementTranspiler<KtObjectDeclaration> {
         } else {
             transpileObjectDeclaration(element, context)
         }
+    }
+
+    /**
+     * Bridge from [KtClassOrObjectTranspiler] to [KtElementTranspiler]`<KtObjectDeclaration>`.
+     * Invoked when this transpiler is used as an annotation override for a [KtObjectDeclaration]
+     * element via the shared [KtClassOrObjectTranspiler] interface.
+     */
+    override fun transpile(
+        element: KtClassOrObject,
+        context: TranspilerContext,
+    ) {
+        if (element is KtObjectDeclaration) transpile(element, context)
     }
 
     /**

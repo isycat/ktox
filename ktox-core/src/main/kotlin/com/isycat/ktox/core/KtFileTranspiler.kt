@@ -146,17 +146,12 @@ abstract class KtFileTranspiler(
      * Default mapping from a Kotlin element subtype to its target-agnostic
      * base transpiler interface. Used by [transpileElement] to find the
      * correct transpiler if no explicit override is found.
-     *
-     * Note: [KtClass] and [KtObjectDeclaration] are mapped to their own specific interfaces first.
-     * [KtClassOrObject] is also registered so that a language module can provide a single
-     * [KtClassOrObjectTranspiler] implementation for both, overriding the default.
      */
     protected open val elementToTranspilerInterface:
         Map<KClass<out KtElement>, KClass<out KtElementTranspiler<*>>> =
         mapOf(
             KtClass::class to KtClassTranspiler::class,
             KtObjectDeclaration::class to KtObjectTranspiler::class,
-            KtClassOrObject::class to KtClassOrObjectTranspiler::class,
             KtNamedFunction::class to KtFunctionTranspiler::class,
             KtProperty::class to KtPropertyTranspiler::class,
             KtAnonymousInitializer::class to KtAnonymousInitializerTranspiler::class,
@@ -331,15 +326,13 @@ abstract class KtFileTranspiler(
      * Scoring:
      * - Score 3: exact-kind match ([KtClassTranspiler] for [KtClass],
      *   [KtObjectTranspiler] for [KtObjectDeclaration])
-     * - Score 2: shared class-or-object match ([KtClassOrObjectTranspiler])
+     * - Score 2: standalone class-or-object match — a [KtClassOrObjectTranspiler] that is
+     *   neither a [KtClassTranspiler] nor a [KtObjectTranspiler]
      * - Score 1: any other match
      *
-     * Note: the `KtClassOrObject` branch (score 2) is intentionally reachable even when
-     * [element] is a [KtClass] or [KtObjectDeclaration], because the exact-kind compound
-     * conditions (`KtClass + KtClassTranspiler` and `KtObjectDeclaration + KtObjectTranspiler`)
-     * fail when the transpiler is *not* the exact-kind interface.  For example, a
-     * [KtClassOrObjectTranspiler] applied to a [KtClass] element fails both exact-kind checks
-     * and then matches the `KtClassOrObject` condition, yielding score 2.
+     * Since [KtClassTranspiler] and [KtObjectTranspiler] both extend [KtClassOrObjectTranspiler],
+     * the score-2 branch explicitly excludes both subtypes so that, for example, a
+     * [KtObjectTranspiler] does not score 2 when evaluated against a [KtClass] element.
      *
      * Used when multiple [KtTranspilerOverride] annotations are present on the same annotation class.
      */
@@ -351,7 +344,12 @@ abstract class KtFileTranspiler(
         return when {
             element is KtClass && KtClassTranspiler::class.java.isAssignableFrom(tClass) -> 3
             element is KtObjectDeclaration && KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 3
-            element is KtClassOrObject && KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
+            // Score 2 only for a standalone KtClassOrObjectTranspiler — not a KtClassTranspiler
+            // or KtObjectTranspiler, which have their own exact-kind conditions above.
+            element is KtClassOrObject
+                && KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass)
+                && !KtClassTranspiler::class.java.isAssignableFrom(tClass)
+                && !KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
             else -> 1
         }
     }
