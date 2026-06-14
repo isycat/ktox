@@ -10,8 +10,18 @@ import kotlin.test.assertContains
 import kotlin.test.assertFalse
 
 /**
- * Tests for [com.isycat.ktox.core.KtClassOrObjectTranspiler] support and multiple
- * [com.isycat.ktox.core.KtTranspilerOverride] best-match selection.
+ * Tests for [com.isycat.ktox.core.KtClassOrObjectTranspiler] support, the legacy
+ * [com.isycat.ktox.core.KtClassTranspiler] override path, and best-match selection when
+ * multiple [com.isycat.ktox.core.KtTranspilerOverride] entries are present on a single
+ * annotation.
+ *
+ * Sections:
+ * 1. Baseline: unoverridden classes and objects produce standard Lua output.
+ * 2. Old [com.isycat.ktox.core.KtClassTranspiler] override — both PSI (source-level) and
+ *    classpath (cross-jar) resolution paths.
+ * 3. New [com.isycat.ktox.core.KtClassOrObjectTranspiler] override — both paths.
+ * 4. [com.isycat.ktox.core.KtObjectTranspiler] override via PSI.
+ * 5. Multi-override best-match: exact-kind transpiler wins over shared transpiler.
  */
 class TranspilerClassOrObjectTest {
 
@@ -35,79 +45,219 @@ class TranspilerClassOrObjectTest {
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
-    // ─── KtClassOrObjectTranspiler via single @KtTranspilerOverride ─────────────────────
+    // ─── 1. Baseline: standard Lua output without any transpiler override ─────
 
     @Test
-    fun `KtClassOrObjectTranspiler override applied to annotated class`() {
-        // Source-level annotation pointing to TestClassOrObjectTranspiler via PSI
+    fun `normal class without override emits standard Lua table and constructor`() {
         val lua = transpileSource(
             """
-            import com.isycat.ktox.core.KtTranspilerOverride
-            import lua.TestClassOrObjectTranspiler
-
-            @Target(AnnotationTarget.CLASS)
-            @Retention(AnnotationRetention.RUNTIME)
-            @KtTranspilerOverride(
-                transpilerClass = TestClassOrObjectTranspiler::class,
-                target = AnnotationTarget.CLASS,
-            )
-            annotation class PsiClassOrObjectAnnotation
-
-            @PsiClassOrObjectAnnotation
-            class MyClass(val x: Int)
-            """.trimIndent(),
-        )
-        assertContains(lua, "-- classOrObject:MyClass")
-        assertFalse(lua.contains("MyClass = {}"), message = "Standard Lua class table should not be emitted")
-    }
-
-    @Test
-    fun `KtClassOrObjectTranspiler override applied to annotated object`() {
-        val lua = transpileSource(
-            """
-            import com.isycat.ktox.core.KtTranspilerOverride
-            import lua.TestClassOrObjectTranspiler
-
-            @Target(AnnotationTarget.CLASS)
-            @Retention(AnnotationRetention.RUNTIME)
-            @KtTranspilerOverride(
-                transpilerClass = TestClassOrObjectTranspiler::class,
-                target = AnnotationTarget.CLASS,
-            )
-            annotation class PsiClassOrObjectAnnotation
-
-            @PsiClassOrObjectAnnotation
-            object MyObject {
-                val version = 1
+            class Widget(val label: String) {
+                fun show() {}
             }
             """.trimIndent(),
         )
-        assertContains(lua, "-- classOrObject:MyObject")
-        assertFalse(lua.contains("MyObject = {}"), message = "Standard Lua object table should not be emitted")
+        assertContains(
+            lua,
+            """
+            ---@class Widget
+            ---@field label string
+            Widget = {}
+            Widget.__index = Widget
+
+            function Widget:new(label)
+                local self = setmetatable({}, Widget)
+                self.label = label
+                return self
+            end
+
+            function Widget:show()
+            end
+            """.trimIndent().trim(),
+        )
     }
 
-    // ─── KtClassOrObjectTranspiler via classpath (cross-jar) reflection ──────────────────
+    @Test
+    fun `normal object without override emits standard Lua singleton table`() {
+        val lua = transpileSource(
+            """
+            object Config {
+                val maxRetries = 3
+                fun reset() {}
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            Config = {}
+
+            Config.maxRetries = 3
+
+            function Config.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("local Config"), "object singleton must not be declared local")
+    }
+
+    // ─── 2. Old KtClassTranspiler override (PSI + classpath) ─────────────────
 
     @Test
-    fun `KtClassOrObjectTranspiler override from classpath annotation applies to annotated source class`() {
-        // @ClassOrObjectAnnotation is compiled (on the test classpath), carrying
-        // @KtTranspilerOverride(transpilerClass = TestClassOrObjectTranspiler::class).
-        // When a source class is annotated with it, the override is resolved via classpath
-        // reflection — matching real cross-jar usage where the annotation lives in a dependency.
+    fun `KtClassTranspiler override via source annotation routes class through class-specific transpiler`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOnlyTranspiler
+
+            @Target(AnnotationTarget.CLASS)
+            @Retention(AnnotationRetention.RUNTIME)
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClass>(
+                transpilerClass = TestClassOnlyTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            annotation class PsiClassOnlyAnnotation
+
+            @PsiClassOnlyAnnotation
+            class Component {
+                fun ping(): String = "pong"
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOnly:Component
+            ---@return string
+            function Component:ping()
+                return "pong"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("Component = {}"), "standard class table must not be emitted")
+    }
+
+    @Test
+    fun `KtClassTranspiler override via classpath annotation routes source class through class-specific transpiler`() {
+        val lua = transpileSource(
+            """
+            import lua.ClassOnlyAnnotation
+
+            @ClassOnlyAnnotation
+            class Component {
+                fun ping(): String = "pong"
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOnly:Component
+            ---@return string
+            function Component:ping()
+                return "pong"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("Component = {}"), "standard class table must not be emitted")
+    }
+
+    // ─── 3. New KtClassOrObjectTranspiler override (PSI + classpath) ─────────
+
+    @Test
+    fun `KtClassOrObjectTranspiler override via source annotation applied to class`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOrObjectTranspiler
+
+            @Target(AnnotationTarget.CLASS)
+            @Retention(AnnotationRetention.RUNTIME)
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
+                transpilerClass = TestClassOrObjectTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            annotation class PsiClassOrObjectAnnotation
+
+            @PsiClassOrObjectAnnotation
+            class EventSource {
+                fun emit(name: String) {}
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOrObject:EventSource
+            ---@param name string
+            function EventSource:emit(name)
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("EventSource = {}"), "standard class table must not be emitted")
+    }
+
+    @Test
+    fun `KtClassOrObjectTranspiler override via source annotation applied to object`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOrObjectTranspiler
+
+            @Target(AnnotationTarget.CLASS)
+            @Retention(AnnotationRetention.RUNTIME)
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
+                transpilerClass = TestClassOrObjectTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            annotation class PsiClassOrObjectAnnotation
+
+            @PsiClassOrObjectAnnotation
+            object EventRegistry {
+                val version = 1
+                fun reset() {}
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOrObject:EventRegistry
+            EventRegistry.version = 1
+
+            function EventRegistry.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("EventRegistry = {}"), "standard object table must not be emitted")
+    }
+
+    @Test
+    fun `KtClassOrObjectTranspiler override via classpath annotation applied to source class`() {
         val lua = transpileSource(
             """
             import lua.ClassOrObjectAnnotation
 
             @ClassOrObjectAnnotation
-            class ManagedClass(val id: Int)
+            class ManagedClass {
+                fun describe(): String = "managed"
+            }
             """.trimIndent(),
         )
-        assertContains(lua, "-- classOrObject:ManagedClass")
-        assertFalse(lua.contains("ManagedClass = {}"), message = "Standard Lua class table should not be emitted")
+        assertContains(
+            lua,
+            """
+            -- classOrObject:ManagedClass
+            ---@return string
+            function ManagedClass:describe()
+                return "managed"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("ManagedClass = {}"), "standard class table must not be emitted")
     }
 
     @Test
-    fun `KtClassOrObjectTranspiler override from classpath annotation applies to annotated source object`() {
+    fun `KtClassOrObjectTranspiler override via classpath annotation applied to source object`() {
         val lua = transpileSource(
             """
             import lua.ClassOrObjectAnnotation
@@ -115,17 +265,27 @@ class TranspilerClassOrObjectTest {
             @ClassOrObjectAnnotation
             object ManagedSingleton {
                 val version = 1
+                fun reset() {}
             }
             """.trimIndent(),
         )
-        assertContains(lua, "-- classOrObject:ManagedSingleton")
-        assertFalse(lua.contains("ManagedSingleton = {}"), message = "Standard Lua object table should not be emitted")
+        assertContains(
+            lua,
+            """
+            -- classOrObject:ManagedSingleton
+            ManagedSingleton.version = 1
+
+            function ManagedSingleton.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("ManagedSingleton = {}"), "standard object table must not be emitted")
     }
 
-    // ─── Object annotation override (KtObjectTranspiler-level) ──────────────────────────
+    // ─── 4. KtObjectTranspiler override via PSI ───────────────────────────────
 
     @Test
-    fun `KtObjectTranspiler override applied to annotated object via source annotation`() {
+    fun `KtObjectTranspiler override via source annotation applied to object`() {
         val lua = transpileSource(
             """
             import com.isycat.ktox.core.KtTranspilerOverride
@@ -133,7 +293,7 @@ class TranspilerClassOrObjectTest {
 
             @Target(AnnotationTarget.CLASS)
             @Retention(AnnotationRetention.RUNTIME)
-            @KtTranspilerOverride(
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtObjectDeclaration>(
                 transpilerClass = TestObjectOverrideTranspiler::class,
                 target = AnnotationTarget.CLASS,
             )
@@ -142,49 +302,111 @@ class TranspilerClassOrObjectTest {
             @PsiObjectAnnotation
             object SpecialSingleton {
                 val tag = "special"
+                fun reset() {}
             }
             """.trimIndent(),
         )
-        assertContains(lua, "-- objectOverride:SpecialSingleton")
-        assertFalse(lua.contains("SpecialSingleton = {}"), message = "Standard Lua object table should not be emitted")
+        assertContains(
+            lua,
+            """
+            -- objectOverride:SpecialSingleton
+            SpecialSingleton.tag = "special"
+
+            function SpecialSingleton.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("SpecialSingleton = {}"), "standard object table must not be emitted")
     }
 
-    // ─── Multiple @KtTranspilerOverride best-match selection ─────────────────────────────
+    // ─── 5. Multi-override best-match: exact-kind transpiler wins ─────────────
 
     @Test
-    fun `multiple KtTranspilerOverride - KtClassOrObjectTranspiler used for class when no class-specific override exists`() {
-        // Annotation has KtClassOrObjectTranspiler (score 2) + KtObjectTranspiler (score 3 for objects).
-        // For a KtClass: KtClassOrObjectTranspiler wins (score 2 > score 1 for object-specific).
+    fun `KtClassTranspiler wins over KtClassOrObjectTranspiler for class in multi-override via source annotation`() {
+        // KtClassTranspiler (score 3) outranks KtClassOrObjectTranspiler (score 2) for KtClass.
         val lua = transpileSource(
             """
             import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOnlyTranspiler
             import lua.TestClassOrObjectTranspiler
-            import lua.TestObjectOverrideTranspiler
 
             @Target(AnnotationTarget.CLASS)
             @Retention(AnnotationRetention.RUNTIME)
-            @KtTranspilerOverride(
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClass>(
+                transpilerClass = TestClassOnlyTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
                 transpilerClass = TestClassOrObjectTranspiler::class,
                 target = AnnotationTarget.CLASS,
             )
-            @KtTranspilerOverride(
-                transpilerClass = TestObjectOverrideTranspiler::class,
-                target = AnnotationTarget.CLASS,
-            )
-            annotation class PsiMultiOverrideAnnotation
+            annotation class PsiMultiKindAnnotation
 
-            @PsiMultiOverrideAnnotation
-            class DataHolder(val value: Int)
+            @PsiMultiKindAnnotation
+            class Widget {
+                fun ping(): String = "pong"
+            }
             """.trimIndent(),
         )
-        assertContains(lua, "-- classOrObject:DataHolder",
-            message = "KtClassOrObjectTranspiler should win for KtClass when no KtClassTranspiler override is present")
-        assertFalse(lua.contains("-- objectOverride:DataHolder"))
+        assertContains(
+            lua,
+            """
+            -- classOnly:Widget
+            ---@return string
+            function Widget:ping()
+                return "pong"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOrObject:Widget"), "KtClassOrObjectTranspiler must not win for class")
     }
 
     @Test
-    fun `multiple KtTranspilerOverride - KtObjectTranspiler wins for object over KtClassOrObjectTranspiler`() {
-        // Same annotation as above. For a KtObjectDeclaration: KtObjectTranspiler wins (score 3).
+    fun `KtClassOrObjectTranspiler used for object when only KtClassTranspiler and KtClassOrObjectTranspiler are present`() {
+        // KtClassTranspiler (score 3) does not apply to objects; KtClassOrObjectTranspiler
+        // (score 2) is the best available match.
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOnlyTranspiler
+            import lua.TestClassOrObjectTranspiler
+
+            @Target(AnnotationTarget.CLASS)
+            @Retention(AnnotationRetention.RUNTIME)
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClass>(
+                transpilerClass = TestClassOnlyTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
+                transpilerClass = TestClassOrObjectTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            annotation class PsiMultiKindAnnotation
+
+            @PsiMultiKindAnnotation
+            object Registry {
+                val version = 1
+                fun reset() {}
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOrObject:Registry
+            Registry.version = 1
+
+            function Registry.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOnly:Registry"), "KtClassTranspiler must not apply to objects")
+    }
+
+    @Test
+    fun `KtObjectTranspiler wins over KtClassOrObjectTranspiler for object in multi-override via source annotation`() {
+        // KtObjectTranspiler (score 3) outranks KtClassOrObjectTranspiler (score 2) for
+        // KtObjectDeclaration.
         val lua = transpileSource(
             """
             import com.isycat.ktox.core.KtTranspilerOverride
@@ -193,11 +415,11 @@ class TranspilerClassOrObjectTest {
 
             @Target(AnnotationTarget.CLASS)
             @Retention(AnnotationRetention.RUNTIME)
-            @KtTranspilerOverride(
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
                 transpilerClass = TestClassOrObjectTranspiler::class,
                 target = AnnotationTarget.CLASS,
             )
-            @KtTranspilerOverride(
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtObjectDeclaration>(
                 transpilerClass = TestObjectOverrideTranspiler::class,
                 target = AnnotationTarget.CLASS,
             )
@@ -206,37 +428,119 @@ class TranspilerClassOrObjectTest {
             @PsiMultiOverrideAnnotation
             object DataRegistry {
                 val tag = "registry"
+                fun reset() {}
             }
             """.trimIndent(),
         )
-        assertContains(lua, "-- objectOverride:DataRegistry",
-            message = "KtObjectTranspiler should win for KtObjectDeclaration (score 3 > score 2)")
-        assertFalse(lua.contains("-- classOrObject:DataRegistry"))
+        assertContains(
+            lua,
+            """
+            -- objectOverride:DataRegistry
+            DataRegistry.tag = "registry"
+
+            function DataRegistry.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOrObject:DataRegistry"), "KtClassOrObjectTranspiler must not win for object")
     }
 
-    // ─── Multiple @KtTranspilerOverride via classpath (cross-jar) ────────────────────────
-
     @Test
-    fun `multiple KtTranspilerOverride from classpath annotation - KtClassOrObjectTranspiler used for source class`() {
-        // @MultiOverrideAnnotation is compiled and carries both TestClassOrObjectTranspiler and
-        // TestObjectOverrideTranspiler overrides. For a source class, TestClassOrObjectTranspiler
-        // wins (score 2 over score 1 for the object-specific override).
+    fun `KtClassOrObjectTranspiler used for class when no class-specific override exists in multi-override via source annotation`() {
+        // KtObjectTranspiler does not apply to classes; KtClassOrObjectTranspiler (score 2)
+        // is the best match.
         val lua = transpileSource(
             """
-            import lua.MultiOverrideAnnotation
+            import com.isycat.ktox.core.KtTranspilerOverride
+            import lua.TestClassOrObjectTranspiler
+            import lua.TestObjectOverrideTranspiler
 
-            @MultiOverrideAnnotation
-            class AnnotatedSource(val id: Int)
+            @Target(AnnotationTarget.CLASS)
+            @Retention(AnnotationRetention.RUNTIME)
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtClassOrObject>(
+                transpilerClass = TestClassOrObjectTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            @KtTranspilerOverride<org.jetbrains.kotlin.psi.KtObjectDeclaration>(
+                transpilerClass = TestObjectOverrideTranspiler::class,
+                target = AnnotationTarget.CLASS,
+            )
+            annotation class PsiMultiOverrideAnnotation
+
+            @PsiMultiOverrideAnnotation
+            class DataHolder {
+                fun getValue(): Int = 42
+            }
             """.trimIndent(),
         )
-        assertContains(lua, "-- classOrObject:AnnotatedSource",
-            message = "KtClassOrObjectTranspiler should win for KtClass (score 2 > score 1)")
-        assertFalse(lua.contains("-- objectOverride:AnnotatedSource"))
+        assertContains(
+            lua,
+            """
+            -- classOrObject:DataHolder
+            ---@return number
+            function DataHolder:getValue()
+                return 42
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- objectOverride:DataHolder"), "KtObjectTranspiler must not apply to classes")
+    }
+
+    // ─── Multi-override best-match via classpath annotation (cross-jar) ───────
+
+    @Test
+    fun `KtClassTranspiler wins over KtClassOrObjectTranspiler for class in multi-override via classpath annotation`() {
+        val lua = transpileSource(
+            """
+            import lua.ClassAndClassOrObjectAnnotation
+
+            @ClassAndClassOrObjectAnnotation
+            class AnnotatedSource {
+                fun ping(): String = "pong"
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOnly:AnnotatedSource
+            ---@return string
+            function AnnotatedSource:ping()
+                return "pong"
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOrObject:AnnotatedSource"), "KtClassOrObjectTranspiler must not win for class")
     }
 
     @Test
-    fun `multiple KtTranspilerOverride from classpath annotation - KtObjectTranspiler wins for source object`() {
-        // Same annotation applied to a source object: TestObjectOverrideTranspiler wins (score 3).
+    fun `KtClassOrObjectTranspiler used for object when KtClassTranspiler is the only other override via classpath annotation`() {
+        val lua = transpileSource(
+            """
+            import lua.ClassAndClassOrObjectAnnotation
+
+            @ClassAndClassOrObjectAnnotation
+            object AnnotatedSingleton {
+                val version = 1
+                fun reset() {}
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOrObject:AnnotatedSingleton
+            AnnotatedSingleton.version = 1
+
+            function AnnotatedSingleton.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOnly:AnnotatedSingleton"), "KtClassTranspiler must not apply to objects")
+    }
+
+    @Test
+    fun `KtObjectTranspiler wins over KtClassOrObjectTranspiler for object in multi-override via classpath annotation`() {
         val lua = transpileSource(
             """
             import lua.MultiOverrideAnnotation
@@ -244,11 +548,45 @@ class TranspilerClassOrObjectTest {
             @MultiOverrideAnnotation
             object AnnotatedSingleton {
                 val tag = "registry"
+                fun reset() {}
             }
             """.trimIndent(),
         )
-        assertContains(lua, "-- objectOverride:AnnotatedSingleton",
-            message = "KtObjectTranspiler should win for KtObjectDeclaration (score 3 > score 2)")
-        assertFalse(lua.contains("-- classOrObject:AnnotatedSingleton"))
+        assertContains(
+            lua,
+            """
+            -- objectOverride:AnnotatedSingleton
+            AnnotatedSingleton.tag = "registry"
+
+            function AnnotatedSingleton.reset()
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- classOrObject:AnnotatedSingleton"), "KtClassOrObjectTranspiler must not win for object")
+    }
+
+    @Test
+    fun `KtClassOrObjectTranspiler used for class when no class-specific override exists in multi-override via classpath annotation`() {
+        val lua = transpileSource(
+            """
+            import lua.MultiOverrideAnnotation
+
+            @MultiOverrideAnnotation
+            class AnnotatedSource {
+                fun getValue(): Int = 42
+            }
+            """.trimIndent(),
+        )
+        assertContains(
+            lua,
+            """
+            -- classOrObject:AnnotatedSource
+            ---@return number
+            function AnnotatedSource:getValue()
+                return 42
+            end
+            """.trimIndent().trim(),
+        )
+        assertFalse(lua.contains("-- objectOverride:AnnotatedSource"), "KtObjectTranspiler must not apply to classes")
     }
 }
