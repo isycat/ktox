@@ -2,6 +2,8 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -20,6 +22,70 @@ interface KtElementTranspiler<T : KtElement> {
         element: T,
         context: TranspilerContext,
     )
+}
+
+/**
+ * Shared interface for transpilers that handle both [KtClass] and [KtObjectDeclaration] elements.
+ *
+ * Because `object` is semantically a singleton class, there is significant overlap in how both
+ * are transpiled (body member traversal, `@NativeName` resolution, definition suppression, etc.).
+ * Language modules can implement this single interface to handle **both** element kinds, or use it
+ * as a common base that individual [KtClassTranspiler] / [KtObjectTranspiler] implementations call.
+ *
+ * Override selection: when an annotation carries multiple [KtTranspilerOverride] entries, ktox
+ * prefers a [KtClassTranspiler] over a [KtClassOrObjectTranspiler] for `KtClass` elements, and a
+ * [KtObjectTranspiler] over a [KtClassOrObjectTranspiler] for `KtObjectDeclaration` elements.  A
+ * [KtClassOrObjectTranspiler] therefore acts as a lower-priority fallback that matches both kinds.
+ */
+interface KtClassOrObjectTranspiler : KtElementTranspiler<KtClassOrObject> {
+    /**
+     * Core dispatch: skips suppressed definitions, resolves `@NativeName`, then delegates to
+     * [transpileClassOrObject].  Identical logic for both classes and objects — no target language
+     * needs to duplicate these checks.
+     */
+    override fun transpile(
+        element: KtClassOrObject,
+        context: TranspilerContext,
+    ) {
+        if (element.isDefinitionSuppressed()) return
+        val name = element.nativeName() ?: element.name ?: return
+        transpileClassOrObject(element, name, context)
+    }
+
+    /**
+     * Transpile a class-or-object declaration.
+     *
+     * [name] is the already-resolved target-language name (honoring `@NativeName`).
+     * Language modules must use [name] directly and must not call `nativeName()` on [element]
+     * for the declaration name.
+     */
+    fun transpileClassOrObject(
+        element: KtClassOrObject,
+        name: String,
+        context: TranspilerContext,
+    )
+
+    /**
+     * Traverse and transpile all eligible body declarations of [element] using the registry.
+     *
+     * This is a core traversal utility shared by class and object transpilers: the decision that
+     * [KtNamedFunction], [KtProperty], [KtObjectDeclaration], and nested [KtClass] members *need*
+     * to be transpiled belongs to the core, not to individual language modules.
+     */
+    fun transpileBodyDeclarations(
+        element: KtClassOrObject,
+        context: TranspilerContext,
+    ) {
+        element.body?.declarations?.forEach { member ->
+            when (member) {
+                is KtNamedFunction,
+                is KtProperty,
+                is KtObjectDeclaration,
+                is KtClass,
+                -> context.transpileDefault(member)
+            }
+        }
+    }
 }
 
 /**
