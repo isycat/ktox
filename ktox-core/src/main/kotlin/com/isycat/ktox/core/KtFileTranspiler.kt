@@ -344,6 +344,32 @@ abstract class KtFileTranspiler(
         }
     }
 
+    /**
+     * Scores a [transpilerKClass] for use in [findClassTranspilerOverride], where no concrete
+     * [KtAnnotated] element is available (only a class name is known).
+     *
+     * This is intentionally different from [scoreTranspilerMatch]: instead of scoring against a
+     * specific element kind, it prefers the most-specific **class**-oriented transpiler interface,
+     * because [findClassTranspilerOverride] is exclusively called for constructor-call dispatch
+     * (which requires a [KtClassTranspiler]).  The scores rank by how strongly a transpiler
+     * signals that it can handle a class (as opposed to an object or a generic element):
+     * - Score 3: [KtClassTranspiler] (dedicated class handler — handles constructor calls)
+     * - Score 2: [KtObjectTranspiler] (dedicated object handler — less likely to handle classes)
+     * - Score 1: [KtClassOrObjectTranspiler] (shared handler — can handle classes but not constructor calls)
+     * - Score 0: any other transpiler
+     */
+    private fun scoreTranspilerForClassDispatch(
+        transpilerKClass: KClass<out KtElementTranspiler<*>>,
+    ): Int {
+        val tClass = transpilerKClass.java
+        return when {
+            KtClassTranspiler::class.java.isAssignableFrom(tClass) -> 3
+            KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
+            KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass) -> 1
+            else -> 0
+        }
+    }
+
     private fun findTranspilerOverrideReflection(
         cls: Class<*>,
         element: KtAnnotated? = null,
@@ -364,16 +390,7 @@ abstract class KtFileTranspiler(
             return if (element != null) {
                 candidates.maxByOrNull { (tc, _) -> scoreTranspilerMatch(tc, element) }
             } else {
-                // No element context: prefer KtClassTranspiler, then KtClassOrObjectTranspiler, then any
-                candidates.maxByOrNull { (tc, _) ->
-                    val tClass = tc.java
-                    when {
-                        KtClassTranspiler::class.java.isAssignableFrom(tClass) -> 3
-                        KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
-                        KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass) -> 1
-                        else -> 0
-                    }
-                }
+                candidates.maxByOrNull { (tc, _) -> scoreTranspilerForClassDispatch(tc) }
             }
         }
 
