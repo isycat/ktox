@@ -330,10 +330,11 @@ abstract class KtFileTranspiler(
      * - Score 1: any other match
      *
      * Note: the `KtClassOrObject` branch (score 2) is intentionally reachable even when
-     * [element] is a [KtClass] or [KtObjectDeclaration], because the two compound conditions
-     * above it fail when the transpiler is *not* the exact-kind interface.  For example, a
-     * [KtClassOrObjectTranspiler] applied to a [KtClass] element will fall through lines 1–2
-     * (neither condition is fully satisfied) and match line 3, yielding score 2.
+     * [element] is a [KtClass] or [KtObjectDeclaration], because the exact-kind compound
+     * conditions (`KtClass + KtClassTranspiler` and `KtObjectDeclaration + KtObjectTranspiler`)
+     * fail when the transpiler is *not* the exact-kind interface.  For example, a
+     * [KtClassOrObjectTranspiler] applied to a [KtClass] element fails both exact-kind checks
+     * and then matches the `KtClassOrObject` condition, yielding score 2.
      *
      * Used when multiple [KtTranspilerOverride] annotations are present on the same annotation class.
      */
