@@ -6,6 +6,29 @@ import kotlin.reflect.KClass
 /**
  * Marks an annotation as providing a custom transpiler for the annotated target.
  *
+ * This annotation is **repeatable**: you may attach multiple [KtTranspilerOverride] instances
+ * to the same annotation class to handle different element kinds.  When a class and an object
+ * are both annotated with the same annotation, ktox selects the most-specific override for
+ * the element being transpiled — i.e. the one whose [transpilerClass] implements the narrowest
+ * applicable transpiler interface ([KtClassTranspiler] beats [KtClassOrObjectTranspiler] for a
+ * `KtClass`, [KtObjectTranspiler] beats [KtClassOrObjectTranspiler] for a `KtObjectDeclaration`,
+ * and [KtClassOrObjectTranspiler] beats a plain [KtElementTranspiler] for either).
+ *
+ * Example — single annotation that dispatches to different transpilers for classes vs objects:
+ * ```kotlin
+ * @KtTranspilerOverride<KtClass>(transpilerClass = PanoramaClassTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtObjectDeclaration>(transpilerClass = PanoramaObjectTranspiler::class, target = AnnotationTarget.CLASS)
+ * @Target(AnnotationTarget.CLASS)
+ * annotation class PanoramaView
+ * ```
+ *
+ * Example — single transpiler that handles both via [KtClassOrObjectTranspiler]:
+ * ```kotlin
+ * @KtTranspilerOverride<KtClassOrObject>(transpilerClass = PanoramaViewTranspiler::class, target = AnnotationTarget.CLASS)
+ * @Target(AnnotationTarget.CLASS)
+ * annotation class PanoramaView
+ * ```
+ *
  * @param transpilerClass the transpiler implementation to use when the annotated annotation is
  *   found on an element.
  * @param target the annotation target this override applies to (e.g. [AnnotationTarget.CLASS]).
@@ -19,6 +42,7 @@ import kotlin.reflect.KClass
  */
 @Target(AnnotationTarget.ANNOTATION_CLASS)
 @Retention(AnnotationRetention.RUNTIME)
+@Repeatable
 annotation class KtTranspilerOverride<T : KtElement>(
     val transpilerClass: KClass<out KtElementTranspiler<out T>>,
     val target: AnnotationTarget,

@@ -254,7 +254,7 @@ abstract class KtFileTranspiler(
                     val cls = forName(fqn)
                     if (cls != null) {
                         @Suppress("UNCHECKED_CAST")
-                        findTranspilerOverrideReflection(cls)
+                        findTranspilerOverrideReflection(cls, annotated)
                             ?.let { return it as Pair<KClass<out KtElementTranspiler<out T>>, String> }
                     }
                 }
@@ -266,6 +266,8 @@ abstract class KtFileTranspiler(
     private fun <T : KtAnnotated> findTranspilerOverrideDirect(
         annotated: T,
     ): Pair<KClass<out KtElementTranspiler<out T>>, String>? {
+        val candidates = mutableListOf<Pair<KClass<out KtElementTranspiler<*>>, String>>()
+
         for (entry in annotated.annotationEntries) {
             val shortName = entry.shortName?.asString() ?: continue
 
@@ -273,18 +275,17 @@ abstract class KtFileTranspiler(
             val fqn = resolveFqn(shortName, annotated.containingKtFile) ?: shortName
             val annoClass = forName(fqn)
             if (annoClass != null) {
-                val meta = annoClass.getAnnotation(KtTranspilerOverride::class.java)
-                if (meta != null) {
-                    val transpilerClass = meta.transpilerClass
-                    val target = meta.target.name
-                    @Suppress("UNCHECKED_CAST")
-                    return Pair(transpilerClass, target)
-                        as Pair<KClass<out KtElementTranspiler<out T>>, String>
+                // Collect ALL @KtTranspilerOverride instances (repeatable annotation support)
+                val metas = annoClass.getAnnotationsByType(KtTranspilerOverride::class.java)
+                for (meta in metas) {
+                    candidates.add(Pair(meta.transpilerClass, meta.target.name))
                 }
-                // Check whether this annotation is a clean-annotation alias for a registered override.
-                cleanAnnotationRegistry[fqn]?.let { (transpilerClass, target) ->
-                    @Suppress("UNCHECKED_CAST")
-                    return Pair(transpilerClass, target) as Pair<KClass<out KtElementTranspiler<out T>>, String>
+                // Only fall back to the clean-annotation registry when there is no direct
+                // @KtTranspilerOverride on the annotation class.  Accessing the registry
+                // unconditionally triggers its lazy JAR scan on every call, even when a
+                // direct override is present and the scan result would never be used.
+                if (metas.isEmpty()) {
+                    cleanAnnotationRegistry[fqn]?.let { candidates.add(it) }
                 }
             } else {
                 val ktAnno =
@@ -294,41 +295,112 @@ abstract class KtFileTranspiler(
                         .firstOrNull { it.isAnnotation() && it.name == shortName }
 
                 if (ktAnno != null) {
-                    val metaEntry =
-                        ktAnno.annotationEntries.firstOrNull {
-                            it.shortName?.asString() == KtTranspilerOverride::class.simpleName
-                        }
-                    if (metaEntry != null) {
+                    // Collect ALL @KtTranspilerOverride entries on the source annotation class
+                    for (metaEntry in ktAnno.annotationEntries.filter {
+                        it.shortName?.asString() == KtTranspilerOverride::class.simpleName
+                    }) {
                         val transpilerClass = classArgument<KtElementTranspiler<*>>(metaEntry, 0)
                         val target = enumArgument(metaEntry, 1) ?: "CLASS"
                         if (transpilerClass != null) {
-                            @Suppress("UNCHECKED_CAST")
-                            return Pair(transpilerClass, target)
-                                as Pair<KClass<out KtElementTranspiler<out T>>, String>
+                            candidates.add(Pair(transpilerClass, target))
                         }
                     }
                 }
             }
         }
-        return null
+
+        if (candidates.isEmpty()) return null
+
+        // Select the best-matching candidate for the element type being transpiled.
+        val best = candidates.maxByOrNull { (tc, _) -> scoreTranspilerMatch(tc, annotated) }
+            ?: return null
+
+        @Suppress("UNCHECKED_CAST")
+        return best as Pair<KClass<out KtElementTranspiler<out T>>, String>
     }
+
+    /**
+     * Scores how well a given [transpilerKClass] matches the [element] being transpiled.
+     * Higher scores indicate a more specific (better) match.
+     *
+     * Scoring:
+     * - Score 3: exact-kind match ([KtClassTranspiler] for [KtClass],
+     *   [KtObjectTranspiler] for [KtObjectDeclaration])
+     * - Score 2: standalone class-or-object match — a [KtClassOrObjectTranspiler] that is
+     *   neither a [KtClassTranspiler] nor a [KtObjectTranspiler]
+     * - Score 1: any other match
+     *
+     * Since [KtClassTranspiler] and [KtObjectTranspiler] both extend [KtClassOrObjectTranspiler],
+     * the score-2 branch explicitly excludes both subtypes so that, for example, a
+     * [KtObjectTranspiler] does not score 2 when evaluated against a [KtClass] element.
+     *
+     * Used when multiple [KtTranspilerOverride] annotations are present on the same annotation class.
+     */
+    private fun scoreTranspilerMatch(
+        transpilerKClass: KClass<out KtElementTranspiler<*>>,
+        element: KtAnnotated,
+    ): Int {
+        val tClass = transpilerKClass.java
+        return when {
+            element is KtClass && KtClassTranspiler::class.java.isAssignableFrom(tClass) -> 3
+            element is KtObjectDeclaration && KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 3
+            // Score 2 only for a standalone KtClassOrObjectTranspiler — not a KtClassTranspiler
+            // or KtObjectTranspiler, which have their own exact-kind conditions above.
+            element is KtClassOrObject
+                && KtClassOrObjectTranspiler::class.java.isAssignableFrom(tClass)
+                && !KtClassTranspiler::class.java.isAssignableFrom(tClass)
+                && !KtObjectTranspiler::class.java.isAssignableFrom(tClass) -> 2
+            else -> 1
+        }
+    }
+
+    /**
+     * Scores a [transpilerKClass] for use in [findClassTranspilerOverride], where no concrete
+     * [KtAnnotated] element is available (only a class name is known).
+     *
+     * This is intentionally different from [scoreTranspilerMatch]: it only signals whether the
+     * transpiler is a [KtClassTranspiler], because [findClassTranspilerOverride] is exclusively
+     * used for constructor-call dispatch and discards any result that is not a [KtClassTranspiler]
+     * via an explicit `isAssignableFrom` guard after this function is called.  The score therefore
+     * only needs to break ties between multiple [KtClassTranspiler] candidates (score 1) versus
+     * non-class-transpiler candidates (score 0) that will be filtered out regardless.
+     */
+    private fun scoreTranspilerForClassDispatch(
+        transpilerKClass: KClass<out KtElementTranspiler<*>>,
+    ): Int = if (KtClassTranspiler::class.java.isAssignableFrom(transpilerKClass.java)) 1 else 0
 
     private fun findTranspilerOverrideReflection(
         cls: Class<*>,
+        element: KtAnnotated? = null,
     ): Pair<KClass<out KtElementTranspiler<*>>, String>? {
+        val candidates = mutableListOf<Pair<KClass<out KtElementTranspiler<*>>, String>>()
+
         for (anno in cls.annotations) {
-            val meta = anno.annotationClass.java.getAnnotation(KtTranspilerOverride::class.java)
-            if (meta != null) {
-                return Pair(meta.transpilerClass, meta.target.name)
+            // Collect ALL @KtTranspilerOverride instances (repeatable annotation support)
+            val metas = anno.annotationClass.java.getAnnotationsByType(KtTranspilerOverride::class.java)
+            for (meta in metas) {
+                candidates.add(Pair(meta.transpilerClass, meta.target.name))
             }
-            // Check whether this annotation is a clean-annotation alias for a registered override.
-            cleanAnnotationRegistry[anno.annotationClass.java.name]?.let { return it }
+            // Only fall back to the clean-annotation registry when there is no direct
+            // @KtTranspilerOverride on the annotation class.
+            if (metas.isEmpty()) {
+                cleanAnnotationRegistry[anno.annotationClass.java.name]?.let { candidates.add(it) }
+            }
         }
+
+        if (candidates.isNotEmpty()) {
+            return if (element != null) {
+                candidates.maxByOrNull { (tc, _) -> scoreTranspilerMatch(tc, element) }
+            } else {
+                candidates.maxByOrNull { (tc, _) -> scoreTranspilerForClassDispatch(tc) }
+            }
+        }
+
         // Check superclasses
-        cls.superclass?.let { findTranspilerOverrideReflection(it) }?.let { return it }
+        cls.superclass?.let { findTranspilerOverrideReflection(it, element) }?.let { return it }
         // Check interfaces
         for (iface in cls.interfaces) {
-            findTranspilerOverrideReflection(iface)?.let { return it }
+            findTranspilerOverrideReflection(iface, element)?.let { return it }
         }
         return null
     }
@@ -373,6 +445,10 @@ abstract class KtFileTranspiler(
 
         if (targetClass != null) {
             val override = findTranspilerOverride(targetClass) ?: return null
+            // Constructor-call dispatch only makes sense for KtClassTranspiler overrides.
+            // KtClassOrObjectTranspiler / KtObjectTranspiler overrides are not checked here
+            // because they have no transpileConstructorCall contract.
+            if (!KtClassTranspiler::class.java.isAssignableFrom(override.first.java)) return null
             return getTranspiler(override.first as KClass<out KtClassTranspiler>)
         }
 
@@ -382,7 +458,11 @@ abstract class KtFileTranspiler(
         val fqn = resolveFqn(callee, file) ?: return null
         val cls = forName(fqn) ?: return null
         val (transpilerClass, _) = findTranspilerOverrideReflection(cls) ?: return null
-        val classTranspilerClass = transpilerClass as? KClass<out KtClassTranspiler> ?: return null
+        // Only proceed when the resolved override is actually a KtClassTranspiler.
+        // `as? KClass<out KtClassTranspiler>` does NOT perform a runtime check on the
+        // generic parameter (type erasure), so an explicit isAssignableFrom guard is required.
+        if (!KtClassTranspiler::class.java.isAssignableFrom(transpilerClass.java)) return null
+        val classTranspilerClass = transpilerClass as KClass<out KtClassTranspiler>
         return getTranspiler(classTranspilerClass)
     }
 
@@ -852,16 +932,20 @@ abstract class KtFileTranspiler(
                 for (className in classNames) {
                     val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
                     if (!cls.isAnnotation) continue
-                    val meta =
-                        runCatching { cls.getAnnotation(KtTranspilerOverride::class.java) }
+                    // Support repeatable @KtTranspilerOverride — each instance may have a different
+                    // cleanAnnotation alias.
+                    val metas =
+                        runCatching { cls.getAnnotationsByType(KtTranspilerOverride::class.java) }
                             .getOrNull() ?: continue
-                    val cleanAnno = meta.cleanAnnotation
-                    if (cleanAnno == Annotation::class) continue
-                    result[cleanAnno.java.name] =
-                        Pair(
-                            meta.transpilerClass as KClass<out KtElementTranspiler<*>>,
-                            meta.target.name,
-                        )
+                    for (meta in metas) {
+                        val cleanAnno = meta.cleanAnnotation
+                        if (cleanAnno == Annotation::class) continue
+                        result[cleanAnno.java.name] =
+                            Pair(
+                                meta.transpilerClass,
+                                meta.target.name,
+                            )
+                    }
                 }
             }
             return result
