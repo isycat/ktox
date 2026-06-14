@@ -2,6 +2,7 @@ package com.isycat.ktox.lua
 
 import com.isycat.ktox.annotations.AltConstructor
 import com.isycat.ktox.core.KtTranspilerOverride
+import org.jetbrains.kotlin.psi.KtClass
 
 /**
  * Annotation to change the Lua constructor call for a class from `ClassName:new(...)`
@@ -18,7 +19,7 @@ import com.isycat.ktox.core.KtTranspilerOverride
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
-@KtTranspilerOverride(
+@KtTranspilerOverride<KtClass>(
     transpilerClass = CallConstructorClassTranspiler::class,
     target = AnnotationTarget.CLASS,
     cleanAnnotation = AltConstructor::class,

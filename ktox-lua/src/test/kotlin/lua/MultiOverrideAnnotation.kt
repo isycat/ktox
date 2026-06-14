@@ -1,6 +1,8 @@
 package lua
 
 import com.isycat.ktox.core.KtTranspilerOverride
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 /**
  * Test annotation that carries **two** [KtTranspilerOverride] entries:
@@ -15,11 +17,11 @@ import com.isycat.ktox.core.KtTranspilerOverride
  */
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
-@KtTranspilerOverride(
+@KtTranspilerOverride<KtClassOrObject>(
     transpilerClass = TestClassOrObjectTranspiler::class,
     target = AnnotationTarget.CLASS,
 )
-@KtTranspilerOverride(
+@KtTranspilerOverride<KtObjectDeclaration>(
     transpilerClass = TestObjectOverrideTranspiler::class,
     target = AnnotationTarget.CLASS,
 )

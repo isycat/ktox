@@ -1,5 +1,6 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.psi.KtElement
 import kotlin.reflect.KClass
 
 /**
@@ -15,15 +16,15 @@ import kotlin.reflect.KClass
  *
  * Example — single annotation that dispatches to different transpilers for classes vs objects:
  * ```kotlin
- * @KtTranspilerOverride(transpilerClass = PanoramaClassTranspiler::class, target = AnnotationTarget.CLASS)
- * @KtTranspilerOverride(transpilerClass = PanoramaObjectTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtClass>(transpilerClass = PanoramaClassTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtObjectDeclaration>(transpilerClass = PanoramaObjectTranspiler::class, target = AnnotationTarget.CLASS)
  * @Target(AnnotationTarget.CLASS)
  * annotation class PanoramaView
  * ```
  *
  * Example — single transpiler that handles both via [KtClassOrObjectTranspiler]:
  * ```kotlin
- * @KtTranspilerOverride(transpilerClass = PanoramaViewTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtClassOrObject>(transpilerClass = PanoramaViewTranspiler::class, target = AnnotationTarget.CLASS)
  * @Target(AnnotationTarget.CLASS)
  * annotation class PanoramaView
  * ```
@@ -42,8 +43,8 @@ import kotlin.reflect.KClass
 @Target(AnnotationTarget.ANNOTATION_CLASS)
 @Retention(AnnotationRetention.RUNTIME)
 @Repeatable
-annotation class KtTranspilerOverride(
-    val transpilerClass: KClass<out KtElementTranspiler<*>>,
+annotation class KtTranspilerOverride<T : KtElement>(
+    val transpilerClass: KClass<out KtElementTranspiler<out T>>,
     val target: AnnotationTarget,
     val cleanAnnotation: KClass<out Annotation> = Annotation::class,
 )
