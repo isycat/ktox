@@ -483,7 +483,7 @@ abstract class KtFileTranspiler(
 
     /**
      * Tracks elements that are currently being processed by [transpileElement] to detect
-     * recursive re-entry.
+     * re-entry.
      *
      * A custom [KtElementTranspiler] override may call [TranspilerContext.transpileDefault]
      * on the same element it is currently transpiling — either directly, or indirectly by
