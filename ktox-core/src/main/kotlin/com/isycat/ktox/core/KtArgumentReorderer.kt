@@ -55,10 +55,16 @@ object KtArgumentReorderer {
             if (!preservePlaceholders) return filteredArgs.map { it.getArgumentExpression() }
             val paramNames = KtSymbolResolver.resolveParameterNames(call, fileTranspiler)
             if (paramNames.isEmpty()) return filteredArgs.map { it.getArgumentExpression() }
+            // Preserve omitted slots as null placeholders so language backends can decide
+            // whether to materialize them (e.g. `nil` for defaulted parameters).
             val rearranged = Array<KtExpression?>(paramNames.size) { null }
             val unmatched = mutableListOf<KtExpression?>()
             for (i in filteredArgs.indices) {
                 val expr = filteredArgs[i].getArgumentExpression()
+                // Extra positional args (beyond resolved parameter count) are kept as unmatched
+                // and appended after the rearranged slots. When preservePlaceholders is true,
+                // this keeps placeholder alignment for declared params while still preserving
+                // all original source arguments.
                 if (i < rearranged.size) rearranged[i] = expr else unmatched.add(expr)
             }
             val result = rearranged.toMutableList()
