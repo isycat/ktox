@@ -493,8 +493,14 @@ abstract class KtFileTranspiler(
      * and falls back to the language-specific default transpiler for that element type.
      * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
      * uses the "default" transpiler.
+     *
+     * Membership is checked via reference equality (the default [Object.equals] / [Object.hashCode]
+     * for PSI nodes), which is correct because each [KtElement] node in the parsed AST is a unique
+     * object that is never recreated or copied during a single file's transpilation.  This set is
+     * accessed only from the single thread that owns this [KtFileTranspiler] instance; each file
+     * is transpiled on one thread, so no synchronisation is required.
      */
-    private val inProgressElements: MutableSet<KtElement> = ConcurrentHashMap.newKeySet()
+    private val inProgressElements = HashSet<KtElement>()
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
