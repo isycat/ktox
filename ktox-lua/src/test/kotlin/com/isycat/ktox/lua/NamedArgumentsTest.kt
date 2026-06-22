@@ -69,8 +69,6 @@ class NamedArgumentsTest {
 
     @Test
     fun `Positional and named mixed with defaults (partial coverage)`() {
-        // Kotlin doesn't allow positional after named, but it allows them to be mixed.
-        // If the transpiler doesn't support defaults yet, at least named ordering should work.
         val lua =
             transpileSource(
                 """
@@ -82,7 +80,30 @@ class NamedArgumentsTest {
                 """.trimIndent(),
             )
 
-        assertTrue(lua.contains("bar(5, 10)"), "Should contain bar(5, 10), but found:\n$lua")
+        assertTrue(lua.contains("bar(5, nil, 10)"), "Should contain bar(5, nil, 10), but found:\n$lua")
+    }
+
+    @Test
+    fun `Omitted middle default before trailing lambda emits nil placeholder`() {
+        val lua =
+            transpileSource(
+                """
+                fun onGameEvent(eventName: String, context: Any? = null, listener: (String) -> Unit) {
+                    listener(eventName)
+                }
+
+                fun test() {
+                    onGameEvent("player_chat") { event ->
+                        println(event)
+                    }
+                }
+                """.trimIndent(),
+            )
+
+        assertTrue(
+            lua.contains("onGameEvent(\"player_chat\", nil, function(event)"),
+            "Should contain onGameEvent(\"player_chat\", nil, function(event), but found:\n$lua",
+        )
     }
 
     @Test
