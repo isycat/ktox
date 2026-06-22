@@ -494,11 +494,11 @@ abstract class KtFileTranspiler(
      * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
      * uses the "default" transpiler.
      *
-     * Membership is checked via reference equality (the default [Object.equals] / [Object.hashCode]
+     * Membership is checked via reference equality (the default [Any.equals] / [Any.hashCode]
      * for PSI nodes), which is correct because each [KtElement] node in the parsed AST is a unique
      * object that is never recreated or copied during a single file's transpilation.  This set is
      * accessed only from the single thread that owns this [KtFileTranspiler] instance; each file
-     * is transpiled on one thread, so no synchronisation is required.
+     * is transpiled on one thread, so no synchronization is required.
      */
     private val inProgressElements = HashSet<KtElement>()
 
