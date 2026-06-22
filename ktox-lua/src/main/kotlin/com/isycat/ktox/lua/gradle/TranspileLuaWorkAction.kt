@@ -45,9 +45,16 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
         // The runner calls detectCompanionLibs with the parsed files and copies the result
         // into the output directory — no per-language duplication here.
         KtoxTranspileRunner.run(
-            p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
-                KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
-            }),
+            p.toRunnerParams(
+                detectCompanionLibs = { parsedFiles ->
+                    KotlinToLuaTranspiler.detectStdlibLibs(parsedFiles)
+                },
+                // Also deploy runtime libs required by extracted library `.lua` (and other
+                // transpiled output), not just the current module's Kotlin sources.
+                detectDeployedLibs = { outDir ->
+                    KotlinToLuaTranspiler.detectDeployedRuntimeLibs(outDir)
+                },
+            ),
         ) { parsedFiles, filesToProcess ->
             val transpiler = KotlinToLuaTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
 

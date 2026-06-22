@@ -133,6 +133,22 @@ class TranspilerStringTest {
         assertFalse(lua.contains("\n\""), "literal newlines inside Lua string literals are syntax errors")
     }
 
+    @Test
+    fun `square brackets in string literals are not escaped`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val s = "[wave] go"
+            }
+            """.trimIndent()
+        )
+        // Brackets are ordinary characters in a Lua double-quoted string; escaping them
+        // (\[ \]) produces "invalid escape sequence" at load time.
+        assertContains(lua, """local s = "[wave] go"""")
+        assertFalse(lua.contains("\\["), "'[' must not be escaped in a Lua string")
+        assertFalse(lua.contains("\\]"), "']' must not be escaped in a Lua string")
+    }
+
     // -------------------------------------------------------------------------
     // String function routing
     // -------------------------------------------------------------------------

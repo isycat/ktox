@@ -897,4 +897,29 @@ class TranspilerRequireTest {
             "dota-plugin skip package must suppress the Dota2Class require",
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Deployed-output runtime-lib detection (bug #3): runtime libs required by
+    // library `.lua` extracted from dependency JARs (or other transpiled output)
+    // must be deployed even when the current module's Kotlin sources don't use them.
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `detectDeployedRuntimeLibs finds runtime libs required by deployed lua output`() {
+        // Simulate deployed output (e.g. extracted from a :shared dependency JAR) that
+        // requires a runtime lib the current module's own sources never reference.
+        File(tempDir, "shared.lua").writeText(
+            """
+            require("ktox-lib")
+            ktox_require("ktox_sequence")
+            ktox_require("features/Shared")
+            """.trimIndent(),
+        )
+        val found = KotlinToLuaTranspiler.detectDeployedRuntimeLibs(tempDir)
+        assertContains(found, "ktox_sequence")
+        assertFalse(
+            found.contains("features/Shared"),
+            "project require paths must not be mistaken for runtime libs",
+        )
+    }
 }

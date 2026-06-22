@@ -13,5 +13,3 @@ fun String.escapeLua(): String =
         .replace("\t", "\\t")
         .replace("\"", "\\\"")
         .replace("\'", "\\\'")
-        .replace("[", "\\[")
-        .replace("]", "\\]")
