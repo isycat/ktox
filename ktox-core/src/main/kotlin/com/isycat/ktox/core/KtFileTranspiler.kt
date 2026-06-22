@@ -494,11 +494,17 @@ abstract class KtFileTranspiler(
      * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
      * uses the "default" transpiler.
      *
-     * Membership is checked via reference equality (the default [Any.equals] / [Any.hashCode]
-     * for PSI nodes), which is correct because each [KtElement] node in the parsed AST is a unique
-     * object that is never recreated or copied during a single file's transpilation.  This set is
-     * accessed only from the single thread that owns this [KtFileTranspiler] instance; each file
-     * is transpiled on one thread, so no synchronization is required.
+     * **Identity**: `KtElement` instances in a parsed PSI tree are unique objects — each node
+     * is created once per parse and never cloned or reconstructed during transpilation of a single
+     * file.  The set therefore uses object identity (the JVM default) to distinguish elements,
+     * which is both correct and sufficient.
+     *
+     * **Exception safety**: each invocation of [transpileElement] adds its element before
+     * processing and removes it in a `finally` block, so no stale entries are left in the set
+     * regardless of whether the transpiler throws.
+     *
+     * **Thread safety**: this set is accessed only from the single thread that owns this
+     * [KtFileTranspiler] instance; no synchronization is required.
      */
     private val inProgressElements = mutableSetOf<KtElement>()
 
