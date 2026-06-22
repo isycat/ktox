@@ -633,7 +633,7 @@ class TranspilerClassOrObjectTest {
     }
 
     @Test
-    fun `KtClassTranspiler override co-located with object declaration transpiles both correctly`() {
+    fun `KtClassTranspiler override without self-delegation co-located with object transpiles both correctly`() {
         val lua = transpileSource(
             """
             import lua.ClassOnlyAnnotation

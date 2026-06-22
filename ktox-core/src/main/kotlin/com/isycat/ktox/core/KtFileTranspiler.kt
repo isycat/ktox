@@ -500,7 +500,7 @@ abstract class KtFileTranspiler(
      * accessed only from the single thread that owns this [KtFileTranspiler] instance; each file
      * is transpiled on one thread, so no synchronization is required.
      */
-    private val inProgressElements = HashSet<KtElement>()
+    private val inProgressElements = mutableSetOf<KtElement>()
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
