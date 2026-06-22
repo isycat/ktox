@@ -494,7 +494,7 @@ abstract class KtFileTranspiler(
      * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
      * uses the "default" transpiler.
      */
-    private val inProgressElements = HashSet<KtElement>()
+    private val inProgressElements: MutableSet<KtElement> = ConcurrentHashMap.newKeySet()
 
     /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
@@ -515,8 +515,12 @@ abstract class KtFileTranspiler(
                     // Re-entry: this element is already on the call stack being processed by a
                     // transpiler override.  Fall back to the language-specific default transpiler
                     // to break the cycle rather than re-invoking the override.
-                    getTranspiler(interfaceKClass)
-                        ?.transpile(element, createContextForElement(element))
+                    val defaultTranspiler = getTranspiler(interfaceKClass)
+                    if (defaultTranspiler != null) {
+                        defaultTranspiler.transpile(element, createContextForElement(element))
+                    } else {
+                        onUnsupportedElement(element)
+                    }
                     return
                 }
                 try {
