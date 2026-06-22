@@ -482,17 +482,48 @@ abstract class KtFileTranspiler(
     }.transpile(element, createContextForElement(element))
 
     /**
+     * Tracks elements that are currently being processed by [transpileElement] to detect
+     * recursive re-entry.
+     *
+     * A custom [KtElementTranspiler] override may call [TranspilerContext.transpileDefault]
+     * on the same element it is currently transpiling — either directly, or indirectly by
+     * iterating the file's declarations.  Without a guard this creates an infinite loop.
+     *
+     * When re-entry is detected, [transpileElement] bypasses the annotation-driven override
+     * and falls back to the language-specific default transpiler for that element type.
+     * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
+     * uses the "default" transpiler.
+     */
+    private val inProgressElements = HashSet<KtElement>()
+
+    /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
      * When no transpiler is found, [onUnsupportedElement] is called instead.
+     *
+     * **Re-entry guard**: if the same element is encountered again while already being processed
+     * (i.e. a custom transpiler override called [TranspilerContext.transpileDefault] on an element
+     * that has an annotation-driven override), the annotation override is bypassed and the
+     * language-specific default transpiler is used instead, breaking the infinite recursion.
      */
     open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
             if (elementClass.isInstance(element)) {
                 @Suppress("UNCHECKED_CAST")
-                transpile(
-                    element,
-                    interfaceClass as KClass<out KtElementTranspiler<KtElement>>,
-                )
+                val interfaceKClass = interfaceClass as KClass<out KtElementTranspiler<KtElement>>
+
+                if (!inProgressElements.add(element)) {
+                    // Re-entry: this element is already on the call stack being processed by a
+                    // transpiler override.  Fall back to the language-specific default transpiler
+                    // to break the cycle rather than re-invoking the override.
+                    getTranspiler(interfaceKClass)
+                        ?.transpile(element, createContextForElement(element))
+                    return
+                }
+                try {
+                    transpile(element, interfaceKClass)
+                } finally {
+                    inProgressElements.remove(element)
+                }
                 return
             }
         }

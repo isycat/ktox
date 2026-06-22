@@ -8,6 +8,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * Tests for [com.isycat.ktox.core.KtClassOrObjectTranspiler] support, the legacy
@@ -588,5 +589,68 @@ class TranspilerClassOrObjectTest {
             """.trimIndent().trim(),
         )
         assertFalse(lua.contains("-- objectOverride:AnnotatedSource"), "KtObjectTranspiler must not apply to classes")
+    }
+
+    // ─── 6. Re-entry guard: transpileDefault(cls) on same element must not loop ─
+
+    @Test
+    fun `transpiler override that calls transpileDefault on its own class terminates and emits default output`() {
+        val lua = transpileSource(
+            """
+            import lua.SelfDelegatingAnnotation
+
+            @SelfDelegatingAnnotation
+            class Widget(val label: String) {
+                fun show() {}
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("-- selfDelegating:Widget"), "marker from override must appear")
+        assertTrue(lua.contains("Widget = {}"), "default class table must be emitted via re-entry fallback")
+        assertTrue(lua.contains("function Widget:show()"), "class member must be emitted")
+    }
+
+    @Test
+    fun `transpiler override calling transpileDefault on its class still terminates when co-located with another declaration`() {
+        val lua = transpileSource(
+            """
+            import lua.SelfDelegatingAnnotation
+
+            object Helper {
+                fun noop(): Int = 0
+            }
+
+            @SelfDelegatingAnnotation
+            class Widget(val label: String) {
+                fun show() {}
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("-- selfDelegating:Widget"), "marker from override must appear")
+        assertTrue(lua.contains("Widget = {}"), "default class table must be emitted via re-entry fallback")
+        assertTrue(lua.contains("function Widget:show()"), "class member must be emitted")
+        assertTrue(lua.contains("function Helper.noop()"), "co-located object must also be emitted")
+    }
+
+    @Test
+    fun `KtClassTranspiler override co-located with object declaration transpiles both correctly`() {
+        val lua = transpileSource(
+            """
+            import lua.ClassOnlyAnnotation
+
+            object Helper {
+                fun noop(): Int = 0
+            }
+
+            @ClassOnlyAnnotation
+            class Component {
+                fun ping(): String = "pong"
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("-- classOnly:Component"), "class override marker must appear")
+        assertTrue(lua.contains("function Helper.noop()"), "co-located object must be transpiled")
+        assertTrue(lua.contains("function Component:ping()"), "class member must be emitted")
+        assertFalse(lua.contains("Component = {}"), "standard class table must not be emitted by override")
     }
 }
