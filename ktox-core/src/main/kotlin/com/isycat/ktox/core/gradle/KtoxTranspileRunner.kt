@@ -121,6 +121,19 @@ object KtoxTranspileRunner {
          * Defaults to returning an empty set (no companion libs).
          */
         val detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
+        /**
+         * Language-specific detector for runtime libs referenced by the *deployed output*
+         * rather than by the module's own Kotlin sources.  Called with [outDir] after
+         * transpilation (so it can scan both transpiled files and library sources extracted
+         * from dependency JARs in step 1) when [copyKtoxLib] is `true`.  Should return the
+         * base names (without extension) of any runtime libs the deployed code requires
+         * (e.g. a `:shared` module's transpiled output that calls `ktox_require("ktox_sequence")`
+         * even when the current module's `.kt` sources use no sequences).  The runner copies
+         * each returned lib that is not already present in [outDir].
+         *
+         * Defaults to returning an empty set.
+         */
+        val detectDeployedLibs: (File) -> Set<String> = { emptySet() },
     )
 
     /**
@@ -182,12 +195,9 @@ object KtoxTranspileRunner {
                 val neededLibs = params.detectCompanionLibs(parsedFiles.values)
                 val ext = params.outputFileExtension
                 for (lib in neededLibs) {
-                    val libFile = File(outDir, "$lib.$ext")
-                    if (!params.incremental || !libFile.exists()) {
-                        KtoxTranspileRunner::class.java.classLoader
-                            .getResourceAsStream("$lib.$ext")
-                            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
-                    }
+                    // On full builds always overwrite so an updated lib is deployed;
+                    // on incremental builds copy only when absent.
+                    copyRuntimeLib(lib, ext, outDir, overwrite = !params.incremental)
                 }
             }
 
@@ -254,6 +264,20 @@ object KtoxTranspileRunner {
             // language can apply its own transpiler, symbol index, and options.
             doTranspile(parsedFiles, filteredFilesToProcess)
 
+            // Step 3.5 — Runtime libs required by the deployed output.
+            // Companion-lib detection (step 0.5) only sees the current module's `.kt`
+            // sources, so a runtime lib required solely by library `.lua`/etc. extracted
+            // from dependency JARs (step 1) or by another module's transpiled output would
+            // never be deployed.  Scan the deployed output and copy any referenced runtime
+            // lib that is not already present (gap-fill only — step 0.5 already deployed
+            // fresh copies of libs the module's own sources need).
+            if (params.copyKtoxLib) {
+                val ext = params.outputFileExtension
+                for (lib in params.detectDeployedLibs(outDir)) {
+                    copyRuntimeLib(lib, ext, outDir, overwrite = false)
+                }
+            }
+
             // Step 4 — Library descriptor generation.
             // When treatAllAsLibrarySource is true (shared modules), every file that
             // was actually transpiled (filteredFilesToProcess) becomes a library source
@@ -279,6 +303,25 @@ object KtoxTranspileRunner {
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    /**
+     * Copies the bundled runtime lib `[lib].[ext]` from the worker classloader into
+     * [outDir].  When [overwrite] is `false` the copy is skipped if the file already
+     * exists.  Resources are loaded from the worker classloader, which has every ktox
+     * plugin JAR on its classpath; a missing resource is a silent no-op.
+     */
+    private fun copyRuntimeLib(
+        lib: String,
+        ext: String,
+        outDir: File,
+        overwrite: Boolean,
+    ) {
+        val libFile = File(outDir, "$lib.$ext")
+        if (!overwrite && libFile.exists()) return
+        KtoxTranspileRunner::class.java.classLoader
+            .getResourceAsStream("$lib.$ext")
+            ?.use { stream -> libFile.outputStream().use { stream.copyTo(it) } }
+    }
 
     private data class FileSets(
         /** Files that the language-specific doTranspile callback should process. */

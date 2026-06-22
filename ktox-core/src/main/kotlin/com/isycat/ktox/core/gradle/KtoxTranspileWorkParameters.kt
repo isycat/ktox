@@ -123,9 +123,14 @@ interface KtoxTranspileWorkParameters : WorkParameters {
  *   Passed through to [KtoxTranspileRunner.Params.detectCompanionLibs].  The runner
  *   calls this when [KtoxTranspileWorkParameters.copyKtoxLib] is `true` and copies
  *   the returned lib files into the output directory.  Defaults to no companion libs.
+ * @param detectDeployedLibs Optional language-specific detector for runtime libs
+ *   referenced by the deployed output (transpiled files plus library sources extracted
+ *   from dependency JARs).  Passed through to [KtoxTranspileRunner.Params.detectDeployedLibs].
+ *   Defaults to no deployed libs.
  */
 fun KtoxTranspileWorkParameters.toRunnerParams(
     detectCompanionLibs: (Collection<KtFile>) -> Set<String> = { emptySet() },
+    detectDeployedLibs: (File) -> Set<String> = { emptySet() },
 ): KtoxTranspileRunner.Params =
     KtoxTranspileRunner.Params(
         allSourceFiles = allSourceFiles.files,
