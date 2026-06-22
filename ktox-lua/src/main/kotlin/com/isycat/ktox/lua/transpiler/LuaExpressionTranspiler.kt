@@ -135,11 +135,61 @@ class LuaExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        val reordered = KtArgumentReorderer.reorderArguments(e, fileTranspiler!!)
         val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
+        val declaredParams = resolveDeclaredParameters(e)
+        val reordered =
+            KtArgumentReorderer
+                .reorderArgumentsWithPlaceholders(e, fileTranspiler!!)
+                .toMutableList()
 
-        return (reordered + trailingLambdas)
+        repeat(trailingLambdas.size) {
+            if (reordered.isNotEmpty() && reordered.lastOrNull() == null) {
+                reordered.removeAt(reordered.lastIndex)
+            }
+        }
+
+        val argsWithDefaultPlaceholders =
+            if (declaredParams.isNullOrEmpty()) {
+                reordered
+            } else {
+                val result = mutableListOf<KtExpression?>()
+                val paramCount = declaredParams.size
+                val alignedCount = minOf(paramCount, reordered.size)
+                for (i in 0 until alignedCount) {
+                    val arg = reordered[i]
+                    if (arg != null || declaredParams[i].hasDefaultValue()) {
+                        result.add(arg)
+                    }
+                }
+                for (i in alignedCount until reordered.size) {
+                    result.add(reordered[i])
+                }
+                result
+            }
+
+        return (argsWithDefaultPlaceholders + trailingLambdas)
             .joinToString(", ") { transpileExpression(it, context) }
+    }
+
+    private fun resolveDeclaredParameters(call: KtCallExpression): List<KtParameter>? {
+        val fileTranspiler = fileTranspiler ?: return null
+        val resolved =
+            when (val callee = call.calleeExpression) {
+                is KtNameReferenceExpression -> fileTranspiler.resolveSymbol(callee.getReferencedName())
+                is KtDotQualifiedExpression -> {
+                    val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    fileTranspiler.resolveSymbol(callee.text) ?: name?.let { fileTranspiler.resolveSymbol(it) }
+                }
+
+                else -> null
+            }
+
+        return when (resolved) {
+            is KtNamedFunction -> resolved.valueParameters
+            is KtClass -> resolved.primaryConstructorParameters
+            is KtConstructor<*> -> resolved.valueParameters
+            else -> null
+        }
     }
 
     /**
