@@ -482,22 +482,82 @@ abstract class KtFileTranspiler(
     }.transpile(element, createContextForElement(element))
 
     /**
+     * Tracks elements that are currently being processed by [transpileElement] to detect
+     * re-entry.
+     *
+     * A custom [KtElementTranspiler] override may call [TranspilerContext.transpileDefault]
+     * on the same element it is currently transpiling — either directly, or indirectly by
+     * iterating the file's declarations.  Without a guard this creates an infinite loop.
+     *
+     * When re-entry is detected, [transpileElement] bypasses the annotation-driven override
+     * and falls back to the language-specific default transpiler for that element type.
+     * This breaks the cycle and matches the intuitive expectation that `transpileDefault`
+     * uses the "default" transpiler.
+     *
+     * **Identity**: `KtElement` instances in a parsed PSI tree are unique objects — each node
+     * is created once per parse and never cloned or reconstructed during transpilation of a single
+     * file.  The set therefore uses object identity (the JVM default) to distinguish elements,
+     * which is both correct and sufficient.
+     *
+     * **Exception safety**: each invocation of [transpileElement] adds its element before
+     * processing and removes it in a `finally` block, so no stale entries are left in the set
+     * regardless of whether the transpiler throws.
+     *
+     * **Thread safety**: this set is accessed only from the single thread that owns this
+     * [KtFileTranspiler] instance; no synchronization is required.
+     */
+    private val inProgressElements = mutableSetOf<KtElement>()
+
+    /**
      * Transpiles an arbitrary [KtElement] using the registry to find the appropriate transpiler.
      * When no transpiler is found, [onUnsupportedElement] is called instead.
+     *
+     * **Re-entry guard**: if the same element is encountered again while already being processed
+     * (i.e. a custom transpiler override called [TranspilerContext.transpileDefault] on an element
+     * that has an annotation-driven override), the annotation override is bypassed and the
+     * language-specific default transpiler is used instead, breaking the infinite recursion.
      */
     open fun transpileElement(element: KtElement) {
         for ((elementClass, interfaceClass) in elementToTranspilerInterface) {
             if (elementClass.isInstance(element)) {
                 @Suppress("UNCHECKED_CAST")
-                transpile(
-                    element,
-                    interfaceClass as KClass<out KtElementTranspiler<KtElement>>,
-                )
+                val interfaceKClass = interfaceClass as KClass<out KtElementTranspiler<KtElement>>
+
+                // add() returns false when the element is already in the set, indicating re-entry.
+                if (!inProgressElements.add(element)) {
+                    transpileWithDefault(element, interfaceKClass)
+                    return
+                }
+                try {
+                    transpile(element, interfaceKClass)
+                } finally {
+                    inProgressElements.remove(element)
+                }
                 return
             }
         }
 
         onUnsupportedElement(element)
+    }
+
+    /**
+     * Transpiles [element] using the language-specific default transpiler for [interfaceKClass],
+     * bypassing annotation-driven override lookup.
+     *
+     * Called by [transpileElement] when re-entry is detected (i.e. the same element is already
+     * being processed higher on the call stack).  Falls back to [onUnsupportedElement] when no
+     * default transpiler is registered for the given interface.
+     */
+    private fun transpileWithDefault(
+        element: KtElement,
+        interfaceKClass: KClass<out KtElementTranspiler<KtElement>>,
+    ) {
+        val defaultTranspiler = getTranspiler(interfaceKClass)
+        if (defaultTranspiler != null) {
+            defaultTranspiler.transpile(element, createContextForElement(element))
+        } else {
+            onUnsupportedElement(element)
+        }
     }
 
     /**
