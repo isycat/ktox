@@ -517,16 +517,9 @@ abstract class KtFileTranspiler(
                 @Suppress("UNCHECKED_CAST")
                 val interfaceKClass = interfaceClass as KClass<out KtElementTranspiler<KtElement>>
 
+                // add() returns false when the element is already in the set, indicating re-entry.
                 if (!inProgressElements.add(element)) {
-                    // Re-entry: this element is already on the call stack being processed by a
-                    // transpiler override.  Fall back to the language-specific default transpiler
-                    // to break the cycle rather than re-invoking the override.
-                    val defaultTranspiler = getTranspiler(interfaceKClass)
-                    if (defaultTranspiler != null) {
-                        defaultTranspiler.transpile(element, createContextForElement(element))
-                    } else {
-                        onUnsupportedElement(element)
-                    }
+                    transpileWithDefault(element, interfaceKClass)
                     return
                 }
                 try {
@@ -539,6 +532,26 @@ abstract class KtFileTranspiler(
         }
 
         onUnsupportedElement(element)
+    }
+
+    /**
+     * Transpiles [element] using the language-specific default transpiler for [interfaceKClass],
+     * bypassing annotation-driven override lookup.
+     *
+     * Called by [transpileElement] when re-entry is detected (i.e. the same element is already
+     * being processed higher on the call stack).  Falls back to [onUnsupportedElement] when no
+     * default transpiler is registered for the given interface.
+     */
+    private fun transpileWithDefault(
+        element: KtElement,
+        interfaceKClass: KClass<out KtElementTranspiler<KtElement>>,
+    ) {
+        val defaultTranspiler = getTranspiler(interfaceKClass)
+        if (defaultTranspiler != null) {
+            defaultTranspiler.transpile(element, createContextForElement(element))
+        } else {
+            onUnsupportedElement(element)
+        }
     }
 
     /**
