@@ -123,13 +123,33 @@ class LuaExpressionTranspiler(
         // If a declaration has both a stdlib mapping and a @NativeName, the stdlib mapping
         // takes precedence because it targets the specific Lua global/namespace form.
         stdlibCallMappings[originalName]?.let { return it }
-        // Bare class-member access: prepend self. when applicable.
+        // Bare class-member access: prepend the implicit receiver when applicable.
         // PSI walk uses the original Kotlin name to match the PSI tree, but the output
         // uses resolvedName (already @NativeName-resolved by core) so the emitted Lua
         // correctly refers to the native property name when an annotation is present.
-        if (isBareClassMemberReference(expression, originalName)) return "self.$resolvedName"
+        if (isBareClassMemberReference(expression, originalName)) {
+            return "$implicitReceiver.$resolvedName"
+        }
         return resolvedName
     }
+
+    /**
+     * The implicit-receiver prefix for bare member access inside [ownerClass].
+     *
+     * For a singleton (non-companion) `object`, members are emitted as `Object.member`
+     * (dot, no `self` parameter — see [LuaFunctionTranspiler]/[LuaPropertyTranspiler]), so
+     * the implicit receiver is the object's own global table name rather than `self`.
+     * For an instance (class) context the receiver is `self`.
+     */
+    private val implicitReceiver: String
+        get() = staticObjectName ?: "self"
+
+    /**
+     * The Lua table name for the enclosing owner when it is a singleton (non-companion)
+     * `object`, or `null` for an instance (class) context where `self` is the receiver.
+     */
+    private val staticObjectName: String?
+        get() = (ownerClass as? KtObjectDeclaration)?.takeUnless { it.isCompanion() }?.name
 
     fun transpileArgs(
         e: KtCallExpression,
@@ -227,42 +247,76 @@ class LuaExpressionTranspiler(
                     ?.filterIsInstance<KtProperty>()
                     ?.firstOrNull { !it.isLocal && it.name == name }
         if (memberDecl == null) return false
-        // Walk up the PSI tree, stopping at the class boundary.
-        // Any closer binding of [name] means the reference is to that local, not the member.
+        return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * Returns `true` when a binding of [name] (local `val`/`var`, destructuring entry,
+     * function/lambda parameter, local function, loop variable or catch parameter) appears
+     * between [expression] and the enclosing [ownerClass] boundary, meaning the reference
+     * resolves to that closer local rather than to a member of [ownerClass].
+     */
+    private fun isShadowedByCloserLocal(
+        expression: KtExpression,
+        name: String,
+    ): Boolean {
         var current: PsiElement? = expression.parent
         while (current != null && current !== ownerClass) {
             when (current) {
                 is KtBlockExpression -> {
                     for (stmt in current.statements) {
                         if (stmt.textOffset >= expression.textOffset) break
-                        if (stmt is KtProperty && stmt.name == name) return false
+                        if (stmt is KtProperty && stmt.name == name) return true
+                        if (stmt is KtNamedFunction && stmt.name == name) return true
                         if (stmt is KtDestructuringDeclaration) {
-                            if (stmt.entries.any { it.name == name }) return false
+                            if (stmt.entries.any { it.name == name }) return true
                         }
                     }
                 }
 
                 is KtNamedFunction -> {
-                    if (current.valueParameters.any { it.name == name }) return false
+                    if (current.valueParameters.any { it.name == name }) return true
                 }
 
                 is KtFunctionLiteral -> {
-                    if (current.valueParameters.any { it.name == name }) return false
+                    if (current.valueParameters.any { it.name == name }) return true
                 }
 
                 is KtForExpression -> {
                     val loop = current.loopParameter
-                    if (loop?.name == name) return false
-                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return false
+                    if (loop?.name == name) return true
+                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return true
                 }
 
                 is KtCatchClause -> {
-                    if (current.catchParameter?.name == name) return false
+                    if (current.catchParameter?.name == name) return true
                 }
             }
             current = current.parent
         }
-        return true
+        return false
+    }
+
+    /**
+     * When inside a singleton `object`, a bare call to one of the object's own member
+     * functions must be qualified with the object's table name: object methods are emitted
+     * as `Object.method(...)` (dot, no `self`), so an unqualified `method(...)` would resolve
+     * to a non-existent global.  Returns the object's table name when [callee] names such a
+     * member function (and is not shadowed by a closer local), or `null` otherwise.
+     */
+    private fun staticObjectMethodReceiver(
+        callee: KtNameReferenceExpression,
+        name: String,
+    ): String? {
+        val objName = staticObjectName ?: return null
+        val declaresFunction =
+            ownerClass?.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == name } == true
+        if (!declaresFunction) return null
+        if (isShadowedByCloserLocal(callee, name)) return null
+        return objName
     }
 
     // ── Legacy private helpers (still used by transpileDot / transpileSafeDot) ─
@@ -1184,7 +1238,7 @@ class LuaExpressionTranspiler(
         nativePropName: String,
         rhs: String,
         context: TranspilerContext,
-    ): String = "self.$nativePropName = $rhs"
+    ): String = "$implicitReceiver.$nativePropName = $rhs"
 
     /**
      * Language-specific fallback for dot-qualified expressions.
@@ -1650,7 +1704,18 @@ class LuaExpressionTranspiler(
         }
 
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
-        return if (invokeOverload != null) "$resolvedCallee:invoke($args)" else "$resolvedCallee($args)"
+        if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
+
+        // Inside a singleton `object`, qualify a bare call to one of the object's own
+        // member functions with the object's table name (object methods are emitted as
+        // `Object.method(...)`, so an unqualified call would hit a non-existent global).
+        if (calleeRef != null && calleeName != null) {
+            staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
+                return "$objName.$resolvedCallee($args)"
+            }
+        }
+
+        return "$resolvedCallee($args)"
     }
 
     /**

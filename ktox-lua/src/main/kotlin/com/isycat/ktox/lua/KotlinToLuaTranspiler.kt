@@ -198,5 +198,41 @@ class KotlinToLuaTranspiler(
             }
             return libs
         }
+
+        /**
+         * The base names of every ktox runtime lib shipped as a `<name>.lua` resource.
+         * Used by [detectDeployedRuntimeLibs] to recognise which `ktox_require(...)` targets
+         * in deployed output refer to a runtime lib (as opposed to a project require path).
+         */
+        val RUNTIME_LIBS: Set<String> =
+            setOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")
+
+        private val KTOX_REQUIRE_REGEX = Regex("""ktox_require\(\s*["']([^"']+)["']\s*\)""")
+
+        /**
+         * Scans the deployed `.lua` output under [outDir] for `ktox_require("...")` calls and
+         * returns the subset of [RUNTIME_LIBS] they reference.  Unlike [detectStdlibLibs] (which
+         * only sees the current module's Kotlin sources), this catches runtime libs required
+         * solely by library `.lua` extracted from dependency JARs or by another module's
+         * transpiled output, so [com.isycat.ktox.core.gradle.KtoxTranspileRunner] can deploy
+         * the corresponding runtime lib alongside.
+         */
+        fun detectDeployedRuntimeLibs(outDir: File): Set<String> {
+            if (!outDir.isDirectory) return emptySet()
+            val found = mutableSetOf<String>()
+            outDir.walkTopDown()
+                .filter { it.isFile && it.extension == "lua" }
+                .forEach { file ->
+                    try {
+                        for (match in KTOX_REQUIRE_REGEX.findAll(file.readText())) {
+                            val target = match.groupValues[1]
+                            if (target in RUNTIME_LIBS) found.add(target)
+                        }
+                    } catch (_: Exception) {
+                        // Unreadable output file: skip; transpilation already surfaces real errors.
+                    }
+                }
+            return found
+        }
     }
 }

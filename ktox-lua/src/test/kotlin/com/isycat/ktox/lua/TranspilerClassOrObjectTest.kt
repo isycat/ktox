@@ -101,6 +101,29 @@ class TranspilerClassOrObjectTest {
         assertFalse(lua.contains("local Config"), "object singleton must not be declared local")
     }
 
+    @Test
+    fun `implicit this inside object qualifies members with the object name not self`() {
+        val lua = transpileSource(
+            """
+            object Counter {
+                var n = 0
+                fun bump() { n += 1; log() }
+                fun log() {}
+            }
+            """.trimIndent(),
+        )
+        // Object methods are emitted as `Counter.bump()` (dot, no `self` parameter), so the
+        // implicit receiver must be the object's table, not `self` (which would be nil), and
+        // an internal method call must be qualified rather than emitted as a bare global.
+        assertContains(lua, "Counter.n = ktox_plusAssign(Counter.n, 1)")
+        assertContains(lua, "Counter.log()")
+        assertFalse(lua.contains("self.n"), "object member read must not use the nil `self`")
+        assertFalse(
+            Regex("""(^|[^.\w])log\(\)""").containsMatchIn(lua.substringAfter("function Counter.bump()")),
+            "internal object method call must be qualified, not a bare global",
+        )
+    }
+
     // ─── 2. Old KtClassTranspiler override (PSI + classpath) ─────────────────
 
     @Test
