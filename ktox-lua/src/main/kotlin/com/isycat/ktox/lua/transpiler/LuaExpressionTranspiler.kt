@@ -135,11 +135,73 @@ class LuaExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        val reordered = KtArgumentReorderer.reorderArguments(e, fileTranspiler!!)
         val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
+        val declaredParams = resolveDeclaredParameters(e)
+        val reordered =
+            KtArgumentReorderer
+                .reorderArgumentsWithPlaceholders(e, fileTranspiler!!)
+                .toMutableList()
 
-        return (reordered + trailingLambdas)
+        // Trailing lambdas are appended after normal arguments; placeholder-aware
+        // reordering only introduces nulls for omitted parameter slots, so trailing
+        // nulls at this stage represent omitted trailing-lambda parameter positions.
+        var placeholdersToTrim = trailingLambdas.size
+        while (placeholdersToTrim > 0) {
+            if (reordered.lastOrNull() != null) break
+            reordered.removeLastOrNull()
+            placeholdersToTrim--
+        }
+
+        val argsWithDefaultPlaceholders =
+            if (declaredParams.isNullOrEmpty()) {
+                reordered
+            } else {
+                // Keep nil placeholders only for declared parameters that actually have defaults,
+                // so omitted defaulted slots preserve call position while unrelated unmatched named
+                // arguments still append as regular trailing values.
+                val result = mutableListOf<KtExpression?>()
+                val paramCount = declaredParams.size
+                val alignedCount = minOf(paramCount, reordered.size)
+                for (i in 0 until alignedCount) {
+                    val arg = reordered[i]
+                    // Preserve null placeholders only for parameters that declare defaults,
+                    // so Lua receives an explicit nil and later positional arguments keep
+                    // their correct slots.
+                    if (arg != null || declaredParams.getOrNull(i)?.hasDefaultValue() == true) {
+                        result.add(arg)
+                    }
+                }
+                for (i in alignedCount until reordered.size) {
+                    // Unaligned overflow entries are unmatched source arguments that must
+                    // be preserved verbatim and appended after declared parameter slots.
+                    result.add(reordered[i])
+                }
+                result
+            }
+
+        return (argsWithDefaultPlaceholders + trailingLambdas)
             .joinToString(", ") { transpileExpression(it, context) }
+    }
+
+    private fun resolveDeclaredParameters(call: KtCallExpression): List<KtParameter>? {
+        val fileTranspiler = fileTranspiler ?: return null
+        val resolved =
+            when (val callee = call.calleeExpression) {
+                is KtNameReferenceExpression -> fileTranspiler.resolveSymbol(callee.getReferencedName())
+                is KtDotQualifiedExpression -> {
+                    val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    fileTranspiler.resolveSymbol(callee.text) ?: name?.let { fileTranspiler.resolveSymbol(it) }
+                }
+
+                else -> null
+            }
+
+        return when (resolved) {
+            is KtNamedFunction -> resolved.valueParameters
+            is KtClass -> resolved.primaryConstructorParameters
+            is KtConstructor<*> -> resolved.valueParameters
+            else -> null
+        }
     }
 
     /**
