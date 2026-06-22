@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 
 class TranspilerRequireTest {
@@ -53,6 +54,42 @@ class TranspilerRequireTest {
                 Utils:help()
             end
         """.trimIndent())
+    }
+
+    @Test
+    fun `require path for a class sharing a file resolves to that file not its FQN`() {
+        // WaveState does not live alone in WaveState.kt — it shares GameConfig.kt with
+        // GameConfig.  The symbol index (built by the transpile WorkAction) must map every
+        // top-level declaration to the file that actually contains it, so a consumer
+        // importing WaveState requires GameConfig, not the non-existent FQN-derived
+        // shared/WaveState.
+        val defFile = File(tempDir, "GameConfig.kt").apply {
+            writeText(
+                """
+                package shared
+                object GameConfig { val max = 3 }
+                data class WaveState(val score: Int)
+                """.trimIndent()
+            )
+        }
+        val index = transpiler.buildSymbolIndex(listOf(defFile), sourceDirs = listOf(tempDir))
+        assertEquals("GameConfig", index["shared.WaveState"], "WaveState must map to its containing file")
+        assertEquals("GameConfig", index["shared.GameConfig"], "GameConfig must map to its containing file")
+
+        // And require emission honours that mapping.
+        val lua = transpileSourceWithIndex(
+            """
+            package app
+            import shared.WaveState
+            fun make(): WaveState = WaveState(0)
+            """.trimIndent(),
+            symbolIndex = index,
+        )
+        assertContains(lua, """ktox_require("GameConfig")""")
+        assertFalse(
+            lua.contains("""ktox_require("shared/WaveState")"""),
+            "must not require a non-existent WaveState file, got:\n$lua",
+        )
     }
 
     @Test
