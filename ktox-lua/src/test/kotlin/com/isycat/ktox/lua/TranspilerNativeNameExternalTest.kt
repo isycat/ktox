@@ -401,6 +401,39 @@ class TranspilerNativeNameExternalTest {
     }
 
     @Test
+    fun `NativeName metamethod method call honours native name not the Kotlin name`() {
+        // A method whose @NativeName is a Lua metamethod (Vec.add → "__add"): the call must
+        // use the @NativeName ("__add"), never the raw Kotlin name ("add").
+        val lua = transpileSource(
+            """
+            fun test(a: Vec, b: Vec) {
+                val c = a.add(b)
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("local c = a:__add(b)"), "Should honour @NativeName(\"__add\"), got:\n$lua")
+        assertFalse(lua.contains("a:add(b)"), "Must not emit the raw Kotlin name 'add', got:\n$lua")
+    }
+
+    @Test
+    fun `NativeName metamethod call on receiver inferred from a property read`() {
+        // Mirrors WaveDefense: `val center = hero.absOrigin` (a property read) feeds a
+        // metamethod call `center.add(...)`.  The local's type must be inferred from the
+        // property getter's return type (Vec) so the @NativeName("__add") resolves.
+        val lua = transpileSource(
+            """
+            fun test(e: HasOrigin, other: Vec) {
+                val center = e.origin
+                val p = center.add(other)
+            }
+            """.trimIndent(),
+        )
+        assertTrue(lua.contains("local center = e:GetOrigin()"), "origin getter should resolve, got:\n$lua")
+        assertTrue(lua.contains("center:__add(other)"), "metamethod @NativeName should resolve, got:\n$lua")
+        assertFalse(lua.contains("center:add("), "Must not emit the raw Kotlin name 'add', got:\n$lua")
+    }
+
+    @Test
     fun `NativeName on property of inferred-type variable from bang-bang initializer`() {
         // player0's type is NOT explicitly annotated — it must be inferred from
         // PlayerResource.getPlayer(...)!! whose return type is PlayerController.

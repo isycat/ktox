@@ -216,10 +216,10 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 if (prop.name != varName) continue
                 val type = resolveTypeFromProperty(prop)
                 if (type != null) return type
-                // Infer type from the return type of a dot-qualified method call, e.g.
-                // `val x = receiver.method(args)` → look up method return type via classpath.
-                // Also handles `val x = receiver.method(args) ?: throw` by stripping the Elvis.
-                val inferredType = inferReturnTypeFromMethodCall(prop, this)
+                // Infer type from a dot-qualified initializer, e.g. `val x = receiver.method(args)`
+                // or `val x = receiver.property` → look up the method/getter return type via
+                // classpath.  Also handles a trailing `?: throw` by stripping the Elvis.
+                val inferredType = inferTypeFromDotQualifiedInitializer(prop, this)
                 if (inferredType != null) return inferredType
                 // Infer type from an array-access initializer wrapped in Elvis, e.g.
                 // `val x = arr["key"] ?: throw` → element type via extension `get` classpath scan.
@@ -294,20 +294,21 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
 }
 
 /**
- * If [prop] has a dot-qualified call initializer (e.g. `val x = receiver.method(args)`),
+ * If [prop] has a dot-qualified initializer — either a method call
+ * (`val x = receiver.method(args)`) or a property read (`val x = receiver.property`) —
  * infers [x]'s type by:
  * 1. Resolving the receiver's type via [context]'s [resolveLocalVariableType].
  * 2. Resolving the receiver type's FQN from the containing file's imports.
- * 3. Querying classpath reflection for the method's return type.
+ * 3. Querying classpath reflection for the method's (or property getter's) return type.
  *
  * A trailing `!!` on the initializer (e.g. `val x = receiver.method(args)!!`) is stripped
  * before inspection so that not-null assertions do not prevent type inference.
  * A trailing `?: throw/default` (Elvis) is also stripped, e.g.
  * `val x = receiver.method(args) ?: throw Exception()`.
  *
- * Returns the simple class name of the return type, or `null` when it cannot be resolved.
+ * Returns the canonical class name of the inferred type, or `null` when it cannot be resolved.
  */
-private fun inferReturnTypeFromMethodCall(
+private fun inferTypeFromDotQualifiedInitializer(
     prop: KtProperty,
     context: KtExpression,
 ): String? {
@@ -321,8 +322,6 @@ private fun inferReturnTypeFromMethodCall(
             rawInit
         }
     val dotExpr = init as? KtDotQualifiedExpression ?: return null
-    val call = dotExpr.selectorExpression as? KtCallExpression ?: return null
-    val funcName = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
     val receiverName =
         (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
 
@@ -345,7 +344,28 @@ private fun inferReturnTypeFromMethodCall(
             if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
         }
 
-    return resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
+    // The member is either a method call (`receiver.method(args)`) or a property read
+    // (`receiver.property`).  Resolve the return type of the method, or of the property's
+    // getter — trying the JVM getter name (`getXxx`), then the bare name, then the Boolean
+    // `isXxx` form, mirroring getReceiverFqn's property resolution.
+    return when (val selector = dotExpr.selectorExpression) {
+        is KtCallExpression -> {
+            val funcName =
+                (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    ?: return null
+            resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
+        }
+
+        is KtNameReferenceExpression -> {
+            val propName = selector.getReferencedName()
+            val capitalized = propName.replaceFirstChar { it.uppercaseChar() }
+            resolveMethodReturnTypeFromClasspath(receiverFqn, "get$capitalized")
+                ?: resolveMethodReturnTypeFromClasspath(receiverFqn, propName)
+                ?: resolveMethodReturnTypeFromClasspath(receiverFqn, "is$capitalized")
+        }
+
+        else -> null
+    }
 }
 
 /**
