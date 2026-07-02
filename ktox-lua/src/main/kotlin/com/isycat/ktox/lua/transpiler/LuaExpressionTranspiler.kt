@@ -738,6 +738,20 @@ class LuaExpressionTranspiler(
             }
         }
 
+        // Plain method call as a STATEMENT (`h?.Reset()`, incl. lowered safe setter writes
+        // `h?.SetHp(5)`): the expression form `h and h:Reset()` is NOT a valid Lua statement, so emit
+        // an `if` guard. Restricted to a simple-name/this receiver (interpolating anything else would
+        // re-evaluate it) and to callees no lua-specific map claims (stdlib ops and primitive
+        // extensions keep their routing above / in the expression path).
+        if ((e.receiverExpression is KtNameReferenceExpression || e.receiverExpression is KtThisExpression) &&
+            !selectorCall.isStdlibEligibleCall() &&
+            primitiveExtensionFunctions[selectorCall.sourceCalleeName() ?: funcName] == null
+        ) {
+            val args = transpileArgs(selectorCall, context)
+            writer.line("if $receiver ~= nil then $receiver:$funcName($args) end")
+            return true
+        }
+
         return false
     }
 

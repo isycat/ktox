@@ -15,6 +15,7 @@ import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSuperExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
@@ -237,12 +238,13 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Rewrites a plain `recv.prop = rhs` whose setter is a function call into the Kotlin call
-     * `recv.SetProp(rhs)` (each language renders its own call syntax). The original receiver and rhs
-     * subtrees are MOVED into the new call — never rebuilt from text or copied — so their lowering
-     * rewrites and userData stamps survive. Returns the replacement node (the walker descends into it),
-     * or null when not rewritten (compound assignments, safe-call LHS, plain-field writes and cpp's
-     * generated-setter routing stay on the emission hooks for now).
+     * Rewrites a plain `recv.prop = rhs` (or safe `recv?.prop = rhs`) whose setter is a function call
+     * into the Kotlin call `recv.SetProp(rhs)` / `recv?.SetProp(rhs)` (each language renders its own
+     * call + nil-guard syntax). The original receiver and rhs subtrees are MOVED into the new call —
+     * never rebuilt from text or copied — so their lowering rewrites and userData stamps survive.
+     * Returns the replacement node (the walker descends into it), or null when not rewritten (compound
+     * assignments on a SAFE receiver, mixed accessor forms and cpp's generated-setter routing stay on
+     * the emission hooks for now).
      */
     private fun rewriteSetterAssignment(
         bin: KtBinaryExpression,
@@ -250,7 +252,11 @@ class KtoxLoweringPass(
     ): PsiElement? {
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
-        val lhs = bin.left as? KtDotQualifiedExpression ?: return null
+        val lhs = bin.left as? KtQualifiedExpression ?: return null
+        val safe = lhs is KtSafeQualifiedExpression
+        // Compound writes double-touch the receiver (get + set); the safe form's nil-guard semantics
+        // for that shape stay on the emission hooks.
+        if (safe && compoundOp != null) return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
         if (receiverExpr is KtSuperExpression) return null
@@ -259,9 +265,10 @@ class KtoxLoweringPass(
         val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
         if (!setter.isFunctionCall || !isCleanIdentifier(setter.name)) return null
         if (compoundOp == null) {
-            // Plain `recv.prop = rhs` -> `recv.SetProp(rhs)`.
+            // Plain `recv.prop = rhs` -> `recv.SetProp(rhs)` (safe form keeps its `?.`).
+            val op = if (safe) "?." else "."
             val skeleton =
-                factory.createExpression("__ktox_r.${setter.name}(__ktox_v)") as KtDotQualifiedExpression
+                factory.createExpression("__ktox_r$op${setter.name}(__ktox_v)") as KtQualifiedExpression
             val skeletonCall = skeleton.selectorExpression as KtCallExpression
             val skeletonArg = skeletonCall.valueArguments.single().getArgumentExpression() ?: return null
             // MOVE the original subtrees (detach, then splice) — stamps/userData must survive.
