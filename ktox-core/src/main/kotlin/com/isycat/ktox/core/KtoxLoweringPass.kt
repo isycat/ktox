@@ -83,6 +83,15 @@ class KtoxLoweringPass(
         val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
 
+        /**
+         * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
+         * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
+         * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
+         * a plain member access instead of a stdlib guess (fixes the `val size` shadow-hijack class).
+         */
+        val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
+
         /** The Kotlin scope functions the lowering classifies. */
         private val SCOPE_FUNCTIONS =
             setOf("let", "also", "apply", "run", "takeIf", "takeUnless", "with")
@@ -332,7 +341,16 @@ class KtoxLoweringPass(
             }
         }
         val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
-        if (!access.isFunctionCall) return
+        if (!access.isFunctionCall) {
+            // Plain, un-renamed member with NO user symbol claiming the name → the languages' stdlib
+            // property lowerings may apply. (A rename or a user member disqualifies.)
+            if (access.name == propName &&
+                resolution.resolveSymbolForReceiver(propName, receiverFqn) == null
+            ) {
+                e.putUserData(STDLIB_ELIGIBLE, true)
+            }
+            return
+        }
         val name = access.name
         if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.

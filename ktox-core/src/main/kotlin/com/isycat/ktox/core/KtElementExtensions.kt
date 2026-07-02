@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -1161,4 +1162,15 @@ fun KtCallExpression.isScopeFunctionCall(name: String): Boolean {
     getUserData(KtoxLoweringPass.SCOPE_FUNCTION)?.let { return it == name }
     if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
     return (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == name
+}
+
+/**
+ * True when the languages may apply their NAME-BASED stdlib lowerings to this member access (`size` →
+ * length/`#`, Pair indices, …): the lowering classified it as claimed by NO user or native member. On an
+ * unlowered tree falls back to eligible (the historic behavior). Language modules use THIS to gate their
+ * stdlib property branches — never a bare name match.
+ */
+fun KtQualifiedExpression.isStdlibEligibleMember(): Boolean {
+    if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
+    return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
 }
