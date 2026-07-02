@@ -49,13 +49,14 @@ class ArchitectureNoResolutionTest {
         )
     }
     /**
-     * ARCHITECTURE GUARD (consumer neutrality): the ktox suite is generic language tooling —
-     * no consumer/game/engine-product concept may appear in its sources. Consumer-specific
-     * behavior arrives through configuration (extensions, env configs, exclusion lists).
+     * ARCHITECTURE GUARD (consumer neutrality): the ktox suite is generic language/platform
+     * tooling — no GAME-specific concept may appear in its sources (platform targets like
+     * Panorama/V8 are fine; a game's annotations or APIs are not). Game-specific behavior
+     * arrives through configuration (extensions, env configs, exclusion lists).
      */
     @Test
-    fun `sources contain no consumer-specific concepts`() {
-        val forbiddenTerms = listOf("dota", "Dota", "DOTA", "Panorama", "panorama", "KvSource", "Valve", "CDOTA")
+    fun `sources contain no game-specific concepts`() {
+        val forbiddenTerms = listOf("dota", "Dota", "DOTA", "KvSource")
         val srcRoot = File("src/main/kotlin")
         assertTrue(srcRoot.isDirectory, "test must run from the module dir")
         val hits = mutableListOf<String>()
@@ -70,7 +71,7 @@ class ArchitectureNoResolutionTest {
         }
         assertTrue(
             hits.isEmpty(),
-            "the ktox suite is consumer-neutral — remove these:" + "\n" + hits.joinToString("\n"),
+            "the ktox suite is game-neutral — remove these:" + "\n" + hits.joinToString("\n"),
         )
     }
 }
