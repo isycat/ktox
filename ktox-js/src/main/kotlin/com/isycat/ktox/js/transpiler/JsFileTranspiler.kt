@@ -13,7 +13,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.js.JsEnvConfig
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
@@ -84,7 +84,7 @@ open class JsFileTranspiler(
             val kotlinName = func.name ?: continue
             // @NativeName extension functions are excluded from the routing map regardless of
             // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
-            if (func.nativeName() != null) continue
+            if (func.declaredNativeName() != null) continue
             val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             result[kotlinName] = jsName
         }

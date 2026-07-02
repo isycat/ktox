@@ -119,6 +119,21 @@ class KtoxLoweringPass(
         val OPERATOR_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.operatorNative")
 
+        /**
+         * A declaration's OWN effective native name (its trimmed `@NativeName` value), resolved
+         * once by the lowering. Declaration emitters read these via [declaredNativeName] instead of
+         * touching the annotation API - language modules never see `@NativeName`.
+         */
+        val DECLARED_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredNative")
+
+        /** The `@get:NativeName` value of a property declaration (see [DECLARED_NATIVE]). */
+        val DECLARED_GET_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredGetNative")
+
+        /** The `@set:NativeName` value of a property declaration (see [DECLARED_NATIVE]). */
+        val DECLARED_SET_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredSetNative")
         /** Stamped on the FILE when the lowering has processed it (distinguishes classified-absent from unlowered). */
         val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
@@ -239,6 +254,7 @@ class KtoxLoweringPass(
             }
             if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
             if (child is KtNamedFunction) stampExtensionReceiver(child)
+            if (child is KtNamedDeclaration) stampDeclaredNatives(child)
             if (child is KtUnaryExpression) {
                 rewriteIncDec(child, childOwner)?.let { effective = it }
             }
@@ -417,6 +433,18 @@ class KtoxLoweringPass(
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Stamps a declaration's own native names (trimmed `@NativeName` values, incl. the `get`/`set`
+     * accessor targets) so declaration emitters render stamps and never touch the annotation API.
+     */
+    private fun stampDeclaredNatives(decl: KtNamedDeclaration) {
+        decl.nativeName()?.let { decl.putUserData(DECLARED_NATIVE, it) }
+        if (decl is KtProperty) {
+            decl.nativeName("get")?.let { decl.putUserData(DECLARED_GET_NATIVE, it) }
+            decl.nativeName("set")?.let { decl.putUserData(DECLARED_SET_NATIVE, it) }
+        }
     }
 
     /**

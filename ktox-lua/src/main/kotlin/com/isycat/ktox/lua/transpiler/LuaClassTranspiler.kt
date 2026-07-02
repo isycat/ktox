@@ -4,7 +4,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -229,7 +229,7 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         var hasGetOperator = false
         for (func in funcs) {
-            val funcName = func.nativeName() ?: func.name ?: continue
+            val funcName = func.declaredNativeName() ?: func.name ?: continue
             val binaryMeta = BINARY_OPERATOR_METAMETHODS[funcName]
             val unaryMeta = UNARY_OPERATOR_METAMETHODS[funcName]
             when {
@@ -363,7 +363,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     is KtProperty -> {
                         // Default stub getter/setter
                         val getterName =
-                            member.nativeName("get") ?: member.nativeName()
+                            member.declaredNativeName("get") ?: member.declaredNativeName()
                                 ?: "get${(member.name ?: "").replaceFirstChar { it.uppercaseChar() }}"
                         writer.line("function $name:$getterName() end")
                     }
@@ -389,7 +389,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             // We resolve native names to produce accurate string literal types.
             val aliasValues =
                 enum.body?.enumEntries?.mapNotNull { entry ->
-                    val nativeName = entry.nativeName() ?: entry.name ?: return@mapNotNull null
+                    val nativeName = entry.declaredNativeName() ?: entry.name ?: return@mapNotNull null
                     val firstArgExpression =
                         PsiTreeUtil
                             .getChildOfType(entry, KtInitializerList::class.java)
@@ -419,7 +419,7 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         enum.body?.enumEntries?.forEach { entry ->
             val kotlinName = entry.name ?: return@forEach
-            val nativeName = entry.nativeName() ?: kotlinName
+            val nativeName = entry.declaredNativeName() ?: kotlinName
 
             // Enum entries may carry constructor arguments, e.g. `INVALID(0)`.
             // Navigate explicitly through KtInitializerList -> KtSuperTypeCallEntry

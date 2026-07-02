@@ -3,7 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
@@ -88,7 +88,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         // Member property assignment: bare `name = rhs` inside a class body
         e.asMemberPropertyAssignment(expr.getOwnerClass())?.let { memberProp ->
-            val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
+            val nativePropName = memberProp.declaredNativeName() ?: memberProp.name ?: left
             return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
         }
 

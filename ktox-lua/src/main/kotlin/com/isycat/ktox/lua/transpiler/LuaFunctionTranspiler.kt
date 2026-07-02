@@ -3,7 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredReceiverNativeType
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -27,7 +27,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val writer = context.writer
         val expressionTranspiler = context.expressionTranspiler
         val owner = expressionTranspiler.getOwnerClass()
-        val ownerName = owner?.nativeName() ?: owner?.name
+        val ownerName = owner?.declaredNativeName() ?: owner?.name
 
         // Handle special top-level functions (if no owner class)
         if (owner == null) {
