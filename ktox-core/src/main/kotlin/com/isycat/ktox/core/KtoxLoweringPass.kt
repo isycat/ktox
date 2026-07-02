@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -380,6 +381,10 @@ class KtoxLoweringPass(
             null -> false
             is KtNamedFunction -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
             is KtProperty -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            // A `val`/`var` constructor parameter IS a member property; a plain parameter is only a
+            // constructor-scope name (e.g. `class E(message: String) : RuntimeException(message)` — the
+            // qualified `e.message` still reads the INHERITED member, not the parameter).
+            is KtParameter -> symbol.hasValOrVar()
             else -> true
         }
 
