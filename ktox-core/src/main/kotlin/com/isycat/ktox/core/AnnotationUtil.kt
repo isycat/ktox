@@ -438,7 +438,10 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
         }
 
     if (entry != null) {
-        return stringArgument(entry, 0)
+        // Defensive trim: a generator data bug shipped at least one value with a trailing space
+        // ("GetModifierMoveSpeedPostMultiplierBonus_Constant "); no legitimate native name has
+        // surrounding whitespace, and an untrimmed value defeats the lowering's clean-identifier check.
+        return stringArgument(entry, 0)?.trim()
     }
     return null
 }
@@ -578,7 +581,8 @@ fun AnnotatedElement.nativeName(useSiteTarget: String? = null): String? {
         if (annClass.name == NATIVE_NAME_FQN) {
             return try {
                 val valueMethod = annClass.getMethod("value")
-                valueMethod.invoke(ann) as? String
+                // Defensive trim — see the PSI variant above.
+                (valueMethod.invoke(ann) as? String)?.trim()
             } catch (e: Exception) {
                 null
             }
