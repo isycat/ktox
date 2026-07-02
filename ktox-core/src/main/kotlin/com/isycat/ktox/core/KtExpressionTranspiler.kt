@@ -1095,26 +1095,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         transpileResolvedMemberRead(e, context)?.let { return it }
-        return transpileDotFallback(e, context, resolveSelectorCallName(e))
-    }
-
-    /**
-     * The FINAL target-language callee name for `receiver.func(...)` / `receiver?.func(...)` — the
-     * `@NativeName` resolved by CORE against the RECEIVER's type, or the source name when no explicit
-     * native name applies. `null` ONLY when the selector is not a call (no callee name exists). CORE
-     * always computes this and passes it INTO the language fallbacks; the language emits it verbatim
-     * (it never resolves and never falls back to the source name itself).
-     */
-    fun resolveSelectorCallName(e: KtQualifiedExpression): String? {
-        val call = e.selectorExpression as? KtCallExpression ?: return null
-        val funcName =
-            (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-                ?: call.calleeExpression?.text
-                ?: return null
-        // A LOWERED tree already carries the FINAL name in the callee leaf — emission-time
-        // resolution is a no-op there and is skipped (it only exists for unlowered trees).
-        if (e.containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return funcName
-        return resolveCallNativeName(funcName, e.receiverExpression, call.valueArguments) ?: funcName
+        return transpileDotFallback(e, context)
     }
 
     /**
@@ -1213,19 +1194,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Language-module-specific fallback for dot-qualified expressions that core's member-read
-     * interception did not fully resolve. Core calls this from the default [transpileDot] and passes
-     * [resolvedCallName] — the FINAL callee name, already resolved by CORE against the receiver's
-     * type (the `@NativeName` when one applies, else the source name; `null` only when the selector is
-     * not a call). The language implements only its language-specific FORMATTING here (stdlib mappings,
-     * scope functions, method-call syntax) and emits [resolvedCallName] verbatim — it never resolves and
-     * never substitutes its own name.
+     * interception did not fully resolve. The LOWERED tree's callee leaf already carries the FINAL
+     * name — the language implements only its language-specific FORMATTING here (stdlib mappings,
+     * scope functions, method-call syntax) and emits the tree name verbatim; it never resolves.
      *
      * Example: `obj.method()`
      */
     fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String? = null,
     ): String
 
     /**
@@ -1242,21 +1219,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         transpileResolvedMemberRead(e, context)?.let { return it }
-        return transpileSafeDotFallback(e, context, resolveSelectorCallName(e))
+        return transpileSafeDotFallback(e, context)
     }
 
     /**
      * Language-module-specific fallback for safe dot-qualified expressions that core's member-read
-     * interception did not fully resolve. Mirrors [transpileDotFallback] for the `?.` case —
-     * [resolvedCallName] is the FINAL callee name already resolved by CORE against the receiver's
-     * type; the language only formats and must never resolve.
+     * interception did not fully resolve. Mirrors [transpileDotFallback] for the `?.` case — the
+     * lowered tree's callee leaf carries the final name; the language only formats, never resolves.
      *
      * Example: `obj?.method()`
      */
     fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String? = null,
     ): String
 
     /**
@@ -1308,7 +1283,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // value-class/typealias unwrapping and class-transpiler overrides are all keyed on source names.
         val callee = e.sourceCalleeName()
         if (isKnownNonConstructorCall(callee)) {
-            return transpileFunctionCall(e, context, resolveBareCallName(callee, e))
+            return transpileFunctionCall(e, context)
         }
 
         // Try resolution first to avoid heuristic mistakes
@@ -1340,7 +1315,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                         )
                 }
             }
-        if (!isConstructor) return transpileFunctionCall(e, context, resolveBareCallName(callee, e))
+        if (!isConstructor) return transpileFunctionCall(e, context)
 
         // Core: Kotlin value/inline classes and typealiases are transparent wrappers
         // whose single-arg "constructor" call is replaced by the unwrapped argument.
@@ -1357,7 +1332,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return it.transpileConstructorCall(e, context)
             }
         }
-        return transpileConstructorCall(e, context, resolveBareCallName(callee, e))
+        return transpileConstructorCall(e, context)
     }
 
     /**
@@ -1376,36 +1351,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpiles a non-constructor function call expression.
      * Called by [transpileCall] whenever [BindingContext] confirms the call is NOT
-     * a constructor call. [resolvedCalleeName] is the FINAL callee name, already resolved by CORE
-     * (the `@NativeName` when one applies — source or classpath, overload-aware — else the source name;
-     * `null` only when the callee is not a simple name) — the language emits it verbatim for plain-call
-     * emission and must never resolve.
+     * a constructor call. The lowered tree's callee leaf carries the FINAL name (the lowering
+     * renamed it, overload-aware); the language emits the tree name verbatim and never resolves.
      * Example: `foo(1, 2)`
      */
     fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String? = null,
     ): String
-
-    /**
-     * The FINAL target-language callee name for a BARE (receiver-less) call — the `@NativeName` resolved
-     * by CORE, or the source name when no explicit native name applies. `null` ONLY when the callee is
-     * not a simple name. CORE always computes this and passes it into [transpileFunctionCall]; the
-     * language emits it verbatim.
-     */
-    fun resolveBareCallName(
-        callee: String?,
-        e: KtCallExpression,
-    ): String? =
-        callee?.let {
-            // A lowered tree's callee LEAF is the final name. NOTE: the `callee` param is the
-            // SOURCE name (extracted via sourceCalleeName() for inference), so read the TREE here.
-            if (e.containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
-                return@let (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: it
-            }
-            resolveCallNativeName(it, null, e.valueArguments) ?: it
-        }
 
     /**
      * Transpiles a binary expression.
@@ -1955,7 +1908,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String? = null,
     ): String
 
     /**

@@ -804,7 +804,6 @@ class CppExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiverExpr = e.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
@@ -838,7 +837,7 @@ class CppExpressionTranspiler(
                 }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr)
                     return inner.replaceFirst("$receiver.", "$receiver::instance().")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
@@ -850,7 +849,7 @@ class CppExpressionTranspiler(
                         "$receiver::$funcName($cppArgs)"
                     }
                 }
-                transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
+                transpileDotCall(receiver, funcName, selector, context, receiverExpr)
             }
 
             is KtNameReferenceExpression -> {
@@ -898,7 +897,6 @@ class CppExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
-        resolvedCallName: String? = null,
     ): String {
         val regularArgs =
             call.valueArguments
@@ -973,7 +971,7 @@ class CppExpressionTranspiler(
             // The FINAL callee name, already resolved by CORE against the receiver's type and passed
             // in (null only when this emitter is reached without core resolution — then funcName IS
             // the final name).
-            val nativeName = resolvedCallName ?: funcName
+            val nativeName = funcName
             val combinedArgs =
                 if (args.isEmpty()) {
                     if (trailingLambda != null) lambdaStr() else ""
@@ -1563,7 +1561,6 @@ class CppExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
@@ -1572,7 +1569,7 @@ class CppExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
-                val innerResult = transpileDotCall("__it", funcName, selector, context, resolvedCallName = resolvedCallName)
+                val innerResult = transpileDotCall("__it", funcName, selector, context)
                 "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
@@ -1617,7 +1614,6 @@ class CppExpressionTranspiler(
     override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
@@ -1699,7 +1695,7 @@ class CppExpressionTranspiler(
         // The FINAL callee name (its @NativeName when one applies, overload-aware), already resolved by
         // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
         // (then its raw text is the callee).
-        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
+        return "$callee$typeArgsPart($args)"
     }
 
     private fun buildArgList(
@@ -1723,7 +1719,6 @@ class CppExpressionTranspiler(
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
@@ -1743,7 +1738,7 @@ class CppExpressionTranspiler(
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
-        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
+        return "$callee$typeArgsPart($args)"
     }
 
     override fun transpilePrefix(
