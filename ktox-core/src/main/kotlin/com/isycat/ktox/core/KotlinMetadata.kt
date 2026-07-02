@@ -487,6 +487,60 @@ object KotlinMetadata {
         )
 
     /**
+     * Stdlib ops whose RETURN TYPE is fixed by the op itself, independent of the receiver's exact
+     * type (`s.split(…)` → List, `xs.filter { … }` → List, `s.trim()` → String). Used by type
+     * inference so locals initialized from these calls get correct downstream treatment (Lua's 0→1
+     * list-index conversion, member dispatch). Checked BEFORE classpath member resolution — Java's
+     * `String.split` member returns `String[]` and must not shadow the Kotlin extension's List.
+     */
+    val STDLIB_FIXED_RETURN_TYPES: Map<String, String> =
+        mapOf(
+            "split" to "List",
+            "lines" to "List",
+            "chunked" to "List",
+            "windowed" to "List",
+            "toList" to "List",
+            "toMutableList" to "MutableList",
+            "map" to "List",
+            "mapNotNull" to "List",
+            "mapIndexed" to "List",
+            "filter" to "List",
+            "filterNot" to "List",
+            "filterNotNull" to "List",
+            "filterIndexed" to "List",
+            "sorted" to "List",
+            "sortedBy" to "List",
+            "sortedByDescending" to "List",
+            "sortedDescending" to "List",
+            "sortedWith" to "List",
+            "reversed" to "List",
+            "distinct" to "List",
+            "distinctBy" to "List",
+            "shuffled" to "List",
+            "take" to "List",
+            "takeWhile" to "List",
+            "drop" to "List",
+            "dropWhile" to "List",
+            "uppercase" to "String",
+            "toUpperCase" to "String",
+            "lowercase" to "String",
+            "toLowerCase" to "String",
+            "trim" to "String",
+            "trimStart" to "String",
+            "trimEnd" to "String",
+            "trimIndent" to "String",
+            "trimMargin" to "String",
+            "replace" to "String",
+            "replaceFirst" to "String",
+            "substring" to "String",
+            "removePrefix" to "String",
+            "removeSuffix" to "String",
+            "padStart" to "String",
+            "padEnd" to "String",
+            "joinToString" to "String",
+        )
+
+    /**
      * Property names that represent length or size of a collection/string.
      */
     val LENGTH_PROPERTIES: Set<String> = setOf("length", "size")

@@ -448,6 +448,13 @@ private fun inferDotQualifiedExpressionType(
         if (op in ELEMENT_RETURNING_OPS) {
             inferReceiverElementType(dotExpr.receiverExpression, context)?.let { return it }
         }
+        // Fixed-return stdlib ops name their own result type (`split` → List, `trim` → String).
+        // Only for calls the lowering classified as STDLIB (a user member sharing the name is not);
+        // checked BEFORE classpath member resolution so Java's `String.split` member (String[])
+        // can't shadow the Kotlin extension's List.
+        if (op != null && sel.isStdlibEligibleCall()) {
+            KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[op]?.let { return it }
+        }
     }
     val receiverFqn = resolveReceiverFqnForType(dotExpr.receiverExpression, context) ?: return null
     // The member is either a method call (`receiver.method(args)`) or a property read
