@@ -195,6 +195,7 @@ class KtoxLoweringPass(
             }
             if (child is KtBinaryExpression) {
                 rewriteSetterAssignment(child, childOwner)?.let { effective = it }
+                rewriteInfixCallee(child, childOwner)
             }
             if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
             if (child is KtUnaryExpression) {
@@ -347,6 +348,27 @@ class KtoxLoweringPass(
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Rewrites a NAMED-INFIX call's operation reference (`hero heals target` where `heals` carries a
+     * `@NativeName`) to the final native name, stamping the source name for inference — the infix form
+     * has the same one-name contract as `hero.heals(target)`. Operator-TOKEN forms (`a + b` lowering
+     * to an `operator fun plus` overload) have NO identifier in the tree and stay on the emission hooks.
+     */
+    private fun rewriteInfixCallee(
+        e: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val opRef = e.operationReference
+        if (opRef.operationSignTokenType != null) return // real operator token, not a named infix
+        val source = opRef.getReferencedName()
+        val final = resolution.resolveCallNativeName(source, e.left, emptyList(), owner) ?: return
+        if (final == source) return
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        if (!isCleanIdentifier(final)) return
+        e.putUserData(SOURCE_CALLEE_NAME, source)
+        opRef.getReferencedNameElement().replace(factory.createIdentifier(final))
     }
 
     /**

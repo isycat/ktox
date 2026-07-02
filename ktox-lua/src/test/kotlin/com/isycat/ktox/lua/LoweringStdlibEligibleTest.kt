@@ -201,6 +201,28 @@ class LoweringStdlibEligibleTest {
     }
 
     @Test
+    fun `a named infix call resolves the member's @NativeName`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    class Vec(val x: Int) {
+                        @NativeName("AddVec")
+                        infix fun plusVec(o: Vec): Vec = Vec(x + o.x)
+                    }
+
+                    fun combine(a: Vec, b: Vec): Vec {
+                        return a plusVec b
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("a:AddVec(b)"), "named infix must resolve @NativeName:\n$lua")
+        assertFalse(lua.contains("plusVec("), "the source name must not survive to emission:\n$lua")
+    }
+
+    @Test
     fun `a real list size still lowers to the length operator`() {
         val file =
             File(tempDir, "Test.kt").apply {

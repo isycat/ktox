@@ -11,6 +11,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -370,20 +371,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                         null
                                     }
                                 }
+                            // The tree already carries the FINAL name (the lowering renames named
+                            // infix callees); language-collected maps key on the SOURCE name (stamped).
+                            val sourceOp = e.sourceCalleeName() ?: opText
                             if (varType != null &&
-                                opText in (operatorOverloadClasses[varType] ?: emptySet())
+                                sourceOp in (operatorOverloadClasses[varType] ?: emptySet())
                             ) {
                                 // Infix member method dispatch: a:method(b)
-                                val nativeName =
-                                    expressionTranspiler.resolveCallNativeName(opText, e.left) ?: opText
-                                "$left:$nativeName($right)"
+                                "$left:$opText($right)"
                             } else {
                                 // Top-level infix function (possibly mapped to a Lua name)
                                 // or unknown: fallback to free function call.
-                                val nativeName =
-                                    expressionTranspiler.resolveCallNativeName(opText, null)
-                                        ?: primitiveExtensionFunctions[opText]
-                                        ?: opText
+                                val nativeName = primitiveExtensionFunctions[sourceOp] ?: opText
                                 "$nativeName($left, $right)"
                             }
                         }
