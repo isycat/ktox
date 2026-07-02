@@ -1,7 +1,7 @@
 package com.isycat.ktox.lua.gradle
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
@@ -56,7 +56,12 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 },
             ),
         ) { parsedFiles, filesToProcess ->
-            val transpiler = KotlinToLuaTranspiler(p.classpath.files, failOnUnsupported = p.failOnUnsupported.get())
+            val transpiler =
+                KotlinToLuaTranspiler(
+                    p.classpath.files,
+                    failOnUnsupported = p.failOnUnsupported.get(),
+                    luaVersion = p.luaVersion.get(),
+                )
 
             if (filesToProcess.isEmpty()) {
                 transpiler.close()
@@ -81,16 +86,26 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 // Merge the library symbol index so that imports of library sources
                 // (e.g. a top-level function in OnGameEvent.kt) resolve to the correct
                 // require path even when the file name differs from the FQN default.
-                val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
-                    LanguageType(p.languageId.get()),
-                    p.classpath.files,
-                )
+                val librarySymbolIndex =
+                    KtoxLibrarySources.readLibrarySymbolIndex(
+                        LanguageType(p.languageId.get()),
+                        p.classpath.files,
+                    )
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
 
                 // filesToProcess is already filtered by includePackages (step 2.6 in runner)
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
+                        // A `@file:KvSource` file declares KeyValues DATA (lists of KvSpec), not runtime
+                        // code — the ktox-dota generator reads it from the compiled classes. It must NOT
+                        // be transpiled to Lua (its spec constructors have no Lua representation).
+                        if (ktFile.fileAnnotationList
+                                ?.annotationEntries
+                                ?.any { it.shortName?.asString() == "KvSource" } == true
+                        ) {
+                            return@forEach
+                        }
                         val relativePath =
                             KtoxTranspileTask.resolveRelativePath(
                                 sourceFile,

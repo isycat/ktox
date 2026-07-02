@@ -200,7 +200,14 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
         if (element.isDefinitionSuppressed()) return
-        val name = element.nativeName() ?: element.name ?: "unknown"
+        // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so
+        // consult the overridden supertype declaration (following source-defined intermediate bases) so it
+        // still emits the engine name (OnSpellStart).
+        val name =
+            element.nativeName()
+                ?: element.resolveInheritedNativeName { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
+                ?: element.name
+                ?: "unknown"
         transpileNamedFunction(element, name, context)
     }
 
@@ -252,8 +259,13 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
 
         // Core is responsible for converting @get/@set:NativeName into method calls.
         // Language modules implement the hooks below and never need to query @NativeName.
-        val nativeGetName = element.nativeName("get")
-        val nativeSetName = element.nativeName("set")
+        // An `override` of an engine getter/setter property (e.g. `override val isHidden`) carries no own
+        // accessor @NativeName, so consult the overridden supertype accessor (following source-defined
+        // intermediate bases) → `IsHidden`, not `getIsHidden`.
+        val resolveSource: (String) -> KtClassOrObject? =
+            { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
+        val nativeGetName = element.nativeName("get") ?: element.resolveInheritedAccessorNativeName("get", resolveSource)
+        val nativeSetName = element.nativeName("set") ?: element.resolveInheritedAccessorNativeName("set", resolveSource)
 
         if (nativeGetName != null) {
             transpileNativeGetter(element, nativeGetName, context)

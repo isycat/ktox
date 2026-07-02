@@ -5,10 +5,12 @@ import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
@@ -19,13 +21,16 @@ import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /**
@@ -36,6 +41,33 @@ import org.jetbrains.kotlin.psi.KtValueArgumentList
  * This avoids depending on the IntelliJ Document API, which may not be
  * available when files are parsed via [KtPsiFactory.createFile].
  */
+
+/**
+ * True for Kotlin expressions that are control-flow *jumps* — `return`, `throw`, `break`, `continue`.
+ * These have type `Nothing` and are legal as expressions in Kotlin, but in every target language they
+ * are statements, never values, so they cannot be embedded inside another expression (e.g. as the
+ * argument of a runtime helper).
+ */
+fun KtExpression.isJumpExpression(): Boolean =
+    this is KtReturnExpression ||
+        this is KtThrowExpression ||
+        this is KtBreakExpression ||
+        this is KtContinueExpression
+
+/**
+ * If this expression is an elvis whose right-hand side is a control-flow jump — `lhs ?: return`,
+ * `lhs ?: throw …`, `lhs ?: break`, `lhs ?: continue` — returns `(lhs, jump)`; otherwise `null`.
+ *
+ * Such an elvis cannot be lowered to the usual `ktox_elvis(lhs, rhs)` expression form because the RHS
+ * is a statement, not a value. Callers in statement position lower it to a null-guard instead.
+ */
+fun KtExpression.asElvisWithJump(): Pair<KtExpression, KtExpression>? {
+    if (this !is KtBinaryExpression || operationToken != KtTokens.ELVIS) return null
+    val rhs = right ?: return null
+    val lhs = left ?: return null
+    return if (rhs.isJumpExpression()) lhs to rhs else null
+}
+
 fun KtElement.kotlinLine(): Int {
     val text = containingFile.text ?: return 1
     val offset = textOffset.coerceIn(0, text.length)
@@ -139,13 +171,47 @@ fun KtCallExpression.isConstructorCall(): Boolean {
     return name.isNotEmpty() && name[0].isUpperCase()
 }
 
-fun KtCallExpression.isKnownConstructorCall(): Boolean = false
-// FIXME: we need smarts:
-//    when (val callee = calleeExpression ?: return false) {
-//        is KtNameReferenceExpression -> callee
-//        is KtDotQualifiedExpression -> callee.selectorExpression as? KtNameReferenceExpression
-//        else -> return false
-//    }?.mainReference?.resolve() is KtClassOrObject
+/** Cache for [isKnownConstructorCall], keyed by the resolved FQN (classpath shape is stable). */
+private val knownConstructorCache = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
+
+/**
+ * Definitive (non-heuristic) check that the callee resolves on the classpath to a concrete,
+ * instantiable class — i.e. the call really is a constructor regardless of its casing. This refines
+ * the uppercase-name convention used by [isConstructorCall] (e.g. it catches an unconventionally
+ * lowercase-named class), while deliberately excluding things that are NOT `ClassName(args)`
+ * constructions:
+ *  - interfaces / annotations / enums,
+ *  - singleton `object`s (carry a static `INSTANCE` field, never called as `Foo(...)`),
+ *  - `@JvmInline value class`es (static `constructor-impl`; ktox unwraps these to identity).
+ *
+ * Returns `false` for source-only types and unresolved names; [isConstructorCall]'s naming heuristic
+ * still covers those. (No BindingContext is available in this PSI utility, so the classpath is the
+ * authoritative source we can consult.)
+ */
+fun KtCallExpression.isKnownConstructorCall(): Boolean {
+    val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+    val fqn = resolveFqn(name, containingKtFile) ?: return false
+    return knownConstructorCache.getOrPut(fqn) {
+        val cls = forName(fqn) ?: return@getOrPut false
+        !cls.isInterface &&
+            !cls.isAnnotation &&
+            !cls.isEnum &&
+            cls.declaredFields.none {
+                it.name == "INSTANCE" &&
+                    java.lang.reflect.Modifier
+                        .isStatic(it.modifiers)
+            } &&
+            cls.methods.none {
+                it.name == "constructor-impl" &&
+                    java.lang.reflect.Modifier
+                        .isStatic(it.modifiers)
+            } &&
+            cls.declaredConstructors.any {
+                java.lang.reflect.Modifier
+                    .isPublic(it.modifiers)
+            }
+    }
+}
 
 /**
  * Returns `true` when [this] is a direct call to a list/array/set constructor
@@ -214,17 +280,52 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 if (stmt.textOffset >= textOffset) break
                 val prop = stmt as? KtProperty ?: continue
                 if (prop.name != varName) continue
-                val type = resolveTypeFromProperty(prop)
-                if (type != null) return type
-                // Infer type from a dot-qualified initializer, e.g. `val x = receiver.method(args)`
-                // or `val x = receiver.property` → look up the method/getter return type via
-                // classpath.  Also handles a trailing `?: throw` by stripping the Elvis.
-                val inferredType = inferTypeFromDotQualifiedInitializer(prop, this)
-                if (inferredType != null) return inferredType
-                // Infer type from an array-access initializer wrapped in Elvis, e.g.
-                // `val x = arr["key"] ?: throw` → element type via extension `get` classpath scan.
-                val elvisArrayType = inferTypeFromElvisArrayAccess(prop, this)
-                if (elvisArrayType != null) return elvisArrayType
+                // An explicit type annotation always wins.
+                prop.typeReference
+                    ?.text
+                    ?.cleanType()
+                    ?.let { return it }
+                // A cast initializer `val x = expr as T` / `as? T` — the cast names the type authoritatively
+                // (e.g. `val u = entIndexToHScript(i) as? BaseNPC` → BaseNPC), so members/overloads on `x`
+                // resolve against T instead of degrading to a bare access.
+                (prop.initializer as? KtBinaryExpressionWithTypeRHS)?.let { cast ->
+                    if (cast.operationReference.text in setOf("as", "as?")) {
+                        cast.right
+                            ?.text
+                            ?.cleanType()
+                            ?.let { return it }
+                    }
+                }
+                // A `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` initializer names its own integer
+                // type authoritatively, regardless of the receiver's type (which the classpath step below may
+                // fail to resolve, e.g. a panorama `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
+                // bitwise op without an explicit `: Int` hint.
+                integerConversionInitializerType(prop.initializer)?.let { return it }
+                // The initializer's actual (classpath-resolved) return type must beat the constructor-name
+                // guess further down — otherwise `val x = foo()` is mistyped as a phantom type literally
+                // named `foo` (the callee), and every @NativeName member access on `x` silently degrades.
+                // Order: dot-qualified call/property, bare (receiver-less) call, elvis array, bare alias.
+                inferTypeFromDotQualifiedInitializer(prop, this)?.let { return it }
+                // Bare function-call initializer, e.g. `val x = spawnFoo()` → spawnFoo's return type.
+                inferTypeFromCallInitializer(prop, this)?.let { return it }
+                // Array-access initializer wrapped in Elvis, e.g. `val x = arr["key"] ?: throw`.
+                inferTypeFromElvisArrayAccess(prop, this)?.let { return it }
+                // Plain list-index initializer, e.g. `val spec = roster[i]` where `roster: List<Spec>` →
+                // element type `Spec`. Without this the local is untyped and a member access on it (e.g.
+                // `spec.unitName`) can't be resolved against the element type, so an unrelated same-named
+                // @NativeName accessor could hijack it.
+                inferTypeFromArrayAccessInitializer(prop)?.let { return it }
+                // Bare-name alias, e.g. `val x = y` where `y` is another local / parameter / member.
+                // (Enables value-class `.value` identity lowering and @NativeName resolution on an aliased
+                // local copied from a nullable field, e.g. `val current = item` for `item: EntityIndex?`.)
+                val aliased = (prop.initializer as? KtNameReferenceExpression)?.getReferencedName()
+                if (aliased != null && aliased != varName) {
+                    resolveLocalVariableType(aliased)?.let { return it }
+                }
+                // Last resort: a constructor / collection-factory call names its type after the callee
+                // (`val x = Foo()` → Foo, `val xs = mutableListOf()` → MutableList). Only reached when the
+                // initializer's return type could not be resolved from the classpath above.
+                resolveTypeFromProperty(prop)?.let { return it }
             }
         } else if (current is KtFunctionLiteral) {
             // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
@@ -322,28 +423,28 @@ private fun inferTypeFromDotQualifiedInitializer(
             rawInit
         }
     val dotExpr = init as? KtDotQualifiedExpression ?: return null
-    val receiverName =
-        (dotExpr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    return inferDotQualifiedExpressionType(dotExpr, context)
+}
 
-    // When the receiver is a local variable, resolve its declared type; when it is an
-    // imported object or class (not a local variable) fall back to using the receiver
-    // name itself as the type hint so the FQN can be resolved from imports below.
-    val receiverType = context.resolveLocalVariableType(receiverName) ?: receiverName
-
-    val file = context.containingKtFile
-    val receiverFqn =
-        run {
-            // If resolveLocalVariableType already returned a fully-qualified name
-            // (contains a '.'), use it directly to avoid prepending the file package.
-            if (receiverType.contains('.')) return@run receiverType
-            for (import in file.importDirectives) {
-                val importFqn = import.importedFqName?.asString() ?: continue
-                if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return@run importFqn
-            }
-            val pkg = file.packageFqName.asString()
-            if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
+/**
+ * The type of a `receiver.method(args)` / `receiver.property` expression, resolved via classpath
+ * reflection on the receiver's type. The receiver may itself be a chain (`a.b().c`) — its type is
+ * resolved recursively via [inferExpressionType]. Returns the canonical return/getter type, or null.
+ */
+private fun inferDotQualifiedExpressionType(
+    dotExpr: KtDotQualifiedExpression,
+    context: KtExpression,
+): String? {
+    // A terminal op that returns a single ELEMENT (`firstOrNull`, `find`, `getOrNull`, …) yields the
+    // chain's element type — `val a = (0 until n).mapNotNull { … }.firstOrNull { … }` types `a` as the
+    // mapped element, so its @NativeName members resolve at later use sites.
+    (dotExpr.selectorExpression as? KtCallExpression)?.let { sel ->
+        val op = (sel.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        if (op in ELEMENT_RETURNING_OPS) {
+            inferReceiverElementType(dotExpr.receiverExpression, context)?.let { return it }
         }
-
+    }
+    val receiverFqn = resolveReceiverFqnForType(dotExpr.receiverExpression, context) ?: return null
     // The member is either a method call (`receiver.method(args)`) or a property read
     // (`receiver.property`).  Resolve the return type of the method, or of the property's
     // getter — trying the JVM getter name (`getXxx`), then the bare name, then the Boolean
@@ -366,6 +467,140 @@ private fun inferTypeFromDotQualifiedInitializer(
 
         else -> null
     }
+}
+
+/** The FQN of a receiver expression's type, for a classpath member lookup on it. */
+private fun resolveReceiverFqnForType(
+    receiver: KtExpression,
+    context: KtExpression,
+): String? {
+    val receiverType =
+        when (receiver) {
+            // When the receiver is a local variable, resolve its declared type; when it is an imported
+            // object or class (not a local) fall back to the receiver name as the type hint (resolved
+            // via imports below).
+            is KtNameReferenceExpression ->
+                context.resolveLocalVariableType(receiver.getReferencedName())
+                    ?: receiver.getReferencedName()
+            else -> inferExpressionType(receiver, context) ?: return null
+        }
+    if (receiverType.contains('.')) return receiverType
+    val file = context.containingKtFile
+    for (import in file.importDirectives) {
+        val importFqn = import.importedFqName?.asString() ?: continue
+        if (importFqn.endsWith(".$receiverType") || importFqn == receiverType) return importFqn
+    }
+    val pkg = file.packageFqName.asString()
+    return if (pkg.isNotEmpty()) "$pkg.$receiverType" else receiverType
+}
+
+/**
+ * The type of an arbitrary expression — a local/param/member reference, a bare or dotted call, or a
+ * list index. Used to type a `.map { … }` lambda body (so a `.mapNotNull { foo(it) }.firstOrNull { … }`
+ * chain can carry an element type into the trailing lambda's implicit `it`). Returns null when unknown.
+ */
+private fun inferExpressionType(
+    expr: KtExpression?,
+    context: KtExpression,
+): String? {
+    return when (val e = stripNotNullAssertions(expr)) {
+        is KtNameReferenceExpression -> context.resolveLocalVariableType(e.getReferencedName())
+        is KtDotQualifiedExpression -> inferDotQualifiedExpressionType(e, context)
+        is KtCallExpression -> {
+            val fn = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+            resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
+                // A constructor call `Foo(...)` (uppercase convention) names its own type.
+                ?: fn.takeIf { it.firstOrNull()?.isUpperCase() == true }?.cleanType()
+        }
+
+        is KtArrayAccessExpression -> {
+            val arrRef = e.arrayExpression as? KtNameReferenceExpression ?: return null
+            findDeclaringProperty(arrRef, arrRef.getReferencedName())
+                ?.let { collectionPropertyElementType(it) }
+        }
+
+        else -> null
+    }
+}
+
+/** Terminal collection operators that return a single ELEMENT (its type = the chain's element type). */
+private val ELEMENT_RETURNING_OPS =
+    setOf(
+        "firstOrNull", "first", "last", "lastOrNull", "find", "findLast", "single", "singleOrNull",
+        "getOrNull", "random", "randomOrNull", "maxByOrNull", "minByOrNull", "elementAtOrNull",
+    )
+
+/** Collection operators that TRANSFORM the element type: the new element = the lambda body's type. */
+private val ELEMENT_MAPPING_OPS =
+    setOf("map", "mapNotNull", "mapIndexed", "mapIndexedNotNull", "flatMap")
+
+/** Collection operators that PRESERVE the element type: the element = the receiver's element type. */
+private val ELEMENT_PRESERVING_OPS =
+    setOf(
+        "filter", "filterNot", "filterNotNull", "sortedBy", "sortedByDescending", "sorted",
+        "take", "takeLast", "takeWhile", "drop", "dropLast", "reversed", "distinct", "distinctBy",
+        "toList", "toMutableList", "onEach", "shuffled", "asSequence", "asIterable", "toSet",
+    )
+
+/**
+ * The element type produced by a collection-chain [receiver] feeding a trailing lambda — e.g. for
+ * `(0 until n).mapNotNull { unit.getAbilityByIndex(it) }.firstOrNull { … }`, the `firstOrNull` receiver is
+ * the `.mapNotNull { … }` chain, whose element type is the lambda body's type (the ability). Mapping ops
+ * take the lambda body's type; element-preserving ops recurse into their receiver; otherwise falls back to
+ * a cast in the chain, the receiver call's return element type, or a collection variable's element type.
+ */
+private fun inferReceiverElementType(
+    receiver: KtExpression,
+    context: KtExpression,
+): String? {
+    if (receiver is KtDotQualifiedExpression) {
+        val call = receiver.selectorExpression as? KtCallExpression
+        val opName = (call?.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        if (call != null && opName in ELEMENT_MAPPING_OPS) {
+            val lambda =
+                call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: (call.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
+            val body = lambda?.functionLiteral?.bodyExpression
+            body?.statements?.lastOrNull()?.let { inferExpressionType(it, context) }?.let { return it }
+        }
+        if (opName in ELEMENT_PRESERVING_OPS) {
+            inferReceiverElementType(receiver.receiverExpression, context)?.let { return it }
+        }
+    }
+    // Fallbacks: a `.map { it as T }` cast in the chain, the receiver function's List<T> return type, or
+    // a collection variable `roster.firstOrNull { … }` where `roster: List<T>` / `= listOf(T(...))`.
+    findElementTypeInChain(receiver)?.let { return it }
+    inferElementTypeFromCallReceiver(receiver, context)?.let { return it }
+    if (receiver is KtNameReferenceExpression) {
+        findDeclaringProperty(receiver, receiver.getReferencedName())
+            ?.let { collectionPropertyElementType(it) }
+            ?.let { return it }
+    }
+    return null
+}
+
+/**
+ * If [prop] has a bare (receiver-less) function-call initializer — `val x = foo(args)` — infers [x]'s
+ * type as the top-level function's return type via classpath reflection (see
+ * [resolveTopLevelFunctionReturnType]). The not-null-assertion `!!` and a trailing `?: …` (Elvis) are
+ * stripped first, mirroring [inferTypeFromDotQualifiedInitializer], so e.g. `val x = foo() ?: throw …`
+ * still resolves. Returns the canonical class name, or `null` when it cannot be resolved.
+ */
+private fun inferTypeFromCallInitializer(
+    prop: KtProperty,
+    context: KtExpression,
+): String? {
+    val rawInit = stripNotNullAssertions(prop.initializer)
+    val init =
+        if (rawInit is KtBinaryExpression && rawInit.operationToken == KtTokens.ELVIS) {
+            stripNotNullAssertions(rawInit.left)
+        } else {
+            rawInit
+        }
+    val call = init as? KtCallExpression ?: return null
+    val funcName =
+        (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    return resolveTopLevelFunctionReturnType(context.containingKtFile, funcName)
 }
 
 /**
@@ -428,11 +663,10 @@ private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
             else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
         } ?: return null
     val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
-    val fromCast = findElementTypeInChain(dotExpr.receiverExpression)
-    if (fromCast != null) return fromCast
-    // Fallback: infer element type from the return type of the receiver function call.
-    // Handles `getActivePlayers().forEach {}` where getActivePlayers() returns List<PlayerController>.
-    return inferElementTypeFromCallReceiver(dotExpr.receiverExpression, literal)
+    // The unified chain resolver: mapping ops (.map/.mapNotNull → lambda-body type), element-preserving
+    // ops (.filter/.sorted… → recurse), a `.map { it as T }` cast, a receiver function's List<T> return,
+    // or a collection variable's element type. Handles `(0 until n).mapNotNull { x.get(it) }.firstOrNull {}`.
+    return inferReceiverElementType(dotExpr.receiverExpression, literal)
 }
 
 /**
@@ -532,6 +766,73 @@ private fun extractCollectionElementType(typeText: String): String? {
     return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
 }
 
+/** Maps a Kotlin collection-factory function name to the collection type it produces (else null). */
+private fun collectionConstructorType(name: String): String? =
+    when (name) {
+        "listOf", "arrayListOf", "emptyList" -> "List"
+        "mutableListOf" -> "MutableList"
+        "setOf", "emptySet" -> "Set"
+        "mutableSetOf" -> "MutableSet"
+        "mapOf", "emptyMap" -> "Map"
+        "mutableMapOf" -> "MutableMap"
+        "arrayOf", "emptyArray" -> "Array"
+        else -> null
+    }
+
+/**
+ * The element type of a `val x = collection[i]` initializer — e.g. `val spec = roster[i]` where
+ * `roster: List<Spec>` (or `val roster = listOf(Spec(...), ...)`) → `"Spec"`. Resolves the indexed
+ * collection's declaration (enclosing block local, class member, or top-level `val`) and reads its element
+ * type from an explicit `List<T>`/`Set<T>`/... annotation, a `listOf<T>()` type argument, or the type of
+ * the first `listOf(...)` element. Returns null when the initializer is not a plain list index or the
+ * element type can't be determined.
+ */
+private fun inferTypeFromArrayAccessInitializer(prop: KtProperty): String? {
+    val access = stripNotNullAssertions(prop.initializer) as? KtArrayAccessExpression ?: return null
+    val arrayRef = access.arrayExpression as? KtNameReferenceExpression ?: return null
+    val collectionProp = findDeclaringProperty(arrayRef, arrayRef.getReferencedName()) ?: return null
+    return collectionPropertyElementType(collectionProp)
+}
+
+/** The nearest `val`/`var` named [name] visible from [context] — enclosing block, class member, or top-level. */
+private fun findDeclaringProperty(
+    context: KtExpression,
+    name: String,
+): KtProperty? {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = context
+    while (current != null) {
+        if (current is KtBlockExpression) {
+            current.statements
+                .filterIsInstance<KtProperty>()
+                .find { it.name == name }
+                ?.let { return it }
+        }
+        if (current is KtClassOrObject) {
+            current.declarations
+                .filterIsInstance<KtProperty>()
+                .find { it.name == name }
+                ?.let { return it }
+        }
+        current = current.parent
+    }
+    return context.containingKtFile.declarations
+        .filterIsInstance<KtProperty>()
+        .find { it.name == name }
+}
+
+/** The element type of a collection-typed [prop] — from an explicit `List<T>`, a `listOf<T>()`, or its args. */
+private fun collectionPropertyElementType(prop: KtProperty): String? {
+    prop.typeReference?.text?.let { extractCollectionElementType(it)?.let { et -> return et } }
+    val init = stripNotNullAssertions(prop.initializer) as? KtCallExpression ?: return null
+    val callee = (init.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    if (collectionConstructorType(callee) == null) return null
+    // Explicit factory type argument wins: `listOf<Spec>()`.
+    init.typeArguments.firstOrNull()?.text?.cleanType()?.let { return it }
+    // Otherwise infer from the first element's constructor/factory name: `listOf(Spec("a"))` → "Spec".
+    val firstArg = init.valueArguments.firstOrNull()?.getArgumentExpression() as? KtCallExpression ?: return null
+    return (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()?.cleanType()
+}
+
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
@@ -540,7 +841,13 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
     if (init is KtCallExpression) {
         val callee = init.calleeExpression
         if (callee is KtNameReferenceExpression) {
-            return callee.getReferencedName().cleanType()
+            val name = callee.getReferencedName()
+            // A collection-factory call yields a collection, not a type named after the function:
+            // `val xs = mutableListOf<T>()` is a MutableList, not a "mutableListOf". Mapping this lets
+            // downstream code (Lua 0→1 index conversion, the collection-vs-method `.add` dispatch)
+            // recognise the receiver as a collection.
+            collectionConstructorType(name)?.let { return it }
+            return name.cleanType()
         }
     }
     // Elvis: `val x = expr ?: throw/default` — unwrap and try the LHS (constructor call only;
@@ -555,6 +862,24 @@ private fun resolveTypeFromProperty(prop: KtProperty): String? {
         }
     }
     return null
+}
+
+/**
+ * The integer type produced by a `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` conversion
+ * initializer (e.g. `val n = something.toInt()` → `"Int"`), or null for any other initializer. The
+ * conversion's result type is fixed by the call itself, so no receiver-type resolution is needed.
+ */
+private fun integerConversionInitializerType(initializer: KtExpression?): String? {
+    val call =
+        (stripNotNullAssertions(initializer) as? KtDotQualifiedExpression)
+            ?.selectorExpression as? KtCallExpression ?: return null
+    return when ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()) {
+        "toInt" -> "Int"
+        "toLong" -> "Long"
+        "toShort" -> "Short"
+        "toByte" -> "Byte"
+        else -> null
+    }
 }
 
 /**
@@ -646,7 +971,6 @@ private fun inferTypeFromElvisArrayAccess(
 
     return null
 }
-
 
 /**
  * Collect a map of class name -> set of operator method names
@@ -775,6 +1099,16 @@ fun KtBinaryExpression.asMemberPropertyAssignment(ownerClass: KtClassOrObject?):
  * function-call accessors can be applied unconditionally for any property that carries those
  * annotations.
  */
+/** The simple name of the class/object enclosing this declaration (a member or constructor `val`), or null if top-level. */
+fun KtNamedDeclaration.enclosingClassSimpleName(): String? {
+    var p: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (p != null) {
+        if (p is KtClassOrObject) return p.name
+        p = p.parent
+    }
+    return null
+}
+
 fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
     while (current != null) {
@@ -786,7 +1120,9 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
                     if (stmt is KtProperty && stmt.name == name) return true
                     if (stmt is KtDestructuringDeclaration &&
                         stmt.entries.any { it.name == name }
-                    ) return true
+                    ) {
+                        return true
+                    }
                 }
             }
             is KtNamedFunction -> if (current.valueParameters.any { it.name == name }) return true

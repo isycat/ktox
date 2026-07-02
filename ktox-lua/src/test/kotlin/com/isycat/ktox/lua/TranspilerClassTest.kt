@@ -84,7 +84,7 @@ class TranspilerClassTest {
             ---@param name string
             ---@return string
             function Greeter:greet(name)
-                return self.greeting + name
+                return self.greeting .. name
             end
         """.trimIndent().trim()
         )

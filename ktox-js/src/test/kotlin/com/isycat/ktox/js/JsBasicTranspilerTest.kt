@@ -30,6 +30,52 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `safe-call let is inlined, not emitted as a nonexistent let method`() {
+        val js =
+            transpileSource(
+                """
+                fun f(x: Int?) {
+                    x?.let { println(it) }
+                }
+                """.trimIndent(),
+            )
+        // `.let` has no JS method form — `x?.let { }` must inline to a guarded IIFE, never `x.let(...)`.
+        assertFalse(js.contains(".let("), "?.let must be inlined, not a .let() call:\n$js")
+        assertContains(js, "!= null")
+    }
+
+    @Test
+    fun `invoking a function-type parameter emits a plain call, not an invoke-extension`() {
+        val js =
+            transpileSource(
+                """
+                fun run(onClick: () -> Unit) {
+                    onClick()
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, "onClick()")
+        // Must NOT route a real function type through the operator-invoke extension path
+        // (which mangled `() -> Unit` into names like `______Unit_N_ext_invoke`).
+        assertFalse(js.contains("_N_ext_invoke"), "function type must invoke directly:\n$js")
+        assertFalse(js.contains("______"), "mangled function-type name leaked:\n$js")
+    }
+
+    @Test
+    fun `invoking a function-type parameter with args emits a plain call`() {
+        val js =
+            transpileSource(
+                """
+                fun run(handler: (Int) -> Unit) {
+                    handler(42)
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, "handler(42)")
+        assertFalse(js.contains("_N_ext_invoke"), "function type must invoke directly:\n$js")
+    }
+
+    @Test
     fun `simple top-level function`() {
         val js = transpileSource(
             """
@@ -339,7 +385,10 @@ class JsBasicTranspilerTest {
     }
 
     @Test
-    fun `elvis operator maps to nullish coalescing`() {
+    fun `elvis operator lowers to an ES2017-safe IIFE on the default (old-V8) target`() {
+        // The default JsEnvConfig has useOptionalChaining = false (Dota 2 Panorama and other
+        // older V8 engines), where ES2020 `??` is unsupported — so elvis must lower to an IIFE
+        // that evaluates the left side once and falls back via a `== null` check.
         val js = transpileSource(
             """
             fun getOrDefault(x: String?): String {
@@ -351,7 +400,7 @@ class JsBasicTranspilerTest {
             js,
             """
             function getOrDefault(x) {
-                return x ?? "default";
+                return ((__elvis) => __elvis != null ? __elvis : "default")(x);
             }
             """.trimIndent(),
         )
@@ -709,5 +758,210 @@ class JsBasicTranspilerTest {
             }
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun `object literal emits property and method members`() {
+        val js = transpileSource(
+            """
+            interface Listener {
+                var count: Int
+                fun onEvent()
+            }
+
+            fun use(): Listener {
+                return object : Listener {
+                    override var count = 1
+                    override fun onEvent() {
+                        count = count + 1
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        // Initialised property → key: value entry.
+        assertContains(js, "count: 1")
+        // Function member → method-shorthand entry (not dropped).
+        assertContains(js, "onEvent() {")
+    }
+
+    @Test
+    fun `scalar minOf maxOf map to Math min max`() {
+        // minOf/maxOf are auto-imported (kotlin.comparisons) — no import directive present.
+        val js = transpileSource(
+            """
+            fun test(a: Int, b: Int, c: Int): Int = minOf(a, b) + maxOf(a, b, c)
+            """.trimIndent(),
+        )
+        assertContains(js, "Math.min(a, b)")
+        assertContains(js, "Math.max(a, b, c)")
+    }
+
+    @Test
+    fun `coerceAtMost and coerceAtLeast map to Math min max`() {
+        val js = transpileSource(
+            """
+            fun f(x: Int): Int = x.coerceAtMost(10).coerceAtLeast(0)
+            """.trimIndent(),
+        )
+        assertContains(js, "Math.min(x, 10)")
+        assertContains(js, "Math.max(")
+    }
+
+    @Test
+    fun `elvis with return lowers to a null-guard, not the elvis expression`() {
+        val js = transpileSource(
+            """
+            fun f(x: String?): String {
+                val y = x ?: return "none"
+                return y
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const y = x;")
+        assertContains(js, "if (y == null)")
+        assertContains(js, "return \"none\"")
+    }
+
+    @Test
+    fun `safe-call chain with a jump elvis bound to a local guards, never assigns the jump`() {
+        val js = transpileSource(
+            """
+            fun f(x: String?): Int {
+                val y = x?.length ?: return -1
+                return y
+            }
+            """.trimIndent(),
+        )
+        // JS lowers `x?.length` to a full expression, so the value binds then the jump guards.
+        assertContains(js, "if (y == null)")
+        assertContains(js, "return -1")
+        assertFalse(js.contains("= return"), "a jump elvis must not be assigned as a value:\n$js")
+    }
+
+    @Test
+    fun `safe-qualified assignment guards the receiver instead of assigning to a ternary`() {
+        val js = transpileSource(
+            """
+            class Box { var value: Int = 0 }
+            fun set(b: Box?) {
+                b?.value = 5
+            }
+            """.trimIndent(),
+        )
+        // `b?.value = 5` is a CONDITIONAL assignment; it must become a null-guarded write, not an
+        // assignment to the ternary safe-call READ (`(b != null ? b.value : null) = 5`), which is invalid JS.
+        assertContains(js, "if (b != null) b.value = 5")
+        assertFalse(js.contains(") = 5"), "must not assign to a ternary safe-call read:\n$js")
+    }
+
+    @Test
+    fun `value-class dot-value lowers to identity through a bare-name alias local`() {
+        // `current` is a bare-name alias of the nullable value-class parameter `item`; its type must be
+        // inferred from `item` so `current.value` lowers to identity (the wrapper is erased at runtime),
+        // not a literal `current.value` which would be undefined. js.Slot is a @JvmInline value class.
+        val js = transpileSource(
+            """
+            import js.Slot
+            fun test(item: Slot?) {
+                val current = item
+                if (current != null) {
+                    val v = current.value
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const v = current;")
+        assertFalse(js.contains("current.value"), "value-class .value must lower to identity:\n$js")
+    }
+
+    @Test
+    fun `named bitwise infix maps to symbolic JS operators while boolean and-or stay logical`() {
+        val js = transpileSource(
+            """
+            fun band(a: Int, b: Int): Int = a and b
+            fun bor(a: Int, b: Int): Int = a or b
+            fun bxor(a: Int, b: Int): Int = a xor b
+            fun bshl(a: Int): Int = a shl 2
+            fun bshr(a: Int): Int = a shr 1
+            fun bushr(a: Int): Int = a ushr 1
+            fun land(a: Boolean, b: Boolean): Boolean = a and b
+            """.trimIndent(),
+        )
+        assertContains(js, "(a & b)")
+        assertContains(js, "(a | b)")
+        assertContains(js, "(a ^ b)")
+        assertContains(js, "(a << 2)")
+        assertContains(js, "(a >> 1)")
+        assertContains(js, "(a >>> 1)")
+        // Boolean operands fall back to logical && (not bitwise &).
+        assertContains(js, "(a && b)")
+    }
+
+    @Test
+    fun `anonymous function expression transpiles to an arrow with explicit return`() {
+        val js = transpileSource(
+            """
+            external fun onEvent(cb: Function<Unit>)
+            external fun doThing(x: Int)
+            fun setup() {
+                onEvent(fun(a: Int, b: Int) {
+                    if (a == 0) return
+                    doThing(b)
+                })
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "(a, b) =>")
+        assertContains(js, "return;")
+        assertContains(js, "doThing(b);")
+        // An anonymous function does NOT implicitly return its last statement (unlike a lambda).
+        assertFalse(js.contains("return doThing"), "anonymous fn must not implicit-return:\n$js")
+    }
+
+    @Test
+    fun `object with a mutable var is not frozen so the var can be reassigned`() {
+        val js = transpileSource(
+            """
+            object Counter {
+                var count = 0
+                fun bump() { count = count + 1 }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const Counter = {")
+        assertFalse(js.contains("Object.freeze"), "an object with a var must not be frozen:\n$js")
+    }
+
+    @Test
+    fun `object with only vals stays frozen`() {
+        val js = transpileSource(
+            """
+            object Config {
+                val name = "x"
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "Object.freeze")
+    }
+
+    @Test
+    fun `Int divided by Int truncates toward zero`() {
+        val js = transpileSource(
+            """
+            fun test(a: Int, b: Int): Int = a / b
+            """.trimIndent(),
+        )
+        assertContains(js, "Math.trunc(a / b)")
+    }
+
+    @Test
+    fun `Double divided by Int stays floating-point division`() {
+        val js = transpileSource(
+            """
+            fun test(a: Double, b: Int): Double = a / b
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("Math.trunc"), "Double / Int must not truncate: $js")
     }
 }

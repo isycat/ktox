@@ -46,26 +46,30 @@ abstract class KtFileTranspiler(
             .any { it.name == "main" && it.valueParameters.isEmpty() }
 
     /**
-     * Scans [file] for every top-level declaration annotated with
+     * Scans **every file in the source set** ([allFiles]) for top-level declarations annotated with
      * `@ReplaceReferencesWithLiteral` and returns a map of Kotlin name → literal string.
      *
-     * This is language-agnostic bookkeeping: the decision that a declaration
-     * annotated with `@ReplaceReferencesWithLiteral` should not be emitted is
-     * already handled by the core [KtFunctionTranspiler] and [KtPropertyTranspiler].
-     * Language expression transpilers use this map to inline the literal string at
-     * every reference site (e.g. when a name reference resolves to an annotated
-     * property or function).
+     * It is scanned across the whole source set (not just [file]) so that a declaration in one file
+     * — e.g. `@ReplaceReferencesWithLiteral("wd_state") val WD_STATE = externalSource()` — is
+     * inlined at reference sites in *other* files of the same module, mirroring how the same
+     * annotation on a compiled dependency is resolved via the classpath.
      *
-     * By centralizing this scan here in core, language modules avoid duplicating the
-     * PSI traversal logic, and future language modules (JS, Luau, …) automatically
-     * get correct `@ReplaceReferencesWithLiteral` handling for free.
+     * This is language-agnostic bookkeeping: the decision that a declaration annotated with
+     * `@ReplaceReferencesWithLiteral` should not be emitted is already handled by the core
+     * [KtFunctionTranspiler] and [KtPropertyTranspiler]. Language expression transpilers use this
+     * map to inline the literal string at every reference site.
+     *
+     * By centralizing this scan here in core, language modules avoid duplicating the PSI traversal
+     * logic, and future language modules (JS, Luau, …) get correct handling for free.
      */
     val replaceReferencesMap: Map<String, String> by lazy {
         val map = mutableMapOf<String, String>()
-        for (decl in file.declarations.filterIsInstance<KtNamedDeclaration>()) {
-            val literal = decl.replaceReferencesWithLiteral() ?: continue
-            val name = decl.name ?: continue
-            map[name] = literal
+        for (sourceFile in allFiles) {
+            for (decl in sourceFile.declarations.filterIsInstance<KtNamedDeclaration>()) {
+                val literal = decl.replaceReferencesWithLiteral() ?: continue
+                val name = decl.name ?: continue
+                map[name] = literal
+            }
         }
         map
     }
@@ -622,6 +626,31 @@ abstract class KtFileTranspiler(
         resolveSymbolCache[name] = java.util.Optional.ofNullable(result)
         return result
     }
+
+    /**
+     * Every declaration across the source set ([allFiles]) with the given simple [name] — top-level, class
+     * members, and primary-constructor `val`/`var` parameters. Used to pick the right OVERLOAD of a
+     * source-defined `@NativeName` function by argument types, and to let a receiver-aware caller choose the
+     * member that actually belongs to the receiver type (e.g. a plain data-class field vs. an unrelated
+     * `@NativeName` accessor of the same name on a different type). [resolveSymbol] returns only the first;
+     * this returns every match.
+     */
+    fun resolveSymbols(name: String): List<KtNamedDeclaration> =
+        allFiles.flatMap { f ->
+            val out = mutableListOf<KtNamedDeclaration>()
+            for (decl in f.declarations) {
+                if (decl is KtNamedDeclaration && decl.name == name) out += decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is KtNamedDeclaration && member.name == name) out += member
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) out += param
+                    }
+                }
+            }
+            out
+        }
 
     private fun resolveSymbolUncached(name: String): KtNamedDeclaration? {
         // First pass: exact short-name match in all files (top-level or class members)

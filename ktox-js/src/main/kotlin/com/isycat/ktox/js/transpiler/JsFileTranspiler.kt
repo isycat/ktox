@@ -142,7 +142,19 @@ open class JsFileTranspiler(
         for (declaration in file.declarations) {
             transpileElement(declaration)
         }
+
+        // Panorama/V8 has no module system and root-panel `onload` does not fire, so a top-level
+        // `fun main()` is auto-invoked when the script loads (mirroring the Lua target and how
+        // Dota addons run init from a top-level script included by custom_ui_manifest.xml).
+        if (autoCallMain && hasMain) {
+            writer.line()
+            writer.line("// Auto-generated call to main()")
+            writer.line("main();")
+        }
     }
+
+    /** When true, emit a top-level `main();` call if the file declares `fun main()`. */
+    protected open val autoCallMain: Boolean get() = false
 
     /**
      * Emits import statements for each imported symbol, according to [moduleSystem].

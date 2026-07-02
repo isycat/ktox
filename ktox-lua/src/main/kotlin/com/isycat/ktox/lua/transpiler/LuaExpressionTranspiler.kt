@@ -9,7 +9,9 @@ import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.extractNullSafeChain
+import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isListConstructor
@@ -20,7 +22,6 @@ import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -91,6 +92,59 @@ class LuaExpressionTranspiler(
      * symbol-lookup implementation shared by all language modules.
      */
     override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler?.resolveSymbol(name)
+
+    override fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> =
+        fileTranspiler?.resolveSymbols(name) ?: emptyList()
+
+    /**
+     * True when [expr] produces a Kotlin `String`. Structural + type-based: a string literal/template, a
+     * parenthesized string, a `+` chain containing a String, a `.toString()` call, and a reference to a
+     * String-typed local OR member property — the last is what a bare `$member` in a template hits.
+     *
+     * [nonNullOnly] gates the variable/member case: the `..`-vs-`+` concat decision accepts `String?` too
+     * (`false`, the default), but dropping a `tostring()` in a template needs a NON-nullable String —
+     * concatenating a runtime `nil` errors in Lua, so `String?` must keep its tostring (`true`).
+     */
+    fun producesString(
+        expr: KtExpression?,
+        nonNullOnly: Boolean = false,
+    ): Boolean =
+        when (val e = (expr as? KtParenthesizedExpression)?.expression ?: expr) {
+            null -> false
+            is KtStringTemplateExpression -> true
+            is KtBinaryExpression ->
+                e.operationToken == KtTokens.PLUS &&
+                    (producesString(e.left, nonNullOnly) || producesString(e.right, nonNullOnly))
+            is KtDotQualifiedExpression -> {
+                val selector = e.selectorExpression
+                selector is KtCallExpression &&
+                    (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "toString"
+            }
+            is KtNameReferenceExpression -> {
+                val name = e.getReferencedName()
+                stringType(e.resolveLocalVariableType(name), nonNullOnly) ||
+                    (resolveSourceSymbol(name) as? KtProperty)?.let { stringProperty(it, nonNullOnly) } == true
+            }
+            else -> false
+        }
+
+    /** A type string is `String` (and, when [nonNullOnly], not `String?`). */
+    private fun stringType(
+        type: String?,
+        nonNullOnly: Boolean,
+    ): Boolean = type != null && (if (nonNullOnly) type == "String" else type.removeSuffix("?") == "String")
+
+    /** A property is String-typed via its explicit type, or (no explicit type) its initializer's type. */
+    private fun stringProperty(
+        prop: KtProperty,
+        nonNullOnly: Boolean,
+    ): Boolean {
+        prop.typeReference?.typeElement?.text?.let { return stringType(it, nonNullOnly) }
+        return producesString(prop.initializer, nonNullOnly)
+    }
+
+    // producesInteger (the Int/Int → ktox_idiv decision) is language-agnostic type classification and
+    // lives in core's KtExpressionTranspiler; LuaBinaryExpressionTranspiler consumes it.
 
     /**
      * Formats a `@ReplaceReferencesWithLiteral` value as a Lua string literal by
@@ -266,7 +320,13 @@ class LuaExpressionTranspiler(
                 is KtBlockExpression -> {
                     for (stmt in current.statements) {
                         if (stmt.textOffset >= expression.textOffset) break
-                        if (stmt is KtProperty && stmt.name == name) return true
+                        // A `val x = <init>` does not shadow references WITHIN its own initializer (`val x = x`
+                        // reads the outer x), only references after it. Skip when the expression is inside stmt.
+                        if (stmt is KtProperty && stmt.name == name &&
+                            !stmt.textRange.contains(expression.textOffset)
+                        ) {
+                            return true
+                        }
                         if (stmt is KtNamedFunction && stmt.name == name) return true
                         if (stmt is KtDestructuringDeclaration) {
                             if (stmt.entries.any { it.name == name }) return true
@@ -324,6 +384,45 @@ class LuaExpressionTranspiler(
         get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
 
     companion object {
+        /**
+         * Receiver types whose `[]` index access is 0-based in Kotlin and must be converted to Lua's
+         * 1-based tables (`xs[i]` → `xs[i + 1]`). Maps are excluded (keys are used verbatim) and so are
+         * unresolved receivers, to avoid corrupting non-list indexing.
+         */
+        val LIST_INDEX_TYPES: Set<String> =
+            setOf(
+                "List", "MutableList", "ArrayList",
+                "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
+                "ByteArray", "ShortArray", "BooleanArray", "CharArray",
+            )
+
+        /**
+         * Lua binary metamethods → their operator.  When core resolves a call's `@NativeName` to
+         * one of these (e.g. `@NativeName("__add")`), ktox-lua renders the operator rather than a
+         * `:__add()` call — a Lua metamethod is only invokable via its operator.  This is Lua's
+         * *rendering* of the core-resolved native name (not a second @NativeName resolver).
+         */
+        val METAMETHOD_BINARY_OPERATORS: Map<String, String> =
+            mapOf(
+                "__add" to "+",
+                "__sub" to "-",
+                "__mul" to "*",
+                "__div" to "/",
+                "__mod" to "%",
+                "__pow" to "^",
+                "__concat" to "..",
+                "__eq" to "==",
+                "__lt" to "<",
+                "__le" to "<=",
+            )
+
+        /** Lua unary metamethods → their prefix operator (rendered from the core-resolved name). */
+        val METAMETHOD_UNARY_OPERATORS: Map<String, String> =
+            mapOf(
+                "__unm" to "-",
+                "__len" to "#",
+            )
+
         /**
          * Maps kotlin.math constant names to their ktox_math Lua equivalents.
          */
@@ -390,6 +489,21 @@ class LuaExpressionTranspiler(
      */
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
+    /** True when [receiverExpr]'s type is `KClass` (so `.simpleName` reads the injected class-name field). */
+    private fun isKClassReceiver(receiverExpr: KtExpression?): Boolean {
+        val typeText =
+            (receiverExpr as? KtNameReferenceExpression)?.let {
+                it.resolveLocalVariableType(it.getReferencedName())
+            } ?: getReceiverFqn(receiverExpr)
+        val simple =
+            typeText
+                ?.substringBefore("<")
+                ?.trimEnd('?')
+                ?.substringAfterLast('.')
+                ?.trim()
+        return simple == "KClass"
+    }
+
     /**
      * Returns the writer for the transpiler.
      */
@@ -399,45 +513,6 @@ class LuaExpressionTranspiler(
     // Qualified property assignment hooks (core calls these when LHS is a
     // dot-qualified property whose setter is a function call).
     // -------------------------------------------------------------------------
-
-    /**
-     * Resolves how `qualified.selectedProperty` is accessed: returns getter/setter
-     * names and whether the access is via a function call (e.g. `@get:NativeName`
-     * or a property with a custom getter/setter body).
-     */
-    override fun resolveQualifiedPropertyAccess(
-        qualified: KtQualifiedExpression,
-        isSetter: Boolean,
-        context: TranspilerContext,
-    ): PropertyAccessInfo? {
-        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
-        val propName = selector.getReferencedName()
-        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
-        val resolved = resolveSourceSymbol(propName)
-
-        // Core annotation-driven lookup (@get:NativeName / @set:NativeName / classpath).
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, fileTranspiler?.file)
-        if (access.isFunctionCall) return access
-
-        // Lua-specific: a property with a custom getter/setter body is routed through
-        // generated getXxx() / setXxx() methods (see LuaPropertyTranspiler).
-        if (resolved is KtProperty && resolved.receiverTypeReference == null) {
-            if (!isSetter && resolved.getter?.bodyExpression != null) {
-                return PropertyAccessInfo(
-                    "get${propName.replaceFirstChar { it.uppercaseChar() }}",
-                    isFunctionCall = true,
-                )
-            }
-            if (isSetter && resolved.setter?.bodyExpression != null) {
-                return PropertyAccessInfo(
-                    "set${propName.replaceFirstChar { it.uppercaseChar() }}",
-                    isFunctionCall = true,
-                )
-            }
-        }
-
-        return PropertyAccessInfo(access.name, isFunctionCall = false)
-    }
 
     /**
      * Emits a Lua setter call for `qualified.property = rhs`.
@@ -456,6 +531,26 @@ class LuaExpressionTranspiler(
         } else {
             "$receiver:${setter.name}($rhsStr)"
         }
+    }
+
+    /**
+     * Lua null-guarded write for a safe-qualified assignment (`a?.b = c`): an `if … then … end`
+     * statement, with `:` for a setter call (self) and `.` for a plain field write, and `~= nil` for the
+     * guard. See [emitGuardedQualifiedAssignment].
+     */
+    override fun emitGuardedQualifiedAssignment(
+        receiver: String,
+        writeAccess: PropertyAccessInfo,
+        newValue: String,
+        context: TranspilerContext,
+    ): String {
+        val write =
+            if (writeAccess.isFunctionCall) {
+                "$receiver:${writeAccess.name}($newValue)"
+            } else {
+                "$receiver.${writeAccess.name} = $newValue"
+            }
+        return "if $receiver ~= nil then $write end"
     }
 
     /**
@@ -519,6 +614,18 @@ class LuaExpressionTranspiler(
         access: PropertyAccessInfo,
         context: TranspilerContext,
     ): String = "self:${access.name}()"
+
+    /**
+     * Qualifies a bare reference to a member property INHERITED from a compiled supertype with the implicit
+     * `self` receiver — e.g. a custom `@Dota2Class` ability calling its base's `caster` (a
+     * `@get:NativeName("GetCaster")` getter) → `self:GetCaster()`, or a plain inherited field → `self.field`.
+     * Without this the reference lowers to an undefined free name/call.
+     */
+    override fun transpileImplicitReceiverMemberProperty(
+        nativeName: String,
+        context: TranspilerContext,
+    ): String =
+        if (nativeName.endsWith("()")) "self:${nativeName.removeSuffix("()")}()" else "self.$nativeName"
 
     /**
      * Emits a Lua setter call for a bare property assignment with `@set:NativeName`.
@@ -617,7 +724,9 @@ class LuaExpressionTranspiler(
         // emitNullSafeBlock so call semantics are preserved while avoiding double evaluation.
         // The empty callback is intentional: as a statement the final temp variable's value
         // is discarded, so there is nothing to assign or return.
-        if (isKtoxLibFunction(funcName)) {
+        if (isKtoxLibFunction(funcName) &&
+            routesToCollectionHelper(e.receiverExpression, funcName)
+        ) {
             val chain = e.extractNullSafeChain()
             if (chain != null) {
                 emitNullSafeBlock(chain, context) { /* result discarded — statement use */ }
@@ -671,6 +780,23 @@ class LuaExpressionTranspiler(
     ) {
         // Lua-specific implementation already exists, but now we're overriding the core method
         doTranspileLocalProperty(property, context)
+    }
+
+    /**
+     * Lowers `lhs ?: <jump>` (elvis with a return/throw/break/continue RHS) in statement position to
+     * a Lua null-guard, since the jump is a statement and cannot be an argument to `ktox_elvis`.
+     * Example: `foo() ?: return` -> `if foo() == nil then return end`.
+     */
+    override fun tryTranspileJumpElvisStatement(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): Boolean {
+        val parts = element.asElvisWithJump() ?: return false
+        val (lhs, jump) = parts
+        writer.beginBlock("if ${transpileExpression(lhs, context)} == nil then")
+        transpile(jump, context)
+        writer.endBlock()
+        return true
     }
 
     /**
@@ -1065,14 +1191,17 @@ class LuaExpressionTranspiler(
                 }
 
                 is KtProperty -> {
-                    val name = decl.name ?: continue
+                    // Key honors @NativeName via core's shared resolver (same as the JS target), so a
+                    // native arg table — e.g. ExecuteOrderFromTable(object : ExecuteOrderOptions { … })
+                    // — gets the engine's keys (`OrderType = …`), not the bare Kotlin names.
+                    val key = objectLiteralPropertyKey(decl, e)
                     val value =
                         if (decl.initializer != null) {
                             transpileExpression(decl.initializer, context)
                         } else {
                             "nil"
                         }
-                    parts.add("$innerIndent$name = $value")
+                    parts.add("$innerIndent$key = $value")
                 }
 
                 else -> {
@@ -1214,11 +1343,18 @@ class LuaExpressionTranspiler(
                     }
 
                     is KtSimpleNameStringTemplateEntry -> {
-                        "tostring(${entry.expression?.text ?: "nil"})"
+                        // Transpile the interpolated reference (not its raw text) so object-member
+                        // qualification, @NativeName, etc. apply — `$NAME` inside an object must
+                        // become `tostring(Object.NAME)`, not the nil global `tostring(NAME)`.
+                        // A String operand needs no tostring — Lua `..` concatenates strings directly.
+                        val expr = entry.expression
+                        val inner = if (expr != null) transpileExpression(expr, context) else "nil"
+                        if (expr != null && producesString(expr, nonNullOnly = true)) inner else "tostring($inner)"
                     }
 
                     is KtBlockStringTemplateEntry -> {
-                        "tostring(${transpileExpression(entry.expression, context)})"
+                        val inner = transpileExpression(entry.expression, context)
+                        if (producesString(entry.expression, nonNullOnly = true)) inner else "tostring($inner)"
                     }
 
                     else -> {
@@ -1248,6 +1384,7 @@ class LuaExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String?,
     ): String {
         // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
         val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
@@ -1265,10 +1402,26 @@ class LuaExpressionTranspiler(
                     (selector.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: return "$receiver.${transpileExpression(selector, context)}"
 
-                // When receiver type can't be resolved from local scope, fall back to using the
-                // receiver FQN (includes a "guess" for class/object receivers) to enable
-                // cross-module @NativeName resolution via classpath lookup.
-                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
+                // Numeric coercion receiver extensions (coerceAtMost/coerceAtLeast/coerceIn) → the math
+                // lib (auto-imported, no import to key off): x.coerceAtMost(hi) → ktox_math.min(x, hi),
+                // coerceAtLeast → max, coerceIn(lo, hi) → ktox_math.clamp(x, lo, hi).
+                KotlinMetadata.COERCE_FUNCTIONS[funcName]?.let { mathOp ->
+                    return "ktox_math.$mathOp($receiver, ${transpileArgs(selector, context)})"
+                }
+
+                // The FINAL callee name (native or source), already resolved by CORE against the
+                // receiver's type and passed in — the language never resolves, never substitutes.
+                val nativeName = checkNotNull(resolvedCallName) { "core passes the callee name for a call selector" }
+
+                // A call whose resolved @NativeName is a Lua metamethod (e.g. `__add`, `__eq`,
+                // `__len`) must render as the operator — a metamethod is only reachable via its
+                // operator, never as a `:__add()` call.  Parenthesize to preserve precedence.
+                METAMETHOD_BINARY_OPERATORS[nativeName]?.let { op ->
+                    return "($receiver $op ${transpileArgs(selector, context)})"
+                }
+                METAMETHOD_UNARY_OPERATORS[nativeName]?.let { op ->
+                    return "($op$receiver)"
+                }
 
                 // Kotlin Pair constructor: a.to(b) → {a, b}
                 if (nativeName == "to") {
@@ -1313,7 +1466,9 @@ class LuaExpressionTranspiler(
                 if (funcName == "toString" && selector.valueArguments.isEmpty()) {
                     return "tostring($receiver)"
                 }
-                if (isKtoxLibFunction(funcName)) {
+                if (isKtoxLibFunction(funcName) &&
+                    routesToCollectionHelper(e.receiverExpression, funcName)
+                ) {
                     val effectiveName =
                         MAP_ENTRY_ROUTING[funcName]
                             ?.takeIf { selector.hasDestructuringLambdaArg == true }
@@ -1355,22 +1510,23 @@ class LuaExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
-                val receiverFqn = getReceiverFqn(e.receiverExpression)
-                val resolved = resolveSourceSymbol(propName)
-                val access =
-                    resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler?.file)
 
+                // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom
+                // getter bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead)
+                // and pushes the result through the emit hooks. Only Lua-specific stdlib lowerings and the
+                // plain field default remain here.
                 when {
-                    access.isFunctionCall -> {
-                        "$receiver:${access.name}()"
-                    }
-
-                    access.name != propName -> {
-                        "$receiver.${access.name}"
-                    }
-
                     propName in KotlinMetadata.LENGTH_PROPERTIES -> {
                         "#($receiver)"
+                    }
+
+                    // `KClass.simpleName` → the transpiler-injected class-name field, so a function body
+                    // can turn a class parameter into its registered name (e.g. a ktox-dota-lib overload
+                    // `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(…,
+                    // modifier.simpleName, …)`). The field is written by class transpilers that opt in
+                    // (e.g. @Dota2Class engine classes via Dota2ClassTranspiler).
+                    propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
+                        "$receiver.__ktox_class_name"
                     }
 
                     propName in KTOX_TABLE_PROPERTIES -> {
@@ -1390,16 +1546,6 @@ class LuaExpressionTranspiler(
                     // Class extension property: receiver.kotlinName → receiver:luaName()
                     classExtensionProperties[propName] != null -> {
                         "$receiver:${classExtensionProperties[propName]}()"
-                    }
-
-                    // Custom getter body on a member property (no @get:NativeName, not an extension):
-                    // route through the generated getXxx() method so the call matches the Lua function
-                    // emitted by LuaPropertyTranspiler.  Extension properties are already handled above
-                    // via extensionProperties / classExtensionProperties.
-                    resolved is KtProperty &&
-                        resolved.receiverTypeReference == null &&
-                        resolved.getter?.bodyExpression != null -> {
-                        "$receiver:get${propName.replaceFirstChar { it.uppercaseChar() }}()"
                     }
 
                     else -> {
@@ -1422,6 +1568,7 @@ class LuaExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String?,
     ): String {
         // Flat fallback for safe access used in an expression context (e.g. inside
         // an already-emitted do-block or as a return value). The full desugaring
@@ -1479,7 +1626,9 @@ class LuaExpressionTranspiler(
                         return "$receiver ~= nil and $call or nil"
                     }
                 }
-                if (isKtoxLibFunction(funcName)) {
+                if (isKtoxLibFunction(funcName) &&
+                    routesToCollectionHelper(e.receiverExpression, funcName)
+                ) {
                     val effectiveName =
                         MAP_ENTRY_ROUTING[funcName]
                             ?.takeIf { selector.hasDestructuringLambdaArg }
@@ -1500,8 +1649,8 @@ class LuaExpressionTranspiler(
                     return "$receiver ~= nil and $call or nil"
                 }
                 val args = transpileArgs(selector, context)
-                // Resolve @NativeName for the function (handles cross-module dependencies)
-                val nativeName = resolveCallNativeName(funcName, e.receiverExpression) ?: funcName
+                // The FINAL callee name, already resolved by CORE and passed in.
+                val nativeName = checkNotNull(resolvedCallName) { "core passes the callee name for a call selector" }
                 // Static receivers (singletons / companion objects) use dot syntax.
                 // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
                 val isStdlibReceiver =
@@ -1515,39 +1664,32 @@ class LuaExpressionTranspiler(
             }
 
             is KtNameReferenceExpression -> {
-                val propName = selector.getReferencedName()
-                val receiverFqn = getReceiverFqn(e.receiverExpression)
-                val resolved = resolveSourceSymbol(propName)
-                val access =
-                    resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler?.file)
-                val accessExpr =
-                    when {
-                        access.isFunctionCall -> {
-                            "$receiver:${access.name}()"
-                        }
-
-                        access.name != propName -> {
-                            "$receiver.${access.name}"
-                        }
-
-                        // Custom getter body on a member property (no @get:NativeName, not an extension):
-                        // mirrors transpileDot logic — route through getXxx() to match the emitted function.
-                        resolved is KtProperty &&
-                            resolved.receiverTypeReference == null &&
-                            resolved.getter?.bodyExpression != null -> {
-                            "$receiver:get${propName.replaceFirstChar { it.uppercaseChar() }}()"
-                        }
-
-                        else -> {
-                            "$receiver.$propName"
-                        }
-                    }
-                "$receiver and $accessExpr"
+                // Identity, enum-constant, @NativeName accessor and rename cases never reach this fallback —
+                // CORE resolves them (transpileResolvedMemberRead) and pushes through the emit hooks. Only
+                // the plain guarded field read remains.
+                "$receiver and $receiver.${selector.getReferencedName()}"
             }
 
             else -> {
                 "$receiver and $receiver.${transpileExpression(selector, context)}"
             }
+        }
+    }
+
+    /**
+     * Renders a resolved member FIELD read (core has already resolved the target-language [name]).
+     * For safe-qualified expressions (`?.`) emits the Lua nil-guard form.
+     */
+    override fun transpileQualifiedFieldRead(
+        qualified: KtQualifiedExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val receiver = asExpression(qualified.receiverExpression, context)
+        return if (qualified is KtSafeQualifiedExpression) {
+            "$receiver and $receiver.$name"
+        } else {
+            "$receiver.$name"
         }
     }
 
@@ -1594,6 +1736,7 @@ class LuaExpressionTranspiler(
     override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String?,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val calleeName = calleeRef?.getReferencedName()
@@ -1603,13 +1746,20 @@ class LuaExpressionTranspiler(
         val chain = singleArgNullSafeChain(e)
         if (chain != null) {
             emitNullSafeBlock(chain, context) { finalVar ->
-                if (chain.elvisDefault != null) {
+                val elvisDefault = chain.elvisDefault
+                if (elvisDefault != null) {
                     writer.beginBlock("if $finalVar ~= nil then")
                     writer.line("$callee($finalVar)")
                     writer.dedent()
                     writer.line("else")
                     writer.indent()
-                    writer.line("$callee(${transpileExpression(chain.elvisDefault, context)})")
+                    // `foo(x?.y ?: return)` — a jump elvisDefault is a statement, not an argument: emit
+                    // the jump itself, not `foo(<jump>)`.
+                    if (elvisDefault.isJumpExpression()) {
+                        transpile(elvisDefault, context)
+                    } else {
+                        writer.line("$callee(${transpileExpression(elvisDefault, context)})")
+                    }
                     writer.endBlock()
                 } else {
                     writer.line("$callee($finalVar)")
@@ -1618,13 +1768,10 @@ class LuaExpressionTranspiler(
             return ""
         }
 
-        // Resolve NativeName for simple (unqualified) calls
-        val resolvedCallee =
-            if (calleeName != null) {
-                resolveCallNativeName(calleeName, null) ?: callee
-            } else {
-                callee
-            }
+        // The FINAL callee name for simple (unqualified) calls, already resolved by CORE
+        // (overload-aware, e.g. addThing(5) → AddByCount) and passed in — never resolved here. Null
+        // strictly means the callee is not a simple name (callee is then the transpiled expression).
+        val resolvedCallee = resolvedCalleeName ?: callee
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
         if (resolvedCallee == "with" && e.valueArguments.isNotEmpty()) {
@@ -1654,6 +1801,16 @@ class LuaExpressionTranspiler(
                 writer.dedent()
                 return "(function()\n$body\n${outerIndent}end)()"
             }
+        }
+
+        // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max (variadic). Auto-imported (no import to key
+        // off, unlike kotlin.math), so mapped unconditionally for the top-level no-lambda form; the
+        // collection form (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
+        if (calleeRef != null &&
+            resolvedCallee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
+            e.lambdaArguments.isEmpty()
+        ) {
+            return "ktox_math.${KotlinMetadata.SCALAR_MINMAX_FUNCTIONS[resolvedCallee]}($args)"
         }
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
@@ -1715,6 +1872,17 @@ class LuaExpressionTranspiler(
             }
         }
 
+        // Inside a class, a bare call to a member function targets the implicit receiver and must be
+        // `self:Method(...)`, not a bare global (nil at runtime). `self` is the method's receiver param
+        // (captured as an upvalue inside nested lambdas).
+        if (calleeRef != null && calleeName != null && staticObjectName == null) {
+            // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor → GetSpecialValueFor):
+            // resolveCallNativeName doesn't see inherited members, so resolve the native name explicitly.
+            ownerInheritedFunctionNativeName(calleeName)?.let { return "self:$it($args)" }
+            // Declared in this class's own body: native name (if any) is already in resolvedCallee.
+            if (ownerDeclaresMemberFunction(calleeName)) return "self:$resolvedCallee($args)"
+        }
+
         return "$resolvedCallee($args)"
     }
 
@@ -1732,6 +1900,7 @@ class LuaExpressionTranspiler(
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String?,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
@@ -1739,6 +1908,19 @@ class LuaExpressionTranspiler(
 
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
+
+        // External Dota "struct" types (e.g. ApplyDamageOptions) have no transpiled Lua class to `:new`,
+        // and the engine API wants a plain table — lower the constructor to a table literal built from its
+        // (named) arguments.
+        if (fileTranspiler?.isSkipRequireType(callee) == true) {
+            val entries =
+                e.valueArguments.joinToString(", ") { arg ->
+                    val value = arg.getArgumentExpression()?.let { transpileExpression(it, context) } ?: "nil"
+                    val name = arg.getArgumentName()?.asName?.asString()
+                    if (name != null) "$name = $value" else value
+                }
+            return "{ $entries }"
+        }
 
         // Default Lua constructor: ClassName:new(args)
         return "$callee:new($args)"
@@ -1820,6 +2002,11 @@ class LuaExpressionTranspiler(
             }
         }
 
+        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) {
+            incrementDecrementViaSetter(e.baseExpression, e.operationToken == KtTokens.PLUSPLUS, context)
+                ?.let { return it }
+        }
+
         return when (e.operationToken) {
             KtTokens.MINUS -> {
                 "-$operand"
@@ -1868,6 +2055,11 @@ class LuaExpressionTranspiler(
             }
         }
 
+        if (e.operationToken == KtTokens.PLUSPLUS || e.operationToken == KtTokens.MINUSMINUS) {
+            incrementDecrementViaSetter(e.baseExpression, e.operationToken == KtTokens.PLUSPLUS, context)
+                ?.let { return it }
+        }
+
         return when (e.operationToken) {
             KtTokens.PLUSPLUS -> {
                 "$operand = $operand + 1"
@@ -1885,6 +2077,37 @@ class LuaExpressionTranspiler(
             else -> {
                 "$operand${e.operationReference.text}"
             }
+        }
+    }
+
+    /**
+     * `prop++` / `prop--` (postfix or prefix) on a getter/setter-backed property must go through the
+     * SETTER, exactly like `prop += 1` does — otherwise the naive `x = x + 1` lowering emits
+     * `recv:GetProp() = recv:GetProp() + 1`, which is invalid Lua (you can't assign to a function call).
+     * Returns the setter-routed form (`recv:SetProp(recv:GetProp() + 1)`), or null when the operand is a
+     * plain local/field (those fall through to the simple `x = x + 1`).
+     */
+    private fun incrementDecrementViaSetter(
+        base: KtExpression?,
+        isIncrement: Boolean,
+        context: TranspilerContext,
+    ): String? {
+        if (base !is KtQualifiedExpression || base.selectorExpression !is KtNameReferenceExpression) return null
+        val setter = resolveQualifiedPropertyAccess(base, isSetter = true, context) ?: return null
+        if (!setter.isFunctionCall) return null
+        val getter =
+            resolveQualifiedPropertyAccess(base, isSetter = false, context)
+                ?: PropertyAccessInfo(
+                    (base.selectorExpression as KtNameReferenceExpression).getReferencedName(),
+                    isFunctionCall = false,
+                )
+        val receiver = asExpression(base.receiverExpression, context)
+        val getterExpr = if (getter.isFunctionCall) "$receiver:${getter.name}()" else "$receiver.${getter.name}"
+        val newVal = "$getterExpr ${if (isIncrement) "+" else "-"} 1"
+        return if (base is KtSafeQualifiedExpression) {
+            "$receiver ~= nil and $receiver:${setter.name}($newVal) or nil"
+        } else {
+            "$receiver:${setter.name}($newVal)"
         }
     }
 
@@ -1948,6 +2171,27 @@ class LuaExpressionTranspiler(
         return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
     }
 
+    override fun transpileAnonymousFunction(
+        e: KtNamedFunction,
+        context: TranspilerContext,
+    ): String {
+        val params = e.valueParameters.joinToString(", ") { it.name ?: "_" }
+        writer.indent()
+        val innerWriter = getTranspilerWriter().createInnerWriter()
+        val bodyTranspiler = makeInner(innerWriter)
+        val blockBody = e.bodyBlockExpression
+        if (blockBody != null) {
+            // A block body uses explicit `return`s (NOT an implicit last-statement return like a lambda).
+            blockBody.statements.forEach { bodyTranspiler.transpile(it, context) }
+        } else {
+            // Expression body `fun(x) = expr` returns its value.
+            e.bodyExpression?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
+        }
+        val body = innerWriter.toString().trimEnd()
+        writer.dedent()
+        return "function($params)\n$body\n${writer.indentOf(writer.currentIndent)}end"
+    }
+
     /**
      * Transpiles an array access expression.
      * Example: ```arr[i]``` -> `arr[i]`
@@ -1957,7 +2201,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val arrayExpr = e.arrayExpression
-        val resolvedVarType = e.resolveArrayReceiverType(ownerClass)
+        // resolveArrayReceiverType handles bare-name / this receivers; fall back to getReceiverFqn for
+        // a qualified receiver (e.g. `GameConfig.ELITE_NAMES[i]`) so its collection type — and thus the
+        // 0→1 index conversion below — is recognised.
+        val resolvedVarType = e.resolveArrayReceiverType(ownerClass) ?: getReceiverFqn(arrayExpr)
         val arr = transpileExpression(arrayExpr, context)
 
         // Check if we are on the left-hand side of an assignment.
@@ -1985,6 +2232,13 @@ class LuaExpressionTranspiler(
         }
 
         val indexText = e.indexExpressions.joinToString("][") { transpileExpression(it, context) }
+        // Kotlin List/Array indices are 0-based; Lua tables are 1-based. Convert for known list/array
+        // receivers (a single index). Maps are excluded — their keys are used verbatim — as are
+        // unresolved receivers, to avoid corrupting non-list indexing.
+        val simple = resolvedVarType?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+        if (simple in LIST_INDEX_TYPES && e.indexExpressions.size == 1) {
+            return "$arr[($indexText) + 1]"
+        }
         return "$arr[$indexText]"
     }
 
@@ -2058,13 +2312,20 @@ class LuaExpressionTranspiler(
             if (chain != null) {
                 writer.line("local $name")
                 emitNullSafeBlock(chain, context) { finalVar ->
-                    if (chain.elvisDefault != null) {
+                    val elvisDefault = chain.elvisDefault
+                    if (elvisDefault != null) {
                         writer.beginBlock("if $finalVar ~= nil then")
                         writer.line("$name = $finalVar")
                         writer.dedent()
                         writer.line("else")
                         writer.indent()
-                        writer.line("$name = ${transpileExpression(chain.elvisDefault, context)}")
+                        // `x?.y ?: return` — a jump elvisDefault is a statement, not a value: emit the
+                        // jump itself, not `name = <jump>` (invalid Lua).
+                        if (elvisDefault.isJumpExpression()) {
+                            transpile(elvisDefault, context)
+                        } else {
+                            writer.line("$name = ${transpileExpression(elvisDefault, context)}")
+                        }
                         writer.endBlock()
                     } else {
                         writer.line("$name = $finalVar")
@@ -2072,6 +2333,17 @@ class LuaExpressionTranspiler(
                 }
                 return
             }
+        }
+
+        // `val x = lhs ?: <jump>` (elvis with a return/throw/break/continue RHS): the RHS is a
+        // statement, not a value, so bind the value and guard with the jump rather than emitting
+        // `local x = ktox_elvis(lhs, <jump>)`, which is invalid Lua.
+        init?.asElvisWithJump()?.let { (lhs, jump) ->
+            writer.line("local $name = ${transpileExpression(lhs, context)}")
+            writer.beginBlock("if $name == nil then")
+            transpile(jump, context)
+            writer.endBlock()
+            return
         }
 
         val delegate = prop.delegate
@@ -2121,13 +2393,20 @@ class LuaExpressionTranspiler(
         val chain = expression.extractNullSafeChain()
         if (chain != null) {
             emitNullSafeBlock(chain, context) { finalVar ->
-                if (chain.elvisDefault != null) {
+                val elvisDefault = chain.elvisDefault
+                if (elvisDefault != null) {
                     writer.beginBlock("if $finalVar ~= nil then")
                     writer.line("return $finalVar")
                     writer.dedent()
                     writer.line("else")
                     writer.indent()
-                    writer.line("return ${transpileExpression(chain.elvisDefault, context)}")
+                    // A jump elvisDefault (`return x?.y ?: return`) is already a statement — emit it
+                    // directly rather than wrapping in another `return`.
+                    if (elvisDefault.isJumpExpression()) {
+                        transpile(elvisDefault, context)
+                    } else {
+                        writer.line("return ${transpileExpression(elvisDefault, context)}")
+                    }
                     writer.endBlock()
                 } else {
                     writer.line("return $finalVar")

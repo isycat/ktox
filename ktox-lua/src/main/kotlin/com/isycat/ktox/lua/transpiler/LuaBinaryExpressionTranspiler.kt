@@ -2,7 +2,6 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
-import com.isycat.ktox.core.KotlinMetadata.BITWISE_AND_OR_TYPES
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -17,7 +16,6 @@ import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
-import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 
 /**
@@ -48,6 +46,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val luaTranspiler = expressionTranspiler as? LuaExpressionTranspiler
         val operatorOverloadClasses = luaTranspiler?.operatorOverloadClasses ?: emptyMap()
         val primitiveExtensionFunctions = luaTranspiler?.primitiveExtensionFunctions ?: emptyMap()
+        val luaVersion = luaTranspiler?.fileTranspiler?.luaVersion ?: LuaVersion.LUA_5_1
 
         // Handle set operator overload if this is an assignment to an array access
         if (e.operationToken == KtTokens.EQ) {
@@ -57,7 +56,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val ownerClass = expressionTranspiler.getOwnerClass()
                 val resolvedVarType = leftExpr.resolveArrayReceiverType(ownerClass)
 
-                if (resolvedVarType != null && "set" in (
+                if (resolvedVarType != null &&
+                    "set" in (
                         operatorOverloadClasses[resolvedVarType]
                             ?: emptySet()
                     )
@@ -82,9 +82,16 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val op =
             when (e.operationToken) {
                 KtTokens.PLUS -> {
-                    // Kotlin uses `+` for both numeric addition and string concatenation.
-                    // Lua uses `..` for string concatenation.
-                    if (e.left is KtStringTemplateExpression || e.right is KtStringTemplateExpression) {
+                    // Kotlin uses `+` for both numeric addition and string concatenation, but
+                    // Lua uses `..` for concatenation.  An operand is a string concatenation when
+                    // it *produces* a String — not only a literal/template, but also a nested
+                    // `+` whose chain contains a String (e.g. `("a" + n) + m`), a `.toString()`
+                    // call, or a String-typed variable.  Checking the produced type (rather than
+                    // just the literal syntactic form) keeps long concat chains from emitting a
+                    // stray `+` that Lua would treat as arithmetic on a string.
+                    if (luaTranspiler?.producesString(e.left) == true ||
+                        luaTranspiler?.producesString(e.right) == true
+                    ) {
                         return "$left .. $right"
                     }
                     // Handle collection/map addition via ktox helpers.
@@ -112,6 +119,13 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.DIV -> {
+                    // Kotlin integer division truncates toward zero; Lua's `/` is always floating-point.
+                    // When both operands are statically integer-typed, lower to ktox_idiv (truncating).
+                    if (expressionTranspiler.producesInteger(e.left) &&
+                        expressionTranspiler.producesInteger(e.right)
+                    ) {
+                        return "ktox_idiv($left, $right)"
+                    }
                     "/"
                 }
 
@@ -206,7 +220,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     return when (e.operationToken) {
                         KtTokens.MINUSEQ -> "$left = ktox_minusAssign($left, $right)"
                         KtTokens.MULTEQ -> "$left = $left * $right"
-                        KtTokens.DIVEQ -> "$left = $left / $right"
+                        KtTokens.DIVEQ ->
+                            if (expressionTranspiler.producesInteger(e.left) &&
+                                expressionTranspiler.producesInteger(e.right)
+                            ) {
+                                "$left = ktox_idiv($left, $right)"
+                            } else {
+                                "$left = $left / $right"
+                            }
                         KtTokens.PERCEQ -> "$left = $left % $right"
                         else -> "$left = $left ${e.operationReference.text.removeSuffix("=")} $right"
                     }
@@ -283,39 +304,42 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         }
 
                         KotlinInfix.XOR -> {
-                            "$left ~ $right"
+                            if (producesIntegerOperand(e, expressionTranspiler)) {
+                                bitwise(left, right, "~", "bit.bxor", luaVersion)
+                            } else {
+                                // Boolean xor: `a ~= b` is version-independent.
+                                "$left ~= $right"
+                            }
                         }
 
                         KotlinInfix.AND -> {
-                            val leftType =
-                                (e.left as? KtNameReferenceExpression)?.let {
-                                    it.resolveLocalVariableType(it.getReferencedName())
-                                }
-                            if (leftType in BITWISE_AND_OR_TYPES) {
-                                "$left & $right"
+                            if (producesIntegerOperand(e, expressionTranspiler)) {
+                                bitwise(left, right, "&", "bit.band", luaVersion)
                             } else {
                                 "$left and $right"
                             }
                         }
 
                         KotlinInfix.OR -> {
-                            val leftType =
-                                (e.left as? KtNameReferenceExpression)?.let {
-                                    it.resolveLocalVariableType(it.getReferencedName())
-                                }
-                            if (leftType in BITWISE_AND_OR_TYPES) {
-                                "$left | $right"
+                            if (producesIntegerOperand(e, expressionTranspiler)) {
+                                bitwise(left, right, "|", "bit.bor", luaVersion)
                             } else {
                                 "$left or $right"
                             }
                         }
 
                         KotlinInfix.SHL -> {
-                            "$left << $right"
+                            bitwise(left, right, "<<", "bit.lshift", luaVersion)
                         }
 
-                        KotlinInfix.SHR, KotlinInfix.USHR -> {
-                            "$left >> $right"
+                        KotlinInfix.SHR -> {
+                            // Kotlin `shr` is an arithmetic (sign-propagating) shift.
+                            bitwise(left, right, ">>", "bit.arshift", luaVersion)
+                        }
+
+                        KotlinInfix.USHR -> {
+                            // Kotlin `ushr` is a logical (zero-fill) shift.
+                            bitwise(left, right, ">>", "bit.rshift", luaVersion)
                         }
 
                         KotlinInfix.ZIP -> {
@@ -368,6 +392,37 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         return "$left $op $right"
     }
+
+    /**
+     * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator
+     * (e.g. `a & b`) for [LuaVersion.LUA_5_3], or the LuaJIT/LuaBitOp `bit` library function
+     * (e.g. `bit.band(a, b)`) for [LuaVersion.LUA_5_1] — the latter being the only form that
+     * loads under a 5.1 runtime such as Dota 2.
+     */
+    private fun bitwise(
+        left: String,
+        right: String,
+        op53: String,
+        bitFn: String,
+        version: LuaVersion,
+    ): String =
+        if (version == LuaVersion.LUA_5_3) {
+            "$left $op53 $right"
+        } else {
+            "$bitFn($left, $right)"
+        }
+
+    /**
+     * True when `and`/`or`/`xor` is the integer-bitwise overload rather than the Boolean logical one.
+     * Kotlin defines these infix operators only on matching integer types (and on Boolean), so a single
+     * integer-typed operand is enough to disambiguate — and [KtExpressionTranspiler.producesInteger]
+     * classifies any expression (call result, qualified/const access, typed or inferred local), not just
+     * bare name references, so `ability.behaviorFlags() and MASK` lowers correctly without a type hint.
+     */
+    private fun producesIntegerOperand(
+        e: KtBinaryExpression,
+        expressionTranspiler: KtExpressionTranspiler,
+    ): Boolean = expressionTranspiler.producesInteger(e.left) || expressionTranspiler.producesInteger(e.right)
 
     /**
      * Checks whether [lhs] resolves to a class in operatorOverloadClasses that

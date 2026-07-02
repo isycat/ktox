@@ -62,7 +62,7 @@ class TranspilerStringTest {
         assertContains(
             lua, """
             function test(name)
-                local s = "Hello" .. "\n" .. tostring(name)
+                local s = "Hello" .. "\n" .. name
             end
             """.trimIndent().trim()
         )
@@ -131,6 +131,21 @@ class TranspilerStringTest {
             """.trimIndent().trim()
         )
         assertFalse(lua.contains("\n\""), "literal newlines inside Lua string literals are syntax errors")
+    }
+
+    @Test
+    fun `long concat chain with non-literal operands stays concatenation not arithmetic`() {
+        // Regression: a nested concat operand (a `+` chain that produces a String) was not
+        // recognised as a String, so a later `"..." + intMember` emitted `+` (arithmetic on a
+        // string → Lua crash). The whole chain must lower to `..`.
+        val lua = transpileSource(
+            """
+            fun describe(wave: Int, score: Int): String =
+                "wave " + wave + " with " + score + " points"
+            """.trimIndent()
+        )
+        assertContains(lua, """"wave " .. wave .. " with " .. score .. " points"""")
+        assertFalse(lua.contains("+ score"), "concat chain must not emit arithmetic +, got:\n$lua")
     }
 
     @Test

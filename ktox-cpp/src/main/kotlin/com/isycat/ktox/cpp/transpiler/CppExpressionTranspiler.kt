@@ -16,7 +16,6 @@ import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.resolveNativeNameFromClasspath
-import com.isycat.ktox.core.resolvePropertyAccess
 import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -95,6 +94,8 @@ class CppExpressionTranspiler(
      * symbol-lookup implementation shared by all language modules.
      */
     override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler.resolveSymbol(name)
+
+    override fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = fileTranspiler.resolveSymbols(name)
 
     // -------------------------------------------------------------------------
     // Core overrides: transpile() and asExpression() use our own C++ dispatch
@@ -196,6 +197,7 @@ class CppExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
+            is KtNamedFunction -> transpileAnonymousFunction(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
@@ -585,7 +587,27 @@ class CppExpressionTranspiler(
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
-    ): String = "/* object literal */{}"
+    ): String {
+        // An anonymous object implementing an interface becomes a C++20 designated initialiser for the
+        // implemented type's struct. Property keys honor @NativeName via core's shared resolver (same
+        // as JS/Lua). Function members of an object literal have no C++ literal equivalent — omitted.
+        val superType =
+            e.objectDeclaration.superTypeListEntries
+                .firstOrNull()
+                ?.typeReference
+                ?.typeElement
+                ?.text
+                ?.substringBefore('<')
+                ?.trim()
+        val members =
+            e.objectDeclaration.body?.properties.orEmpty().mapNotNull { prop ->
+                val initializer = prop.initializer ?: return@mapNotNull null
+                ".${objectLiteralPropertyKey(prop, e)} = ${asExpression(initializer, context)}"
+            }
+        if (members.isEmpty()) return "{}"
+        val joined = members.joinToString(", ")
+        return if (superType != null) "$superType{ $joined }" else "{ $joined }"
+    }
 
     override fun transpileReturn(
         e: KtReturnExpression,
@@ -748,6 +770,28 @@ class CppExpressionTranspiler(
         return "[&]($params) {\n$innerWriter}"
     }
 
+    override fun transpileAnonymousFunction(
+        e: KtNamedFunction,
+        context: TranspilerContext,
+    ): String {
+        val params =
+            e.valueParameters.joinToString(", ") { param ->
+                val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                "$pType ${param.name ?: "_"}"
+            }
+        val innerWriter = writer.createInnerWriter()
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val blockBody = e.bodyBlockExpression
+        if (blockBody != null) {
+            // Block body uses explicit `return`s (unlike a lambda's implicit last-statement return).
+            blockBody.statements.forEach { innerExpr.transpile(it, innerCtx) }
+        } else {
+            e.bodyExpression?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+        }
+        return "[&]($params) {\n$innerWriter}"
+    }
+
     override fun transpileArrayAccess(
         e: KtArrayAccessExpression,
         context: TranspilerContext,
@@ -760,6 +804,7 @@ class CppExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String?,
     ): String {
         val receiverExpr = e.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
@@ -793,7 +838,7 @@ class CppExpressionTranspiler(
                 }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr)
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
                     return inner.replaceFirst("$receiver.", "$receiver::instance().")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
@@ -805,7 +850,7 @@ class CppExpressionTranspiler(
                         "$receiver::$funcName($cppArgs)"
                     }
                 }
-                transpileDotCall(receiver, funcName, selector, context, receiverExpr)
+                transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
             }
 
             is KtNameReferenceExpression -> {
@@ -853,6 +898,7 @@ class CppExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
+        resolvedCallName: String? = null,
     ): String {
         val regularArgs =
             call.valueArguments
@@ -1412,10 +1458,10 @@ class CppExpressionTranspiler(
             }
 
             else -> {
-                val receiverFqn = receiverExpr?.let { getReceiverFqn(it) }
-                val resolved = resolveSourceSymbol(funcName)
-                val nativeName =
-                    resolveNativeName(resolved, funcName, receiverFqn, null, fileTranspiler.file) ?: funcName
+                // The FINAL callee name, already resolved by CORE against the receiver's type and passed
+                // in (null only when this emitter is reached without core resolution — then funcName IS
+                // the final name).
+                val nativeName = resolvedCallName ?: funcName
                 val combinedArgs =
                     if (args.isEmpty()) {
                         if (trailingLambda != null) lambdaStr() else ""
@@ -1437,18 +1483,9 @@ class CppExpressionTranspiler(
         sep: String = ".",
         receiverExpr: KtExpression? = null,
     ): String {
-        val receiverFqn = getReceiverFqn(receiverExpr)
-        val resolved = resolveSourceSymbol(propName)
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn, file = fileTranspiler.file)
-
-        if (access.isFunctionCall) {
-            return "$receiver$sep${access.name}()"
-        }
-
-        if (access.name != propName) {
-            return "$receiver$sep${access.name}"
-        }
-
+        // NOTE: @NativeName accessors/renames, enum constants, value-class identity and custom getter
+        // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
+        // the result through the emit hooks. Only C++-specific stdlib lowerings + the plain default remain.
         return when (propName) {
             "length", "size" -> {
                 "$receiver$sep" + (if (sep == "->") "size()" else "size()")
@@ -1493,11 +1530,12 @@ class CppExpressionTranspiler(
             }
 
             else -> {
-                val fieldName = resolveNativeName(propName) ?: propName
+                // @NativeName renames never reach this fallback — CORE resolves them and pushes through
+                // transpileQualifiedFieldRead. Only cpp's own computed-property routing remains.
                 if (propName in fileTranspiler.computedPropertyNames) {
                     "$receiver${sep}get${propName.replaceFirstChar { it.uppercaseChar() }}()"
                 } else {
-                    "$receiver${sep}$fieldName"
+                    "$receiver${sep}$propName"
                 }
             }
         }
@@ -1516,6 +1554,7 @@ class CppExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String?,
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
@@ -1524,7 +1563,7 @@ class CppExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
-                val innerResult = transpileDotCall("__it", funcName, selector, context)
+                val innerResult = transpileDotCall("__it", funcName, selector, context, resolvedCallName = resolvedCallName)
                 "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
@@ -1566,9 +1605,10 @@ class CppExpressionTranspiler(
         }
     }
 
-    override fun transpileCall(
+    override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String?,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
@@ -1623,18 +1663,6 @@ class CppExpressionTranspiler(
             }
         }
 
-        // `Pair(a, b)` → `std::make_pair(a, b)`
-        if (callee == "Pair") return "std::make_pair($args)"
-        // `Triple(a, b, c)` → `std::make_tuple(a, b, c)`
-        if (callee == "Triple") return "std::make_tuple($args)"
-
-        // Map Kotlin exception constructors to C++ exception types
-        CppFileTranspiler.KOTLIN_TYPE_TO_CPP[callee]?.let { cppType ->
-            if (cppType.startsWith("std::") && !cppType.contains("<")) {
-                return "$cppType($args)"
-            }
-        }
-
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
@@ -1659,7 +1687,10 @@ class CppExpressionTranspiler(
 
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
-        return "$callee$typeArgsPart($args)"
+        // The FINAL callee name (its @NativeName when one applies, overload-aware), already resolved by
+        // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
+        // (then its raw text is the callee).
+        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
     }
 
     private fun buildArgList(
@@ -1680,46 +1711,30 @@ class CppExpressionTranspiler(
 
     override fun isKnownNonConstructorCall(callee: String?): Boolean = false
 
-    override fun transpileFunctionCall(
-        e: KtCallExpression,
-        context: TranspilerContext,
-    ): String {
-        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
-        val calleeName = calleeRef?.getReferencedName()
-        val callee = calleeName ?: e.calleeExpression?.text ?: return ""
-        val args = buildArgList(e, context)
-
-        // Resolve NativeName for simple (unqualified) calls
-        val resolvedCallee =
-            if (calleeName != null) {
-                resolveNativeName(calleeName) ?: callee
-            } else {
-                callee
-            }
-
-        return "$resolvedCallee($args)"
-    }
-
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String?,
     ): String {
-        val calleeRef = e.calleeExpression as? KtNameReferenceExpression
-        val calleeName = calleeRef?.getReferencedName()
-        val callee = calleeName ?: e.calleeExpression?.text ?: return ""
+        val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
+
+        // `Pair(a, b)` → `std::make_pair(a, b)`
+        if (callee == "Pair") return "std::make_pair($args)"
+        // `Triple(a, b, c)` → `std::make_tuple(a, b, c)`
+        if (callee == "Triple") return "std::make_tuple($args)"
+
+        // Map Kotlin exception constructors to C++ exception types
+        CppFileTranspiler.KOTLIN_TYPE_TO_CPP[callee]?.let { cppType ->
+            if (cppType.startsWith("std::") && !cppType.contains("<")) {
+                return "$cppType($args)"
+            }
+        }
+
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
-
-        // Resolve NativeName for simple (unqualified) calls
-        val resolvedCallee =
-            if (calleeName != null) {
-                resolveNativeName(calleeName) ?: callee
-            } else {
-                callee
-            }
-
-        return "$resolvedCallee$typeArgsPart($args)"
+        // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
+        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
     }
 
     override fun transpilePrefix(
@@ -1758,41 +1773,49 @@ class CppExpressionTranspiler(
 
     // ─── NativeName setter dispatch (core hooks) ──────────────────────────────
 
+    /**
+     * Renders a resolved member FIELD read (core has already resolved the target-language [name]),
+     * with C++ separator selection (`::` for super, `->` for this, `.` otherwise).
+     */
+    override fun transpileQualifiedFieldRead(
+        qualified: KtQualifiedExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String {
+        val receiverExpr = qualified.receiverExpression
+        val receiver = asExpression(receiverExpr, context)
+        val sep =
+            when {
+                receiverExpr is KtSuperExpression -> "::"
+                receiver == "this" -> "->"
+                else -> "."
+            }
+        return if (qualified is KtSafeQualifiedExpression) {
+            "ktox::safe_get($receiver, [&](auto& __it) { return __it$sep$name; })"
+        } else {
+            "$receiver$sep$name"
+        }
+    }
+
     override fun resolveQualifiedPropertyAccess(
         qualified: KtQualifiedExpression,
         isSetter: Boolean,
         context: TranspilerContext,
     ): PropertyAccessInfo? {
-        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        // CORE resolves the member (receiver-scoped). The only C++ addition is an EMISSION rule: an
+        // assignment to one of this file's declared settable properties routes through its generated
+        // setXxx() — bookkeeping about C++'s own emitted setters, not a competing resolution.
+        val access = super.resolveQualifiedPropertyAccess(qualified, isSetter, context)
+        if (access != null && access.isFunctionCall) return access
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return access
         val propName = selector.getReferencedName()
-        val receiverFqn = getReceiverFqn(qualified.receiverExpression)
-        val resolved = resolveSourceSymbol(propName)
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, fileTranspiler.file)
-        if (access.isFunctionCall) return access
-        // C++ source-only: property with a custom setter body is routed through setXxx().
-        if (!isSetter && resolved is KtProperty &&
-            resolved.receiverTypeReference == null &&
-            resolved.getter?.bodyExpression != null
-        ) {
-            return PropertyAccessInfo(
-                "get${propName.replaceFirstChar { it.uppercaseChar() }}",
-                isFunctionCall = true,
-            )
-        }
-        if (isSetter && (
-                propName in fileTranspiler.settablePropertyNames ||
-                    (
-                        resolved is KtProperty && resolved.receiverTypeReference == null &&
-                            resolved.setter?.bodyExpression != null
-                    )
-            )
-        ) {
+        if (isSetter && propName in fileTranspiler.settablePropertyNames) {
             return PropertyAccessInfo(
                 "set${propName.replaceFirstChar { it.uppercaseChar() }}",
                 isFunctionCall = true,
             )
         }
-        return null
+        return access
     }
 
     /**
@@ -1816,6 +1839,26 @@ class CppExpressionTranspiler(
         val receiver = asExpression(qualified.receiverExpression, context)
         val rhsStr = asExpression(rhs, context)
         return "$receiver$sep${setter.name}($rhsStr)"
+    }
+
+    /**
+     * C++ null-guarded write for a safe-qualified assignment (`a?.b = c`): an `if (… != nullptr)`
+     * statement. A safe-qualified receiver is nullable (pointer-like), so member access is `->`. See
+     * [emitGuardedQualifiedAssignment].
+     */
+    override fun emitGuardedQualifiedAssignment(
+        receiver: String,
+        writeAccess: PropertyAccessInfo,
+        newValue: String,
+        context: TranspilerContext,
+    ): String {
+        val write =
+            if (writeAccess.isFunctionCall) {
+                "$receiver->${writeAccess.name}($newValue)"
+            } else {
+                "$receiver->${writeAccess.name} = $newValue"
+            }
+        return "if ($receiver != nullptr) $write"
     }
 
     /**

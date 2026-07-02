@@ -19,12 +19,15 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -67,6 +70,12 @@ class LuaFileTranspiler(
      */
     val emitLuaLsAnnotations: Boolean = true,
     failOnUnsupported: Boolean = true,
+    /**
+     * Target Lua language version, selecting how integer bitwise operators are emitted.
+     * Read by [LuaBinaryExpressionTranspiler] (via the expression transpiler's `fileTranspiler`).
+     * Defaults to [LuaVersion.LUA_5_1] (LuaJIT/Dota-safe `bit` library form).
+     */
+    val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
     private val extensionFunctions by lazy { collectExtensionFunctions() }
     private val extensionProperties by lazy { collectExtensionProperties() }
@@ -387,6 +396,15 @@ class LuaFileTranspiler(
             if (lib in stdlibLibs) writer.line("ktox_require(\"$lib\")")
         }
 
+        // This file's own require path(s) — used to exclude self-requires below.
+        val filePackage = file.packageFqName.asString()
+        val ownPaths =
+            file.declarations
+                .filterIsInstance<KtNamedDeclaration>()
+                .mapNotNull { it.name }
+                .mapNotNull { symbolIndex[if (filePackage.isEmpty()) it else "$filePackage.$it"] }
+                .toSet()
+
         val paths = linkedSetOf<String>()
         for (import in file.importDirectives) {
             val fqn = import.importedFqName ?: continue
@@ -396,7 +414,10 @@ class LuaFileTranspiler(
             // Symbol-index entries are library sources that have real output files.
             // They must always emit a require(), even if their FQN falls inside a
             // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
-            val indexedPath = symbolIndex[fqnStr]
+            // A member import (`import SomeObject.member`) is not itself indexed, so fall back to
+            // its containing class/object's file — requiring `SomeObject`, not the bogus path
+            // `SomeObject/member`.
+            val indexedPath = symbolIndex[fqnStr] ?: symbolIndex[fqnStr.substringBeforeLast('.')]
             if (indexedPath == null) {
                 // No library-source entry — apply skip-package filters.
                 // Both the always-on defaults and the caller-supplied packages are checked.
@@ -405,10 +426,47 @@ class LuaFileTranspiler(
                 ) continue
             }
             val path = indexedPath ?: requirePathFor(fqnStr)
-            if (path != "ktox-lib") paths.add(path)
+            // Exclude ktox-lib (always required first) and any self-require (e.g. a member import
+            // of this file's own object), which would be a circular no-op.
+            if (path != "ktox-lib" && path !in ownPaths) paths.add(path)
         }
+
+        // Same-package top-level declarations are referenced without an import directive in
+        // Kotlin, but each transpiled Lua file must still be required so its global table is
+        // defined before use.  Emit a require for every same-package project symbol that is
+        // actually referenced in this file (e.g. `WaveDefense.start()` from a sibling file in
+        // the same package).  Self-requires are excluded; ktox_require deduplicates and guards
+        // re-entry, so any incidental over-require is a harmless no-op.
+        val referencedNames =
+            PsiTreeUtil.collectElementsOfType(file, KtNameReferenceExpression::class.java)
+                .mapTo(mutableSetOf()) { it.getReferencedName() }
+        for ((fqn, indexedPath) in symbolIndex) {
+            if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
+            if (fqn.substringBeforeLast('.', "") != filePackage) continue
+            if (fqn.substringAfterLast('.') in referencedNames) paths.add(indexedPath)
+        }
+
         paths.forEach { writer.line("ktox_require(\"$it\")") }
         writer.line()
+    }
+
+    /**
+     * True if [simpleName] resolves (via this file's imports) to a type in a skip-require package — an
+     * external Dota type with no transpiled Lua output (e.g. `com.isycat.dota.types.lua.ApplyDamageOptions`).
+     * A constructor call to such a "struct" type must lower to a plain Lua table, not a `:new` call (there
+     * is no Lua class to call). Library-source types (in the symbol index) DO have output, so they return
+     * false.
+     */
+    fun isSkipRequireType(simpleName: String): Boolean {
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            val fqn = import.importedFqName?.asString() ?: continue
+            if (fqn.substringAfterLast('.') != simpleName) continue
+            if (symbolIndex[fqn] != null) return false
+            return defaultSkipRequirePackages.any { fqn.startsWith(it) } ||
+                skipRequirePackages.any { fqn.startsWith(it) }
+        }
+        return false
     }
 
     /**
@@ -769,17 +827,26 @@ class LuaFileTranspiler(
                 fqn == "kotlinx.datetime" || fqn.startsWith("kotlinx.datetime.") -> libs.add("ktox_datetime")
             }
         }
-        // Detect asSequence() usage via text scan (Kotlin sequences have no dedicated import).
-        // Using ".asSequence()" with the dot prefix avoids false positives from string literals.
-        // Also detect top-level sequence constructors.  Note: emptySequence<T>() has a type
-        // argument before the '(' so we scan for the bare name.
-        if (file.text.contains(".asSequence()") ||
-            file.text.contains("sequenceOf(") ||
-            file.text.contains("emptySequence") ||
-            file.text.contains("generateSequence(")
-        ) {
-            libs.add("ktox_sequence")
-        }
+        // Detect sequence usage by inspecting actual call expressions.  Kotlin sequences have
+        // no dedicated import, but a raw text scan would also match occurrences inside comments
+        // and string literals (e.g. a commented-out `sequenceOf(...)`), producing a spurious
+        // `ktox_require("ktox_sequence")`.  Walk the PSI for real calls instead.
+        val sequenceCallNames = setOf("asSequence", "sequenceOf", "emptySequence", "generateSequence")
+        val usesSequence =
+            PsiTreeUtil.collectElementsOfType(file, KtCallExpression::class.java).any { call ->
+                (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() in sequenceCallNames
+            }
+        if (usesSequence) libs.add("ktox_sequence")
+        // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max and the coerce* receiver extensions →
+        // ktox_math.min/max/clamp. Both are auto-imported (no import to key off), so detect their call
+        // form by walking the PSI, like sequences above.
+        val usesMathHelper =
+            PsiTreeUtil.collectElementsOfType(file, KtCallExpression::class.java).any { call ->
+                val n = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                (n in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS && call.lambdaArguments.isEmpty()) ||
+                    n in KotlinMetadata.COERCE_FUNCTIONS
+            }
+        if (usesMathHelper) libs.add("ktox_math")
         return libs
     }
 }

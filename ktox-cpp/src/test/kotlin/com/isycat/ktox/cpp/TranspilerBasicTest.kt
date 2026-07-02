@@ -468,4 +468,22 @@ class TranspilerBasicTest {
             """.trimIndent(),
         )
     }
+
+    @Test
+    fun `object literal becomes a designated initialiser`() {
+        val cpp = transpileSource(
+            """
+            interface Opts {
+                var count: Int
+            }
+
+            fun make(): Opts {
+                return object : Opts {
+                    override var count = 7
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "Opts{ .count = 7 }")
+    }
 }

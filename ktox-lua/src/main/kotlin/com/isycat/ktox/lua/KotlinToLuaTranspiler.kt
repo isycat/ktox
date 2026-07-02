@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KotlinParser
 import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
+import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
@@ -22,6 +23,12 @@ class KotlinToLuaTranspiler(
      * error message.  Set to `false` to restore the legacy runtime-error-call behaviour.
      */
     val failOnUnsupported: Boolean = true,
+    /**
+     * Target Lua language version. Selects how integer bitwise operators are emitted:
+     * [LuaVersion.LUA_5_1] (the default) uses the `bit` library (LuaJIT/Dota-safe), while
+     * [LuaVersion.LUA_5_3] uses native `&`/`|`/`~`/`<<`/`>>` operators. See [LuaVersion].
+     */
+    val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
 ) : KotlinParser(classpath) {
     /**
      * Transpile [sourceFile] and return the resulting Lua source as a string.
@@ -58,6 +65,7 @@ class KotlinToLuaTranspiler(
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
                 failOnUnsupported = failOnUnsupported,
+                luaVersion = luaVersion,
             ).transpile()
         }
 
@@ -89,6 +97,7 @@ class KotlinToLuaTranspiler(
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
                 failOnUnsupported = failOnUnsupported,
+                luaVersion = luaVersion,
             ).transpile()
         }
 
@@ -119,6 +128,7 @@ class KotlinToLuaTranspiler(
                 allParsedFiles,
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
                 failOnUnsupported = failOnUnsupported,
+                luaVersion = luaVersion,
             ).transpileWithMapping()
         }
 
@@ -151,6 +161,7 @@ class KotlinToLuaTranspiler(
                 allParsedFiles.toList(),
                 emitLuaLsAnnotations = emitLuaLsAnnotations,
                 failOnUnsupported = failOnUnsupported,
+                luaVersion = luaVersion,
             ).transpileWithMapping()
         }
 
@@ -233,6 +244,29 @@ class KotlinToLuaTranspiler(
                     }
                 }
             return found
+        }
+
+        /**
+         * Scans the fully-assembled [vscriptsDir] for `ktox_require("ktox_*")` references and
+         * copies any referenced runtime lib (`ktox_*.lua`) into [vscriptsDir] that is not already
+         * present.  Unlike the per-module runner step, this operates on the *combined* output of
+         * every module, so it catches runtime libs required only by a consumed module (e.g. a
+         * `:shared` `AddonInfo.lua` that uses `sequenceOf`).  Intended to be called once after the
+         * final addon assembly.  Returns the set of libs deployed.
+         */
+        fun deployRequiredRuntimeLibs(vscriptsDir: File): Set<String> {
+            val deployed = mutableSetOf<String>()
+            for (lib in detectDeployedRuntimeLibs(vscriptsDir)) {
+                val target = File(vscriptsDir, "$lib.lua")
+                if (target.exists()) continue
+                KotlinToLuaTranspiler::class.java.classLoader
+                    .getResourceAsStream("$lib.lua")
+                    ?.use { stream ->
+                        target.outputStream().use { out -> stream.copyTo(out) }
+                        deployed.add(lib)
+                    }
+            }
+            return deployed
         }
     }
 }

@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 
 /**
  * Transpiles Kotlin `object` declarations to JavaScript frozen singleton literals.
@@ -24,11 +25,14 @@ object JsObjectTranspiler : KtObjectTranspiler {
         val writer = context.writer as? JsWriter ?: return
         val name = element.name ?: return
 
-        writer.line("const $name = Object.freeze({")
+        // Freeze for immutability — UNLESS the object holds mutable state (a `var` property). Freezing a
+        // var makes it read-only, so `Obj.theVar = x` throws "Cannot assign to read only property".
+        val hasMutableState = element.declarations.filterIsInstance<KtProperty>().any { it.isVar }
+        writer.line(if (hasMutableState) "const $name = {" else "const $name = Object.freeze({")
         writer.indent()
         transpileObjectMembers(element, context)
         writer.dedent()
-        writer.line("});")
+        writer.line(if (hasMutableState) "};" else "});")
         writer.line()
     }
 }

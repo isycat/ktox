@@ -193,6 +193,29 @@ class TranspilerAnnotationTest {
     }
 
     @Test
+    fun `increment-decrement on a getter-setter property routes through the setter`() {
+        val lua =
+            transpileSource(
+                """
+                import com.isycat.ktox.annotations.NativeName
+                class Entity {
+                    @get:NativeName("GetHealth")
+                    @set:NativeName("SetHealth")
+                    var health: Int = 100
+                }
+                fun bump(e: Entity) {
+                    e.health++
+                    e.health--
+                }
+                """.trimIndent(),
+            )
+        // Must use the setter; `e:GetHealth() = e:GetHealth() + 1` is invalid Lua (assign to a call).
+        assertContains(lua, "e:SetHealth(e:GetHealth() + 1)")
+        assertContains(lua, "e:SetHealth(e:GetHealth() - 1)")
+        assertFalse(lua.contains("e:GetHealth() ="), "must not assign to the getter call:\n$lua")
+    }
+
+    @Test
     fun `get and set NativeName emit both getter and setter methods via core`() {
         val lua = transpileSource(
             """

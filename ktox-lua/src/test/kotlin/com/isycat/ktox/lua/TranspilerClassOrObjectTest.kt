@@ -124,6 +124,22 @@ class TranspilerClassOrObjectTest {
         )
     }
 
+    @Test
+    fun `object member referenced via string-template interpolation is qualified with the object`() {
+        val lua = transpileSource(
+            """
+            object Cfg {
+                const val NAME = "x"
+                fun greet(): String = "hi ${'$'}NAME!"
+            }
+            """.trimIndent(),
+        )
+        // `$NAME` inside the object must resolve to Cfg.NAME, not the nil global NAME — and NAME is a
+        // (non-null) String, so it needs no tostring (Lua `..` concatenates strings directly).
+        assertContains(lua, "Cfg.NAME")
+        assertFalse(lua.contains("tostring"), "a non-null String const needs no tostring, got:\n$lua")
+    }
+
     // ─── 2. Old KtClassTranspiler override (PSI + classpath) ─────────────────
 
     @Test

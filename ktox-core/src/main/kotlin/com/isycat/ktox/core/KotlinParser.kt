@@ -84,7 +84,16 @@ open class KotlinParser(
      * The file is read from disk on each call.  Callers that need to parse
      * the same file multiple times should cache the result themselves.
      */
-    fun parseFile(sourceFile: File): KtFile = psiFactory.createFile(sourceFile.absolutePath, sourceFile.readText())
+    fun parseFile(sourceFile: File): KtFile =
+        // Normalize line endings to `\n`. The Kotlin PSI lexer drops a declaration's leading
+        // annotations when the source uses Windows `\r\n` endings (the `\r` detaches the annotation
+        // from the following declaration's modifier list), which silently breaks @NativeName /
+        // @PanoramaView resolution for any CRLF source file. Line numbers are preserved (same count of
+        // `\n`), so source maps are unaffected.
+        psiFactory.createFile(
+            sourceFile.absolutePath,
+            sourceFile.readText().replace("\r\n", "\n").replace("\r", "\n"),
+        )
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],

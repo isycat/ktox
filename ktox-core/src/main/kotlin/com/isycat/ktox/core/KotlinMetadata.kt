@@ -110,6 +110,24 @@ object KotlinMetadata {
         )
 
     /**
+     * Scalar `kotlin.comparisons.minOf`/`maxOf` (`minOf(a, b)`, `minOf(a, b, c)`, …) mapped to their
+     * math min/max equivalent. These are auto-imported (no `import` directive to key off, unlike
+     * [KOTLIN_MATH_FUNCTIONS]), so the top-level no-lambda form is mapped unconditionally to the
+     * target language's variadic min/max (JS `Math.min`/`Math.max`, Lua `ktox_math.min`/`max`).
+     * The collection forms (`iterable.minOf { selector }`) are receiver calls handled elsewhere.
+     */
+    val SCALAR_MINMAX_FUNCTIONS: Map<String, String> =
+        mapOf("minOf" to "min", "maxOf" to "max")
+
+    /**
+     * `kotlin.ranges` numeric coercion *receiver* extensions (`x.coerceAtMost(hi)`, etc.), auto-imported
+     * like [SCALAR_MINMAX_FUNCTIONS]. Mapped to the target's math min/max/clamp (JS `Math.*`, Lua
+     * `ktox_math.*`). Value = the math op the receiver+args route to.
+     */
+    val COERCE_FUNCTIONS: Map<String, String> =
+        mapOf("coerceAtMost" to "min", "coerceAtLeast" to "max", "coerceIn" to "clamp")
+
+    /**
      * Maps Kotlin unary operator tokens to their method names.
      */
     val UNARY_OPERATOR_MAP: Map<String, String> =
@@ -317,6 +335,40 @@ object KotlinMetadata {
             "constrainOnce",
             "isNullOrEmpty",
             KotlinInfix.MATCHES,
+        )
+
+    /**
+     * Kotlin `MutableList`/`MutableCollection` in-place mutators. Like [ITERABLE_FUNCTIONS] these
+     * are routed by name to `ktox_<name>(receiver, args)` helpers, because a Lua list is a plain
+     * table with no methods — `list.add(x)` must lower to `ktox_add(list, x)`, not `list:add(x)`.
+     *
+     * Note `removeAt` takes a 0-based index (Kotlin) which the helper converts to Lua's 1-based.
+     */
+    val MUTABLE_COLLECTION_FUNCTIONS: Set<String> =
+        setOf(
+            "add",
+            "addAll",
+            "remove",
+            "removeAt",
+            "clear",
+        )
+
+    /**
+     * Simple names of the built-in types that the `ktox_<fn>` stdlib helpers operate on (collections,
+     * maps, sequences, strings, arrays). Used to disambiguate a stdlib call from a same-named member of
+     * a user class: `someList.add(x)` is the collection helper, but `tracker.add(x)` where `tracker` is
+     * a user class with its own `add` is a normal method call. A receiver of one of these types always
+     * routes through the helper; anything else that resolves to a class declaring the method does not.
+     */
+    val STDLIB_DISPATCH_TYPES: Set<String> =
+        setOf(
+            "String", "CharSequence", "Char",
+            "List", "MutableList", "ArrayList",
+            "Set", "MutableSet", "HashSet", "LinkedHashSet",
+            "Collection", "MutableCollection", "Iterable", "Sequence",
+            "Array", "IntArray", "LongArray", "FloatArray", "DoubleArray",
+            "ByteArray", "ShortArray", "BooleanArray", "CharArray",
+            "Map", "MutableMap", "HashMap", "LinkedHashMap",
         )
 
     /**

@@ -251,12 +251,14 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // Reference should be inlined as the literal value.
+        // Reference should be inlined as the literal value — a quoted JS string, matching the
+        // annotation's documented "string literal" semantics (and the Lua target / real event-name
+        // bindings such as "entity_killed"), not a bare identifier.
         assertContains(
             js,
             """
             function use() {
-                const fn = GameEvents.Subscribe;
+                const fn = "GameEvents.Subscribe";
             }
             """.trimIndent(),
         )

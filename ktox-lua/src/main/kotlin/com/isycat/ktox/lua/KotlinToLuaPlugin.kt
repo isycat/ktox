@@ -6,6 +6,7 @@ import com.isycat.ktox.lua.gradle.RunLuaTask
 import com.isycat.ktox.lua.gradle.RunLuaTestsTask
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
+import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.file.DirectoryProperty
@@ -36,6 +37,9 @@ class KotlinToLuaPlugin : Plugin<Project> {
         // Default Lua test directory.
         extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/test/lua"))
 
+        // Default to Lua 5.1 (LuaJIT/Dota-safe bitwise via the `bit` library).
+        extension.luaVersion.convention(LuaVersion.LUA_5_1)
+
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
             KtoxPluginSupport.wireSourceDirectories(project, task)
             task.outputDirectory.convention(extension.outputDirectory)
@@ -47,6 +51,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.failOnUnsupported.convention(extension.failOnUnsupported)
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
+            task.luaVersion.convention(extension.luaVersion)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, KotlinToLuaPlugin::class.java)
@@ -141,6 +146,17 @@ abstract class KotlinToLuaExtension : KtoxTranspileExtension() {
      * Defaults to [com.isycat.ktox.lua.transpiler.LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES].
      */
     abstract val skipRequirePackages: SetProperty<String>
+
+    /**
+     * Target Lua language version, which selects how integer bitwise operators are emitted.
+     * Defaults to [LuaVersion.LUA_5_1] (the `bit` library form that loads under LuaJIT/Dota and
+     * LuaBitOp). Set to [LuaVersion.LUA_5_3] only when targeting a true Lua 5.3+ runtime, where
+     * native `&`/`|`/`~`/`<<`/`>>` operators are used instead:
+     * ```kotlin
+     * kotlinToLua { luaVersion = LuaVersion.LUA_5_3 }
+     * ```
+     */
+    abstract val luaVersion: Property<LuaVersion>
 
     /**
      * When `true` (the default), the `ktox-lib.lua` runtime support file is

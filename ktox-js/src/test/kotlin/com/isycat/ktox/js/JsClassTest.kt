@@ -46,7 +46,7 @@ class JsClassTest {
                     this.count = count;
                 }
                 increment() {
-                    count++;
+                    this.count++;
                 }
             }
             """.trimIndent(),
@@ -134,6 +134,58 @@ class JsClassTest {
     }
 
     @Test
+    fun `val x = x reads the member, not the local being declared`() {
+        // The `val tag` does not shadow the `tag` in its own initializer — that reads the member (this.tag).
+        val js = transpileSource(
+            """
+            class Holder {
+                val tag = "member"
+                fun describe(): String {
+                    val tag = tag
+                    return tag
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "const tag = this.tag;")
+    }
+
+    @Test
+    fun `a local function shadows a member property of the same name`() {
+        // A local `fun tag()` shadows the member `val tag`, so the bare call must resolve to the local
+        // function, not `this.tag()` (which would call a String).
+        val js = transpileSource(
+            """
+            class Holder {
+                val tag = "member"
+                fun run(): String {
+                    fun tag(): String { return "local" }
+                    return tag()
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "return tag();")
+    }
+
+    @Test
+    fun `body property referenced in a method is this-qualified`() {
+        // A bare reference to a class body property inside a method must become `this.prop` — a bare
+        // identifier would be a ReferenceError at runtime.
+        val js = transpileSource(
+            """
+            class Holder {
+                val potato = "potato"
+                fun describe(): String {
+                    return "got " + potato
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "this.potato")
+    }
+
+    @Test
     fun `class with body properties and methods`() {
         val js = transpileSource(
             """
@@ -152,7 +204,7 @@ class JsClassTest {
                     this.name = name;
                 }
                 greet() {
-                    return "Hello, " + name;
+                    return "Hello, " + this.name;
                 }
             }
             """.trimIndent(),

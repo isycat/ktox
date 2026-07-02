@@ -1,5 +1,6 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.metadata.jvm.deserialization.JvmProtoBufUtil
 import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
@@ -9,6 +10,7 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import java.lang.reflect.AnnotatedElement
 import java.lang.reflect.Method
 import java.net.URLClassLoader
@@ -16,6 +18,7 @@ import java.util.Optional
 import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 import kotlin.reflect.KClass
+import kotlin.reflect.full.functions
 import java.io.File as JFile
 
 private const val NATIVE_NAME = "NativeName"
@@ -211,7 +214,12 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
                 }
             }.getOrNull()
         if (realGetter != null) {
-            realGetter.nativeName()?.let { return it }
+            // A `@get:NativeName` on a top-level `val` names an external no-arg getter FUNCTION (e.g.
+            // `GetWorldMinX`, `GetMapName`), so READING the property is a call. Emit it with `()` — the
+            // transpiler's function-getter convention — unless the name already carries them. (A
+            // property-level `@NativeName`, handled via `$annotations` below, names a bare value/object
+            // like `CDOTA_CustomUIManager` and is left as-is.)
+            realGetter.nativeName()?.let { return if (it.contains('(')) it else "$it()" }
 
             // Also check the Kotlin synthetic $annotations method (generated when
             // @NativeName is placed on the property without a use-site target, which
@@ -325,7 +333,66 @@ internal fun classpathClassesForPackage(
  * Use this wherever you need the JVM class that holds `@NativeName` members
  * for a receiver whose import might be a top-level val/var.
  */
-fun forNameOrPropertyType(fqn: String): Class<*>? = forName(fqn) ?: resolveTopLevelPropertyClass(fqn)
+fun forNameOrPropertyType(fqn: String): Class<*>? =
+    forName(fqn)
+        ?: resolveTopLevelPropertyClass(fqn)
+        // A Kotlin typealias has no JVM class of its own; expand it to its underlying class so the
+        // real class (and its @NativeName members) can be reflected. dota-panorama-types re-exports
+        // the DSL panel types this way (`typealias Panel = com.isycat.ktox.panorama.dsl.Panel`).
+        ?: expandTypeAlias(fqn)?.let { forName(it) }
+
+/** Cache for [expandTypeAlias], keyed by the typealias FQN. */
+private val typeAliasExpansionCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+
+/**
+ * Expands a Kotlin **typealias** [fqn] to the fully-qualified name of its underlying class by reading
+ * the Kotlin `@Metadata` of the file facades in the typealias's package. A typealias has no JVM class
+ * representation, so [forName] returns `null` for it; without expansion, a receiver explicitly typed
+ * as the alias (or a value inferred from a function returning it) cannot be reflected and its
+ * `@NativeName` members fall back to the raw Kotlin name (e.g. `addClass` instead of `AddClass`).
+ *
+ * Uses the low-level metadata reader bundled in kotlin-compiler-embeddable (available on the worker
+ * classpath), so it adds no new runtime dependency. Returns `null` when [fqn] is not a resolvable
+ * typealias, or on any reflection/metadata failure (callers then keep the original FQN).
+ */
+fun expandTypeAlias(fqn: String): String? {
+    typeAliasExpansionCache[fqn]?.let { return it.orElse(null) }
+    val result =
+        try {
+            expandTypeAliasUncached(fqn)
+        } catch (_: Throwable) {
+            null
+        }
+    typeAliasExpansionCache[fqn] = Optional.ofNullable(result)
+    return result
+}
+
+private fun expandTypeAliasUncached(fqn: String): String? {
+    val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
+    val simpleName = fqn.substringAfterLast('.')
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = cl as? URLClassLoader ?: return null
+
+    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        // Package-level typealiases are compiled into file-facade classes (named `<File>Kt`).
+        if (!className.endsWith("Kt")) continue
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+        val metadata = candidate.getAnnotation(Metadata::class.java) ?: continue
+        // kind 2 = file facade, 5 = multifile class part — both can carry package-level typealiases.
+        if (metadata.kind != 2 && metadata.kind != 5) continue
+        val expanded =
+            runCatching {
+                val (nameResolver, proto) =
+                    JvmProtoBufUtil.readPackageDataFrom(metadata.data1, metadata.data2)
+                proto.typeAliasList
+                    .firstOrNull { nameResolver.getString(it.name) == simpleName }
+                    ?.takeIf { it.expandedType.hasClassName() }
+                    ?.let { nameResolver.getQualifiedClassName(it.expandedType.className).replace('/', '.') }
+            }.getOrNull()
+        if (expanded != null) return expanded
+    }
+    return null
+}
 
 /**
  * Holds information about how a property should be accessed in the target language.
@@ -365,6 +432,92 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
         return stringArgument(entry, 0)
     }
     return null
+}
+
+/**
+ * For an `override` function that carries no own `@NativeName`, resolves the `@NativeName` of the method it
+ * overrides by walking the enclosing class's supertypes on the classpath. Lets a custom subclass override an
+ * engine hook (`override fun onSpellStart()`) and still emit the engine name (`OnSpellStart`) without
+ * repeating the annotation — the property analog of [com.isycat.ktox.core.KtExpressionTranspiler]'s inherited
+ * member handling. Returns `null` when this is not an override, has no enclosing class, or the overridden
+ * method is not `@NativeName`-annotated.
+ */
+fun org.jetbrains.kotlin.psi.KtNamedFunction.resolveInheritedNativeName(
+    resolveSource: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject?,
+): String? {
+    if (!hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return null
+    val fname = name ?: return null
+    val owner = containingClassOrObject ?: return null
+    // Class.getMethods() includes inherited public methods, so an annotation on a grand-supertype is found
+    // too. A method @NativeName never contains '(' (only property getters do), so no filtering needed.
+    return owner
+        .collectClasspathSupertypes(resolveSource)
+        .firstNotNullOfOrNull { cls -> cls.methods.firstOrNull { it.name == fname }?.nativeName() }
+}
+
+/**
+ * Returns every classpath [Class] reachable from [this] class's supertype chain, following a SOURCE-defined
+ * intermediate base through its PSI (via [resolveSource], which finds a class declaration by simple name across
+ * the source set) so that `class X : MySourceBase` where `MySourceBase : ModifierLua` still reaches the
+ * classpath `ModifierLua`. A classpath supertype is added directly (its `getMethods()`/`isAssignableFrom`
+ * already cover its own ancestors, so it is not recursed into); a supertype that does not resolve on the
+ * classpath is assumed source-defined and recursed through. Deduped by resolved name; cycle-safe.
+ */
+fun org.jetbrains.kotlin.psi.KtClassOrObject.collectClasspathSupertypes(
+    resolveSource: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject?,
+): List<Class<*>> {
+    val result = mutableListOf<Class<*>>()
+    val seen = mutableSetOf<String>()
+
+    fun visit(cls: org.jetbrains.kotlin.psi.KtClassOrObject) {
+        for (entry in cls.superTypeListEntries) {
+            val name =
+                entry.typeReference
+                    ?.typeElement
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?.trimEnd('?') ?: continue
+            val fqn = resolveFqn(name, cls.containingKtFile) ?: name
+            if (!seen.add(fqn)) continue
+            // forNameOrPropertyType (not forName) so a typealias supertype (e.g. the Panorama `Panel` alias)
+            // is expanded to its real class. A type that resolves to nothing is assumed source-defined.
+            val c = forNameOrPropertyType(fqn)
+            if (c != null) result.add(c) else resolveSource(name)?.let { visit(it) }
+        }
+    }
+    visit(this)
+    return result
+}
+
+/**
+ * For an `override` property that carries no own `@get:`/`@set:NativeName`, resolves the `@NativeName` on the
+ * overridden accessor by walking the enclosing class's supertypes on the classpath. Lets a custom subclass
+ * override an engine getter/setter property (`override val isHidden get() = true`) and still emit the engine
+ * accessor name (`IsHidden`) — the property analog of [resolveInheritedNativeName]. [useSiteTarget] is `"get"`
+ * or `"set"`. Returns `null` unless this is an override whose overridden accessor is `@NativeName`-annotated
+ * (a plain inherited field returns `null`, so it stays a normal field, not a getter/setter call).
+ */
+fun org.jetbrains.kotlin.psi.KtProperty.resolveInheritedAccessorNativeName(
+    useSiteTarget: String,
+    resolveSource: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject?,
+): String? {
+    if (!hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return null
+    val pname = name ?: return null
+    val cap = pname.replaceFirstChar { it.uppercaseChar() }
+    val accessorNames =
+        if (useSiteTarget == "set") {
+            listOf("set$cap")
+        } else {
+            // Kotlin's JVM getter is `getX`, except a boolean `isX` property whose getter keeps the `isX` name.
+            val isName =
+                if (pname.startsWith("is") && pname.length > 2 && pname[2].isUpperCase()) pname else "is$cap"
+            listOf("get$cap", isName)
+        }
+    val owner = containingClassOrObject ?: return null
+    return owner.collectClasspathSupertypes(resolveSource).firstNotNullOfOrNull { cls ->
+        accessorNames.firstNotNullOfOrNull { an -> cls.methods.firstOrNull { it.name == an }?.nativeName() }
+    }
 }
 
 /**
@@ -526,7 +679,8 @@ private fun resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn: Str
             runCatching {
                 candidate.methods.firstOrNull { m ->
                     m.name == getterName &&
-                        java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) &&
                         m.parameterCount == 0
                 }
             }.getOrNull()
@@ -537,7 +691,8 @@ private fun resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn: Str
                 runCatching {
                     candidate.declaredMethods.firstOrNull { m ->
                         m.name == annotationsMethodName &&
-                            java.lang.reflect.Modifier.isStatic(m.modifiers)
+                            java.lang.reflect.Modifier
+                                .isStatic(m.modifiers)
                     }
                 }.getOrNull()
             annotationsMethod?.replaceReferencesWithLiteralFromReflection()?.let { return it }
@@ -570,11 +725,89 @@ fun resolveTopLevelPropertyReplaceReferencesWithLiteralByShortName(
  * [className] is the FQN of the class, [memberName] is the name of the
  * function or property.
  */
+
+/**
+ * Orders [candidates] (methods sharing a name) best-match-first for a call with the given argument
+ * types [argTypeFqns] (a `null` entry = an argument whose type couldn't be resolved → neutral). Used so
+ * the transpiler picks the OVERLOAD matching the call site, then reads that overload's `@NativeName`.
+ */
+private fun orderOverloadsByArgMatch(
+    candidates: List<java.lang.reflect.Method>,
+    argTypeFqns: List<String?>,
+): List<java.lang.reflect.Method> = candidates.sortedByDescending { overloadMatchScore(it, argTypeFqns) }
+
+private fun overloadMatchScore(
+    method: java.lang.reflect.Method,
+    argTypeFqns: List<String?>,
+): Int {
+    val params = method.parameterTypes
+    // Exact arity is strongly preferred; a known param/arg type mismatch all but disqualifies the overload.
+    var score =
+        if (params.size ==
+            argTypeFqns.size
+        ) {
+            100
+        } else {
+            -50 * kotlin.math.abs(params.size - argTypeFqns.size)
+        }
+    for (i in 0 until minOf(params.size, argTypeFqns.size)) {
+        val argFqn = argTypeFqns[i] ?: continue
+        score += if (argMatchesParam(params[i], argFqn)) 10 else -1000
+    }
+    return score
+}
+
+/** True when an argument of Kotlin type [argFqn] is assignable to JVM parameter type [paramType]. */
+private fun argMatchesParam(
+    paramType: Class<*>,
+    argFqn: String,
+): Boolean {
+    val argClass = kotlinFqnToClass(argFqn) ?: return false
+    return boxedType(paramType).isAssignableFrom(argClass)
+}
+
+/** Maps a Kotlin (or already-JVM) type FQN to its boxed JVM [Class], or `null` if unresolvable. */
+private fun kotlinFqnToClass(fqn: String): Class<*>? =
+    when (val f = fqn.trimEnd('?')) {
+        "kotlin.String", "java.lang.String" -> String::class.java
+        "kotlin.Int", "java.lang.Integer" -> Integer::class.java
+        "kotlin.Long", "java.lang.Long" -> java.lang.Long::class.java
+        "kotlin.Short" -> java.lang.Short::class.java
+        "kotlin.Byte" -> java.lang.Byte::class.java
+        "kotlin.Double", "java.lang.Double" -> java.lang.Double::class.java
+        "kotlin.Float", "java.lang.Float" -> java.lang.Float::class.java
+        "kotlin.Boolean", "java.lang.Boolean" -> java.lang.Boolean::class.java
+        "kotlin.Char" -> Character::class.java
+        "kotlin.Any" -> Any::class.java
+        "kotlin.reflect.KClass" -> kotlin.reflect.KClass::class.java
+        else -> forName(f)
+    }
+
+/** Boxes a primitive [Class] so `isAssignableFrom` works against reference argument classes. */
+private fun boxedType(c: Class<*>): Class<*> =
+    when (c) {
+        Integer.TYPE -> Integer::class.java
+        java.lang.Long.TYPE -> java.lang.Long::class.java
+        java.lang.Short.TYPE -> java.lang.Short::class.java
+        java.lang.Byte.TYPE -> java.lang.Byte::class.java
+        java.lang.Double.TYPE -> java.lang.Double::class.java
+        java.lang.Float.TYPE -> java.lang.Float::class.java
+        java.lang.Boolean.TYPE -> java.lang.Boolean::class.java
+        Character.TYPE -> Character::class.java
+        else -> c
+    }
+
 fun resolveNativeNameFromClasspath(
     className: String,
     memberName: String? = null,
     useSiteTarget: String? = null,
+    argTypeFqns: List<String?>? = null,
 ): String? {
+    // Overload selection depends on the call's argument types, so it can't share the by-name cache.
+    // It is also comparatively rare (only when >1 method shares the name), so computing it uncached is fine.
+    if (argTypeFqns != null) {
+        return resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget, argTypeFqns)
+    }
     val key = Triple(className, memberName, useSiteTarget)
     val cached = resolveNativeNameFromClasspathCache[key]
     if (cached != null) return cached.orElse(null)
@@ -587,6 +820,7 @@ private fun resolveNativeNameFromClasspathUncached(
     className: String,
     memberName: String? = null,
     useSiteTarget: String? = null,
+    argTypeFqns: List<String?>? = null,
 ): String? {
     // forNameOrPropertyType handles both direct classes AND top-level properties
     // (e.g. `val HeroList: CScriptHeroList` compiled to ApiKt.getHeroList()).
@@ -604,24 +838,42 @@ private fun resolveNativeNameFromClasspathUncached(
         // Try as a method — also handles Kotlin value class parameter name mangling,
         // where methods with value class parameters get a "-HASH" suffix
         // (e.g. `fun foo(p: PlayerID)` → `foo-A9Ka7jM`).
-        val methods = clazz.methods
-        for (method in methods) {
-            if (method.name == memberName || method.name.startsWith("$memberName-")) {
+        //
+        // Skip when resolving a property WRITE: an `isFoo` property's getter is named `isFoo`
+        // (== memberName), and reflection's nativeName ignores the use-site target, so the getter would
+        // wrongly answer the write with its own @NativeName. The setter block below resolves writes.
+        if (useSiteTarget != "set") {
+            val named =
+                clazz.methods.filter { it.name == memberName || it.name.startsWith("$memberName-") }
+            // Overload selection: when several methods share the name, pick the one whose parameter types
+            // match the call's argument types ([argTypeFqns]); otherwise fall back to declaration order
+            // (the historic single-overload behaviour). Then read the chosen overload's @NativeName.
+            val ordered =
+                if (argTypeFqns != null && named.size > 1) {
+                    orderOverloadsByArgMatch(named, argTypeFqns)
+                } else {
+                    named
+                }
+            for (method in ordered) {
                 method.nativeName(useSiteTarget)?.let { return it }
             }
         }
 
-        // Try as a property (getter/setter)
+        // Try as a property (getter/setter). Each name is matched both exactly AND with a trailing
+        // "-HASH": a getter returning — or a setter taking — a Kotlin value class is name-mangled
+        // (e.g. `val entityIndex: EntityIndex` → `getEntityIndex-A9Ka7jM()`), so an exact match alone
+        // misses it and the property falls back to a bare (undefined) field access.
         if (useSiteTarget == "get") {
             val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods
-                .find { it.name == getterName }
+                .find { it.name == getterName || it.name.startsWith("$getterName-") }
                 ?.nativeName(useSiteTarget)
                 ?.let { return it }
             // Kotlin Boolean properties use `isXxx()` not `getXxx()` as the JVM getter name.
             // Also handles properties whose name already starts with "is" (e.g. `isAlive` → `isAlive()`).
             val isGetterName =
-                if (memberName.startsWith("is") && memberName.length > 2 &&
+                if (memberName.startsWith("is") &&
+                    memberName.length > 2 &&
                     memberName[2].isUpperCase()
                 ) {
                     memberName
@@ -629,15 +881,23 @@ private fun resolveNativeNameFromClasspathUncached(
                     "is" + memberName.replaceFirstChar { it.uppercase() }
                 }
             clazz.methods
-                .find { it.name == isGetterName }
+                .find { it.name == isGetterName || it.name.startsWith("$isGetterName-") }
                 ?.nativeName(useSiteTarget)
                 ?.let { return it }
         } else if (useSiteTarget == "set") {
-            val setterName = "set" + memberName.replaceFirstChar { it.uppercase() }
-            clazz.methods
-                .find { it.name == setterName }
-                ?.nativeName(useSiteTarget)
-                ?.let { return it }
+            val setterNames = mutableListOf("set" + memberName.replaceFirstChar { it.uppercase() })
+            // A Kotlin `var isFoo: Boolean` compiles its setter as `setFoo` — the `is` prefix is
+            // dropped (only the getter keeps it). Without this, `isHeroRespawnEnabled = x` failed to
+            // find `setHeroRespawnEnabled` and fell back to the getter name.
+            if (memberName.startsWith("is") && memberName.length > 2 && memberName[2].isUpperCase()) {
+                setterNames.add("set" + memberName.substring(2))
+            }
+            for (setterName in setterNames) {
+                clazz.methods
+                    .find { it.name == setterName || it.name.startsWith("$setterName-") }
+                    ?.nativeName(useSiteTarget)
+                    ?.let { return it }
+            }
         }
 
         // Fallback: check the field if it's a property
@@ -648,10 +908,85 @@ private fun resolveNativeNameFromClasspathUncached(
             // ignore
         }
 
+        // Kotlin stores a property-targeted annotation written with NO use-site (the common
+        // `@NativeName("OrderType") var orderType` on an interface) on a synthetic
+        // `<getter>$annotations()` method — not on the getter/setter/field — so it is invisible to the
+        // checks above. Read it from that carrier so interface `var`s resolve from the classpath.
+        val cap = memberName.replaceFirstChar { it.uppercase() }
+        for (carrier in listOf("get$cap\$annotations", "is$cap\$annotations", "$memberName\$annotations")) {
+            clazz.methods
+                .find { it.name == carrier }
+                ?.nativeName()
+                ?.let { return it }
+        }
+
+        // Abstract interface properties keep their property-level @NativeName ONLY in Kotlin
+        // @Metadata — no `$annotations` carrier method is generated and it is not placed on the
+        // getter, so every reflection path above misses it (e.g. `PrepareUnitOrdersArgument.orderType`
+        // → "OrderType"). kotlin-reflect reconstructs annotations from @Metadata, so read it from there.
+        runCatching {
+            clazz.kotlin.members
+                .firstOrNull { it.name == memberName }
+                ?.annotations
+                ?.firstOrNull { it.annotationClass.qualifiedName == NATIVE_NAME_FQN }
+                ?.let { ann ->
+                    ann.annotationClass.java
+                        .getMethod("value")
+                        .invoke(ann) as? String
+                }
+        }.getOrNull()?.let { return it }
+
         null
     } catch (_: Throwable) {
         null
     }
+}
+
+/**
+ * When [className] resolves to an enum on the classpath and [entryName] is one of its
+ * constants, returns the bare target symbol the entry maps to:
+ *
+ * - the entry's own `@NativeName` if present (e.g. `DOTATeam.BADGUYS` → `DOTA_TEAM_BADGUYS`); else
+ * - the entry's name when the **enum type itself** carries a `@NativeName` — a native/external
+ *   enum whose constants are bare target globals even when the constant name already matches the
+ *   global (e.g. `ParticleAttachment.PATTACH_ABSORIGIN_FOLLOW` → `PATTACH_ABSORIGIN_FOLLOW`).
+ *
+ * Returns `null` for non-enums, non-constant members, or an enum that is **not** itself
+ * `@NativeName`-annotated (i.e. a ktox-transpiled enum rendered as a table — its entries are
+ * accessed as table fields, not bare globals).
+ *
+ * The type is always known at compile time; this resolves it from the compiled enum on the
+ * classpath, which is how every Dota/ktox enum reaches a consuming project (Maven Central).
+ */
+fun resolveEnumEntryNativeName(
+    className: String,
+    entryName: String,
+): String? {
+    val clazz = forNameOrPropertyType(className) ?: return null
+    if (!clazz.isEnum) return null
+    return try {
+        val field = clazz.getDeclaredField(entryName)
+        if (!field.isEnumConstant) return null
+        field.nativeName(null)?.let { return it }
+        if (clazz.nativeName(null) != null) entryName else null
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+/**
+ * Returns the `@NativeName` of the enum **type** [className] (e.g. `DotaDefaultUIElement` →
+ * `DotaDefaultUIElement_t`), or `null` if it is not a `@NativeName`-annotated enum.
+ *
+ * Lua renders native enum constants as bare globals (`DOTA_DEFAULT_UI_TOP_HEROES`), but
+ * Panorama JS accesses them as members of the engine-provided enum object
+ * (`DotaDefaultUIElement_t.DOTA_DEFAULT_UI_TOP_HEROES`); the JS transpiler combines this with
+ * [resolveEnumEntryNativeName] to build that qualified reference.
+ */
+fun resolveEnumClassNativeName(className: String): String? {
+    val clazz = forNameOrPropertyType(className) ?: return null
+    if (!clazz.isEnum) return null
+    return clazz.nativeName(null)
 }
 
 /**
@@ -676,7 +1011,11 @@ private fun resolveExtensionNativeNameInKtClass(
     val clazz = runCatching { Class.forName(ktClassName, false, cl) }.getOrNull() ?: return null
     for (method in clazz.declaredMethods) {
         if (method.name != methodName && !method.name.startsWith("$methodName-")) continue
-        if (!java.lang.reflect.Modifier.isStatic(method.modifiers)) continue
+        if (!java.lang.reflect.Modifier
+                .isStatic(method.modifiers)
+        ) {
+            continue
+        }
         val params = method.parameterTypes
         if (params.isEmpty()) continue
         // Nullable receiver types share the same JVM erasure as the non-nullable type.
@@ -793,6 +1132,112 @@ fun isValueClassOrTypealias(
     return result
 }
 
+/** Cache for [valueClassUnderlyingProperty], keyed by FQN. */
+private val valueClassUnderlyingPropertyCache: ConcurrentHashMap<String, Optional<String>> =
+    ConcurrentHashMap()
+
+/**
+ * If [fqn] is a compiled Kotlin `@JvmInline value class`, returns the name of its single underlying
+ * property — the constructor's sole parameter / backing field (e.g. `EntityIndex` → `"value"`).
+ * Returns `null` for anything that is not such a value class.
+ *
+ * ktox erases a value class to its underlying value, so reading that one property off a value-class
+ * receiver is the identity (`entityIndex.value` *is* `entityIndex`); language modules use this to
+ * drop the property access instead of emitting `.value`, which would be undefined at runtime.
+ */
+fun valueClassUnderlyingProperty(fqn: String): String? {
+    valueClassUnderlyingPropertyCache[fqn]?.let { return it.orElse(null) }
+    val result =
+        try {
+            val cls = forName(fqn)
+            // A @JvmInline value class compiles with a static `constructor-impl`; its sole instance
+            // field is the underlying value (computed properties add getters, not instance fields).
+            if (cls != null &&
+                cls.methods.any { m ->
+                    m.name == "constructor-impl" &&
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers)
+                }
+            ) {
+                cls.declaredFields
+                    .firstOrNull { f ->
+                        !java.lang.reflect.Modifier
+                            .isStatic(f.modifiers)
+                    }?.name
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    valueClassUnderlyingPropertyCache[fqn] = Optional.ofNullable(result)
+    return result
+}
+
+/**
+ * True if [fqn] is an enum whose constants are bare-global `@NativeName`s (e.g. `DotaAbilityBehavior` —
+ * `NO_TARGET` → the global `DOTA_ABILITY_BEHAVIOR_NO_TARGET`, which already IS its numeric value). For such
+ * enums, reading the synthetic `value` property off a constant is the identity (the constant *is* the
+ * value); a language module drops the `.value` access rather than emitting a non-existent `GetValue`.
+ */
+fun isBareGlobalEnum(fqn: String): Boolean {
+    val clazz = forNameOrPropertyType(fqn) ?: return false
+    if (!clazz.isEnum) return false
+    if (clazz.nativeName(null) != null) return true
+    return runCatching {
+        clazz.enumConstants?.any { c ->
+            clazz.getField((c as Enum<*>).name).nativeName(null) != null
+        }
+    }.getOrNull() ?: false
+}
+
+/**
+ * For a compiled property with a resolved `@NativeName`, reports whether it is a METHOD ACCESSOR
+ * (`@get:`/`@set:NativeName` on the getter/setter — accessed via a call, e.g. `obj.GetX()` / `obj.SetX(v)`)
+ * versus a bare property-level `@NativeName` (a plain rename: the annotation lives only on the synthetic
+ * `…$annotations` carrier, so the property is read/assigned as a field — `obj.x` / `obj.x = v`).
+ *
+ * Distinguished by whether the actual getter/setter JVM method carries the annotation: `@get:`/`@set:`
+ * put it on the method; a bare `@NativeName` does not (it goes on the carrier). Used so an assignment to a
+ * bare-`@NativeName` classpath property emits a field assignment instead of a (wrong) setter call.
+ *
+ * Conservatively returns `true` (the existing call form) when [className] is unknown or unresolvable.
+ */
+fun classpathPropertyHasAccessorNativeName(
+    className: String?,
+    memberName: String,
+    target: String,
+): Boolean {
+    if (className == null) return true
+    val clazz =
+        try {
+            forNameOrPropertyType(className)
+        } catch (_: Throwable) {
+            null
+        } ?: return true
+    val cap = memberName.replaceFirstChar { it.uppercase() }
+    val isPrefixed = memberName.startsWith("is") && memberName.length > 2 && memberName[2].isUpperCase()
+    val accessorNames =
+        if (target == "set") {
+            buildList {
+                add("set$cap")
+                if (isPrefixed) add("set" + memberName.substring(2))
+            }
+        } else {
+            buildList {
+                add("get$cap")
+                add(if (isPrefixed) memberName else "is$cap")
+            }
+        }
+    return try {
+        clazz.methods.any { m ->
+            accessorNames.any { m.name == it || m.name.startsWith("$it-") } && m.nativeName() != null
+        }
+    } catch (_: Throwable) {
+        true
+    }
+}
+
 /**
  * Resolves the canonical class name of the return type for method [methodName] on
  * the compiled class [className] via classpath reflection.
@@ -804,6 +1249,26 @@ fun isValueClassOrTypealias(
  * Returns `null` when the class or method cannot be found, or when the return
  * type is `void` or `Object` (too generic to be useful for type inference).
  */
+
+/**
+ * Resolves the type of a (usually static) FIELD [fieldName] on [className] from the classpath — e.g. a
+ * Kotlin `const val` in an `object`, which compiles to a `public static final` field with NO getter, so
+ * [resolveMethodReturnTypeFromClasspath] (getter/method-only) can't see it. Returns the field type's
+ * canonical name (a JVM primitive like `int` for a `const val Int`), or null.
+ */
+fun resolveFieldTypeFromClasspath(
+    className: String,
+    fieldName: String,
+): String? {
+    val clazz = forNameOrPropertyType(className) ?: return null
+    return runCatching {
+        clazz.fields
+            .firstOrNull { it.name == fieldName }
+            ?.type
+            ?.let { it.canonicalName ?: it.name }
+    }.getOrNull()
+}
+
 fun resolveMethodReturnTypeFromClasspath(
     className: String,
     methodName: String,
@@ -823,6 +1288,21 @@ private fun resolveMethodReturnTypeFromClasspathUncached(
     // forNameOrPropertyType handles both direct classes AND top-level properties.
     val clazz = forNameOrPropertyType(className) ?: return null
     return try {
+        // Prefer Kotlin reflection: a value-class return type (e.g. EntityIndex) is erased to its
+        // underlying primitive in the JVM method signature, so `method.returnType` would report `int`.
+        // Kotlin reflection preserves it, so a local inferred from such a call — e.g.
+        // `val hero = Players.getLocalPlayerPortraitUnit()` — is correctly typed EntityIndex (which is
+        // what lets `hero.value` lower to identity). Falls through to JVM reflection on any failure.
+        runCatching {
+            clazz.kotlin
+                .functions
+                .firstOrNull { it.name == methodName }
+                ?.returnType
+                ?.classifier as? kotlin.reflect.KClass<*>
+        }.getOrNull()?.qualifiedName?.let { kotlinReturn ->
+            if (kotlinReturn != "kotlin.Unit" && kotlinReturn != "kotlin.Any") return kotlinReturn
+        }
+
         // Match exact name OR the value-class-mangled name (e.g. `getPlayer-A9Ka7jM`).
         val method =
             clazz.methods.firstOrNull { it.name == methodName || it.name.startsWith("$methodName-") }
@@ -863,7 +1343,8 @@ fun resolveExtensionMethodReturnTypeFromPackage(
         val method =
             candidate.methods.firstOrNull { m ->
                 m.name == methodName &&
-                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    java.lang.reflect.Modifier
+                        .isStatic(m.modifiers) &&
                     m.parameterCount >= 1 &&
                     m.parameterTypes[0].isAssignableFrom(receiverClass)
             } ?: continue
@@ -875,6 +1356,216 @@ fun resolveExtensionMethodReturnTypeFromPackage(
 }
 
 /**
+ * True when [packageName] contains a **static** method named [methodName] whose first parameter's
+ * type has simple name [receiverSimpleName].
+ *
+ * This is the receiver-FQN-free counterpart to [resolveExtensionMethodReturnTypeFromPackage]: it
+ * exists because an array-access receiver type is frequently only known by its simple name (e.g.
+ * `DollarStatic`, resolved from an imported top-level property whose own type class is never
+ * imported into the calling file), so `forName` on a reconstructed FQN would fail. Matching on the
+ * first parameter's simple name sidesteps that — enough to decide *that* a user `operator get` /
+ * `invoke` extension exists for the receiver.
+ */
+fun hasStaticExtensionMethodInPackage(
+    packageName: String,
+    methodName: String,
+    receiverSimpleName: String,
+): Boolean {
+    // Mirror the classloader resolution of the @NativeName extension fallback in [resolveNativeName]:
+    // during a Gradle worker transpile `transpilerClassLoader` is sometimes unset, in which case the
+    // worker's context classloader (also a URLClassLoader) carries the dependency jars.
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+    val urlClassLoader = cl as? URLClassLoader ?: return false
+    val receiver = receiverSimpleName.trimEnd('?').substringAfterLast('.')
+    for (className in classpathClassesForPackage(urlClassLoader, packageName)) {
+        val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+        val found =
+            candidate.methods.any { m ->
+                m.name == methodName &&
+                    java.lang.reflect.Modifier
+                        .isStatic(m.modifiers) &&
+                    m.parameterCount >= 1 &&
+                    m.parameterTypes[0].simpleName == receiver
+            }
+        if (found) return true
+    }
+    return false
+}
+
+/**
+ * Returns a [URLClassLoader] whose URLs can be enumerated for package scanning (via
+ * [classpathClassesForPackage]). When [cl] already is a [URLClassLoader] it is returned as-is. Otherwise
+ * — notably the JDK 9+ application class loader (`AppClassLoader`), which is *not* a [URLClassLoader] and
+ * exposes no URL list — a fresh [URLClassLoader] is reconstructed from the `java.class.path` system
+ * property (delegating to [cl] as parent so class loading still resolves identically). Returns `null` if
+ * no classpath is available.
+ */
+private fun enumerableClassLoader(cl: ClassLoader): URLClassLoader? {
+    if (cl is URLClassLoader) return cl
+    val cp = System.getProperty("java.class.path")?.takeIf { it.isNotEmpty() } ?: return null
+    val urls =
+        cp
+            .split(JFile.pathSeparator)
+            .filter { it.isNotEmpty() }
+            .mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+            .toTypedArray()
+    return runCatching { URLClassLoader(urls, cl) }.getOrNull()
+}
+
+/**
+ * Resolves the canonical FQN of the return type of a bare (receiver-less) function call
+ * `functionName(...)` — a Kotlin top-level function, which the compiler emits as a `static` method on a
+ * `<File>Kt` facade class. The function's package is taken from an explicit import of it, else the
+ * calling file's own package, else any star-imported package, else the default (root) package; each
+ * candidate package's classpath classes are scanned for the static method, and its return type is read
+ * via [resolveMethodReturnTypeFromClasspath] (so a value-class return type is preserved).
+ *
+ * This is the receiver-less counterpart to the qualified-call return-type resolution in
+ * `getReceiverFqn` / [inferTypeFromDotQualifiedInitializer]. It is what lets `@NativeName` members
+ * resolve on a function-call *result* — both `foo().member` and `val x = foo(); x.member` — instead of
+ * silently degrading to a bare (often wrong / no-op) field or name access.
+ */
+fun resolveTopLevelFunctionReturnType(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    functionName: String,
+): String? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = enumerableClassLoader(cl) ?: return null
+
+    val candidatePackages =
+        buildList {
+            // 1. Explicit import of the function itself: `import a.b.functionName`.
+            file.importDirectives
+                .mapNotNull { it.importedFqName?.asString() }
+                .firstOrNull { it.substringAfterLast('.') == functionName }
+                ?.substringBeforeLast('.', "")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            // 2. The calling file's own package (a same-package top-level function).
+            file.packageFqName
+                .asString()
+                .takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            // 3. Star imports: `import a.b.*`.
+            file.importDirectives
+                .filter { it.isAllUnder }
+                .mapNotNull { it.importedFqName?.asString() }
+                .forEach { add(it) }
+            // 4. The default (root) package — sources/fixtures without a package declaration.
+            add("")
+        }.distinct()
+
+    for (pkg in candidatePackages) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            // Top-level functions live only on `<File>Kt` facade classes.
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            val hasFn =
+                runCatching {
+                    candidate.methods.any { m ->
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) &&
+                            // Match the exact name OR a value-class-param-mangled name (`foo-A9Ka7jM`).
+                            (m.name == functionName || m.name.startsWith("$functionName-"))
+                    }
+                }.getOrDefault(false)
+            if (hasFn) {
+                resolveMethodReturnTypeFromClasspath(className, functionName)?.let { return it }
+            }
+        }
+    }
+    return null
+}
+
+/**
+ * Resolves the call name for `receiver.funcName(args)` when it should bind to an IMPORTED extension
+ * function (a top-level `fun Receiver.funcName(...)` from a dependency JAR or the source set) rather than a
+ * same-named MEMBER of the receiver — the classpath-extension analog of the source-extension overload
+ * resolution in `KtExpressionTranspiler.resolveCallNativeName` (#4 handled only SOURCE extensions).
+ *
+ * Mirrors Kotlin's rule that a member wins when applicable: returns non-null ONLY when no member of
+ * [receiverFqn] matches [argTypeFqns] but an imported extension positively does (its receiver param is
+ * assignable from the receiver and every KNOWN argument is assignable to the matching parameter). The
+ * returned name is the extension's `@NativeName` if it has one, else its own name — so a plain
+ * `ktox-dota-lib` overload like `fun BaseNPC.addNewModifier(…, KClass<out ModifierLua>, …)` is emitted as
+ * `receiver:addNewModifier(...)` and wins over the native `addNewModifier(String)` binding when called with
+ * a `::class` argument, instead of the call silently degrading to the native member.
+ */
+fun resolveImportedExtensionNativeName(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    funcName: String,
+    receiverFqn: String,
+    argTypeFqns: List<String?>,
+): String? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = enumerableClassLoader(cl) ?: return null
+    val receiverClass = forName(receiverFqn.trimEnd('?')) ?: return null
+
+    // A member of the receiver that matches the args wins (Kotlin semantics) — never hijack it.
+    if (receiverClass.methods.any { m ->
+            (m.name == funcName || m.name.startsWith("$funcName-")) &&
+                methodParamsMatchArgs(m, 0, argTypeFqns)
+        }
+    ) {
+        return null
+    }
+
+    // Packages that could hold the extension: an explicit import of it, the file's own package, and any
+    // star-imported package (same precedence as resolveTopLevelFunctionReturnType, minus the root package).
+    val candidatePackages =
+        buildList {
+            file.importDirectives
+                .mapNotNull { it.importedFqName?.asString() }
+                .firstOrNull { it.substringAfterLast('.') == funcName }
+                ?.substringBeforeLast('.', "")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            file.packageFqName
+                .asString()
+                .takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            file.importDirectives
+                .filter { it.isAllUnder }
+                .mapNotNull { it.importedFqName?.asString() }
+                .forEach { add(it) }
+        }.distinct()
+
+    for (pkg in candidatePackages) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            // Extension / top-level functions live only on `<File>Kt` facade classes.
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            val method =
+                candidate.methods.firstOrNull { m ->
+                    java.lang.reflect.Modifier
+                        .isStatic(m.modifiers) &&
+                        (m.name == funcName || m.name.startsWith("$funcName-")) &&
+                        // The compiled extension's first parameter IS the receiver.
+                        m.parameterCount == argTypeFqns.size + 1 &&
+                        m.parameterTypes[0].isAssignableFrom(receiverClass) &&
+                        methodParamsMatchArgs(m, 1, argTypeFqns)
+                } ?: continue
+            return method.nativeName(null) ?: funcName
+        }
+    }
+    return null
+}
+
+/** True when [m]'s parameters from index [offset] on are each assignable from the corresponding known arg. */
+private fun methodParamsMatchArgs(
+    m: java.lang.reflect.Method,
+    offset: Int,
+    argTypeFqns: List<String?>,
+): Boolean {
+    if (m.parameterCount != offset + argTypeFqns.size) return false
+    for (i in argTypeFqns.indices) {
+        val argFqn = argTypeFqns[i] ?: continue
+        if (!argMatchesParam(m.parameterTypes[offset + i], argFqn)) return false
+    }
+    return true
+}
+
+/**
  * Resolves a native name for a symbol, either from PSI or classpath.
  */
 fun resolveNativeName(
@@ -883,6 +1574,7 @@ fun resolveNativeName(
     receiverFqn: String? = null,
     useSiteTarget: String? = null,
     file: org.jetbrains.kotlin.psi.KtFile? = null,
+    argTypeFqns: List<String?>? = null,
 ): String? {
     if (resolved != null) {
         if (resolved is KtProperty || resolved is org.jetbrains.kotlin.psi.KtParameter) {
@@ -907,10 +1599,18 @@ fun resolveNativeName(
             // properties like `val hero: Foo` to `getHero()` / `isHero()` methods on imported
             // classes that happen to share the same name pattern.
             return null
-        } else if (resolved is KtNamedFunction || resolved is KtClass ||
+        } else if (resolved is KtNamedFunction ||
+            resolved is KtClass ||
             resolved is org.jetbrains.kotlin.psi.KtParameter
         ) {
             (resolved as? KtAnnotated)?.nativeName()?.let { return it }
+            // PSI source declaration found but carries no @NativeName: it's a plain user
+            // function/class, accessed by its source name.  Return null now so we do NOT fall
+            // through to the classpath / last-resort import scans, which would wrongly match a
+            // same-named native accessor on an imported type — e.g. a bare call to this object's
+            // own `setStartingGold` matching `GameRules`'s `SetStartingGold` setter.  (Mirrors the
+            // identical guard on the KtProperty branch above.)
+            return null
         }
     } else if (file != null) {
         // If we don't have a resolved declaration, try to find it in the file (for local external functions)
@@ -924,7 +1624,7 @@ fun resolveNativeName(
     }
 
     if (receiverFqn != null) {
-        resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget)?.let { return it }
+        resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypeFqns)?.let { return it }
 
         // Extension function fallback: the receiverFqn might resolve to a top-level property
         // type (e.g. `panorama` → `DollarStatic`) and the `get`/`invoke` operator may be
@@ -989,7 +1689,8 @@ fun resolveNativeName(
                                         .entries()
                                         .toList()
                                         .filter {
-                                            it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") &&
+                                            it.name.startsWith(pkgSlash) &&
+                                                it.name.endsWith("Kt.class") &&
                                                 !it.name.removePrefix(pkgSlash).contains('/')
                                         }.map { entry ->
                                             val simpleName =
@@ -1054,6 +1755,28 @@ fun resolvePropertyAccess(
     file: org.jetbrains.kotlin.psi.KtFile? = null,
 ): PropertyAccessInfo {
     val target = if (isSetter) "set" else "get"
+
+    // When the receiver is a KNOWN classpath type that actually declares this member with an accessor
+    // (@get:/@set:NativeName), that accessor is authoritative — resolve against it rather than let a
+    // same-named SOURCE symbol from an unrelated class hijack via its getter/setter body. Fixes e.g.
+    // `ability.isHidden` on `BaseAbility` resolving to `UnselectableModifier.isHidden`'s body → the
+    // nonexistent `getIsHidden()`.
+    //
+    // Gated on the receiver being a RESOLVABLE classpath type: a source-defined receiver (e.g. a plain
+    // `data class BossSpec(val unitName: String)`) is never on the transpiler classpath, so
+    // classpathPropertyHasAccessorNativeName would return its conservative `true` default and we'd
+    // wrongly consult the classpath — borrowing an unrelated `unitName @get:NativeName("GetUnitName")`
+    // from an imported package. When the receiver isn't a classpath type, trust the source `resolved`.
+    if (resolved != null &&
+        receiverFqn != null &&
+        forNameOrPropertyType(receiverFqn) != null &&
+        classpathPropertyHasAccessorNativeName(receiverFqn, name, target)
+    ) {
+        resolveNativeName(null, name, receiverFqn, target, file)?.let {
+            return PropertyAccessInfo(it.removeSuffix("()"), true)
+        }
+    }
+
     val nativeName = resolveNativeName(resolved, name, receiverFqn, target, file)
 
     if (nativeName != null) {
@@ -1061,13 +1784,13 @@ fun resolvePropertyAccess(
         if (nativeName.endsWith("()")) {
             return PropertyAccessInfo(nativeName.removeSuffix("()"), true)
         }
-        // When resolved from classpath (resolved == null), reflected AnnotatedElement.nativeName
-        // ignores use-site target, so both the get-targeted and general queries return the same
-        // name — but the property is always accessed via a getter/setter method call.
-        // For PSI-resolved symbols we can distinguish @get:NativeName from @NativeName by
-        // comparing the targeted result against the un-targeted result.
+        // When resolved from classpath (resolved == null), distinguish a method accessor
+        // (@get:/@set:NativeName, on the getter/setter → a call) from a bare property-level @NativeName
+        // (a plain rename, carried on `…$annotations` → a field). Only the former is a function call; a
+        // bare rename must read/assign as a field (`obj.x` / `obj.x = v`), not a setter CALL.
         if (resolved == null) {
-            return PropertyAccessInfo(nativeName, true)
+            val isAccessor = classpathPropertyHasAccessorNativeName(receiverFqn, name, target)
+            return PropertyAccessInfo(nativeName, isAccessor)
         }
         val generalNativeName = resolveNativeName(resolved, name, receiverFqn, null, file)
         if (nativeName != generalNativeName) {
@@ -1087,11 +1810,12 @@ fun resolvePropertyAccess(
     // Note: extension properties (with a receiverTypeReference) are excluded because
     // their getter bodies are free functions, not members that require an accessor call.
     if (resolved is KtProperty && resolved.receiverTypeReference == null) {
-        val hasAccessorBody = if (isSetter) {
-            resolved.setter?.bodyExpression != null
-        } else {
-            resolved.getter?.bodyExpression != null
-        }
+        val hasAccessorBody =
+            if (isSetter) {
+                resolved.setter?.bodyExpression != null
+            } else {
+                resolved.getter?.bodyExpression != null
+            }
         if (hasAccessorBody) {
             val prefix = if (isSetter) "set" else "get"
             return PropertyAccessInfo(
@@ -1241,7 +1965,8 @@ private fun existsOnClasspathUncached(fqn: String): Boolean {
                                 .entries()
                                 .toList()
                                 .filter {
-                                    it.name.startsWith(pkgSlash) && it.name.endsWith("Kt.class") &&
+                                    it.name.startsWith(pkgSlash) &&
+                                        it.name.endsWith("Kt.class") &&
                                         !it.name.removePrefix(pkgSlash).contains('/')
                                 }.map { entry ->
                                     val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
@@ -1266,7 +1991,8 @@ private fun existsOnClasspathUncached(fqn: String): Boolean {
     for (fullKtClassName in ktClasses) {
         val clazz = forName(fullKtClassName) ?: continue
         if (clazz.methods.any {
-                it.name == member || it.name.startsWith("$member-") ||
+                it.name == member ||
+                    it.name.startsWith("$member-") ||
                     it.name == "get${member.replaceFirstChar { it.uppercaseChar() }}"
             }
         ) {
@@ -1333,9 +2059,12 @@ private fun namedOrPositionalClassArg(
 ): String? {
     // Try named argument first.
     val named = entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == name }
-    val argExpression = (named ?: entry.valueArguments.getOrNull(position)
-        ?.takeIf { it.getArgumentName() == null })
-        ?.getArgumentExpression() ?: return null
+    val argExpression =
+        (
+            named ?: entry.valueArguments
+                .getOrNull(position)
+                ?.takeIf { it.getArgumentName() == null }
+        )?.getArgumentExpression() ?: return null
     // Handle Foo::class or com.example.Foo::class
     if (argExpression is KtClassLiteralExpression) {
         val receiverText = argExpression.receiverExpression?.text ?: return null

@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -29,12 +30,23 @@ class TranspilerInfixAndExtensionTest {
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
+    /** Transpile under a Lua 5.3 target (native bitwise operators) instead of the 5.1 default. */
+    private fun transpileSource53(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        val t53 = KotlinToLuaTranspiler(luaVersion = LuaVersion.LUA_5_3)
+        try {
+            return t53.transpile(file, allSourceFiles = listOf(file))
+        } finally {
+            t53.close()
+        }
+    }
+
     // -------------------------------------------------------------------------
     // Infix bitwise operators
     // -------------------------------------------------------------------------
 
     @Test
-    fun `infix xor maps to Lua bitwise XOR`() {
+    fun `infix xor maps to bit_bxor for numbers under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -45,15 +57,15 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, b)
-                return a ~ b
+                return bit.bxor(a, b)
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("a xor b"), "infix xor must not appear in Lua output")
+        assertFalse(lua.contains("a ~ b"), "Lua 5.1 must not emit the 5.3 ~ operator")
     }
 
     @Test
-    fun `infix and maps to Lua bitwise AND for numbers, etc`() {
+    fun `infix and maps to bit_band for numbers under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -63,14 +75,14 @@ class TranspilerInfixAndExtensionTest {
         val expected =
             """
             function test(a, b)
-                return a & b
+                return bit.band(a, b)
             end
             """.trimIndent()
         assertContains(lua, expected)
     }
 
     @Test
-    fun `infix or maps to Lua bitwise OR for numbers, etc`() {
+    fun `infix or maps to bit_bor for numbers under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -80,10 +92,28 @@ class TranspilerInfixAndExtensionTest {
         val expected =
             """
             function test(a, b)
-                return a | b
+                return bit.bor(a, b)
             end
             """.trimIndent()
         assertContains(lua, expected)
+    }
+
+    @Test
+    fun `bitwise operators emit native 5_3 operators under Lua 5_3 target`() {
+        val lua =
+            transpileSource53(
+                """
+                fun band(a: Int, b: Int): Int = a and b
+                fun bor(a: Int, b: Int): Int = a or b
+                fun bxor(a: Int, b: Int): Int = a xor b
+                fun lsh(a: Int, n: Int): Int = a shl n
+                """.trimIndent(),
+            )
+        assertContains(lua, "a & b")
+        assertContains(lua, "a | b")
+        assertContains(lua, "a ~ b")
+        assertContains(lua, "a << n")
+        assertFalse(lua.contains("bit."), "Lua 5.3 must use operators, not the bit library:\n$lua")
     }
 
     @Test
@@ -121,7 +151,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `infix shl maps to Lua left shift`() {
+    fun `infix shl maps to bit_lshift under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -132,15 +162,15 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, n)
-                return a << n
+                return bit.lshift(a, n)
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("shl("), "shl must be a Lua operator not a function call")
+        assertFalse(lua.contains("a << n"), "Lua 5.1 must not emit the 5.3 << operator")
     }
 
     @Test
-    fun `infix shr maps to Lua right shift`() {
+    fun `infix shr maps to bit_arshift under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -151,15 +181,15 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, n)
-                return a >> n
+                return bit.arshift(a, n)
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("shr("), "shr must be a Lua operator not a function call")
+        assertFalse(lua.contains("a >> n"), "Lua 5.1 must not emit the 5.3 >> operator")
     }
 
     @Test
-    fun `infix ushr maps to Lua right shift`() {
+    fun `infix ushr maps to bit_rshift under Lua 5_1 default`() {
         val lua =
             transpileSource(
                 """
@@ -170,7 +200,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test(a, n)
-                return a >> n
+                return bit.rshift(a, n)
             end
             """.trimIndent(),
         )
@@ -413,7 +443,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function string_repeat(self, n)
-                return self + tostring(n)
+                return self .. tostring(n)
             end
             """.trimIndent(),
         )
