@@ -212,6 +212,43 @@ class KtoxLoweringPass(
 
     private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
 
+    /** Monotonic suffix for synthesized hoist locals (unique per lowering pass / file). */
+    private var hoistCounter = 0
+
+    /**
+     * Hoists a COMPLEX receiver into a synthesized local (`val __ktox_recvN = <receiver>`) inserted
+     * before [statement] in its enclosing block, replacing the receiver in place with a reference to
+     * the local. Rewrites that must mention the receiver twice (compound writes, inc/dec) keep
+     * Kotlin's evaluate-ONCE receiver semantics this way. Returns the replacement name reference, or
+     * null when [statement] is not directly inside a block (nothing to insert into).
+     */
+    private fun hoistReceiver(
+        statement: KtExpression,
+        receiverExpr: KtExpression,
+        owner: KtClassOrObject?,
+    ): KtExpression? {
+        val block = statement.parent as? org.jetbrains.kotlin.psi.KtBlockExpression ?: return null
+        val name = "__ktox_recv${hoistCounter++}"
+        val property = factory.createProperty("val $name = __ktox_e")
+        val init = property.initializer ?: return null
+        val nameRef = factory.createExpression(name)
+        val receiverNode = receiverExpr.node
+        receiverExpr.parent.node.replaceChild(receiverNode, nameRef.node)
+        init.parent.node.replaceChild(init.node, receiverNode)
+        block.node.addChild(property.node, statement.node)
+        block.node.addChild(factory.createNewLine().node, statement.node)
+        // The walker's child snapshot was taken before this insertion — lower the hoisted
+        // subtree explicitly (the moved receiver may itself need rewriting).
+        var effective: PsiElement = property
+        var previous: PsiElement? = null
+        while (previous !== effective) {
+            previous = effective
+            effective = dispatchNode(effective, owner)
+        }
+        lowerChildren(effective, owner)
+        return nameRef
+    }
+
     fun lower(file: KtFile) {
         lowerChildren(file, owner = null)
         file.putUserData(LOWERED, true)
@@ -318,7 +355,7 @@ class KtoxLoweringPass(
             // MOVE the original subtrees (detach, then splice) — stamps/userData must survive.
             val receiverNode = receiverExpr.node
             val rhsNode = rhs.node
-            lhs.node.removeChild(receiverNode)
+            receiverNode.treeParent.removeChild(receiverNode)
             bin.node.removeChild(rhsNode)
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
             skeletonArg.parent.node.replaceChild(skeletonArg.node, rhsNode)
@@ -339,12 +376,20 @@ class KtoxLoweringPass(
         val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
         if (!isCleanIdentifier(getter.name)) return null
         if (!getter.isFunctionCall && !setter.isFunctionCall) return null
-        if (safe && receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
         if (safe && !setter.isFunctionCall) return null
+        // The receiver is mentioned twice below; Kotlin evaluates it ONCE. Complex receivers are
+        // hoisted into a synthesized local first (`val __ktox_recvN = foo()`), so both mentions read
+        // the local. A complex receiver outside a block (braceless control body) stays on the hooks.
+        val effectiveReceiver =
+            if (receiverExpr is KtNameReferenceExpression || receiverExpr is KtThisExpression) {
+                receiverExpr
+            } else {
+                hoistReceiver(bin, receiverExpr, owner) ?: return null
+            }
         val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
         val writeOp = if (safe) "?." else "."
-        val receiverCopy = receiverExpr.copy()
-        val receiverNode = receiverExpr.node
+        val receiverCopy = effectiveReceiver.copy()
+        val receiverNode = effectiveReceiver.node
         val rhsNode = rhs.node
         if (setter.isFunctionCall) {
             val skeleton =
@@ -357,7 +402,7 @@ class KtoxLoweringPass(
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
             val vPlaceholder = argBinary.right ?: return null
-            lhs.node.removeChild(receiverNode)
+            receiverNode.treeParent.removeChild(receiverNode)
             bin.node.removeChild(rhsNode)
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
             getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
@@ -374,7 +419,7 @@ class KtoxLoweringPass(
         val rhsBinary = skeleton.right as? KtBinaryExpression ?: return null
         val getterQualified = rhsBinary.left as? KtDotQualifiedExpression ?: return null
         val vPlaceholder = rhsBinary.right ?: return null
-        lhs.node.removeChild(receiverNode)
+        receiverNode.treeParent.removeChild(receiverNode)
         bin.node.removeChild(rhsNode)
         writeLhs.node.replaceChild(writeLhs.receiverExpression.node, receiverNode)
         getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
@@ -408,7 +453,15 @@ class KtoxLoweringPass(
         if (!setter.isFunctionCall || !getter.isFunctionCall) return null
         if (!isCleanIdentifier(setter.name) || !isCleanIdentifier(getter.name)) return null
         if (isValueDiscarded(unary)) {
-            // STATEMENT position: the value is discarded -> a plain get-op-set call.
+            // STATEMENT position: the value is discarded -> a plain get-op-set call. Complex
+            // receivers hoist into a local first (evaluate-once; see hoistReceiver) when a block is
+            // available to insert into; otherwise the hooks keep the shape.
+            val effectiveReceiver =
+                if (receiverExpr is KtNameReferenceExpression || receiverExpr is KtThisExpression) {
+                    receiverExpr
+                } else {
+                    hoistReceiver(unary, receiverExpr, owner) ?: return null
+                }
             val skeleton =
                 factory.createExpression(
                     "__ktox_r.${setter.name}(__ktox_g.${getter.name}() $op 1)",
@@ -418,9 +471,9 @@ class KtoxLoweringPass(
                 skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
                     ?: return null
             val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
-            val receiverCopy = receiverExpr.copy()
-            val receiverNode = receiverExpr.node
-            lhs.node.removeChild(receiverNode)
+            val receiverCopy = effectiveReceiver.copy()
+            val receiverNode = effectiveReceiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
             skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
             getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
             unary.parent.node.replaceChild(unary.node, skeleton.node)
