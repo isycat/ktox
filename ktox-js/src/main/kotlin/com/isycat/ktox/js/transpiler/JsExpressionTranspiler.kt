@@ -13,6 +13,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
@@ -983,7 +984,7 @@ class JsExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
-                transpileDotProperty(receiver, propName, e.receiverExpression)
+                transpileDotProperty(receiver, propName, e.receiverExpression, e.isStdlibEligibleMember())
             }
 
             else -> {
@@ -1510,10 +1511,13 @@ class JsExpressionTranspiler(
         receiver: String,
         propName: String,
         receiverExpr: KtExpression? = null,
+        stdlibEligible: Boolean = true,
     ): String {
         // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
-        // the result through the emit hooks. Only JS-specific stdlib lowerings + the plain default remain.
+        // the result through the emit hooks. Only JS-specific stdlib lowerings + the plain default remain,
+        // gated on core's STDLIB_ELIGIBLE classification.
+        if (!stdlibEligible) return "$receiver.$propName"
         return when (propName) {
             "size" -> "$receiver.length"
             "length" -> "$receiver.length"

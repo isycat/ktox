@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -1516,9 +1517,13 @@ class LuaExpressionTranspiler(
                 // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom
                 // getter bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead)
                 // and pushes the result through the emit hooks. Only Lua-specific stdlib lowerings and the
-                // plain field default remain here.
+                // plain field default remain here — gated on core's STDLIB_ELIGIBLE classification (a user
+                // member claiming a stdlib-ish name must stay a plain member access).
+                // Gate only the NAME-GUESS stdlib entries on core's classification; the extension-
+                // property maps below are RESOLVED-backed (populated from user source) and stay.
+                val stdlibEligible = e.isStdlibEligibleMember()
                 when {
-                    propName in KotlinMetadata.LENGTH_PROPERTIES -> {
+                    stdlibEligible && propName in KotlinMetadata.LENGTH_PROPERTIES -> {
                         "#($receiver)"
                     }
 
@@ -1527,16 +1532,16 @@ class LuaExpressionTranspiler(
                     // `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(…,
                     // modifier.simpleName, …)`). The field is written by class transpilers that opt in
                     // (e.g. @Dota2Class engine classes via Dota2ClassTranspiler).
-                    propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
+                    stdlibEligible && propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
                         "$receiver.__ktox_class_name"
                     }
 
-                    propName in KTOX_TABLE_PROPERTIES -> {
+                    stdlibEligible && propName in KTOX_TABLE_PROPERTIES -> {
                         "ktox_$propName($receiver)"
                     }
 
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
-                    KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
+                    stdlibEligible && KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
                         "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
                     }
 
