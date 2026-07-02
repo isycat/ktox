@@ -538,6 +538,21 @@ object KotlinMetadata {
             "padStart" to "String",
             "padEnd" to "String",
             "joinToString" to "String",
+            "any" to "Boolean",
+            "all" to "Boolean",
+            "none" to "Boolean",
+            "contains" to "Boolean",
+            "containsKey" to "Boolean",
+            "containsValue" to "Boolean",
+            "isEmpty" to "Boolean",
+            "isNotEmpty" to "Boolean",
+            "isBlank" to "Boolean",
+            "isNotBlank" to "Boolean",
+            "isNullOrEmpty" to "Boolean",
+            "isNullOrBlank" to "Boolean",
+            "startsWith" to "Boolean",
+            "endsWith" to "Boolean",
+            "matches" to "Boolean",
         )
 
     /**

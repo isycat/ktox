@@ -159,6 +159,13 @@ function ktox_safe_call(obj, fn)
     if obj ~= nil then fn(obj) end
 end
 
+-- Null-safe call for EXPRESSION use: returns fn() when obj is not nil, else nil.
+-- Unlike the `obj ~= nil and call or nil` idiom this preserves a `false` result.
+function ktox_safe_result(obj, fn)
+    if obj ~= nil then return fn() end
+    return nil
+end
+
 -- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.
 -- This avoids the `a and a or b` pitfall where `false` is treated as nil.
 function ktox_elvis(a, b)
