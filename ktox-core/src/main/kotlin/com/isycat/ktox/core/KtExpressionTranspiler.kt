@@ -1111,6 +1111,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 ?: call.calleeExpression?.text
                 ?: return null
+        // A LOWERED tree already carries the FINAL name in the callee leaf — emission-time
+        // resolution is a no-op there and is skipped (it only exists for unlowered trees).
+        if (e.containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return funcName
         return resolveCallNativeName(funcName, e.receiverExpression, call.valueArguments) ?: funcName
     }
 
@@ -1394,7 +1397,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun resolveBareCallName(
         callee: String?,
         e: KtCallExpression,
-    ): String? = callee?.let { resolveCallNativeName(it, null, e.valueArguments) ?: it }
+    ): String? =
+        callee?.let {
+            // A lowered tree's callee LEAF is the final name. NOTE: the `callee` param is the
+            // SOURCE name (extracted via sourceCalleeName() for inference), so read the TREE here.
+            if (e.containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
+                return@let (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: it
+            }
+            resolveCallNativeName(it, null, e.valueArguments) ?: it
+        }
 
     /**
      * Transpiles a binary expression.
