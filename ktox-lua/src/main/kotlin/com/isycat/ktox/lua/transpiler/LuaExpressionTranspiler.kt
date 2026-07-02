@@ -5,6 +5,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
@@ -259,7 +260,9 @@ class LuaExpressionTranspiler(
         val fileTranspiler = fileTranspiler ?: return null
         val resolved =
             when (val callee = call.calleeExpression) {
-                is KtNameReferenceExpression -> fileTranspiler.resolveSymbol(callee.getReferencedName())
+                // The SOURCE callee (lowering stamp) — declared parameters live on the source symbol.
+                is KtNameReferenceExpression ->
+                    fileTranspiler.resolveSymbol(call.sourceCalleeName() ?: callee.getReferencedName())
                 is KtDotQualifiedExpression -> {
                     val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
                     fileTranspiler.resolveSymbol(callee.text) ?: name?.let { fileTranspiler.resolveSymbol(it) }
@@ -1876,9 +1879,12 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && calleeName != null && staticObjectName == null) {
             // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor → GetSpecialValueFor):
             // resolveCallNativeName doesn't see inherited members, so resolve the native name explicitly.
-            ownerInheritedFunctionNativeName(calleeName)?.let { return "self:$it($args)" }
+            // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
+            // callee may already carry the final native name.
+            val sourceCallee = e.sourceCalleeName() ?: calleeName
+            ownerInheritedFunctionNativeName(sourceCallee)?.let { return "self:$it($args)" }
             // Declared in this class's own body: native name (if any) is already in resolvedCallee.
-            if (ownerDeclaresMemberFunction(calleeName)) return "self:$resolvedCallee($args)"
+            if (ownerDeclaresMemberFunction(sourceCallee)) return "self:$resolvedCallee($args)"
         }
 
         return "$resolvedCallee($args)"

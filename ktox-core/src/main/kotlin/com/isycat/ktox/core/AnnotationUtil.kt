@@ -140,7 +140,7 @@ fun <T> withTranspilerClassLoader(
  * (jars), so several transpile tasks with DIFFERENT compile classpaths share one daemon JVM — a name-only
  * key lets one task's (or a no-context caller's) result poison another task's lookups.
  */
-private fun loaderScopedKey(raw: String): String {
+internal fun loaderScopedKey(raw: String): String {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     return "${System.identityHashCode(cl)}:$raw"
 }

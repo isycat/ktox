@@ -20,6 +20,7 @@ import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -439,7 +440,11 @@ class LuaFileTranspiler(
         // re-entry, so any incidental over-require is a harmless no-op.
         val referencedNames =
             PsiTreeUtil.collectElementsOfType(file, KtNameReferenceExpression::class.java)
-                .mapTo(mutableSetOf()) { it.getReferencedName() }
+                .mapTo(mutableSetOf()) { ref ->
+                    // A lowered callee holds the FINAL name in the tree; requires are keyed by SOURCE
+                    // names — read the lowering stamp off the enclosing call when present.
+                    (ref.parent as? KtCallExpression)?.sourceCalleeName() ?: ref.getReferencedName()
+                }
         for ((fqn, indexedPath) in symbolIndex) {
             if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
             if (fqn.substringBeforeLast('.', "") != filePackage) continue

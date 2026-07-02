@@ -12,6 +12,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -1611,7 +1612,7 @@ class JsExpressionTranspiler(
         // `GameHud.onState()` (singleton global), and inside a class to `this.onState()` — never a
         // bare free call, which would be undefined. A name shadowed by a closer local is left alone.
         if (calleeName != null &&
-            ownerDeclaresMemberFunction(calleeName) &&
+            ownerDeclaresMemberFunction(e.sourceCalleeName() ?: calleeName) &&
             !calleeRef.isLocalVariableName(calleeName)
         ) {
             val receiver = ownerObjectName() ?: "this"

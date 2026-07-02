@@ -99,6 +99,7 @@ class KtoxLoweringPass(
             if (child is KtBinaryExpression) {
                 rewriteSetterAssignment(child, childOwner)?.let { effective = it }
             }
+            if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
             lowerChildren(effective, childOwner)
         }
     }
@@ -189,11 +190,34 @@ class KtoxLoweringPass(
         e.node.replaceChild(selector.node, newCall.node)
     }
 
-    // NOTE: BARE-call/constructor renames (3c) are NOT lowered yet — emission machinery beyond
-    // transpileCall keys on the SOURCE callee name (require-path emission via the symbol index,
-    // named-argument parameter preservation, event glue). Those must read sourceCalleeName() first;
-    // see the design mandate for the audit list. Until then bare calls flow through the core-resolved
-    // pass-through (resolveBareCallName) at emission, which is receiver-scoped and correct.
+    /**
+     * Renames a BARE call's callee (`func(args)` — no receiver) to its core-resolved final name.
+     * Constructor calls of `@NativeName`-annotated classes rename too; emission decisions keyed on the
+     * SOURCE name (constructor detection, value-class unwrapping, class-transpiler overrides, require
+     * collection, named-arg parameter lookup) read the [SOURCE_CALLEE_NAME] stamp.
+     */
+    private fun rewriteBareCallee(
+        call: KtCallExpression,
+        owner: KtClassOrObject?,
+    ) {
+        if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        val source = calleeRef.getReferencedName()
+        val final =
+            resolution.resolveCallNativeName(source, null, call.valueArguments, owner) ?: return
+        if (final == source) return
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        val identifier =
+            if (final.first().let { it.isLetter() || it == '_' } &&
+                final.all { it.isLetterOrDigit() || it == '_' }
+            ) {
+                final
+            } else {
+                "`$final`"
+            }
+        calleeRef.replace(factory.createSimpleName(identifier))
+    }
 
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
     private fun rewriteSelectorCallee(
