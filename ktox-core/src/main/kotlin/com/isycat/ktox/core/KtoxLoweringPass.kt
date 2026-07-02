@@ -53,6 +53,22 @@ class KtoxLoweringPass(
         val RETURN_TYPE_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.returnTypeFqn")
 
+        /**
+         * CLASSIFICATION tag: this qualified expression is an ENUM-CONSTANT access. Core resolves both
+         * native names ONCE at lowering; emission formats per language convention (bare vs
+         * class-qualified) without re-resolving. first = enum class native name (null when none),
+         * second = entry native name.
+         */
+        val ENUM_ENTRY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Pair<String?, String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.enumEntry")
+
+        /**
+         * CLASSIFICATION tag: this qualified expression is the IDENTITY of its receiver (value-class
+         * underlying read, bare-global-enum `.value`). Emission emits just the receiver.
+         */
+        val IDENTITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.identity")
+
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
             mapOf(
@@ -261,11 +277,22 @@ class KtoxLoweringPass(
             val op = un.operationReference.text
             if (op == "++" || op == "--") return
         }
-        // Identity / constant accesses are handled by emission as such — a call rewrite would break them.
+        // Identity / constant accesses: CLASSIFY here (once) — emission reads the tag and formats.
         val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
-        if (receiverFqn != null && resolveEnumEntryNativeName(receiverFqn, propName) != null) return
-        if (receiverFqn != null && valueClassUnderlyingProperty(receiverFqn) == propName) return
-        if (propName == "value" && receiverFqn != null && isBareGlobalEnum(receiverFqn)) return
+        if (receiverFqn != null) {
+            resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
+                e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
+                return
+            }
+            if (valueClassUnderlyingProperty(receiverFqn) == propName) {
+                e.putUserData(IDENTITY, true)
+                return
+            }
+            if (propName == "value" && isBareGlobalEnum(receiverFqn)) {
+                e.putUserData(IDENTITY, true)
+                return
+            }
+        }
         val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
         if (!access.isFunctionCall) return
         val name = access.name
