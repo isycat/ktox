@@ -435,6 +435,8 @@ private fun inferDotQualifiedExpressionType(
     dotExpr: KtDotQualifiedExpression,
     context: KtExpression,
 ): String? {
+    // A lowered accessor call carries its RESOLVED type (stamped at lowering).
+    dotExpr.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
     // A terminal op that returns a single ELEMENT (`firstOrNull`, `find`, `getOrNull`, …) yields the
     // chain's element type — `val a = (0 until n).mapNotNull { … }.firstOrNull { … }` types `a` as the
     // mapped element, so its @NativeName members resolve at later use sites.

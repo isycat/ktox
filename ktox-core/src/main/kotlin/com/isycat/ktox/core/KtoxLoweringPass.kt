@@ -1,13 +1,17 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSuperExpression
+import org.jetbrains.kotlin.psi.KtUnaryExpression
 
 /**
  * The PSI LOWERING pass — rewritten-PSI-as-IR. Core resolves `@NativeName` (via [KtoxResolution],
@@ -40,6 +44,25 @@ class KtoxLoweringPass(
          */
         val SOURCE_CALLEE_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.source.calleeName")
+
+        /**
+         * The RESOLVED type FQN of a rewritten accessor expression (`recv.GetHealth()`), stamped at
+         * lowering time because the source property name — the key type inference would have used — no
+         * longer exists in the tree. Checked FIRST by receiver-type / initializer-type inference.
+         */
+        val RETURN_TYPE_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.returnTypeFqn")
+
+        /** Assignment/compound-assignment tokens — a qualified LHS keeps the emission write hooks. */
+        private val ASSIGNMENT_TOKENS =
+            org.jetbrains.kotlin.com.intellij.psi.tree.TokenSet.create(
+                org.jetbrains.kotlin.lexer.KtTokens.EQ,
+                org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.MULTEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.DIVEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.PERCEQ,
+            )
     }
 
     private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
@@ -55,15 +78,69 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         for (child in node.children.toList()) {
+            // Imports and the package directive are resolution INPUTS, never rewrite targets — their
+            // qualified chains must stay pristine (rewriting inside an import corrupts importedFqName).
+            if (child is org.jetbrains.kotlin.psi.KtImportList ||
+                child is org.jetbrains.kotlin.psi.KtPackageDirective
+            ) {
+                continue
+            }
             val childOwner =
                 when {
                     child is KtObjectDeclaration && child.isCompanion() -> owner
                     child is KtClassOrObject -> child
                     else -> owner
                 }
-            if (child is KtQualifiedExpression) rewriteSelectorCallee(child, childOwner)
+            if (child is KtQualifiedExpression) {
+                rewriteSelectorCallee(child, childOwner)
+                if (child is KtDotQualifiedExpression) rewriteReadAccessor(child, childOwner)
+            }
             lowerChildren(child, childOwner)
         }
+    }
+
+    /**
+     * Rewrites a plain-dot property READ whose accessor is a function call (`recv.health` →
+     * `recv.GetHealth()` in the KOTLIN tree; each language then renders its own call syntax). The
+     * property's resolved TYPE is stamped as [RETURN_TYPE_FQN] on the qualified node BEFORE the rewrite,
+     * so type inference never needs the (destroyed) source property name.
+     *
+     * Deliberately SKIPPED in this increment (kept on the emission hooks): assignment/compound-assign
+     * LHS and `++`/`--` operands (write paths), safe-calls (`?.` guard emission differs between the
+     * property hook and the call path), `super` receivers, enum-constant accesses, value-class /
+     * bare-global-enum `.value` identities, and hostile (dotted/call-form) accessor names.
+     */
+    private fun rewriteReadAccessor(
+        e: KtDotQualifiedExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val selector = e.selectorExpression as? KtNameReferenceExpression ?: return
+        val propName = selector.getReferencedName()
+        val receiverExpr = e.receiverExpression
+        if (receiverExpr is KtSuperExpression) return
+        // Write positions keep the emission hooks.
+        (e.parent as? KtBinaryExpression)?.let { bin ->
+            if (bin.left == e && bin.operationToken in ASSIGNMENT_TOKENS) return
+        }
+        (e.parent as? KtUnaryExpression)?.let { un ->
+            val op = un.operationReference.text
+            if (op == "++" || op == "--") return
+        }
+        // Identity / constant accesses are handled by emission as such — a call rewrite would break them.
+        val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
+        if (receiverFqn != null && resolveEnumEntryNativeName(receiverFqn, propName) != null) return
+        if (receiverFqn != null && valueClassUnderlyingProperty(receiverFqn) == propName) return
+        if (propName == "value" && receiverFqn != null && isBareGlobalEnum(receiverFqn)) return
+        val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        if (!access.isFunctionCall) return
+        val name = access.name
+        if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return
+        // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
+        resolution.getReceiverFqn(e, owner)?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+        // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
+        // rejects swapping a name reference for a call expression in some tree shapes.
+        val newCall = factory.createExpression("$name()")
+        e.node.replaceChild(selector.node, newCall.node)
     }
 
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
