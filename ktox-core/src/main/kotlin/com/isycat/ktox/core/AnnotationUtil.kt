@@ -64,8 +64,7 @@ private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = C
  * can be distinguished from an absent cache entry.
  */
 private val resolveNativeNameFromClasspathCache:
-    ConcurrentHashMap<Triple<String, String?, String?>, java.util.Optional<String>> =
-    ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
 
 /**
  * Global cache for [resolveTopLevelPropertyReplaceReferencesWithLiteral] results.
@@ -85,8 +84,7 @@ private val resolveTopLevelPropertyReplaceReferencesCache:
  * eliminates repeated [Class.getMethods] scans for the same (class, method) pair.
  */
 private val resolveMethodReturnTypeCache:
-    ConcurrentHashMap<Pair<String, String>, java.util.Optional<String>> =
-    ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
 
 /**
  * Global cache for [existsOnClasspath] results (classpath-stable).
@@ -137,12 +135,19 @@ fun <T> withTranspilerClassLoader(
  * Resolve [className] using the [transpilerClassLoader] (project compile
  * classpath) when available, falling back to the context class loader.
  */
+/**
+ * Scopes a JVM-global classpath-cache key by the ACTIVE classloader. ktox is consumed as a Gradle plugin
+ * (jars), so several transpile tasks with DIFFERENT compile classpaths share one daemon JVM — a name-only
+ * key lets one task's (or a no-context caller's) result poison another task's lookups.
+ */
+private fun loaderScopedKey(raw: String): String {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+    return "${System.identityHashCode(cl)}:$raw"
+}
+
 fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-    // The negative cache is scoped PER CLASSLOADER: several transpile tasks (different classpaths) share
-    // this JVM-global cache, and resolution can also run with no transpiler loader at all (e.g. stdlib
-    // detection). A name-only cache let one context's miss poison every other context's lookups.
-    val cacheKey = "${System.identityHashCode(cl)}:$className"
+    val cacheKey = loaderScopedKey(className)
     if (cacheKey in forNameNegativeCache) return null
     return try {
         Class.forName(className, false, cl)
@@ -360,14 +365,14 @@ private val typeAliasExpansionCache: ConcurrentHashMap<String, Optional<String>>
  * typealias, or on any reflection/metadata failure (callers then keep the original FQN).
  */
 fun expandTypeAlias(fqn: String): String? {
-    typeAliasExpansionCache[fqn]?.let { return it.orElse(null) }
+    typeAliasExpansionCache[loaderScopedKey(fqn)]?.let { return it.orElse(null) }
     val result =
         try {
             expandTypeAliasUncached(fqn)
         } catch (_: Throwable) {
             null
         }
-    typeAliasExpansionCache[fqn] = Optional.ofNullable(result)
+    typeAliasExpansionCache[loaderScopedKey(fqn)] = Optional.ofNullable(result)
     return result
 }
 
@@ -614,10 +619,10 @@ fun AnnotatedElement.replaceReferencesWithLiteralFromReflection(): String? {
  * getter is found, or when the getter has no `@ReplaceReferencesWithLiteral`.
  */
 fun resolveTopLevelPropertyReplaceReferencesWithLiteral(fqn: String): String? {
-    val cached = resolveTopLevelPropertyReplaceReferencesCache[fqn]
+    val cached = resolveTopLevelPropertyReplaceReferencesCache[loaderScopedKey(fqn)]
     if (cached != null) return cached.orElse(null)
     val result = resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn)
-    resolveTopLevelPropertyReplaceReferencesCache[fqn] = Optional.ofNullable(result)
+    resolveTopLevelPropertyReplaceReferencesCache[loaderScopedKey(fqn)] = Optional.ofNullable(result)
     return result
 }
 
@@ -812,7 +817,7 @@ fun resolveNativeNameFromClasspath(
     if (argTypeFqns != null) {
         return resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget, argTypeFqns)
     }
-    val key = Triple(className, memberName, useSiteTarget)
+    val key = loaderScopedKey("$className|$memberName|$useSiteTarget")
     val cached = resolveNativeNameFromClasspathCache[key]
     if (cached != null) return cached.orElse(null)
     val result = resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget)
@@ -1104,7 +1109,7 @@ fun isValueClassOrTypealias(
     // Cache keyed by fqn: the class structure is determined by the classpath, which
     // doesn't change during a dev session. The `isExplicitlyImported` check below
     // depends on the file, but for a given fqn the answer is the same across files.
-    isValueClassByFqnCache[fqn]?.let { return it }
+    isValueClassByFqnCache[loaderScopedKey(fqn)]?.let { return it }
     val result =
         try {
             val cls = forName(fqn)
@@ -1132,7 +1137,7 @@ fun isValueClassOrTypealias(
         } catch (_: Throwable) {
             false
         }
-    isValueClassByFqnCache[fqn] = result
+    isValueClassByFqnCache[loaderScopedKey(fqn)] = result
     return result
 }
 
@@ -1150,7 +1155,7 @@ private val valueClassUnderlyingPropertyCache: ConcurrentHashMap<String, Optiona
  * drop the property access instead of emitting `.value`, which would be undefined at runtime.
  */
 fun valueClassUnderlyingProperty(fqn: String): String? {
-    valueClassUnderlyingPropertyCache[fqn]?.let { return it.orElse(null) }
+    valueClassUnderlyingPropertyCache[loaderScopedKey(fqn)]?.let { return it.orElse(null) }
     val result =
         try {
             val cls = forName(fqn)
@@ -1174,7 +1179,7 @@ fun valueClassUnderlyingProperty(fqn: String): String? {
         } catch (_: Throwable) {
             null
         }
-    valueClassUnderlyingPropertyCache[fqn] = Optional.ofNullable(result)
+    valueClassUnderlyingPropertyCache[loaderScopedKey(fqn)] = Optional.ofNullable(result)
     return result
 }
 
@@ -1277,7 +1282,7 @@ fun resolveMethodReturnTypeFromClasspath(
     className: String,
     methodName: String,
 ): String? {
-    val key = className to methodName
+    val key = loaderScopedKey("$className|$methodName")
     val cached = resolveMethodReturnTypeCache[key]
     if (cached != null) return cached.orElse(null)
     val result = resolveMethodReturnTypeFromClasspathUncached(className, methodName)
@@ -1933,9 +1938,9 @@ fun resolveFqn(
 }
 
 private fun existsOnClasspath(fqn: String): Boolean {
-    existsOnClasspathCache[fqn]?.let { return it }
+    existsOnClasspathCache[loaderScopedKey(fqn)]?.let { return it }
     val result = existsOnClasspathUncached(fqn)
-    existsOnClasspathCache[fqn] = result
+    existsOnClasspathCache[loaderScopedKey(fqn)] = result
     return result
 }
 
