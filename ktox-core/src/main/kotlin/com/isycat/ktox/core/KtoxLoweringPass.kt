@@ -93,6 +93,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")
 
         /**
+         * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
+         * value or an `operator invoke` receiver), not a declared function — `val p = Panel(); p("x")`.
+         * Languages route it through their invoke emission instead of a plain function call.
+         */
+        val LOCAL_INVOKE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.localInvoke")
+
+        /**
          * Stamped on a TOKEN-operator binary (`a += b`, `x in xs`, `a..b`) whose synthesized operator
          * method (`plusAssign`, `contains`, `rangeTo`, …) carries a `@NativeName` on the receiver's
          * type: the FINAL method name. The token form has no identifier in the tree to rename, so the
@@ -459,6 +467,20 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Classifies a bare call whose callee is a LOCAL VARIABLE (`val p = Panel(); p("x")`) — an invoke
+     * of the value it holds, not a declared function. A resolvable source function claims the name.
+     */
+    private fun classifyLocalInvoke(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        if (resolution.resolveSymbolForReceiver(source, null) != null) return
+        if (!calleeRef.isLocalVariableName(source)) return
+        call.putUserData(LOCAL_INVOKE, true)
+    }
+
+    /**
      * Whether [symbol] can be the target of a QUALIFIED `receiver.name` access. Kotlin only resolves
      * a qualified access to a MEMBER or an EXTENSION — a top-level non-extension declaration merely
      * sharing the name never claims it (it would shadow-suppress a legitimate stdlib lowering).
@@ -615,6 +637,7 @@ class KtoxLoweringPass(
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
         if (final == null) {
             classifyStdlibBareCall(call, source)
+            classifyLocalInvoke(call, source)
             return
         }
         if (final == source) return

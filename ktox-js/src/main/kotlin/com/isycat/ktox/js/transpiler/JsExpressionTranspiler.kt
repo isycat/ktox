@@ -13,6 +13,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
@@ -1598,10 +1599,7 @@ class JsExpressionTranspiler(
         //   - Elvis + constructor: `val p = Panel() ?: throw ...`
         //   - dot-method return types (via classpath reflection)
         //   - array-access return types via imported extension `get` (via classpath scan)
-        if (calleeName != null &&
-            resolveSourceSymbol(calleeName) == null &&
-            calleeRef.isLocalVariableName(calleeName)
-        ) {
+        if (calleeName != null && e.isLocalInvokeCall()) {
             val receiverTypeName = calleeRef.resolveLocalVariableType(calleeName)
             // A Kotlin function type (`() -> Unit`, `(T) -> R`, `FunctionN<…>`) is invoked directly —
             // `onClick()` → `onClick()` — NOT through an `operator fun invoke` extension. Only a

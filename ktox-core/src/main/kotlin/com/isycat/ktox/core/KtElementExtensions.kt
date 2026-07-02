@@ -1215,3 +1215,16 @@ fun KtNamedFunction.declaredReceiverNativeType(): String? = getUserData(KtoxLowe
  * correct then. Language modules use THIS; the token form has no tree identifier to read.
  */
 fun KtBinaryExpression.operatorNativeName(): String? = getUserData(KtoxLoweringPass.OPERATOR_NATIVE)
+
+/**
+ * True when this bare call's callee is a LOCAL VARIABLE holding a value (invoke emission), classified
+ * by the lowering. On an unlowered tree falls back to the pure-PSI local check (the historic behavior
+ * minus the source-symbol conjunct — unlowered trees never emit real output).
+ */
+fun KtCallExpression.isLocalInvokeCall(): Boolean {
+    if (getUserData(KtoxLoweringPass.LOCAL_INVOKE) == true) return true
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
+    return (calleeExpression as? KtNameReferenceExpression)?.let { ref ->
+        ref.isLocalVariableName(ref.getReferencedName())
+    } == true
+}
