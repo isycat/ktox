@@ -1115,14 +1115,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * The default returns `null` (no source lookup).  Language modules must override this
      * to forward the call to their file transpiler.
      */
-    fun resolveSourceSymbol(name: String): KtNamedDeclaration? = null
+    /**
+     * The emission-free resolution context for the current source set, or null when the transpiler has
+     * no file context. Language modules override this ONCE (returning their file transpiler's
+     * [KtoxResolution]) — they never implement resolution themselves.
+     */
+    fun resolution(): KtoxResolution? = null
+
+    fun resolveSourceSymbol(name: String): KtNamedDeclaration? = resolution()?.resolveSymbol(name)
 
     /**
      * All source-set declarations with simple [name] — used to pick the right OVERLOAD of a source-defined
      * `@NativeName` function by argument types. The default returns empty; language modules forward to their
      * file transpiler's `resolveSymbols`.
      */
-    fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = emptyList()
+    fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = resolution()?.resolveSymbols(name) ?: emptyList()
 
     /**
      * The source symbol named [name] to use for a member access `receiver.name`, where [receiverFqn] is the
@@ -1136,22 +1143,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         name: String,
         receiverFqn: String?,
     ): KtNamedDeclaration? {
-        val symbols = resolveSourceSymbols(name)
-        if (symbols.isEmpty()) return resolveSourceSymbol(name)
-        // No receiver type to scope by (a bare / top-level / same-object call): historic first-match.
-        if (receiverFqn == null) return symbols.first()
-        val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
-        // The source member whose enclosing class IS the receiver's type — the correct receiver-scoped pick.
-        symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
-        // A top-level declaration (no owning type) is valid for any receiver (e.g. an imported top-level fn).
-        symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
-        // The receiver IS a resolvable classpath type but NO source symbol belongs to it → do NOT borrow a
-        // same-named member from an unrelated SOURCE type. Return null so @NativeName resolves on the
-        // receiver's classpath type BY FQN (the @NativeName mandate: never cross-borrow by bare name).
-        if (forNameOrPropertyType(receiverFqn) != null) return null
-        // The receiver type isn't classpath-resolvable (e.g. receiverFqn is actually a val's FQN, or an
-        // unresolved source type) → historic first-match rather than losing resolution entirely.
-        return symbols.first()
+        // A null RESULT is meaningful (a resolvable classpath receiver with no source member → never
+        // borrow an unrelated source symbol) — only a missing CONTEXT falls back to the name lookup.
+        val resolution = resolution() ?: return resolveSourceSymbol(name)
+        return resolution.resolveSymbolForReceiver(name, receiverFqn)
     }
 
     /**
