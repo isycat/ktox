@@ -9,7 +9,7 @@ package com.isycat.ktox.annotations
  * so projects that only depend on ktox-annotations (and not on ktox-lua or ktox-core)
  * can annotate classes without any additional transitive dependency on the ktox plugin suite.
  *
- * This is intended for use in typings libraries such as dota-lua-types that should be declaritive
+ * This is intended for use in typings libraries (engine-binding modules) that should be declarative
  * and only depend on the stable ktox-annotations, not transpiler logic.
  */
 @Target(AnnotationTarget.CLASS)
