@@ -13,6 +13,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
@@ -1153,6 +1154,26 @@ class JsExpressionTranspiler(
             implicitReturn: Boolean = true,
         ): String = if (trailingLambda != null) lambdaStr(paramOverride, implicitReturn) else args
 
+        // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
+        // classified this call as NOT stdlib-eligible (a user symbol claims the name).
+        fun plainDotCall(): String {
+            // The FINAL callee name, already resolved by CORE and passed in (null only when this
+            // emitter is reached without core resolution — then funcName IS the final name).
+            val nativeName = resolvedCallName ?: funcName
+            // A non-stdlib method may take a trailing lambda as its final argument
+            // (e.g. `GameEvents.subscribe(name) { event -> … }`). Append it; dropping it
+            // would silently strip the callback.
+            val callArgs =
+                if (trailingLambda != null) {
+                    val lambda = lambdaStr(implicitReturn = true)
+                    if (args.isEmpty()) lambda else "$args, $lambda"
+                } else {
+                    args
+                }
+            return if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
+        }
+        if (!call.isStdlibEligibleCall()) return plainDotCall()
+
         return when (funcName) {
             // Scope functions
             "let" -> {
@@ -1476,22 +1497,7 @@ class JsExpressionTranspiler(
                 "${fileTranspiler.printFunctionName}($args)"
             }
 
-            else -> {
-                // The FINAL callee name, already resolved by CORE and passed in (null only when this
-                // emitter is reached without core resolution — then funcName IS the final name).
-                val nativeName = resolvedCallName ?: funcName
-                // A non-stdlib method may take a trailing lambda as its final argument
-                // (e.g. `GameEvents.subscribe(name) { event -> … }`). Append it; dropping it
-                // would silently strip the callback.
-                val callArgs =
-                    if (trailingLambda != null) {
-                        val lambda = lambdaStr(implicitReturn = true)
-                        if (args.isEmpty()) lambda else "$args, $lambda"
-                    } else {
-                        args
-                    }
-                if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
-            }
+            else -> plainDotCall()
         }
     }
 

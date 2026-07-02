@@ -1174,3 +1174,15 @@ fun KtQualifiedExpression.isStdlibEligibleMember(): Boolean {
     if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
     return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
 }
+
+/**
+ * True when the languages may apply their NAME-BASED stdlib CALL lowerings to this call
+ * (`list.add(x)` → helper, `s.split(…)` → helper, inlined scope functions, …): the lowering
+ * classified the callee name as claimed by NO user symbol for the receiver. On an unlowered tree
+ * falls back to eligible (the historic behavior). Language modules use THIS to gate their stdlib
+ * call branches — never a bare name match.
+ */
+fun KtCallExpression.isStdlibEligibleCall(): Boolean {
+    if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
+    return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
+}

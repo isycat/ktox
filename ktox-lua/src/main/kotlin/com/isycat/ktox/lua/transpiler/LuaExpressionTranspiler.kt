@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
@@ -715,7 +716,7 @@ class LuaExpressionTranspiler(
 
         // let/also/takeIf (SCOPE_FUNCTIONS): the lambda is a regular argument — transpileArgs
         // handles the function(it)/function(param) wrapping.
-        if (funcName in KotlinMetadata.SCOPE_FUNCTIONS) {
+        if (funcName in KotlinMetadata.SCOPE_FUNCTIONS && selectorCall.isStdlibEligibleCall()) {
             val args = transpileArgs(selectorCall, context)
             writer.line(
                 if (args.isEmpty()) "ktox_safe_call($receiver)" else "ktox_safe_call($receiver, $args)",
@@ -728,6 +729,7 @@ class LuaExpressionTranspiler(
         // The empty callback is intentional: as a statement the final temp variable's value
         // is discarded, so there is nothing to assign or return.
         if (isKtoxLibFunction(funcName) &&
+            selectorCall.isStdlibEligibleCall() &&
             routesToCollectionHelper(e.receiverExpression, funcName)
         ) {
             val chain = e.extractNullSafeChain()
@@ -1462,14 +1464,19 @@ class LuaExpressionTranspiler(
                     }
                 }
                 // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
-                if ((funcName == "replace" || funcName == "replaceFirst") && selector.isFirstArgRegex) {
+                if ((funcName == "replace" || funcName == "replaceFirst") &&
+                    selector.isStdlibEligibleCall() && selector.isFirstArgRegex
+                ) {
                     return ktoxCall("replaceRegex", receiver, transpileArgs(selector, context))
                 }
                 // receiver.toString() → tostring(receiver): uses __tostring metamethod if defined, safe for all types
-                if (funcName == "toString" && selector.valueArguments.isEmpty()) {
+                if (funcName == "toString" && selector.valueArguments.isEmpty() &&
+                    selector.isStdlibEligibleCall()
+                ) {
                     return "tostring($receiver)"
                 }
                 if (isKtoxLibFunction(funcName) &&
+                    selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
                     val effectiveName =
@@ -1491,6 +1498,8 @@ class LuaExpressionTranspiler(
                     return ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
+                // Resolved-backed: populated from USER source extension functions (plus kotlin.math
+                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate.
                 val extLuaName = primitiveExtensionFunctions[funcName]
                 if (extLuaName != null) {
                     val args = transpileArgs(selector, context)
@@ -1597,7 +1606,7 @@ class LuaExpressionTranspiler(
                         ?.getReferencedName()
                         ?: return "$receiver and $receiver.${transpileExpression(selector, context)}"
                 // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil
-                if (funcName == "to") {
+                if (funcName == "to" && selector.isStdlibEligibleCall()) {
                     val args = transpileArgs(selector, context)
                     return "$receiver ~= nil and {$receiver, $args} or nil"
                 }
@@ -1634,6 +1643,7 @@ class LuaExpressionTranspiler(
                     }
                 }
                 if (isKtoxLibFunction(funcName) &&
+                    selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
                     val effectiveName =
@@ -1644,10 +1654,14 @@ class LuaExpressionTranspiler(
                     return "$receiver ~= nil and $call or nil"
                 }
                 // receiver?.toString() → receiver ~= nil and tostring(receiver) or nil
-                if (funcName == "toString" && selector.valueArguments.isEmpty()) {
+                if (funcName == "toString" && selector.valueArguments.isEmpty() &&
+                    selector.isStdlibEligibleCall()
+                ) {
                     return "$receiver ~= nil and tostring($receiver) or nil"
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
+                // Resolved-backed: populated from USER source extension functions (plus kotlin.math
+                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate.
                 val extLuaName = primitiveExtensionFunctions[funcName]
                 if (extLuaName != null) {
                     val args = transpileArgs(selector, context)
