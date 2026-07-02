@@ -48,4 +48,29 @@ class ArchitectureNoResolutionTest {
                 violations.joinToString("\n"),
         )
     }
+    /**
+     * ARCHITECTURE GUARD (consumer neutrality): the ktox suite is generic language tooling —
+     * no consumer/game/engine-product concept may appear in its sources. Consumer-specific
+     * behavior arrives through configuration (extensions, env configs, exclusion lists).
+     */
+    @Test
+    fun `sources contain no consumer-specific concepts`() {
+        val forbiddenTerms = listOf("dota", "Dota", "DOTA", "Panorama", "panorama", "KvSource", "Valve", "CDOTA")
+        val srcRoot = File("src/main/kotlin")
+        assertTrue(srcRoot.isDirectory, "test must run from the module dir")
+        val hits = mutableListOf<String>()
+        srcRoot.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
+            file.readLines().forEachIndexed { i, line ->
+                forbiddenTerms.forEach { term ->
+                    if (line.contains(term)) {
+                        hits += "${file.name}:${i + 1}: $term"
+                    }
+                }
+            }
+        }
+        assertTrue(
+            hits.isEmpty(),
+            "the ktox suite is consumer-neutral — remove these:" + "\n" + hits.joinToString("\n"),
+        )
+    }
 }

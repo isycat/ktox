@@ -108,7 +108,7 @@ class JsExpressionTranspiler(
 ) : KtExpressionTranspiler {
     /**
      * Whether the target supports ES2020 syntax (`?.`, `??`). `false` for older V8 engines
-     * such as Dota 2 Panorama, where ternary/IIFE fallbacks must be emitted instead.
+     * (older embedded V8s), where ternary/IIFE fallbacks must be emitted instead.
      */
     val useOptionalChaining: Boolean get() = fileTranspiler.useOptionalChaining
 
@@ -127,7 +127,7 @@ class JsExpressionTranspiler(
      *
      * When [resolvedName] refers to a `val`/`var` member property of the enclosing class **or**
      * (non-companion) object and is not shadowed by a closer local declaration, prepends `this.`.
-     * For an object method invoked via its global name (`Foo.method()`) and for a `@PanoramaView`
+     * For an object method invoked via its global name (`Foo.method()`) and for a view-class
      * class method grafted onto a panel, the receiver is `this`, so a bare member reference must be
      * `this.member` rather than a bare global lookup (which would be a `ReferenceError`).
      */
@@ -144,7 +144,7 @@ class JsExpressionTranspiler(
 
     /**
      * `@ReplaceReferencesWithLiteral` substitutes a reference with a literal **string** value
-     * (e.g. an event name on a `PanoramaEventKey`). In JS that must be emitted as a quoted string
+     * (e.g. an event-key constant). In JS that must be emitted as a quoted string
      * literal, not a bare identifier — `Subscribe("wd_state", …)`, not `Subscribe(wd_state, …)`.
      */
     override fun renderReplacementLiteral(literal: String): String =
@@ -920,7 +920,7 @@ class JsExpressionTranspiler(
         // Check whether the `get` operator has a @NativeName annotation, e.g. Panel.get →
         // @NativeName("FindChild").  If so, emit a direct method call on the receiver instead
         // of the plain bracket syntax, so that `panel["id"]` becomes `panel.FindChild("id")`
-        // in the Panorama JS output.
+        // in the inline-script JS output.
         //
         // Guard: only apply when the receiver type can be concretely determined so that
         // plain array / list accesses (e.g. `parts[1]`) are not accidentally matched against
@@ -929,7 +929,7 @@ class JsExpressionTranspiler(
         if (receiverType != null) {
             // Resolve the `get` operator's @NativeName against the *already-resolved* receiver
             // type. resolveArrayReceiverType handles imported top-level vals (e.g.
-            // `panorama: DollarStatic`), so overloaded `get` extensions are disambiguated by
+            // a global engine object), so overloaded `get` extensions are disambiguated by
             // receiver — DollarStatic?.get → FindChildInContext vs Panel?.get → FindChild —
             // rather than picked arbitrarily by re-deriving the receiver from the expression.
             val lookupReceiver =
@@ -1500,9 +1500,9 @@ class JsExpressionTranspiler(
     }
 
     /**
-     * Emits a resolved enum-entry constant. Panorama exposes Dota enums as engine-provided objects
-     * keyed by the enum type's `@NativeName`, so the constant is class-qualified —
-     * `DotaDefaultUIElement.TOP_HEROES(.value)` → `DotaDefaultUIElement_t.DOTA_DEFAULT_UI_TOP_HEROES`
+     * Emits a resolved enum-entry constant. Embedded JS engines expose native enums as
+     * engine-provided objects keyed by the enum type's `@NativeName`, so the constant is
+     * class-qualified — `UIElement.TOP(.value)` → `UIElement_t.UI_TOP`
      * (unlike Lua, where the same constant is a bare global). Core has already resolved both names.
      */
     override fun transpileEnumEntryReference(
@@ -1655,7 +1655,7 @@ class JsExpressionTranspiler(
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
     }
 
-    // An inherited member property (e.g. a @PanoramaView's `visible`) is qualified with the implicit
+    // An inherited member property (e.g. a view class's `visible`) is qualified with the implicit
     // receiver — `ObjectName.x` for a singleton, else `this.x`. Mirrors the method-qualification path.
     override fun transpileImplicitReceiverMemberProperty(
         nativeName: String,

@@ -74,7 +74,7 @@ class LuaFileTranspiler(
     /**
      * Target Lua language version, selecting how integer bitwise operators are emitted.
      * Read by [LuaBinaryExpressionTranspiler] (via the expression transpiler's `fileTranspiler`).
-     * Defaults to [LuaVersion.LUA_5_1] (LuaJIT/Dota-safe `bit` library form).
+     * Defaults to [LuaVersion.LUA_5_1] (LuaJIT-safe `bit` library form).
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
@@ -414,7 +414,7 @@ class LuaFileTranspiler(
             if (import.isAllUnder) continue
             // Symbol-index entries are library sources that have real output files.
             // They must always emit a require(), even if their FQN falls inside a
-            // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
+            // skip-package prefix (e.g. a library function under a skipped package).
             // A member import (`import SomeObject.member`) is not itself indexed, so fall back to
             // its containing class/object's file — requiring `SomeObject`, not the bogus path
             // `SomeObject/member`.
@@ -457,7 +457,7 @@ class LuaFileTranspiler(
 
     /**
      * True if [simpleName] resolves (via this file's imports) to a type in a skip-require package — an
-     * external Dota type with no transpiled Lua output (e.g. `com.isycat.dota.types.lua.ApplyDamageOptions`).
+     * external engine type with no transpiled Lua output (a compiled classpath binding).
      * A constructor call to such a "struct" type must lower to a plain Lua table, not a `:new` call (there
      * is no Lua class to call). Library-source types (in the symbol index) DO have output, so they return
      * false.

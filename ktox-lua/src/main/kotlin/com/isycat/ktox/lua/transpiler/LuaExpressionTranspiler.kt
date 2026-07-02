@@ -621,7 +621,7 @@ class LuaExpressionTranspiler(
 
     /**
      * Qualifies a bare reference to a member property INHERITED from a compiled supertype with the implicit
-     * `self` receiver — e.g. a custom `@Dota2Class` ability calling its base's `caster` (a
+     * `self` receiver — e.g. a class transpiled onto an engine base calling an inherited accessor (a
      * `@get:NativeName("GetCaster")` getter) → `self:GetCaster()`, or a plain inherited field → `self.field`.
      * Without this the reference lowers to an undefined free name/call.
      */
@@ -1550,10 +1550,10 @@ class LuaExpressionTranspiler(
                     }
 
                     // `KClass.simpleName` → the transpiler-injected class-name field, so a function body
-                    // can turn a class parameter into its registered name (e.g. a ktox-dota-lib overload
+                    // can turn a class parameter into its registered name (e.g. a library overload
                     // `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(…,
                     // modifier.simpleName, …)`). The field is written by class transpilers that opt in
-                    // (e.g. @Dota2Class engine classes via Dota2ClassTranspiler).
+                    // (e.g. engine-bound classes via their class transpiler).
                     stdlibEligible && propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
                         "$receiver.__ktox_class_name"
                     }
@@ -1959,7 +1959,7 @@ class LuaExpressionTranspiler(
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
 
-        // External Dota "struct" types (e.g. ApplyDamageOptions) have no transpiled Lua class to `:new`,
+        // External engine "struct" types have no transpiled Lua class to `:new`,
         // and the engine API wants a plain table — lower the constructor to a table literal built from its
         // (named) arguments.
         if (fileTranspiler?.isSkipRequireType(callee) == true) {

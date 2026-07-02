@@ -97,12 +97,14 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        // A `@file:KvSource` file declares KeyValues DATA (lists of KvSpec), not runtime
-                        // code — the ktox-dota generator reads it from the compiled classes. It must NOT
-                        // be transpiled to Lua (its spec constructors have no Lua representation).
-                        if (ktFile.fileAnnotationList
+                        // Files carrying a CONFIGURED file-level annotation declare build-time DATA a
+                        // consumer's own tooling reads from the compiled classes, not runtime code —
+                        // they are excluded from transpilation (see `kotlinToLua { excludeFileAnnotations }`).
+                        val excludedAnnotations = p.excludeFileAnnotations.get()
+                        if (excludedAnnotations.isNotEmpty() &&
+                            ktFile.fileAnnotationList
                                 ?.annotationEntries
-                                ?.any { it.shortName?.asString() == "KvSource" } == true
+                                ?.any { it.shortName?.asString() in excludedAnnotations } == true
                         ) {
                             return@forEach
                         }

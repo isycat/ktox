@@ -36,6 +36,7 @@ class KotlinToLuaWatchSession(
     private val skipRequirePackages: Set<String>,
     private val outDir: File,
     private val copyKtoxLib: Boolean = true,
+    private val excludeFileAnnotations: Set<String> = emptySet(),
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
@@ -73,8 +74,8 @@ class KotlinToLuaWatchSession(
      *
      * This mirrors the full-build [com.isycat.ktox.core.gradle.KtoxTranspileRunner] so the dev loop
      * has identical coverage (the only intentional difference between dev and the full build is that
-     * dev skips Valve's resource compiler). In particular it must extract `@KtoxLibrarySource` `.lua`
-     * bundled in dependency JARs (e.g. ktox-dota-lib's `onGameEvent`) — otherwise those runtime
+     * dev skips the consumer's full packaging step). In particular it must extract `@KtoxLibrarySource` `.lua`
+     * bundled in dependency JARs (e.g. a library's event-helper sources) — otherwise those runtime
      * globals are simply absent and a clean dev build crashes at load with a nil global.
      */
     fun initialBuild() {
@@ -93,7 +94,7 @@ class KotlinToLuaWatchSession(
         }
 
         // Runner step 1 — extract target-language library sources bundled in dependency JARs
-        // (those carrying a META-INF/ktox-lua-library.properties descriptor), e.g. ktox-dota-lib's
+        // (those carrying a META-INF/ktox-lua-library.properties descriptor), e.g. a library's
         // onGameEvent. Without this the global is undefined in dev builds.
         KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpathFiles, outDir, overwrite = true)
 
@@ -187,6 +188,15 @@ class KotlinToLuaWatchSession(
             val relativePath = resolveRelativePath(file)
             val allParsedFiles = fileCache.values.map { it.second }
             val ktFile = fileCache[file.absolutePath]?.second ?: return
+            // Same exclusion as the full build: files carrying a configured file-level annotation
+            // are build-time data, not runtime code (see the transpile task's excludeFileAnnotations).
+            if (excludeFileAnnotations.isNotEmpty() &&
+                ktFile.fileAnnotationList
+                    ?.annotationEntries
+                    ?.any { it.shortName?.asString() in excludeFileAnnotations } == true
+            ) {
+                return
+            }
 
             val tLua = System.currentTimeMillis()
             val result =

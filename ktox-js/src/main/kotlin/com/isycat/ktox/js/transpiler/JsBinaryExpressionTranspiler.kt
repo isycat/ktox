@@ -60,8 +60,8 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         // Elvis operator: `a ?: b`.
         // On ES2020 targets emit nullish coalescing (`a ?? b`); `a ?: throw X` wraps the throw
-        // (a statement, not an expression) in an IIFE. On older V8 targets (e.g. Dota 2
-        // Panorama, useOptionalChaining = false) `??` is unsupported, so emit an ES2017-safe
+        // (a statement, not an expression) in an IIFE. On older V8 targets
+        // (useOptionalChaining = false) `??` is unsupported, so emit an ES2017-safe
         // IIFE that evaluates the left side once and falls back via a `== null` check.
         if (e.operationToken == KtTokens.ELVIS) {
             if (expr.useOptionalChaining) {

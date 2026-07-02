@@ -10,16 +10,16 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
 /**
- * Long-lived watch session for the `dev` live build — JavaScript / Panorama side.
+ * Long-lived watch session for the `dev` live build — JavaScript side.
  *
  * Mirrors [com.isycat.ktox.lua.KotlinToLuaWatchSession] for the JS/V8 target.
  * Maintains an in-memory [KtFile] cache so that **only the changed file is ever
  * re-parsed**; all other PSI trees are reused verbatim.  The symbol index is
  * rebuilt entirely from the cache (zero disk I/O for unchanged files).
  *
- * @param useV8 When `true` (the default for Panorama) the session uses
+ * @param useV8 When `true` (the default for inline-script targets) the session uses
  *   [V8JsFileTranspiler]; when `false` it uses the ESModule [JsFileTranspiler].
- * @param copyKtoxLib When `true` (the default for Panorama), companion runtime
+ * @param copyKtoxLib When `true` (the default for inline-script targets), companion runtime
  *   libraries detected by [KotlinToJsTranspiler.detectStdlibLibs] are copied into
  *   [outDir] during [initialBuild].  Set to `false` for shared/library modules that
  *   do not need the runtime helpers deployed alongside their output.
@@ -101,7 +101,7 @@ class KotlinToJsWatchSession(
         symbolIndex = buildIndexFromCache()
         val outFile = outputFileFor(file)
         if (outFile.exists() && !outFile.delete()) {
-            logger?.warn("[ktox dev] Panorama: could not delete stale output ${outFile.absolutePath}")
+            logger?.warn("[ktox dev] JS: could not delete stale output ${outFile.absolutePath}")
         }
     }
 
@@ -161,7 +161,7 @@ class KotlinToJsWatchSession(
                 outFile.writeText(result.content)
             }
         } catch (e: Exception) {
-            logger?.warn("[ktox dev] Panorama: failed to transpile ${file.name}: ${e.message}")
+            logger?.warn("[ktox dev] JS: failed to transpile ${file.name}: ${e.message}")
         }
     }
 

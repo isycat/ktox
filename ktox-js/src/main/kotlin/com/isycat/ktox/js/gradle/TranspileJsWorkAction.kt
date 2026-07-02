@@ -30,7 +30,7 @@ import java.io.File
  * This action delegates the common steps (JAR extraction, `@KtoxLibrarySource`
  * handling, descriptor generation) to [KtoxTranspileRunner.run] and supplies a
  * JS-specific lambda that drives [KotlinToJsTranspiler].  The [useV8Target]
- * flag switches between standard ES-module output and V8/Panorama output.
+ * flag switches between standard ES-module output and V8 inline-script output.
  */
 abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
     private val logger = Logging.getLogger(TranspileJsWorkAction::class.java)
