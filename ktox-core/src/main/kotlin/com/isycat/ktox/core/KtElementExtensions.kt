@@ -343,12 +343,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
             // parameters (Kotlin's implicit `it`) OR when the single explicit parameter is
             // named `it` but has no type annotation (e.g. `{ it -> it.prop }`).
             val isImplicitIt = varName == "it" && current.valueParameters.isEmpty()
-            val isExplicitItNoType =
-                varName == "it" &&
-                    current.valueParameters.size == 1 &&
-                    current.valueParameters[0].name == "it" &&
+            // ANY sole untyped named param binds the same value the implicit `it` would
+            // (`unit.takeIf { u -> !u.isNull }` types `u` as the receiver) - the inference is
+            // positional, not keyed on the name `it`.
+            val isSoleUntypedParam =
+                current.valueParameters.size == 1 &&
+                    current.valueParameters[0].name == varName &&
                     current.valueParameters[0].typeReference == null
-            if (isImplicitIt || isExplicitItNoType) {
+            if (isImplicitIt || isSoleUntypedParam) {
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
             }
@@ -520,7 +522,8 @@ private fun inferExpressionType(
         is KtDotQualifiedExpression -> inferDotQualifiedExpressionType(e, context)
         is KtCallExpression -> {
             val fn = e.sourceCalleeName() ?: return null
-            resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
+            sourceFunctionDeclaredReturnType(e, fn)
+                ?: resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
                 // A constructor call `Foo(...)` (uppercase convention) names its own type.
                 ?: fn.takeIf { it.firstOrNull()?.isUpperCase() == true }?.cleanType()
         }
@@ -533,6 +536,33 @@ private fun inferExpressionType(
 
         else -> null
     }
+}
+
+/**
+ * The DECLARED return type of a SOURCE function a bare call [call] to [fn] resolves to: the
+ * enclosing classes/objects walked inside-out (a member call), then the file's top level. Only an
+ * EXPLICIT return type counts - expression-bodied inference is out of scope here.
+ */
+private fun sourceFunctionDeclaredReturnType(
+    call: KtCallExpression,
+    fn: String,
+): String? {
+    var scope: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call.parent
+    while (scope != null) {
+        if (scope is KtClassOrObject) {
+            scope.declarations
+                .filterIsInstance<KtNamedFunction>()
+                .firstOrNull { it.name == fn && it.typeReference != null }
+                ?.let { return it.typeReference!!.text.cleanType() }
+        }
+        scope = scope.parent
+    }
+    return call.containingKtFile.declarations
+        .filterIsInstance<KtNamedFunction>()
+        .firstOrNull { it.name == fn && it.typeReference != null }
+        ?.typeReference
+        ?.text
+        ?.cleanType()
 }
 
 /** Terminal collection operators that return a single ELEMENT (its type = the chain's element type). */
