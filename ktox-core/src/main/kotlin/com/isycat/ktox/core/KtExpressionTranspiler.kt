@@ -467,86 +467,32 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
-     * Resolves the fully-qualified name (FQN) of the receiver of an expression,
-     * consulting:
-     * 1. Chained qualified access: recursively resolves `a.b` by getting the FQN of `a`
-     *    and looking up the return type of property `b`'s getter via classpath reflection.
-     *    Handles both `.` and `?.` chains of arbitrary depth.
-     * 2. Local-scope type of the receiver (e.g. function-parameter type annotation).
-     * 3. This expression (current class name).
-     * 4. Guessing from the receiver name if it's a class/object name.
+     * Receiver-type / call-name / member-access resolution — CORE-owned, emission-free, living in
+     * [KtoxResolution]. These delegates pass the transpiler's context (owner class) through; language
+     * modules never call resolvers and never see a source name once core has resolved.
      */
-    fun getReceiverFqn(receiver: KtExpression?): String? {
-        if (receiver == null) return null
+    fun getReceiverFqn(receiver: KtExpression?): String? =
+        resolution()?.getReceiverFqn(receiver, getOwnerClass())
 
-        // Strip !! (not-null assertion) — it does not change the receiver type.
-        if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {
-            return getReceiverFqn(receiver.baseExpression)
-        }
+    /** See [KtoxResolution.resolveCallNativeName]. */
+    fun resolveCallNativeName(
+        funcName: String,
+        receiverExpr: KtExpression?,
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>? = null,
+    ): String? = resolution()?.resolveCallNativeName(funcName, receiverExpr, args, getOwnerClass())
 
-        // Handle chained qualified access: `a.b` or `a?.b` — resolve FQN of `a`, then look
-        // up the return type of `b`'s property getter on that type. This enables resolving
-        // NativeName on the *next* level, e.g. `it.assignedHero.isAlive` where we need the
-        // FQN of `assignedHero`'s return type to look up `isAlive`'s NativeName.
-        // Recurses through chains of arbitrary length.
-        if (receiver is KtDotQualifiedExpression || receiver is KtSafeQualifiedExpression) {
-            val qualExpr = receiver as org.jetbrains.kotlin.psi.KtQualifiedExpression
-            val innerFqn = getReceiverFqn(qualExpr.receiverExpression) ?: return null
-            val selector = qualExpr.selectorExpression
-            // Property access: look up getter or direct method with that name.
-            if (selector is KtNameReferenceExpression) {
-                val propName = selector.getReferencedName()
-                val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
-                return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
-                    ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
-                    // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
-                    // getter, so the method lookups above miss it — fall back to the field's type.
-                    ?: resolveFieldTypeFromClasspath(innerFqn, propName)
-            }
-            // Method call: resolve the return type of the called method on the inner type.
-            if (selector is KtCallExpression) {
-                val funcName =
-                    (selector.calleeExpression as? KtNameReferenceExpression)
-                        ?.getReferencedName() ?: return null
-                return resolveMethodReturnTypeFromClasspath(innerFqn, funcName)
-            }
-            return null
-        }
+    /** See [KtoxResolution.argumentTypeFqns]. */
+    fun argumentTypeFqns(args: List<org.jetbrains.kotlin.psi.ValueArgument>): List<String?> =
+        resolution()?.argumentTypeFqns(args, getOwnerClass()) ?: args.map { null }
 
-        // Bare (receiver-less) function-call result as receiver: `foo().member` — resolve the top-level
-        // function's return type so @NativeName members still resolve on the result. (A qualified call
-        // `a.b().member` is a KtDotQualifiedExpression and is handled above; this is the no-receiver case.)
-        if (receiver is KtCallExpression) {
-            val funcName =
-                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-                    ?: return null
-            val file = getSourceFile() ?: return null
-            return resolveTopLevelFunctionReturnType(file, funcName)
-        }
-
-        val ownerClass = getOwnerClass()
-        val receiverType =
-            (receiver as? KtNameReferenceExpression)?.let {
-                receiver.resolveLocalVariableType(it.getReferencedName())
-            } ?: (receiver as? KtThisExpression)?.let {
-                ownerClass?.name
-            } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
-
-        if (receiverType == null) return null
-
-        // Strip trailing `?` — nullable types share the same import as non-nullable.
-        val normalizedType = receiverType.trimEnd('?')
-
-        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
-        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
-        if (normalizedType.contains('.')) return normalizedType
-
-        val f = getSourceFile() ?: return normalizedType
-        val imports = f.importDirectives
-        val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
-        return imported?.importedFqName?.asString()
-            ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
-    }
+    /** See [KtoxResolution.resolveMemberPropertyAccess]. */
+    fun resolveMemberPropertyAccess(
+        receiverExpr: KtExpression?,
+        propName: String,
+        isSetter: Boolean = false,
+    ): PropertyAccessInfo =
+        resolution()?.resolveMemberPropertyAccess(receiverExpr, propName, isSetter, getOwnerClass())
+            ?: PropertyAccessInfo(propName, isFunctionCall = false)
 
     /**
      * True when [expr] statically produces a Kotlin integer type (Int/Long/Short/Byte). Language-agnostic
@@ -668,185 +614,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             ?.let { return it }
         val pkg = file.packageFqName.asString()
         return if (pkg.isNotEmpty()) "$pkg.$typeName" else typeName
-    }
-
-    /**
-     * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
-     */
-    fun resolveCallNativeName(
-        funcName: String,
-        receiverExpr: KtExpression?,
-        args: List<org.jetbrains.kotlin.psi.ValueArgument>? = null,
-    ): String? {
-        val ownerClass = getOwnerClass()
-        val receiverType =
-            (receiverExpr as? KtNameReferenceExpression)?.let {
-                receiverExpr.resolveLocalVariableType(it.getReferencedName())
-            } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
-        val receiverFqn =
-            if (receiverType != null) {
-                // Strip trailing `?` — nullable types (e.g. `Panel?`) share the same import
-                // as their non-nullable counterpart (`Panel`).
-                val normalizedType = receiverType.trimEnd('?')
-                // The type may already be a fully-qualified name (e.g. from call-result type inference,
-                // which returns FQNs). Only resolve a SIMPLE name via imports/package — prepending the
-                // file's package to an already-qualified name would mangle it (`pkg.a.b.C`).
-                if (normalizedType.contains('.')) {
-                    normalizedType
-                } else {
-                    getSourceFile()?.let { f ->
-                        val imports = f.importDirectives
-                        val imported =
-                            imports.find {
-                                it.importedFqName?.shortName()?.asString() ==
-                                    normalizedType
-                            }
-                        imported?.importedFqName?.asString()
-                            ?: if (f.packageFqName.asString().isNotEmpty()) {
-                                "${f.packageFqName.asString()}.$normalizedType"
-                            } else {
-                                normalizedType
-                            }
-                    } ?: normalizedType
-                }
-            } else {
-                getReceiverFqn(receiverExpr)
-            }
-        // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
-        // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
-        // back to a name lookup only when there is no receiver (a top-level / same-object call).
-        val rawResolved = resolveSourceSymbolForReceiver(funcName, receiverFqn)
-        // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
-        // when several methods share the name); null when the caller didn't supply the arguments.
-        val argTypeFqns = args?.let { argumentTypeFqns(it) }
-        // Overload resolution across a source/imported function and a same-named classpath member: if the
-        // resolved source symbol is a function whose parameter types do NOT match the call's arguments
-        // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
-        // classpath member. This lets a ktox-dota-lib extension overload (e.g. addNewModifier(KClass)) and
-        // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
-        val resolved =
-            if (rawResolved is KtNamedFunction && argTypeFqns != null) {
-                // Source overload resolution: among ALL same-named source functions, pick the one whose
-                // parameter types match the call's arguments (the source analog of the classpath overload
-                // matcher) — e.g. `@NativeName("AddByName") fun add(String)` vs `@NativeName("AddByCount")
-                // fun add(Int)` called `add(5)` resolves to AddByCount. With a single resolution, fall back
-                // to dropping it on a known mismatch so it can resolve to a classpath member instead (#4).
-                val overloads = resolveSourceSymbols(funcName).filterIsInstance<KtNamedFunction>()
-                if (overloads.size > 1) {
-                    overloads.firstOrNull { sourceFunctionParamsMatch(it, argTypeFqns) }
-                        ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, argTypeFqns) }
-                        ?: rawResolved
-                } else if (sourceFunctionHasKnownArgMismatch(rawResolved, argTypeFqns)) {
-                    null
-                } else {
-                    rawResolved
-                }
-            } else {
-                rawResolved
-            }
-        // Prefer an IMPORTED classpath extension overload (e.g. a ktox-dota-lib `fun BaseNPC.addNewModifier(
-        // …, KClass<out ModifierLua>, …)`) when no member of the receiver matches the call's args — the
-        // classpath analog of the source-extension overload resolution above (#4 covered only source). Safe
-        // to try unconditionally: it returns null unless a member mismatches AND an extension positively
-        // matches, so it never hijacks a normal member call.
-        if (resolved == null && argTypeFqns != null && receiverFqn != null) {
-            getSourceFile()?.let { f ->
-                resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
-            }
-        }
-        return resolveNativeName(resolved, funcName, receiverFqn, null, getSourceFile(), argTypeFqns)
-    }
-
-    /**
-     * True when [fn]'s parameters POSITIVELY match the call's [argTypeFqns]: same arity, no known mismatch,
-     * and at least one argument's type simple-name equals its parameter's — so overload selection picks the
-     * specific matching overload rather than merely a non-conflicting one.
-     */
-    private fun sourceFunctionParamsMatch(
-        fn: KtNamedFunction,
-        argTypeFqns: List<String?>,
-    ): Boolean {
-        val params = fn.valueParameters
-        if (params.size != argTypeFqns.size) return false
-        if (sourceFunctionHasKnownArgMismatch(fn, argTypeFqns)) return false
-        return params.indices.any { i ->
-            val argSimple = argTypeFqns[i]?.substringAfterLast('.')?.trimEnd('?') ?: return@any false
-            val paramSimple =
-                params[i]
-                    .typeReference
-                    ?.text
-                    ?.substringBefore(
-                        "<",
-                    )?.substringAfterLast('.')
-                    ?.trim()
-                    ?.trimEnd('?')
-                    ?: return@any false
-            paramSimple == argSimple
-        }
-    }
-
-    /**
-     * True when [fn]'s value parameters and the call's [argTypeFqns] are the same arity but at least one
-     * argument has a KNOWN reference type whose simple name differs from the parameter's declared type
-     * simple name — i.e. this overload can't accept the call. Scalar/numeric/unknown args never flag a
-     * mismatch (their literal types are ambiguous), mirroring the classpath overload matcher.
-     */
-    private fun sourceFunctionHasKnownArgMismatch(
-        fn: KtNamedFunction,
-        argTypeFqns: List<String?>,
-    ): Boolean {
-        val params = fn.valueParameters
-        if (params.size != argTypeFqns.size) return false
-        for (i in params.indices) {
-            val argFqn = argTypeFqns[i] ?: continue
-            val argSimple = argFqn.substringAfterLast('.').trimEnd('?')
-            val paramSimple =
-                params[i]
-                    .typeReference
-                    ?.text
-                    ?.substringBefore("<")
-                    ?.substringAfterLast('.')
-                    ?.trim()
-                    ?.trimEnd('?')
-                    ?: continue
-            // Only NUMERIC-vs-NUMERIC is ambiguous (an Int literal may widen to Float/Long/Double/…); skip
-            // those. A scalar arg against a non-numeric param (e.g. Int vs String) IS a real mismatch.
-            if (isNumericSimpleName(argSimple) && isNumericSimpleName(paramSimple)) continue
-            if (!paramSimple.equals(argSimple, ignoreCase = false)) return true
-        }
-        return false
-    }
-
-    private fun isNumericSimpleName(simple: String): Boolean =
-        simple in setOf("Int", "Long", "Short", "Byte", "Double", "Float", "Number")
-
-    /**
-     * Best-effort resolution of each call argument's Kotlin type FQN, for overload selection. A `null`
-     * entry means the type couldn't be determined (treated as a wildcard during matching). Literals are
-     * mapped directly; everything else defers to [getReceiverFqn] (locals, members, call results, etc.).
-     */
-    fun argumentTypeFqns(args: List<org.jetbrains.kotlin.psi.ValueArgument>): List<String?> =
-        args.map { arg ->
-            when (val e = arg.getArgumentExpression()) {
-                null -> null
-                is KtStringTemplateExpression -> "kotlin.String"
-                is KtClassLiteralExpression -> "kotlin.reflect.KClass"
-                is KtConstantExpression -> constantTypeFqn(e)
-                else -> getReceiverFqn(e)
-            }
-        }
-
-    private fun constantTypeFqn(e: KtConstantExpression): String? {
-        val t = e.text
-        return when {
-            t == "true" || t == "false" -> "kotlin.Boolean"
-            t == "null" -> null
-            t.startsWith("'") -> "kotlin.Char"
-            t.endsWith("L") || t.endsWith("l") -> "kotlin.Long"
-            t.endsWith("f") || t.endsWith("F") -> "kotlin.Float"
-            t.contains('.') || t.contains('e') || t.contains('E') -> "kotlin.Double"
-            else -> "kotlin.Int"
-        }
     }
 
     /**
@@ -1147,24 +914,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // borrow an unrelated source symbol) — only a missing CONTEXT falls back to the name lookup.
         val resolution = resolution() ?: return resolveSourceSymbol(name)
         return resolution.resolveSymbolForReceiver(name, receiverFqn)
-    }
-
-    /**
-     * Fully resolves how `receiver.propName` is accessed — the RECEIVER-SCOPED native name and whether the
-     * access is a function call — in ONE core call, so a language module never re-orchestrates the pieces
-     * (getReceiverFqn → resolveSourceSymbolForReceiver → resolvePropertyAccess). @NativeName resolution is
-     * owned by core and is identical for every target; the language only FORMATS the returned name/kind in
-     * its own syntax (`recv:Name()` / `recv.Name` / `recv->Name()`). ALWAYS call this rather than the
-     * pieces — re-orchestrating per language is how targets diverge and reintroduce cross-type borrows.
-     */
-    fun resolveMemberPropertyAccess(
-        receiverExpr: KtExpression?,
-        propName: String,
-        isSetter: Boolean = false,
-    ): PropertyAccessInfo {
-        val receiverFqn = getReceiverFqn(receiverExpr)
-        val resolved = resolveSourceSymbolForReceiver(propName, receiverFqn)
-        return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, getSourceFile())
     }
 
     /**
