@@ -1547,8 +1547,9 @@ class JsExpressionTranspiler(
         val args = buildCallArgList(e, context)
 
         // Map Kotlin collection/sequence constructors to native JS equivalents using
-        // the canonical KotlinMetadata sets to avoid scattered magic strings.
-        if (calleeName != null) {
+        // the canonical KotlinMetadata sets to avoid scattered magic strings. Gated on core's
+        // STDLIB_ELIGIBLE classification — a user function merely sharing the name is not this.
+        if (calleeName != null && e.isStdlibEligibleCall()) {
             when {
                 // setOf/mutableSetOf → JS Set (checked before LIST_CONSTRUCTORS which also contains them)
                 calleeName == "setOf" || calleeName == "mutableSetOf" ->
@@ -1635,8 +1636,7 @@ class JsExpressionTranspiler(
         // (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
         if (calleeName != null &&
             calleeName in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
-            resolveSourceSymbol(calleeName) == null &&
-            !calleeRef.isLocalVariableName(calleeName) &&
+            e.isStdlibEligibleCall() &&
             e.lambdaArguments.isEmpty()
         ) {
             return "Math.${KotlinMetadata.SCALAR_MINMAX_FUNCTIONS[calleeName]}($args)"
@@ -1646,8 +1646,7 @@ class JsExpressionTranspiler(
         // object — parity with ktox-lua's `ktox_math.*`. Most names match 1:1; a few are renamed.
         if (calleeName != null &&
             calleeName in KotlinMetadata.KOTLIN_MATH_FUNCTIONS &&
-            resolveSourceSymbol(calleeName) == null &&
-            !calleeRef.isLocalVariableName(calleeName)
+            e.isStdlibEligibleCall()
         ) {
             val jsName =
                 when (calleeName) {
