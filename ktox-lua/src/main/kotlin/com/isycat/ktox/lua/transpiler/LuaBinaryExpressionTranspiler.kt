@@ -11,6 +11,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.operatorNativeName
 import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -190,7 +191,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val methodName =
                         KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                             ?: KotlinInfix.PLUS_ASSIGN
-                    resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                    resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
                     val rhs = e.right
                     return when {
@@ -215,7 +216,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.MINUSEQ, KtTokens.MULTEQ, KtTokens.DIVEQ, KtTokens.PERCEQ -> {
                     val methodName = KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                     if (methodName != null) {
-                        resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                        resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                             ?.let { return it }
                     }
                     return when (e.operationToken) {
@@ -237,7 +238,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.RANGE, KtTokens.RANGE_UNTIL -> {
                     val methodName =
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
-                    resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                    resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
                     return if (methodName ==
                         KotlinInfix.RANGE_TO
@@ -255,7 +256,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
                     val methodName =
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.CONTAINS
-                    val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context)
+                    val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context, e)
                     if (overload != null) {
                         return if (e.operationToken == KtTokens.NOT_IN) "not $overload" else overload
                     }
@@ -433,6 +434,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         right: String,
         lhs: KtExpression?,
         context: TranspilerContext,
+        bin: KtBinaryExpression? = null,
     ): String? {
         val operatorOverloadClasses =
             (
@@ -453,8 +455,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (varType == null) return null
         val ops = operatorOverloadClasses[varType] ?: emptySet()
         if (methodName !in ops) return null
-        val expressionTranspiler = context.expressionTranspiler
-        val nativeName = expressionTranspiler.resolveCallNativeName(methodName, lhs) ?: methodName
+        // The FINAL method name travels as a lowering stamp (token operators have no tree
+        // identifier); un-renamed operators use the source method name.
+        val nativeName = bin?.operatorNativeName() ?: methodName
         return "$left:$nativeName($right)"
     }
 

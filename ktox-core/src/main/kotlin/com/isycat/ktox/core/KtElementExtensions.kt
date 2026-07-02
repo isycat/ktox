@@ -1208,3 +1208,10 @@ fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPas
  * name is correct then.
  */
 fun KtNamedFunction.declaredReceiverNativeType(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_NATIVE)
+
+/**
+ * The FINAL native name of a token-operator's synthesized method (`+=` → a `@NativeName`d
+ * `plusAssign`), stamped by the lowering. Null when un-renamed — the source operator method name is
+ * correct then. Language modules use THIS; the token form has no tree identifier to read.
+ */
+fun KtBinaryExpression.operatorNativeName(): String? = getUserData(KtoxLoweringPass.OPERATOR_NATIVE)

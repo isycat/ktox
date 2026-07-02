@@ -63,6 +63,25 @@ class LoweringFieldRenameTest {
     }
 
     @Test
+    fun `a token compound-assign resolves the operator method's @NativeName via the stamp`() {
+        val lua =
+            transpile(
+                """
+                class Bag {
+                    @NativeName("Append")
+                    operator fun plusAssign(x: Int) {}
+                }
+
+                fun fill(b: Bag) {
+                    b += 3
+                }
+                """.trimIndent(),
+            )
+        assertTrue(lua.contains("b:Append(3)"), "renamed operator method must emit the native name:\n$lua")
+        assertFalse(lua.contains("plusAssign"), "the source operator name must not survive:\n$lua")
+    }
+
+    @Test
     fun `a dotted @NativeName field splices the receiver under the nested path`() {
         val lua =
             transpile(
