@@ -7,7 +7,7 @@ import org.gradle.api.provider.Property
 /**
  * Base extension DSL shared by all ktox language plugins.
  *
- * Every language plugin extension (Lua, JS, C++, V8Js, Panorama) extends this class so
+ * Every language plugin extension (Lua, JS, C++, V8Js) extends this class so
  * that the two universally-shared settings have a single definition and documented home.
  *
  * See [KtoxTranspileExtension] for additional properties shared by the language-transpile
@@ -48,7 +48,7 @@ abstract class KtoxExtension {
  * Extension DSL shared by all ktox *transpile* plugins (Lua, JS, C++, V8Js).
  *
  * Extends [KtoxExtension] with properties that are relevant to every language
- * that performs Kotlin-source transpilation directly (as opposed to Panorama,
+ * that performs Kotlin-source transpilation directly (as opposed to wrapper plugins,
  * which delegates transpilation to the V8Js plugin).
  */
 abstract class KtoxTranspileExtension : KtoxExtension() {

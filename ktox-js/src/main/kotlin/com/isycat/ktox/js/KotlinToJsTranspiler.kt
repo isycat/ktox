@@ -20,7 +20,7 @@ import java.io.File
  *              When `false` (default), uses [JsFileTranspiler] (ESModules output).
  * @param envConfig JS environment configuration: print functions, optional chaining, etc.
  *        Defaults to [JsEnvConfig] which targets standard modern JS.
- *        Pass a customised config (e.g. from `ktox-panorama`) to tailor behaviour for
+ *        Pass a customised config (from a consumer plugin) to tailor behaviour for
  *        specific runtime environments.
  */
 class KotlinToJsTranspiler(
@@ -110,8 +110,8 @@ class KotlinToJsTranspiler(
          * runtime by the transpiled code.  Does not require a transpiler instance.
          *
          * Only source-driven libs are returned here (e.g. `ktox_sequence` when the source
-         * uses `.asSequence()`).  Environment-specific companion libs such as `ktox_panorama`
-         * are injected by the consuming plugin (e.g. `ktox-panorama`) via
+         * uses `.asSequence()`).  Environment-specific companion libs
+         * are injected by the consuming plugin via
          * [com.isycat.ktox.js.gradle.TranspileKotlinToJsTask.additionalCompanionLibs] and are
          * never added unconditionally here.
          */

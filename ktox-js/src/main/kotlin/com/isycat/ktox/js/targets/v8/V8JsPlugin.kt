@@ -9,7 +9,7 @@ import org.gradle.api.provider.SetProperty
 
 /**
  * Gradle plugin that adds Kotlin-to-JavaScript transpilation targeting the V8 engine
- * used by Dota 2's Panorama UI system.
+ * used by inline-script UI embeddings.
  *
  * Apply this plugin to a Kotlin project to automatically generate inline JavaScript output
  * from Kotlin source files.  Unlike the base [com.isycat.ktox.js.KotlinToJsPlugin], the V8
@@ -36,7 +36,7 @@ class V8JsPlugin : Plugin<Project> {
             task.printFunctionName.convention("process.stdout.write")
             task.useOptionalChaining.convention(false)
             task.additionalCompanionLibs.convention(emptySet())
-            task.description = "Transpiles Kotlin source files to V8/Panorama JavaScript."
+            task.description = "Transpiles Kotlin source files to V8 JavaScript."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)
         }

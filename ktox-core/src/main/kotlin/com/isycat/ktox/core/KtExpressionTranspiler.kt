@@ -435,7 +435,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // Core: a bare reference to a member PROPERTY inherited from a compiled supertype (not declared
         // in this class, not shadowed by a local) — qualify with the implicit receiver so it does not
         // lower to an undefined free name. The property analog of the ownerDeclaresMemberFunction path
-        // (e.g. a @PanoramaView's inherited `visible`). The language module decides the receiver.
+        // (e.g. a view class's inherited `visible`). The language module decides the receiver.
         if (resolved == null && !expression.isShadowedByLocalBinding(name)) {
             ownerInheritedPropertyNativeName(name)?.let {
                 return transpileImplicitReceiverMemberProperty(it, context)
@@ -674,8 +674,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 ?.any { it.name == name } == true
         if (declaresInBody) return true
 
-        // Also count functions inherited from a compiled supertype. A `@PanoramaView` class extends
-        // the Panorama `Panel`, whose native methods (`addClass` → `AddClass`, …) live on the
+        // Also count functions inherited from a compiled supertype. A view class extends
+        // an engine `Panel`, whose native methods (`addClass` → `AddClass`, …) live on the
         // classpath — and `Panel` is a typealias, so the lookup goes through forNameOrPropertyType's
         // typealias expansion. Without this, a bare `addClass(...)` on the implicit receiver would
         // lower to an undefined free call instead of `this.AddClass(...)`.
@@ -700,7 +700,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * [name] from a compiled supertype, returns its native property name (`@NativeName` on the
      * get/set accessor if present, otherwise [name]); else `null`. The property analog of
      * [ownerDeclaresMemberFunction]: a bare reference/assignment to an inherited property (e.g. a
-     * `@PanoramaView`'s `visible = false`, where `visible` is inherited from the Panorama `Panel`)
+     * a view class's `visible = false`, where `visible` is inherited from an engine `Panel`)
      * must be qualified with the implicit receiver — without this it lowers to an undefined free name.
      * A getter-call-style property (`@get:NativeName("GetX")`) is returned in its call form (`"GetX()"`),
      * so [transpileImplicitReceiverMemberProperty] can render it as a method call on the receiver
@@ -740,7 +740,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * If the enclosing class inherits — but does not itself declare — a member **function** named [name]
      * from a compiled supertype, returns its native name (`@NativeName` if present, else [name]); else
      * `null`. The function analog of [ownerInheritedPropertyNativeName]: a bare call to an inherited member
-     * (e.g. an `AbilityLua` subclass calling `getSpecialValueFor(...)`, inherited from the dota types) must
+     * (e.g. a subclass calling a compiled base's accessor, inherited from the engine types) must
      * lower to a call on the implicit receiver with the native name (`self:GetSpecialValueFor(...)`) — not a
      * bare free call (`GetSpecialValueFor(...)`, which is a nil global at runtime). The language module
      * decides how to render the receiver.
@@ -1120,7 +1120,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverExpr = e.receiverExpression
-        // 1. Enum-constant access (`DOTATeam.BADGUYS`, or `.value` on one) → a target-language CONSTANT.
+        // 1. Enum-constant access (`Team.BAD`, or `.value` on one) → a target-language CONSTANT.
         //    Core resolves both native names; the language formats (bare global vs class-qualified).
         //    (Resolution fallback for trees the lowering did not process — e.g. no classpath context.)
         resolveQualifiedEnumEntry(receiverExpr, propName)?.let { (classNative, entryNative) ->
@@ -1273,7 +1273,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *
      * Example: `foo(1, 2)` → [transpileFunctionCall]
      * Example: `MyClass(1, 2)` → [transpileConstructorCall]
-     * Example: `@Dota2Class Foo(1, 2)` → overriding [KtClassTranspiler.transpileConstructorCall]
+     * Example: an engine-class `Foo(1, 2)` → overriding [KtClassTranspiler.transpileConstructorCall]
      */
     fun transpileCall(
         e: KtCallExpression,
@@ -2053,8 +2053,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Lowers a class literal `Foo::class` to a reference to the class itself. ktox targets have no
      * runtime KClass/reflection object, so the class literal is simply the class reference — its global
      * table in Lua/JS, the type name in C++ — i.e. the transpilation of the receiver expression. A
-     * one-line conversion shared by every language. This is what lets a `@Dota2Class` be handed to the
-     * name-accepting Dota overloads, which read its transpiler-injected `__dota_class_name` off the
+     * one-line conversion shared by every language. This is what lets an engine-registered class be
+     * handed to name-accepting overloads, which read its transpiler-injected class-name field off the
      * reference.
      */
     fun transpileClassLiteral(

@@ -37,7 +37,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
         // Default Lua test directory.
         extension.luaTestDirectory.convention(project.layout.projectDirectory.dir("src/test/lua"))
 
-        // Default to Lua 5.1 (LuaJIT/Dota-safe bitwise via the `bit` library).
+        // Default to Lua 5.1 (LuaJIT-safe bitwise via the `bit` library).
         extension.luaVersion.convention(LuaVersion.LUA_5_1)
 
         project.tasks.register("transpileKotlinToLua", TranspileKotlinToLuaTask::class.java) { task ->
@@ -51,6 +51,7 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.failOnUnsupported.convention(extension.failOnUnsupported)
             task.writeMappingsYaml.convention(extension.writeMappingsYaml)
             task.emitLuaLsAnnotations.convention(extension.emitLuaLsAnnotations)
+            task.excludeFileAnnotations.convention(extension.excludeFileAnnotations)
             task.luaVersion.convention(extension.luaVersion)
             task.description = "Transpiles Kotlin source files to Lua."
             task.group = "build"
@@ -149,7 +150,7 @@ abstract class KotlinToLuaExtension : KtoxTranspileExtension() {
 
     /**
      * Target Lua language version, which selects how integer bitwise operators are emitted.
-     * Defaults to [LuaVersion.LUA_5_1] (the `bit` library form that loads under LuaJIT/Dota and
+     * Defaults to [LuaVersion.LUA_5_1] (the `bit` library form that loads under LuaJIT and
      * LuaBitOp). Set to [LuaVersion.LUA_5_3] only when targeting a true Lua 5.3+ runtime, where
      * native `&`/`|`/`~`/`<<`/`>>` operators are used instead:
      * ```kotlin
@@ -222,8 +223,16 @@ abstract class KotlinToLuaExtension : KtoxTranspileExtension() {
      */
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
+    /**
+     * SIMPLE names of file-level annotations (`@file:X`) whose files are EXCLUDED from
+     * transpilation: such files declare build-time DATA a consumer's own tooling reads from the
+     * compiled classes, not runtime code. Empty by default; consumer plugins add their markers.
+     */
+    abstract val excludeFileAnnotations: SetProperty<String>
+
     init {
         skipRequirePackages.convention(LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES)
+        excludeFileAnnotations.convention(emptySet())
         luaEntryPoint.convention("")
         @Suppress("UNCHECKED_CAST")
         copyKtoxLib.convention(true)

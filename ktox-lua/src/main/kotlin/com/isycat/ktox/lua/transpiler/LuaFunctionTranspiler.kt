@@ -142,7 +142,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 }
             } else {
                 // Class receiver: emit as `function ClassName:name(...)` (colon style). Use the receiver
-                // type's @NativeName (e.g. CDOTA_BaseNPC) so the method lands on the engine class table
+                // type's @NativeName so the method lands on the engine class table
                 // that instances actually use — calls emit `inst:name(...)` and resolve via that metatable.
                 // Falls back to the source name for plain Kotlin classes (no @NativeName).
                 val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()

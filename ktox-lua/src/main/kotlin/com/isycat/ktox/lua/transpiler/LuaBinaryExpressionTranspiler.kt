@@ -397,7 +397,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
      * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator
      * (e.g. `a & b`) for [LuaVersion.LUA_5_3], or the LuaJIT/LuaBitOp `bit` library function
      * (e.g. `bit.band(a, b)`) for [LuaVersion.LUA_5_1] — the latter being the only form that
-     * loads under a 5.1 runtime such as Dota 2.
+     * loads under an embedded 5.1 runtime.
      */
     private fun bitwise(
         left: String,

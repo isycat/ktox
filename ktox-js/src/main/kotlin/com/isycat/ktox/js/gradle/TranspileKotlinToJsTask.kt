@@ -27,7 +27,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     /**
      * JS function name emitted for Kotlin's `println(...)`.
      * Defaults to `console.log`.
-     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     * Consumer plugins override it for their environment.
      */
     @get:Input
     abstract val printlnFunctionName: Property<String>
@@ -35,7 +35,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     /**
      * JS function name emitted for Kotlin's `print(...)`.
      * Defaults to `process.stdout.write`.
-     * Set to `$.Msg` by the `ktox-panorama` plugin for Panorama targets.
+     * Consumer plugins override it for their environment.
      */
     @get:Input
     abstract val printFunctionName: Property<String>
@@ -43,7 +43,7 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     /**
      * When `true`, emit ES2020+ `?.` optional-chaining syntax for safe calls.
      * When `false` (the default), emit ternary expressions for pre-ES2020 compatibility.
-     * Set to `false` by `ktox-panorama` since Panorama's V8 does not support optional chaining.
+     * Consumers targeting older embedded V8s (no optional chaining) set this to `false`.
      */
     @get:Input
     abstract val useOptionalChaining: Property<Boolean>
@@ -52,9 +52,9 @@ abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
      * Extra companion library base names (without extension) to always copy into the
      * output directory when [copyKtoxLib] is `true`, regardless of source content.
      *
-     * Populated by `ktox-panorama` to add `ktox_panorama`.  Plain `ktox-js` / `ktox-js-v8`
-     * projects leave this empty so that no Panorama-specific code is shipped to
-     * non-Panorama targets.
+     * Populated by consumer plugins with their environment's companion libs.  Plain
+     * `ktox-js` / `ktox-js-v8` projects leave this empty so that no environment-specific
+     * code is shipped.
      */
     @get:Input
     abstract val additionalCompanionLibs: SetProperty<String>

@@ -88,8 +88,8 @@ class KtoxLoweringPass(
 
         /**
          * Stamped on an EXTENSION-FUNCTION declaration whose receiver type carries a `@NativeName`:
-         * the native class name the emitted method must land on (`fun BaseNPC.heal()` →
-         * `CDOTA_BaseNPC`). Resolved ONCE at lowering; languages render the stamp, never resolve.
+         * the native class name the emitted method must land on (`fun Unit.heal()` →
+         * `CEngineUnit`). Resolved ONCE at lowering; languages render the stamp, never resolve.
          */
         val DECLARED_RECEIVER_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")

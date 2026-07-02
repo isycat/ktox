@@ -143,9 +143,9 @@ open class JsFileTranspiler(
             transpileElement(declaration)
         }
 
-        // Panorama/V8 has no module system and root-panel `onload` does not fire, so a top-level
+        // Inline-script V8 has no module system and no load callback of its own, so a top-level
         // `fun main()` is auto-invoked when the script loads (mirroring the Lua target and how
-        // Dota addons run init from a top-level script included by custom_ui_manifest.xml).
+        // consumers run init from a top-level script included by their host manifest).
         if (autoCallMain && hasMain) {
             writer.line()
             writer.line("// Auto-generated call to main()")
@@ -158,7 +158,7 @@ open class JsFileTranspiler(
 
     /**
      * Emits import statements for each imported symbol, according to [moduleSystem].
-     * Does nothing for [JsModuleSystem.None] (e.g. Panorama inline scripts).
+     * Does nothing for [JsModuleSystem.None] (inline scripts).
      */
     private fun emitImports() {
         if (moduleSystem == JsModuleSystem.None) return
@@ -168,7 +168,7 @@ open class JsFileTranspiler(
             val fqn = import.importedFqName?.asString() ?: continue
             // Symbol-index entries are library sources that have real output files.
             // They must always emit an import, even if their FQN falls inside a
-            // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
+            // skip-package prefix (e.g. a library function under a skipped package).
             val indexedPath = symbolIndex[fqn]
             if (indexedPath == null &&
                 (skipImportPackages.any { fqn.startsWith(it) } ||
@@ -333,13 +333,13 @@ open class JsFileTranspiler(
 /**
  * Represents the JavaScript module system to use when emitting imports.
  *
- * - [None]: No module system (inline scripts, e.g. Dota 2 Panorama).
+ * - [None]: No module system (inline scripts for embedded engines).
  * - [CommonJS]: `require()` / `module.exports` (Node.js legacy).
  * - [ESModules]: `import` / `export` (modern JS).
  * - [AMD]: `define()` / `require()` (legacy browser bundlers).
  */
 enum class JsModuleSystem {
-    /** Inline scripts — no import/export (e.g. Dota 2 Panorama UI). */
+    /** Inline scripts — no import/export (embedded-engine UIs). */
     None,
 
     /** CommonJS — `require()` / `module.exports` (Node.js). */

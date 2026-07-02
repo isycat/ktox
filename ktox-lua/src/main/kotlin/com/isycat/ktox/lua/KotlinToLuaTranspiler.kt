@@ -25,7 +25,7 @@ class KotlinToLuaTranspiler(
     val failOnUnsupported: Boolean = true,
     /**
      * Target Lua language version. Selects how integer bitwise operators are emitted:
-     * [LuaVersion.LUA_5_1] (the default) uses the `bit` library (LuaJIT/Dota-safe), while
+     * [LuaVersion.LUA_5_1] (the default) uses the `bit` library (LuaJIT-safe), while
      * [LuaVersion.LUA_5_3] uses native `&`/`|`/`~`/`<<`/`>>` operators. See [LuaVersion].
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
@@ -256,17 +256,17 @@ class KotlinToLuaTranspiler(
         }
 
         /**
-         * Scans the fully-assembled [vscriptsDir] for `ktox_require("ktox_*")` references and
-         * copies any referenced runtime lib (`ktox_*.lua`) into [vscriptsDir] that is not already
+         * Scans the fully-assembled output [targetDir] for `ktox_require("ktox_*")` references and
+         * copies any referenced runtime lib (`ktox_*.lua`) into [targetDir] that is not already
          * present.  Unlike the per-module runner step, this operates on the *combined* output of
          * every module, so it catches runtime libs required only by a consumed module (e.g. a
          * `:shared` `AddonInfo.lua` that uses `sequenceOf`).  Intended to be called once after the
          * final addon assembly.  Returns the set of libs deployed.
          */
-        fun deployRequiredRuntimeLibs(vscriptsDir: File): Set<String> {
+        fun deployRequiredRuntimeLibs(targetDir: File): Set<String> {
             val deployed = mutableSetOf<String>()
-            for (lib in detectDeployedRuntimeLibs(vscriptsDir)) {
-                val target = File(vscriptsDir, "$lib.lua")
+            for (lib in detectDeployedRuntimeLibs(targetDir)) {
+                val target = File(targetDir, "$lib.lua")
                 if (target.exists()) continue
                 KotlinToLuaTranspiler::class.java.classLoader
                     .getResourceAsStream("$lib.lua")

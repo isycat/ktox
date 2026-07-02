@@ -29,10 +29,10 @@ object KtSymbolResolver {
 
                 is KtDotQualifiedExpression -> {
                     val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
-                    // Try to resolve the full expression (e.g. dota.createUnitByName)
+                    // Try to resolve the full expression (a qualified engine call)
                     fileTranspiler.resolveSymbol(callee.text)
                         ?: name?.let { fileTranspiler.resolveSymbol(it) }
-                    // If it's something like dota.createUnitByName, it might be an import.
+                    // A qualified name might be an import.
                     // resolveSymbol(callee.text) should have handled it if it's in allFiles.
                     // If not, we try the short name.
                 }

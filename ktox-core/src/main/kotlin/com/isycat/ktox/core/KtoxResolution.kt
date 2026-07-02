@@ -502,7 +502,7 @@ class KtoxResolution(
         // Overload resolution across a source/imported function and a same-named classpath member: if the
         // resolved source symbol is a function whose parameter types do NOT match the call's arguments
         // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
-        // classpath member. This lets a ktox-dota-lib extension overload (e.g. addNewModifier(KClass)) and
+        // classpath member. This lets a library extension overload (taking a KClass) and
         // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
         val resolved =
             if (rawResolved is KtNamedFunction && argTypeFqns != null) {
@@ -524,7 +524,7 @@ class KtoxResolution(
             } else {
                 rawResolved
             }
-        // Prefer an IMPORTED classpath extension overload (e.g. a ktox-dota-lib `fun BaseNPC.addNewModifier(
+        // Prefer an IMPORTED classpath extension overload (e.g. a library `fun Unit.addBehavior(
         // …, KClass<out ModifierLua>, …)`) when no member of the receiver matches the call's args — the
         // classpath analog of the source-extension overload resolution above (#4 covered only source). Safe
         // to try unconditionally: it returns null unless a member mismatches AND an extension positively

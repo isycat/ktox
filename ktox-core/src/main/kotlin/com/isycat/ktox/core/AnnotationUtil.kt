@@ -166,11 +166,11 @@ fun forName(className: String): Class<*>? {
  * Kotlin top-level `val`/`var` declarations are compiled into a synthetic
  * file-level class (e.g. `ApiKt`) as static getter methods.  For example:
  * ```kotlin
- * // file api.kt, package com.isycat.dota.lua
+ * // file api.kt, package com.example.engine
  * val HeroList: CScriptHeroList = externalSource()
  * ```
  * compiles to `ApiKt.getHeroList(): CScriptHeroList`.  When a transpiler sees
- * `import com.isycat.dota.lua.HeroList` and tries to load that as a class it
+ * `import com.example.engine.UnitList` and tries to load that as a class it
  * fails.  This function scans every class in the same package (from the
  * [transpilerClassLoader]) looking for a static zero-argument getter whose
  * name is `get{CapShortName}`.  When found it returns the getter's return type
@@ -188,7 +188,7 @@ fun resolveTopLevelPropertyClass(fqn: String): Class<*>? =
 
 /**
  * Returns the `@NativeName` value on the compiled getter method of a Kotlin
- * top-level property (e.g. `@NativeName("CDOTA_CustomUIManager") val CustomUI: …`
+ * top-level property (e.g. `@NativeName("CEngineUIManager") val CustomUI: …`
  * compiles to `ApiKt.getCustomUI()` carrying the annotation).
  *
  * Kotlin stores property-level annotations (without `@get:` use-site target) on a
@@ -227,7 +227,7 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
             // `GetWorldMinX`, `GetMapName`), so READING the property is a call. Emit it with `()` — the
             // transpiler's function-getter convention — unless the name already carries them. (A
             // property-level `@NativeName`, handled via `$annotations` below, names a bare value/object
-            // like `CDOTA_CustomUIManager` and is left as-is.)
+            // like `CEngineUIManager` and is left as-is.)
             realGetter.nativeName()?.let { return if (it.contains('(')) it else "$it()" }
 
             // Also check the Kotlin synthetic $annotations method (generated when
@@ -346,8 +346,8 @@ fun forNameOrPropertyType(fqn: String): Class<*>? =
     forName(fqn)
         ?: resolveTopLevelPropertyClass(fqn)
         // A Kotlin typealias has no JVM class of its own; expand it to its underlying class so the
-        // real class (and its @NativeName members) can be reflected. dota-panorama-types re-exports
-        // the DSL panel types this way (`typealias Panel = com.isycat.ktox.panorama.dsl.Panel`).
+        // real class (and its @NativeName members) can be reflected. Binding libraries re-export
+        // framework types this way (`typealias Panel = some.framework.Panel`).
         ?: expandTypeAlias(fqn)?.let { forName(it) }
 
 /** Cache for [expandTypeAlias], keyed by the typealias FQN. */
@@ -492,7 +492,7 @@ fun org.jetbrains.kotlin.psi.KtClassOrObject.collectClasspathSupertypes(
                     ?.trimEnd('?') ?: continue
             val fqn = resolveFqn(name, cls.containingKtFile) ?: name
             if (!seen.add(fqn)) continue
-            // forNameOrPropertyType (not forName) so a typealias supertype (e.g. the Panorama `Panel` alias)
+            // forNameOrPropertyType (not forName) so a typealias supertype (a re-exported alias)
             // is expanded to its real class. A type that resolves to nothing is assumed source-defined.
             val c = forNameOrPropertyType(fqn)
             if (c != null) result.add(c) else resolveSource(name)?.let { visit(it) }
@@ -959,7 +959,7 @@ private fun resolveNativeNameFromClasspathUncached(
  * When [className] resolves to an enum on the classpath and [entryName] is one of its
  * constants, returns the bare target symbol the entry maps to:
  *
- * - the entry's own `@NativeName` if present (e.g. `DOTATeam.BADGUYS` → `DOTA_TEAM_BADGUYS`); else
+ * - the entry's own `@NativeName` if present (e.g. `Team.BAD` → `TEAM_BAD_GUYS`); else
  * - the entry's name when the **enum type itself** carries a `@NativeName` — a native/external
  *   enum whose constants are bare target globals even when the constant name already matches the
  *   global (e.g. `ParticleAttachment.PATTACH_ABSORIGIN_FOLLOW` → `PATTACH_ABSORIGIN_FOLLOW`).
@@ -969,7 +969,7 @@ private fun resolveNativeNameFromClasspathUncached(
  * accessed as table fields, not bare globals).
  *
  * The type is always known at compile time; this resolves it from the compiled enum on the
- * classpath, which is how every Dota/ktox enum reaches a consuming project (Maven Central).
+ * classpath, which is how every bound enum reaches a consuming project (Maven Central).
  */
 fun resolveEnumEntryNativeName(
     className: String,
@@ -988,12 +988,12 @@ fun resolveEnumEntryNativeName(
 }
 
 /**
- * Returns the `@NativeName` of the enum **type** [className] (e.g. `DotaDefaultUIElement` →
- * `DotaDefaultUIElement_t`), or `null` if it is not a `@NativeName`-annotated enum.
+ * Returns the `@NativeName` of the enum **type** [className] (e.g. `UIElement` →
+ * `UIElement_t`), or `null` if it is not a `@NativeName`-annotated enum.
  *
- * Lua renders native enum constants as bare globals (`DOTA_DEFAULT_UI_TOP_HEROES`), but
- * Panorama JS accesses them as members of the engine-provided enum object
- * (`DotaDefaultUIElement_t.DOTA_DEFAULT_UI_TOP_HEROES`); the JS transpiler combines this with
+ * Lua renders native enum constants as bare globals (`UI_TOP`), but embedded JS
+ * accesses them as members of the engine-provided enum object
+ * (`UIElement_t.UI_TOP`); the JS transpiler combines this with
  * [resolveEnumEntryNativeName] to build that qualified reference.
  */
 fun resolveEnumClassNativeName(className: String): String? {
@@ -1009,7 +1009,7 @@ fun resolveEnumClassNativeName(className: String): String? {
  *
  * This is used to resolve `@NativeName` on extension functions defined in a JAR library
  * (e.g. `@NativeName("FindChild") operator fun Panel?.get(id: String)` compiled to a
- * static method in `PanoramaPanelKt`) when the receiver type belongs to a different
+ * static method in a file-facade class) when the receiver type belongs to a different
  * package than the extension itself.
  *
  * Returns `null` when no matching annotated method is found.
@@ -1077,7 +1077,7 @@ fun resolveImportedClassNativeName(
  * [file].
  *
  * This is the core mechanism for renaming receiver symbols like
- * `@NativeName("CDOTA_CustomUIManager") val CustomUI: CustomUIManager` — where the
+ * `@NativeName("CEngineUIManager") val CustomUI: CustomUIManager` — where the
  * annotation lives on the property itself rather than on the class/interface.
  *
  * Returns `null` when [transpilerClassLoader] is not set (classpath not available),
@@ -1188,8 +1188,8 @@ fun valueClassUnderlyingProperty(fqn: String): String? {
 }
 
 /**
- * True if [fqn] is an enum whose constants are bare-global `@NativeName`s (e.g. `DotaAbilityBehavior` —
- * `NO_TARGET` → the global `DOTA_ABILITY_BEHAVIOR_NO_TARGET`, which already IS its numeric value). For such
+ * True if [fqn] is an enum whose constants are bare-global `@NativeName`s (e.g. `Behavior` —
+ * `NO_TARGET` → the global `BEHAVIOR_NO_TARGET`, which already IS its numeric value). For such
  * enums, reading the synthetic `value` property off a constant is the identity (the constant *is* the
  * value); a language module drops the `.value` access rather than emitting a non-existent `GetValue`.
  */
@@ -1338,7 +1338,7 @@ private fun resolveMethodReturnTypeFromClasspathUncached(
  *
  * Used to resolve the element type of a Kotlin extension operator like
  * `operator fun DollarStatic?.get(id: String): Panel?` which is compiled as a static
- * method in a file-level class (e.g. `PanoramaPanelKt`) rather than on the receiver class
+ * method in a file-level facade class rather than on the receiver class
  * itself.  Classic classpath reflection on the receiver class misses such extensions;
  * this scan finds them by checking every class in the package where the extension is
  * declared (known from the import directive in the source file).
@@ -1500,7 +1500,7 @@ fun resolveTopLevelFunctionReturnType(
  * [receiverFqn] matches [argTypeFqns] but an imported extension positively does (its receiver param is
  * assignable from the receiver and every KNOWN argument is assignable to the matching parameter). The
  * returned name is the extension's `@NativeName` if it has one, else its own name — so a plain
- * `ktox-dota-lib` overload like `fun BaseNPC.addNewModifier(…, KClass<out ModifierLua>, …)` is emitted as
+ * a library overload like `fun Unit.addBehavior(…, KClass<out Behavior>, …)` is emitted as
  * `receiver:addNewModifier(...)` and wins over the native `addNewModifier(String)` binding when called with
  * a `::class` argument, instead of the call silently degrading to the native member.
  */
@@ -1640,8 +1640,8 @@ fun resolveNativeName(
         resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypeFqns)?.let { return it }
 
         // Extension function fallback: the receiverFqn might resolve to a top-level property
-        // type (e.g. `panorama` → `DollarStatic`) and the `get`/`invoke` operator may be
-        // defined as an extension in a *different* package (e.g. ktox-dota-lib's PanoramaPanelKt).
+        // type (a global engine object) and the `get`/`invoke` operator may be
+        // defined as an extension in a *different* package (a library facade).
         // Scan *Kt classes in all packages imported by the consumer file.
         if (file != null) {
             val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
@@ -1664,7 +1664,7 @@ fun resolveNativeName(
         // Fallback for top-level functions without receiver: resolve FQN and check classpath.
         val fqn = resolveFqn(name, file)
         if (fqn != null) {
-            // Check if it's a top-level property first (common in Dota API, e.g. HeroList)
+            // Check if it's a top-level property first (common in engine APIs)
             resolveTopLevelPropertyNativeName(fqn)?.let { return it }
 
             val lastDot = fqn.lastIndexOf('.')

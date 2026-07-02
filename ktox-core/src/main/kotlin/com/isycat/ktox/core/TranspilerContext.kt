@@ -36,7 +36,7 @@ interface TranspilerContext {
      * class named [callee] in the current source set.
      *
      * Used by [KtExpressionTranspiler.transpileCall] to delegate constructor call
-     * transpilation to a specialized class transpiler (e.g. `@Dota2Class`) before
+     * transpilation to a specialized class transpiler (an engine-class annotation) before
      * falling back to [KtExpressionTranspiler.transpileConstructorCall].
      *
      * Returns the overriding [KtClassTranspiler], or `null` if none is registered.

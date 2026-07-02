@@ -301,7 +301,7 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 }
                 // A `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` initializer names its own integer
                 // type authoritatively, regardless of the receiver's type (which the classpath step below may
-                // fail to resolve, e.g. a panorama `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
+                // fail to resolve, e.g. an engine-typealias `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
                 // bitwise op without an explicit `: Int` hint.
                 integerConversionInitializerType(prop.initializer)?.let { return it }
                 // The initializer's actual (classpath-resolved) return type must beat the constructor-name
@@ -639,8 +639,8 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
             }
     }
 
-    // Fallback: check if it's an imported top-level property (e.g. `panorama` imported as
-    // `import com.isycat.dota.panorama.panorama`).  Resolving its getter's return type
+    // Fallback: check if it's an imported top-level property (a global engine object
+    // imported by name).  Resolving its getter's return type
     // gives us the receiver type needed for @NativeName extension lookups.
     if (arrayExpr is KtNameReferenceExpression) {
         val propName = arrayExpr.getReferencedName()
@@ -971,7 +971,7 @@ private fun inferTypeFromElvisArrayAccess(
 
     // 2. Try extension `get` — scan each package that is imported under the name "get".
     //    Kotlin extension functions are compiled as static methods in a file-level class
-    //    (e.g. PanoramaPanelKt) with the receiver as the first parameter.
+    //    (a file-facade class) with the receiver as the first parameter.
     for (import in file.importDirectives) {
         if (import.isAllUnder) continue
         val shortName = import.importedFqName?.shortName()?.asString() ?: continue
@@ -1203,7 +1203,7 @@ fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPas
 
 /**
  * The native class name an extension function's emitted method must land on, resolved by the
- * lowering from the receiver type's classpath `@NativeName` (`fun BaseNPC.heal()` → `CDOTA_BaseNPC`).
+ * lowering from the receiver type's classpath `@NativeName` (`fun Unit.heal()` → `CEngineUnit`).
  * Null when the receiver is a plain Kotlin type (or the tree is unlowered) — the source receiver
  * name is correct then.
  */
