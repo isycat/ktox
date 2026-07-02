@@ -138,14 +138,18 @@ fun <T> withTranspilerClassLoader(
  * classpath) when available, falling back to the context class loader.
  */
 fun forName(className: String): Class<*>? {
-    if (className in forNameNegativeCache) return null
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+    // The negative cache is scoped PER CLASSLOADER: several transpile tasks (different classpaths) share
+    // this JVM-global cache, and resolution can also run with no transpiler loader at all (e.g. stdlib
+    // detection). A name-only cache let one context's miss poison every other context's lookups.
+    val cacheKey = "${System.identityHashCode(cl)}:$className"
+    if (cacheKey in forNameNegativeCache) return null
     return try {
         Class.forName(className, false, cl)
     } catch (_: Throwable) {
         // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
         // dependency), and any other loading / verification failure.
-        forNameNegativeCache.add(className)
+        forNameNegativeCache.add(cacheKey)
         null
     }
 }

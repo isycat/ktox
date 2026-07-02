@@ -10,4 +10,10 @@ interface BaseNPC {
     @get:NativeName("GetHealth")
     @set:NativeName("SetHealth")
     var health: Int
+
+    @get:NativeName("IsNull")
+    val isNull: Boolean
+
+    @NativeName("RemoveSelf")
+    fun removeSelf()
 }

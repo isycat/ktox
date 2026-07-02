@@ -583,6 +583,20 @@ abstract class KtFileTranspiler(
      */
     val resolution: KtoxResolution by lazy { KtoxResolution(file, allFiles) }
 
+    init {
+        // PSI lowering (rewritten-PSI-as-IR): core resolves @NativeName and REWRITES the tree before any
+        // language code sees it — the source name no longer exists downstream, so a language module cannot
+        // use the wrong name. Runs once per transpiled file, for every target language, here in core.
+        //
+        // The lowering is a RESOLUTION pass, and resolution REQUIRES the compile-classpath context (the
+        // thread-local transpiler classloader every real transpile entry sets). Throwaway constructions
+        // without it (e.g. the static stdlib-lib detection) must NOT resolve — their misses would poison
+        // the JVM-global classpath caches for the real transpile that follows.
+        if (transpilerClassLoader.get() != null) {
+            KtoxLoweringPass(resolution).lower(file)
+        }
+    }
+
     /** See [KtoxResolution.resolveSymbol]. */
     fun resolveSymbol(name: String): KtNamedDeclaration? = resolution.resolveSymbol(name)
 

@@ -189,7 +189,7 @@ private val knownConstructorCache = java.util.concurrent.ConcurrentHashMap<Strin
  * authoritative source we can consult.)
  */
 fun KtCallExpression.isKnownConstructorCall(): Boolean {
-    val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+    val name = sourceCalleeName() ?: return false
     val fqn = resolveFqn(name, containingKtFile) ?: return false
     return knownConstructorCache.getOrPut(fqn) {
         val cls = forName(fqn) ?: return@getOrPut false
@@ -220,7 +220,7 @@ fun KtCallExpression.isKnownConstructorCall(): Boolean {
 val KtExpression?.isListConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
-        val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val name = sourceCalleeName()
         return name in KotlinMetadata.LIST_CONSTRUCTORS
     }
 
@@ -231,7 +231,7 @@ val KtExpression?.isListConstructor: Boolean
 val KtExpression?.isMapConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
-        val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val name = sourceCalleeName()
         return name in KotlinMetadata.MAP_CONSTRUCTORS
     }
 
@@ -439,7 +439,7 @@ private fun inferDotQualifiedExpressionType(
     // chain's element type — `val a = (0 until n).mapNotNull { … }.firstOrNull { … }` types `a` as the
     // mapped element, so its @NativeName members resolve at later use sites.
     (dotExpr.selectorExpression as? KtCallExpression)?.let { sel ->
-        val op = (sel.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val op = sel.sourceCalleeName()
         if (op in ELEMENT_RETURNING_OPS) {
             inferReceiverElementType(dotExpr.receiverExpression, context)?.let { return it }
         }
@@ -452,7 +452,7 @@ private fun inferDotQualifiedExpressionType(
     return when (val selector = dotExpr.selectorExpression) {
         is KtCallExpression -> {
             val funcName =
-                (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                selector.sourceCalleeName()
                     ?: return null
             resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
         }
@@ -507,7 +507,7 @@ private fun inferExpressionType(
         is KtNameReferenceExpression -> context.resolveLocalVariableType(e.getReferencedName())
         is KtDotQualifiedExpression -> inferDotQualifiedExpressionType(e, context)
         is KtCallExpression -> {
-            val fn = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+            val fn = e.sourceCalleeName() ?: return null
             resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
                 // A constructor call `Foo(...)` (uppercase convention) names its own type.
                 ?: fn.takeIf { it.firstOrNull()?.isUpperCase() == true }?.cleanType()
@@ -555,7 +555,7 @@ private fun inferReceiverElementType(
 ): String? {
     if (receiver is KtDotQualifiedExpression) {
         val call = receiver.selectorExpression as? KtCallExpression
-        val opName = (call?.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val opName = call?.sourceCalleeName()
         if (call != null && opName in ELEMENT_MAPPING_OPS) {
             val lambda =
                 call.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -599,7 +599,7 @@ private fun inferTypeFromCallInitializer(
         }
     val call = init as? KtCallExpression ?: return null
     val funcName =
-        (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        call.sourceCalleeName() ?: return null
     return resolveTopLevelFunctionReturnType(context.containingKtFile, funcName)
 }
 
@@ -715,7 +715,7 @@ private fun inferElementTypeFromCallReceiver(
     val funcName =
         when (receiver) {
             is KtCallExpression -> {
-                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                receiver.sourceCalleeName()
             }
 
             is KtDotQualifiedExpression -> {
@@ -824,13 +824,13 @@ private fun findDeclaringProperty(
 private fun collectionPropertyElementType(prop: KtProperty): String? {
     prop.typeReference?.text?.let { extractCollectionElementType(it)?.let { et -> return et } }
     val init = stripNotNullAssertions(prop.initializer) as? KtCallExpression ?: return null
-    val callee = (init.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    val callee = init.sourceCalleeName() ?: return null
     if (collectionConstructorType(callee) == null) return null
     // Explicit factory type argument wins: `listOf<Spec>()`.
     init.typeArguments.firstOrNull()?.text?.cleanType()?.let { return it }
     // Otherwise infer from the first element's constructor/factory name: `listOf(Spec("a"))` → "Spec".
     val firstArg = init.valueArguments.firstOrNull()?.getArgumentExpression() as? KtCallExpression ?: return null
-    return (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()?.cleanType()
+    return firstArg.sourceCalleeName()?.cleanType()
 }
 
 private fun resolveTypeFromProperty(prop: KtProperty): String? {
@@ -873,7 +873,7 @@ private fun integerConversionInitializerType(initializer: KtExpression?): String
     val call =
         (stripNotNullAssertions(initializer) as? KtDotQualifiedExpression)
             ?.selectorExpression as? KtCallExpression ?: return null
-    return when ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()) {
+    return when (call.sourceCalleeName()) {
         "toInt" -> "Int"
         "toLong" -> "Long"
         "toShort" -> "Short"
@@ -1041,7 +1041,7 @@ val KtCallExpression.isFirstArgRegex: Boolean
     get() {
         val firstArg = valueArguments.firstOrNull()?.getArgumentExpression()
         if (firstArg is KtCallExpression) {
-            val name = (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val name = firstArg.sourceCalleeName()
             return name == "Regex"
         }
         return false
@@ -1138,3 +1138,12 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
     }
     return false
 }
+
+/**
+ * The callee's SOURCE name for resolution/type-inference. After [KtoxLoweringPass] renames the tree to
+ * final target names, classpath/JVM lookups must still key on the SOURCE name — the lowering stamps it
+ * as userData. CORE-internal; language modules never see source names.
+ */
+fun KtCallExpression.sourceCalleeName(): String? =
+    getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
+        ?: (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
