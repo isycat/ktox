@@ -94,7 +94,7 @@ class KtoxLoweringPass(
             var effective: PsiElement = child
             if (child is KtQualifiedExpression) {
                 rewriteSelectorCallee(child, childOwner)
-                if (child is KtDotQualifiedExpression) rewriteReadAccessor(child, childOwner)
+                rewriteReadAccessor(child, childOwner)
             }
             if (child is KtBinaryExpression) {
                 rewriteSetterAssignment(child, childOwner)?.let { effective = it }
@@ -150,13 +150,14 @@ class KtoxLoweringPass(
      * property's resolved TYPE is stamped as [RETURN_TYPE_FQN] on the qualified node BEFORE the rewrite,
      * so type inference never needs the (destroyed) source property name.
      *
-     * Deliberately SKIPPED in this increment (kept on the emission hooks): assignment/compound-assign
-     * LHS and `++`/`--` operands (write paths), safe-calls (`?.` guard emission differs between the
-     * property hook and the call path), `super` receivers, enum-constant accesses, value-class /
+     * Safe-call reads (`a?.prop` → `a?.GetProp()`) are rewritten too — for instance receivers lua's
+     * safe-call emission uses the same precise `receiver and receiver:GetX()` guard the property hook
+     * used. Deliberately SKIPPED (kept on the emission hooks): assignment/compound-assign LHS and
+     * `++`/`--` operands (write paths), `super` receivers, enum-constant accesses, value-class /
      * bare-global-enum `.value` identities, and hostile (dotted/call-form) accessor names.
      */
     private fun rewriteReadAccessor(
-        e: KtDotQualifiedExpression,
+        e: KtQualifiedExpression,
         owner: KtClassOrObject?,
     ) {
         val selector = e.selectorExpression as? KtNameReferenceExpression ?: return
