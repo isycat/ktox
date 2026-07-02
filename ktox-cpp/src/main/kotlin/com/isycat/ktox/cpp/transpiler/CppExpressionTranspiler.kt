@@ -14,6 +14,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -878,7 +879,7 @@ class CppExpressionTranspiler(
                     }
 
                     else -> {
-                        transpileDotProperty(receiver, propName, sep, e.receiverExpression)
+                        transpileDotProperty(receiver, propName, sep, e.receiverExpression, e.isStdlibEligibleMember())
                     }
                 }
             }
@@ -1488,10 +1489,14 @@ class CppExpressionTranspiler(
         propName: String,
         sep: String = ".",
         receiverExpr: KtExpression? = null,
+        stdlibEligible: Boolean = true,
     ): String {
         // NOTE: @NativeName accessors/renames, enum constants, value-class identity and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
-        // the result through the emit hooks. Only C++-specific stdlib lowerings + the plain default remain.
+        // the result through the emit hooks. Only C++-specific stdlib lowerings + the plain default remain,
+        // gated on core's STDLIB_ELIGIBLE classification (a user member sharing a stdlib-ish name must
+        // stay a plain member access).
+        if (!stdlibEligible) return "$receiver$sep$propName"
         return when (propName) {
             "length", "size" -> {
                 "$receiver$sep" + (if (sep == "->") "size()" else "size()")
@@ -1575,7 +1580,7 @@ class CppExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
-                val innerResult = transpileDotProperty("__it", propName, ".")
+                val innerResult = transpileDotProperty("__it", propName, ".", stdlibEligible = e.isStdlibEligibleMember())
                 "ktox::safe_get($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
