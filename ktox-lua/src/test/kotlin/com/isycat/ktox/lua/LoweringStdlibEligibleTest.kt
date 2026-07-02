@@ -147,6 +147,60 @@ class LoweringStdlibEligibleTest {
     }
 
     @Test
+    fun `a user top-level function named listOf is NOT hijacked into a table literal`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    fun listOf(x: Int): Int = x
+
+                    fun make(): Int {
+                        return listOf(3)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("listOf(3)"), "user `fun listOf` must stay a function call:\n$lua")
+        assertFalse(lua.contains("return {3}"), "user `fun listOf` must not become a table literal:\n$lua")
+    }
+
+    @Test
+    fun `a real listOf still lowers to a table literal`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    fun make(): List<Int> {
+                        return listOf(1, 2)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("{1, 2}"), "stdlib listOf must still lower to a table literal:\n$lua")
+    }
+
+    @Test
+    fun `a user top-level function named minOf is NOT hijacked into ktox_math`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    fun minOf(a: Int, b: Int): Int = if (a < b) a else b
+
+                    fun pick(a: Int, b: Int): Int {
+                        return minOf(a, b)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("minOf(a, b)"), "user `fun minOf` must stay a function call:\n$lua")
+        assertFalse(lua.contains("ktox_math.min(a, b)"), "user `fun minOf` must not route to ktox_math:\n$lua")
+    }
+
+    @Test
     fun `a real list size still lowers to the length operator`() {
         val file =
             File(tempDir, "Test.kt").apply {

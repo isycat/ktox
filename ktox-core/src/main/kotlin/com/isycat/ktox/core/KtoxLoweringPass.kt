@@ -121,6 +121,21 @@ class KtoxLoweringPass(
                     "println", "print",
                 )
 
+        /**
+         * Names the language modules dispatch on for NAME-BASED stdlib BARE-call lowerings
+         * (collection/map/sequence constructors, scalar min/max, kotlin.math, println/print, bare
+         * scope functions). Classified separately from [STDLIB_CALL_NAMES] because bare calls have
+         * different claim rules — a top-level user function CAN be a bare-call target.
+         */
+        private val STDLIB_BARE_NAMES: Set<String> =
+            SCOPE_FUNCTIONS +
+                KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.keys +
+                KotlinMetadata.KOTLIN_MATH_FUNCTIONS +
+                KotlinMetadata.LIST_CONSTRUCTORS +
+                KotlinMetadata.SEQUENCE_CONSTRUCTORS +
+                KotlinMetadata.MAP_CONSTRUCTORS +
+                setOf("listOfNotNull", "println", "print", "repeat")
+
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
             mapOf(
@@ -334,6 +349,28 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Classifies a stdlib-NAMED bare call (`listOf(…)`, `max(a, b)`, `println(…)`) that resolution
+     * could not attribute to any user or native symbol. Unlike qualified access, a bare call CAN
+     * target a top-level user function — ANY resolvable source symbol claims the name, as does a
+     * local variable holding a function value. Both disqualify the stdlib lowering.
+     */
+    private fun classifyStdlibBareCall(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        if (source !in STDLIB_BARE_NAMES) return
+        val claim = resolution.resolveSymbolForReceiver(source, null)
+        // A kotlin.* classpath MOCK (e.g. `import kotlin.math.truncate` resolving to the compiled
+        // stdlib declaration) is not a disqualifying claim — the stdlib lowering IS that function.
+        val stdlibOwnDeclaration =
+            claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
+        if (claim != null && !stdlibOwnDeclaration) return
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression
+        if (calleeRef != null && calleeRef.isLocalVariableName(source)) return
+        call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
      * Whether [symbol] can be the target of a QUALIFIED `receiver.name` access. Kotlin only resolves
      * a qualified access to a MEMBER or an EXTENSION — a top-level non-extension declaration merely
      * sharing the name never claims it (it would shadow-suppress a legitimate stdlib lowering).
@@ -431,7 +468,11 @@ class KtoxLoweringPass(
         val source = calleeRef.getReferencedName()
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         val final =
-            resolution.resolveCallNativeName(source, null, call.valueArguments, owner) ?: return
+            resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
+        if (final == null) {
+            classifyStdlibBareCall(call, source)
+            return
+        }
         if (final == source) return
         if (final.any { it == '.' || it == '(' || it == ')' }) return
         call.putUserData(SOURCE_CALLEE_NAME, source)

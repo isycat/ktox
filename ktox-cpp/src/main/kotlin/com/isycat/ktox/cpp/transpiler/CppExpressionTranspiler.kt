@@ -12,6 +12,7 @@ import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
@@ -1619,7 +1620,7 @@ class CppExpressionTranspiler(
         val args = buildArgList(e, context)
 
         // Standalone `run { ... }` → `ktox::run([&]() { return ...; })`
-        if (callee == "run") {
+        if (e.isScopeFunctionCall("run")) {
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
@@ -1634,7 +1635,7 @@ class CppExpressionTranspiler(
         }
 
         // `with(obj) { ... }` → `ktox::with(obj, [&](auto& self) { return ...; })`
-        if (callee == "with") {
+        if (e.isScopeFunctionCall("with")) {
             val objArg =
                 e.valueArguments
                     .firstOrNull {
@@ -1654,7 +1655,7 @@ class CppExpressionTranspiler(
         }
 
         // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
-        if (callee == "repeat") {
+        if (callee == "repeat" && e.isStdlibEligibleCall()) {
             val regularArgs = buildCallArgList(e, context)
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
@@ -1668,7 +1669,7 @@ class CppExpressionTranspiler(
             }
         }
 
-        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
+        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
             // If no explicit type args, check if all args are string templates to avoid
@@ -1685,7 +1686,7 @@ class CppExpressionTranspiler(
                 }
             return "std::vector$inferredType{$args}"
         }
-        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee)) {
+        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             return "std::unordered_map${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
         }

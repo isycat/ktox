@@ -24,6 +24,17 @@ class KtoxResolution(
     val file: KtFile,
     val allFiles: List<KtFile>,
 ) {
+    companion object {
+        /**
+         * Stamped on classpath-derived MOCK declarations (created from reflected Method/Class
+         * objects) with the declaring class's FQN. Lets the lowering distinguish a real source claim
+         * from the Kotlin stdlib's own compiled declaration — a `kotlin.*` mock must never disqualify
+         * the stdlib lowering that IS its implementation.
+         */
+        val CLASSPATH_ORIGIN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathOrigin")
+    }
+
     /**
      * Import/package-naive FQN resolution: an explicit import ending in `.shortName` wins, else the
      * file's package prefixes it. (The classpath-aware variant lives in AnnotationUtil.resolveFqn; this
@@ -331,6 +342,7 @@ class KtoxResolution(
             }
 
         val function = psiFactory.createFunction("${annotationPrefix}fun ${method.name}($params) {}")
+        function.putUserData(CLASSPATH_ORIGIN, method.declaringClass.name)
         return function
     }
 
@@ -338,7 +350,9 @@ class KtoxResolution(
         val psiFactory = KtPsiFactory(file.project)
         val ctor = cls.constructors.maxByOrNull { it.parameterCount }
         val params = ctor?.parameters?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" } ?: ""
-        return psiFactory.createClass("class ${cls.simpleName}($params)")
+        return psiFactory.createClass("class ${cls.simpleName}($params)").also {
+            it.putUserData(CLASSPATH_ORIGIN, cls.name)
+        }
     }
 
     /**

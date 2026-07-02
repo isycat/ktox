@@ -1812,7 +1812,7 @@ class LuaExpressionTranspiler(
         // run { ... } → (function() body end)()
         // Note: in Kotlin PSI, e.valueArguments includes trailing lambda arguments.
         // A bare `run { ... }` has no explicit args and exactly one trailing lambda.
-        if (resolvedCallee == "run") {
+        if (e.isScopeFunctionCall("run")) {
             val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             val hasOnlyLambdaArgs = e.valueArguments.size == e.lambdaArguments.size
             if (lambda != null && hasOnlyLambdaArgs) {
@@ -1829,6 +1829,7 @@ class LuaExpressionTranspiler(
         // collection form (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
         if (calleeRef != null &&
             resolvedCallee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
+            e.isStdlibEligibleCall() &&
             e.lambdaArguments.isEmpty()
         ) {
             return "ktox_math.${KotlinMetadata.SCALAR_MINMAX_FUNCTIONS[resolvedCallee]}($args)"
@@ -1836,12 +1837,14 @@ class LuaExpressionTranspiler(
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).
         val stdlibLua = stdlibCallMappings[resolvedCallee]
-        if (calleeRef != null && stdlibLua != null) {
+        if (calleeRef != null && stdlibLua != null && e.isStdlibEligibleCall()) {
             return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.
-        if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
             return "{$args}"
         }
 
@@ -1851,7 +1854,9 @@ class LuaExpressionTranspiler(
         //   generateSequence(0) { it+1 } → ktox_generateSequence(0, function(it) … end)
         // All return a KtoxSequence, so subsequent chain ops will be emitted as
         // method calls by transpileDotFallback (isInSequenceChain recognises these roots).
-        if (calleeRef != null && resolvedCallee in KotlinMetadata.SEQUENCE_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.SEQUENCE_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
             return when (resolvedCallee) {
                 "sequenceOf" -> "ktox_asSequence({$args})"
                 "emptySequence" -> "ktox_asSequence({})"
@@ -1861,7 +1866,9 @@ class LuaExpressionTranspiler(
 
         // Kotlin map constructors → Lua table literal {[key] = value, ...}.
         // Each argument should be a `key to value` pair expression.
-        if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS) {
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
             val pairs =
                 e.valueArguments.joinToString(", ") { arg ->
                     val argExpression = arg.getArgumentExpression()
