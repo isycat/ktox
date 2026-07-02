@@ -6,7 +6,7 @@ plugins {
 allprojects {
     group = "com.isycat"
     // No -Pversion → a SNAPSHOT, never a release-looking version. The core suite releases as 0.4.EVEN
-    // (the dota track uses 0.4.ODD — parity kept even in the snapshot fallbacks: core .2, dota .1).
+    // (downstream consumer tracks use 0.4.ODD — parity kept even in the snapshot fallbacks: core .2, consumers .1).
     // Dev builds pass -Pversion=local-0.3.8.<n> to publish a cache-busting local build to Maven Local.
     version = properties["version"] ?: "0.0.2-SNAPSHOT"
 }

@@ -27,7 +27,7 @@ import kotlin.reflect.KClass
  *   Example: `"events.lua"`.
  * - **Classpath resource** (`"classpath:"` prefix): extracted from any JAR on
  *   the compile classpath.
- *   Example: `"classpath:com/isycat/ktox/dota/lib/events.lua"`.
+ *   Example: `"classpath:com/example/mylib/events.lua"`.
  * - **URL** (`"http://"` or `"https://"` prefix): downloaded at build time.
  *   Example: `"https://example.com/events.lua"`.
  *
