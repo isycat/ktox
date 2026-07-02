@@ -1126,11 +1126,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtQualifiedExpression,
         context: TranspilerContext,
     ): String? {
+        // CLASSIFICATION tags stamped by the lowering pass — resolution already happened, once.
+        e.getUserData(KtoxLoweringPass.ENUM_ENTRY)?.let { (classNative, entryNative) ->
+            return transpileEnumEntryReference(classNative, entryNative)
+        }
+        if (e.getUserData(KtoxLoweringPass.IDENTITY) == true) {
+            return asExpression(e.receiverExpression, context)
+        }
         val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverExpr = e.receiverExpression
         // 1. Enum-constant access (`DOTATeam.BADGUYS`, or `.value` on one) → a target-language CONSTANT.
         //    Core resolves both native names; the language formats (bare global vs class-qualified).
+        //    (Resolution fallback for trees the lowering did not process — e.g. no classpath context.)
         resolveQualifiedEnumEntry(receiverExpr, propName)?.let { (classNative, entryNative) ->
             return transpileEnumEntryReference(classNative, entryNative)
         }
