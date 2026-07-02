@@ -5,6 +5,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
@@ -695,7 +696,7 @@ class LuaExpressionTranspiler(
 
         // apply/run: lambda body uses `self` as the implicit receiver, so transpile with
         // transpileBody (matching the expression-level handling in transpileSafeDot).
-        if (funcName == "apply" || funcName == "run") {
+        if (selectorCall.isScopeFunctionCall("apply") || selectorCall.isScopeFunctionCall("run")) {
             val lambda =
                 selectorCall.lambdaArguments.firstOrNull()?.getLambdaExpression()
                     ?: selectorCall.valueArguments
@@ -1430,7 +1431,7 @@ class LuaExpressionTranspiler(
                     return "{$receiver, $args}"
                 }
                 // obj.apply { ... } → ktox_apply(obj, function(self) body end)
-                if (funcName == "apply") {
+                if (selector.isScopeFunctionCall("apply")) {
                     val lambda =
                         selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
                             ?: selector.valueArguments
@@ -1445,7 +1446,7 @@ class LuaExpressionTranspiler(
                     }
                 }
                 // obj.run { ... } → (function(self) body end)(obj)
-                if (funcName == "run") {
+                if (selector.isScopeFunctionCall("run")) {
                     val lambda =
                         selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
                             ?: selector.valueArguments
@@ -1596,7 +1597,7 @@ class LuaExpressionTranspiler(
                     return "$receiver ~= nil and {$receiver, $args} or nil"
                 }
                 // obj?.apply { ... } → obj ~= nil and ktox_apply(obj, function(self) body end) or nil
-                if (funcName == "apply") {
+                if (selector.isScopeFunctionCall("apply")) {
                     val lambda =
                         selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
                             ?: selector.valueArguments
@@ -1612,7 +1613,7 @@ class LuaExpressionTranspiler(
                     }
                 }
                 // obj?.run { ... } → obj ~= nil and (function(self) body end)(obj) or nil
-                if (funcName == "run") {
+                if (selector.isScopeFunctionCall("run")) {
                     val lambda =
                         selector.lambdaArguments.firstOrNull()?.getLambdaExpression()
                             ?: selector.valueArguments
@@ -1775,7 +1776,7 @@ class LuaExpressionTranspiler(
         val resolvedCallee = resolvedCalleeName ?: callee
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
-        if (resolvedCallee == "with" && e.valueArguments.isNotEmpty()) {
+        if (e.isScopeFunctionCall("with") && e.valueArguments.isNotEmpty()) {
             val receiverExpression = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
             val lambda =
                 e.lambdaArguments.firstOrNull()?.getLambdaExpression()
