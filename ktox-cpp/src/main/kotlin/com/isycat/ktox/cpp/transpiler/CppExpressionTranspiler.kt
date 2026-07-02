@@ -5,6 +5,7 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
@@ -93,9 +94,7 @@ class CppExpressionTranspiler(
      * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
      * symbol-lookup implementation shared by all language modules.
      */
-    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler.resolveSymbol(name)
-
-    override fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = fileTranspiler.resolveSymbols(name)
+    override fun resolution(): KtoxResolution = fileTranspiler.resolution
 
     // -------------------------------------------------------------------------
     // Core overrides: transpile() and asExpression() use our own C++ dispatch

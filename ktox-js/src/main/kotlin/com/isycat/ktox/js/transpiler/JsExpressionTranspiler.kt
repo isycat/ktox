@@ -11,6 +11,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -114,9 +115,7 @@ class JsExpressionTranspiler(
 
     override fun getSourceFile(): KtFile = fileTranspiler.file
 
-    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler.resolveSymbol(name)
-
-    override fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = fileTranspiler.resolveSymbols(name)
+    override fun resolution(): KtoxResolution = fileTranspiler.resolution
 
     /**
      * JS-specific name rendering after core has resolved `@NativeName`.
