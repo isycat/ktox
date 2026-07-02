@@ -968,7 +968,6 @@ class JsExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
@@ -981,7 +980,7 @@ class JsExpressionTranspiler(
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
                 }
-                transpileDotCall(receiver, funcName, selector, context, e.receiverExpression, resolvedCallName)
+                transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }
 
             is KtNameReferenceExpression -> {
@@ -1004,7 +1003,6 @@ class JsExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
@@ -1017,11 +1015,11 @@ class JsExpressionTranspiler(
                 // value-class / primitive receiver, which is a bare number/string in JS).
                 if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) }) {
                     val inlined =
-                        transpileDotCall(receiver, funcName, selector, context, e.receiverExpression, resolvedCallName)
+                        transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
                     "($receiver != null ? $inlined : null)"
                 } else {
                     // The FINAL callee name, already resolved by CORE and passed in.
-                    val nativeName = checkNotNull(resolvedCallName) { "core passes the callee name for a call selector" }
+                    val nativeName = funcName
                     val args = buildCallArgList(selector, context)
                     val callExpr = if (args.isEmpty()) "$nativeName()" else "$nativeName($args)"
                     if (fileTranspiler.useOptionalChaining) {
@@ -1091,7 +1089,6 @@ class JsExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
-        resolvedCallName: String? = null,
     ): String {
         val trailingLambda =
             call.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -1160,7 +1157,7 @@ class JsExpressionTranspiler(
         fun plainDotCall(): String {
             // The FINAL callee name, already resolved by CORE and passed in (null only when this
             // emitter is reached without core resolution — then funcName IS the final name).
-            val nativeName = resolvedCallName ?: funcName
+            val nativeName = funcName
             // A non-stdlib method may take a trailing lambda as its final argument
             // (e.g. `GameEvents.subscribe(name) { event -> … }`). Append it; dropping it
             // would silently strip the callback.
@@ -1540,7 +1537,6 @@ class JsExpressionTranspiler(
     override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val calleeName = calleeRef?.getReferencedName()
@@ -1584,7 +1580,7 @@ class JsExpressionTranspiler(
         // The FINAL callee name for simple (unqualified) calls, already resolved by CORE
         // (overload-aware) and passed in — never resolved here. Null strictly means the callee is not a
         // simple name (callee is then the transpiled expression).
-        val resolvedCallee = resolvedCalleeName ?: callee
+        val resolvedCallee = callee
 
         // Detect `localVar(args)` — the `invoke()` operator called on a local variable
         // that is not a named function.  Resolve the variable's declared Kotlin type via
@@ -1672,7 +1668,6 @@ class JsExpressionTranspiler(
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()

@@ -1403,7 +1403,6 @@ class LuaExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         // Remap stdlib receiver names (e.g. Random → ktox_random, Uuid → ktox_uuid).
         val rawReceiver = (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
@@ -1430,7 +1429,7 @@ class LuaExpressionTranspiler(
 
                 // The FINAL callee name (native or source), already resolved by CORE against the
                 // receiver's type and passed in — the language never resolves, never substitutes.
-                val nativeName = checkNotNull(resolvedCallName) { "core passes the callee name for a call selector" }
+                val nativeName = funcName
 
                 // A call whose resolved @NativeName is a Lua metamethod (e.g. `__add`, `__eq`,
                 // `__len`) must render as the operator — a metamethod is only reachable via its
@@ -1598,7 +1597,6 @@ class LuaExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         // Flat fallback for safe access used in an expression context (e.g. inside
         // an already-emitted do-block or as a return value). The full desugaring
@@ -1689,7 +1687,7 @@ class LuaExpressionTranspiler(
                 }
                 val args = transpileArgs(selector, context)
                 // The FINAL callee name, already resolved by CORE and passed in.
-                val nativeName = checkNotNull(resolvedCallName) { "core passes the callee name for a call selector" }
+                val nativeName = funcName
                 // Static receivers (singletons / companion objects) use dot syntax.
                 // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
                 val isStdlibReceiver =
@@ -1780,7 +1778,6 @@ class LuaExpressionTranspiler(
     override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val calleeName = calleeRef?.getReferencedName()
@@ -1815,7 +1812,7 @@ class LuaExpressionTranspiler(
         // The FINAL callee name for simple (unqualified) calls, already resolved by CORE
         // (overload-aware, e.g. addThing(5) → AddByCount) and passed in — never resolved here. Null
         // strictly means the callee is not a simple name (callee is then the transpiled expression).
-        val resolvedCallee = resolvedCalleeName ?: callee
+        val resolvedCallee = callee
 
         // with(receiver) { ... } → (function(self) body end)(receiver)
         if (e.isScopeFunctionCall("with") && e.valueArguments.isNotEmpty()) {
@@ -1954,7 +1951,6 @@ class LuaExpressionTranspiler(
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
