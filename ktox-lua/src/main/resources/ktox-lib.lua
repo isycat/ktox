@@ -2109,19 +2109,4 @@ function ktox_format(fmt, ...)
     return string.format(fmt, ...)
 end
 
--- -------------------------------------------------------------------------
--- Dota 2 @Dota2Class auto-registration
--- -------------------------------------------------------------------------
-
--- ktox_link_modifier: registers a @Dota2Class Lua modifier with the engine. A hand-written Dota
--- modifier must call LinkLuaModifier(name, scriptPath, motionType); the transpiler emits this helper
--- instead so the script path is derived at load time from the calling chunk's own source
--- (debug.getinfo), stripped to the path relative to scripts/vscripts. That keeps the transpiler free of
--- any knowledge of the on-disk output layout. `motionType` is a LUA_MODIFIER_MOTION_* constant.
-function ktox_link_modifier(name, motionType)
-    local info = debug.getinfo(2, "S")
-    local source = (info and info.source) or ""
-    local fileName = string.gsub(source, ".*scripts[\\/]vscripts[\\/]", "")
-    LinkLuaModifier(name, fileName, motionType)
-end
 
