@@ -1186,3 +1186,10 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
     if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
     return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
 }
+
+/**
+ * The SOURCE name of a NAMED-INFIX call's operation (`a heals b`), stamped by the lowering when it
+ * renames the operation reference to the final native name. Null when unlowered or un-renamed —
+ * the tree name IS the source name then.
+ */
+fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
