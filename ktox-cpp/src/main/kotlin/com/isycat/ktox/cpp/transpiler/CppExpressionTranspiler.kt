@@ -19,8 +19,6 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
-import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens

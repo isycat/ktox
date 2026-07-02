@@ -84,6 +84,14 @@ class KtoxLoweringPass(
         val SCOPE_FUNCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.scopeFunction")
 
+        /**
+         * Stamped on an EXTENSION-FUNCTION declaration whose receiver type carries a `@NativeName`:
+         * the native class name the emitted method must land on (`fun BaseNPC.heal()` →
+         * `CDOTA_BaseNPC`). Resolved ONCE at lowering; languages render the stamp, never resolve.
+         */
+        val DECLARED_RECEIVER_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")
+
         /** Stamped on the FILE when the lowering has processed it (distinguishes classified-absent from unlowered). */
         val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
@@ -198,6 +206,7 @@ class KtoxLoweringPass(
                 rewriteInfixCallee(child, childOwner)
             }
             if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
+            if (child is KtNamedFunction) stampExtensionReceiver(child)
             if (child is KtUnaryExpression) {
                 rewriteIncDec(child, childOwner)?.let { effective = it }
             }
@@ -348,6 +357,18 @@ class KtoxLoweringPass(
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Stamps an extension-function declaration with its receiver type's native class name (resolved
+     * from the classpath `@NativeName`) so declaration emitters render the stamp instead of resolving.
+     */
+    private fun stampExtensionReceiver(fn: KtNamedFunction) {
+        val receiverText = fn.receiverTypeReference?.text ?: return
+        val raw = receiverText.substringBefore("<").substringBefore("?").trim()
+        val fqn = resolveFqn(raw, fn.containingKtFile) ?: return
+        val native = resolveNativeNameFromClasspath(fqn) ?: return
+        if (native != raw) fn.putUserData(DECLARED_RECEIVER_NATIVE, native)
     }
 
     /**
