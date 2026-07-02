@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSuperExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 
@@ -238,28 +239,48 @@ class KtoxLoweringPass(
                     child is KtClassOrObject -> child
                     else -> owner
                 }
+            // A rewrite's REPLACEMENT re-enters the dispatch until a fixpoint: a synthesized subtree's
+            // ROOT needs the same rewriting/classification as an original node (e.g. the `let` a
+            // value-position ++ expands to must receive its scope-function/stdlib stamps).
             var effective: PsiElement = child
-            if (child is KtQualifiedExpression) {
-                rewriteSelectorCallee(child, childOwner)
-                rewriteReadAccessor(child, childOwner)?.let { effective = it }
-            }
-            if (child is KtBinaryExpression) {
-                val replaced = rewriteSetterAssignment(child, childOwner)
-                if (replaced != null) {
-                    effective = replaced
-                } else {
-                    rewriteInfixCallee(child, childOwner)
-                    classifyOperatorOverload(child, childOwner)
-                }
-            }
-            if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
-            if (child is KtNamedFunction) stampExtensionReceiver(child)
-            if (child is KtNamedDeclaration) stampDeclaredNatives(child)
-            if (child is KtUnaryExpression) {
-                rewriteIncDec(child, childOwner)?.let { effective = it }
+            var previous: PsiElement? = null
+            while (previous !== effective) {
+                previous = effective
+                effective = dispatchNode(effective, childOwner)
             }
             lowerChildren(effective, childOwner)
         }
+    }
+
+    /**
+     * Runs every node-level rewrite/classification applicable to [node], returning the replacement
+     * when a rewrite swapped the node out (the caller re-dispatches it) or [node] itself.
+     */
+    private fun dispatchNode(
+        node: PsiElement,
+        owner: KtClassOrObject?,
+    ): PsiElement {
+        var effective: PsiElement = node
+        if (node is KtQualifiedExpression) {
+            rewriteSelectorCallee(node, owner)
+            rewriteReadAccessor(node, owner)?.let { effective = it }
+        }
+        if (node is KtBinaryExpression) {
+            val replaced = rewriteSetterAssignment(node, owner)
+            if (replaced != null) {
+                effective = replaced
+            } else {
+                rewriteInfixCallee(node, owner)
+                classifyOperatorOverload(node, owner)
+            }
+        }
+        if (node is KtCallExpression) rewriteBareCallee(node, owner)
+        if (node is KtNamedFunction) stampExtensionReceiver(node)
+        if (node is KtNamedDeclaration) stampDeclaredNatives(node)
+        if (node is KtUnaryExpression) {
+            rewriteIncDec(node, owner)?.let { effective = it }
+        }
+        return effective
     }
 
     /**
@@ -279,17 +300,15 @@ class KtoxLoweringPass(
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
         val lhs = bin.left as? KtQualifiedExpression ?: return null
         val safe = lhs is KtSafeQualifiedExpression
-        // Compound writes double-touch the receiver (get + set); the safe form's nil-guard semantics
-        // for that shape stay on the emission hooks.
-        if (safe && compoundOp != null) return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
         if (receiverExpr is KtSuperExpression) return null
         val rhs = bin.right ?: return null
         val propName = selector.getReferencedName()
         val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
-        if (!setter.isFunctionCall || !isCleanIdentifier(setter.name)) return null
+        if (!isCleanIdentifier(setter.name)) return null
         if (compoundOp == null) {
+            if (!setter.isFunctionCall) return null // plain/renamed field writes are leaf renames
             // Plain `recv.prop = rhs` -> `recv.SetProp(rhs)` (safe form keeps its `?.`).
             val op = if (safe) "?." else "."
             val skeleton =
@@ -306,32 +325,60 @@ class KtoxLoweringPass(
             bin.parent.node.replaceChild(bin.node, skeleton.node)
             return skeleton
         }
-        // Compound `recv.prop OP= rhs` -> `recv.SetProp(recv.GetProp() OP rhs)` — the exact shape the
-        // emission hook produced (receiver duplicated, as before). Only when BOTH accessors are calls;
-        // mixed getter/setter forms stay on the hooks.
+        // Compound `recv.prop OP= rhs` — the accessor MATRIX decides the synthesized shape (each
+        // side independently a CALL or a renamed FIELD):
+        //   call+call:   recv.SetProp(recv.GetProp() OP rhs)
+        //   field+call:  recv.SetProp(recv.field OP rhs)      (read the field, write the setter)
+        //   call+field:  recv.field = recv.GetProp() OP rhs   (read the getter, write the field)
+        // (field+field is a plain compound after the leaf rename — nothing to synthesize.) The
+        // receiver is duplicated: MOVE into the write position, fresh PSI copy into the read
+        // position (children lower during descent into the replacement). A SAFE receiver is
+        // supported for the call-setter shapes when it is a simple name / `this` — the duplicate
+        // mention only evaluates when the safe call fires, so `hn?.hp += 5` becomes
+        // `hn?.SetHp(hn.GetHp() + 5)` with intact nil semantics.
         val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
-        if (!getter.isFunctionCall || !isCleanIdentifier(getter.name)) return null
-        val skeleton =
-            factory.createExpression(
-                "__ktox_r.${setter.name}(__ktox_g.${getter.name}() $compoundOp __ktox_v)",
-            ) as KtDotQualifiedExpression
-        val skeletonCall = skeleton.selectorExpression as KtCallExpression
-        val argBinary =
-            skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
-                ?: return null
-        val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
-        val vPlaceholder = argBinary.right ?: return null
-        // The receiver appears twice: MOVE the original into the setter position, and use a fresh PSI
-        // copy for the getter position (children are not yet lowered here — the walker descends into the
-        // replacement afterwards, so both copies get lowered independently).
+        if (!isCleanIdentifier(getter.name)) return null
+        if (!getter.isFunctionCall && !setter.isFunctionCall) return null
+        if (safe && receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
+        if (safe && !setter.isFunctionCall) return null
+        val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
+        val writeOp = if (safe) "?." else "."
         val receiverCopy = receiverExpr.copy()
         val receiverNode = receiverExpr.node
         val rhsNode = rhs.node
+        if (setter.isFunctionCall) {
+            val skeleton =
+                factory.createExpression(
+                    "__ktox_r$writeOp${setter.name}($readPart $compoundOp __ktox_v)",
+                ) as KtQualifiedExpression
+            val skeletonCall = skeleton.selectorExpression as KtCallExpression
+            val argBinary =
+                skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
+                    ?: return null
+            val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+            val vPlaceholder = argBinary.right ?: return null
+            lhs.node.removeChild(receiverNode)
+            bin.node.removeChild(rhsNode)
+            skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+            getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+            argBinary.node.replaceChild(vPlaceholder.node, rhsNode)
+            bin.parent.node.replaceChild(bin.node, skeleton.node)
+            return skeleton
+        }
+        // call+field: a synthesized plain assignment `recv.field = recv.GetProp() OP rhs`.
+        val skeleton =
+            factory.createExpression(
+                "__ktox_r.${setter.name} = $readPart $compoundOp __ktox_v",
+            ) as KtBinaryExpression
+        val writeLhs = skeleton.left as? KtDotQualifiedExpression ?: return null
+        val rhsBinary = skeleton.right as? KtBinaryExpression ?: return null
+        val getterQualified = rhsBinary.left as? KtDotQualifiedExpression ?: return null
+        val vPlaceholder = rhsBinary.right ?: return null
         lhs.node.removeChild(receiverNode)
         bin.node.removeChild(rhsNode)
-        skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+        writeLhs.node.replaceChild(writeLhs.receiverExpression.node, receiverNode)
         getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
-        argBinary.node.replaceChild(vPlaceholder.node, rhsNode)
+        rhsBinary.node.replaceChild(vPlaceholder.node, rhsNode)
         bin.parent.node.replaceChild(bin.node, skeleton.node)
         return skeleton
     }
@@ -351,7 +398,6 @@ class KtoxLoweringPass(
                 "--" -> "-"
                 else -> return null
             }
-        if (unary.parent !is org.jetbrains.kotlin.psi.KtBlockExpression) return null
         val lhs = unary.baseExpression as? KtDotQualifiedExpression ?: return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
@@ -361,22 +407,99 @@ class KtoxLoweringPass(
         val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
         if (!setter.isFunctionCall || !getter.isFunctionCall) return null
         if (!isCleanIdentifier(setter.name) || !isCleanIdentifier(getter.name)) return null
-        val skeleton =
-            factory.createExpression(
-                "__ktox_r.${setter.name}(__ktox_g.${getter.name}() $op 1)",
-            ) as KtDotQualifiedExpression
-        val skeletonCall = skeleton.selectorExpression as KtCallExpression
-        val argBinary =
-            skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
-                ?: return null
-        val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+        if (isValueDiscarded(unary)) {
+            // STATEMENT position: the value is discarded -> a plain get-op-set call.
+            val skeleton =
+                factory.createExpression(
+                    "__ktox_r.${setter.name}(__ktox_g.${getter.name}() $op 1)",
+                ) as KtDotQualifiedExpression
+            val skeletonCall = skeleton.selectorExpression as KtCallExpression
+            val argBinary =
+                skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
+                    ?: return null
+            val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+            val receiverCopy = receiverExpr.copy()
+            val receiverNode = receiverExpr.node
+            lhs.node.removeChild(receiverNode)
+            skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+            getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+            unary.parent.node.replaceChild(unary.node, skeleton.node)
+            return skeleton
+        }
+        // EXPRESSION position: the value matters (post yields the OLD value, pre the NEW), so the
+        // rewrite pipes it through a synthesized stdlib `let` -- the setter's return value is NOT the
+        // property value (the retired hook read it and produced nil). Restricted to a simple-name /
+        // `this` receiver: it is mentioned twice (getter arg + setter call inside the lambda).
+        if (receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
+        val postfix = unary is org.jetbrains.kotlin.psi.KtPostfixExpression
+        val text =
+            if (postfix) {
+                "__ktox_g.${getter.name}().let { __ktox_old -> __ktox_r.${setter.name}(__ktox_old $op 1); __ktox_old }"
+            } else {
+                "(__ktox_g.${getter.name}() $op 1).let { __ktox_new -> __ktox_r.${setter.name}(__ktox_new); __ktox_new }"
+            }
+        val skeleton = factory.createExpression(text) as KtDotQualifiedExpression
+        // Getter side: the `let` receiver (postfix) or the parenthesized binary's left (prefix).
+        val getterQualified =
+            if (postfix) {
+                skeleton.receiverExpression as? KtDotQualifiedExpression ?: return null
+            } else {
+                val paren =
+                    skeleton.receiverExpression as? org.jetbrains.kotlin.psi.KtParenthesizedExpression
+                        ?: return null
+                (paren.expression as? KtBinaryExpression)?.left as? KtDotQualifiedExpression ?: return null
+            }
+        // Setter side: the first statement of the lambda body.
+        val letCall = skeleton.selectorExpression as? KtCallExpression ?: return null
+        val lambda =
+            letCall.lambdaArguments.firstOrNull()?.getLambdaExpression() ?: return null
+        val setterQualified =
+            lambda.bodyExpression?.statements?.firstOrNull() as? KtDotQualifiedExpression ?: return null
         val receiverCopy = receiverExpr.copy()
         val receiverNode = receiverExpr.node
         lhs.node.removeChild(receiverNode)
-        skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
-        getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+        getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverNode)
+        setterQualified.node.replaceChild(setterQualified.receiverExpression.node, receiverCopy.node)
         unary.parent.node.replaceChild(unary.node, skeleton.node)
         return skeleton
+    }
+
+    /**
+     * Whether [e]'s VALUE provably cannot be observed (statement position): a non-last block
+     * statement, a block-bodied function's or a loop body's last statement, a braceless loop body,
+     * or an if-branch whose `if` is itself value-discarded. A LAMBDA's last statement is NOT
+     * discarded (it may be the lambda's implicit result), so those get the value-preserving form.
+     */
+    private fun isValueDiscarded(e: KtExpression): Boolean {
+        var cur: PsiElement = e
+        while (true) {
+            when (val parent = cur.parent ?: return false) {
+                is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                    if (parent.statements.lastOrNull() !== cur) return true
+                    cur = parent
+                }
+                is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> {
+                    when (val structure = parent.parent) {
+                        is org.jetbrains.kotlin.psi.KtWhileExpression,
+                        is org.jetbrains.kotlin.psi.KtDoWhileExpression,
+                        is org.jetbrains.kotlin.psi.KtForExpression,
+                        -> return true
+                        is org.jetbrains.kotlin.psi.KtIfExpression ->
+                            // An `if` WITHOUT an `else` is Unit-typed - its branch values are
+                            // ALWAYS discarded, regardless of where the `if` itself stands.
+                            if (structure.`else` == null) return true else cur = structure
+                        else -> return false
+                    }
+                }
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral -> return false
+                is KtNamedFunction -> return parent.bodyBlockExpression === cur
+                is org.jetbrains.kotlin.psi.KtWhileExpression,
+                is org.jetbrains.kotlin.psi.KtDoWhileExpression,
+                is org.jetbrains.kotlin.psi.KtForExpression,
+                -> return true
+                else -> return false
+            }
+        }
     }
 
     /**
