@@ -91,12 +91,57 @@ class KtoxLoweringPass(
                     child is KtClassOrObject -> child
                     else -> owner
                 }
+            var effective: PsiElement = child
             if (child is KtQualifiedExpression) {
                 rewriteSelectorCallee(child, childOwner)
                 if (child is KtDotQualifiedExpression) rewriteReadAccessor(child, childOwner)
             }
-            lowerChildren(child, childOwner)
+            if (child is KtBinaryExpression) {
+                rewriteSetterAssignment(child, childOwner)?.let { effective = it }
+            }
+            lowerChildren(effective, childOwner)
         }
+    }
+
+    /**
+     * Rewrites a plain `recv.prop = rhs` whose setter is a function call into the Kotlin call
+     * `recv.SetProp(rhs)` (each language renders its own call syntax). The original receiver and rhs
+     * subtrees are MOVED into the new call — never rebuilt from text or copied — so their lowering
+     * rewrites and userData stamps survive. Returns the replacement node (the walker descends into it),
+     * or null when not rewritten (compound assignments, safe-call LHS, plain-field writes and cpp's
+     * generated-setter routing stay on the emission hooks for now).
+     */
+    private fun rewriteSetterAssignment(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ) return null
+        val lhs = bin.left as? KtDotQualifiedExpression ?: return null
+        val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
+        val receiverExpr = lhs.receiverExpression
+        if (receiverExpr is KtSuperExpression) return null
+        val rhs = bin.right ?: return null
+        val setter =
+            resolution.resolveMemberPropertyAccess(receiverExpr, selector.getReferencedName(), true, owner)
+        if (!setter.isFunctionCall) return null
+        val name = setter.name
+        if (name.any { !it.isLetterOrDigit() && it != '_' } ||
+            !name.first().let { it.isLetter() || it == '_' }
+        ) {
+            return null
+        }
+        val skeleton = factory.createExpression("__ktox_r.$name(__ktox_v)") as KtDotQualifiedExpression
+        val skeletonCall = skeleton.selectorExpression as KtCallExpression
+        val skeletonArg = skeletonCall.valueArguments.single().getArgumentExpression() ?: return null
+        // MOVE the original subtrees (detach, then splice) — stamps/userData must survive.
+        val receiverNode = receiverExpr.node
+        val rhsNode = rhs.node
+        lhs.node.removeChild(receiverNode)
+        bin.node.removeChild(rhsNode)
+        skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+        skeletonArg.parent.node.replaceChild(skeletonArg.node, rhsNode)
+        bin.parent.node.replaceChild(bin.node, skeleton.node)
+        return skeleton
     }
 
     /**
