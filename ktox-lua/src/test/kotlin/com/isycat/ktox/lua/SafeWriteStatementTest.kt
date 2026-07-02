@@ -62,4 +62,29 @@ class SafeWriteStatementTest {
         assertTrue(lua.contains("if h ~= nil then h:Reset() end"), "safe call statement must be if-guarded:\n$lua")
         assertFalse(lua.contains("h and h:Reset()"), "the invalid and-statement form must be gone:\n$lua")
     }
+
+    @Test
+    fun `a safe write on a COMPLEX receiver desugars to a single-eval null-safe block`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    class Holder {
+                        @get:NativeName("GetHp")
+                        @set:NativeName("SetHp")
+                        var hp: Int = 0
+                    }
+
+                    fun find(id: Int): Holder? = null
+
+                    fun poke() {
+                        find(3)?.hp = 5
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("local __t0 = find(3)"), "receiver evaluates ONCE into a temp:\n$lua")
+        assertFalse(lua.contains("find(3) and find(3)"), "no double-eval and-form:\n$lua")
+    }
 }

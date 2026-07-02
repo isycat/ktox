@@ -753,6 +753,16 @@ class LuaExpressionTranspiler(
             return true
         }
 
+        // COMPLEX receivers (`find(x)?.SetLevel(1)`): desugar through the null-safe block - temps
+        // keep the receiver single-evaluation, and the expression and-form is NOT a valid statement.
+        run {
+            val chain = e.extractNullSafeChain()
+            if (chain != null) {
+                emitNullSafeBlock(chain, context) { /* result discarded - statement use */ }
+                return true
+            }
+        }
+
         return false
     }
 
