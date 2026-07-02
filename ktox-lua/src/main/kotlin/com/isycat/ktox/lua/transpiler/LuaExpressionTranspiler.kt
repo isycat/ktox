@@ -5,6 +5,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
@@ -1664,6 +1665,10 @@ class LuaExpressionTranspiler(
                             ?.takeIf { selector.hasDestructuringLambdaArg }
                             ?: funcName
                     val call = ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
+                    if (selector.isBooleanResultCall()) {
+                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
+                        return "ktox_safe_result($receiver, function() return $call end)"
+                    }
                     return "$receiver ~= nil and $call or nil"
                 }
                 // receiver?.toString() → receiver ~= nil and tostring(receiver) or nil
@@ -1691,7 +1696,12 @@ class LuaExpressionTranspiler(
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
                 if (receiver in staticReceivers || isStdlibReceiver) {
-                    "$receiver ~= nil and $receiver.$nativeName($args) or nil"
+                    if (selector.isBooleanResultCall()) {
+                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
+                        "ktox_safe_result($receiver, function() return $receiver.$nativeName($args) end)"
+                    } else {
+                        "$receiver ~= nil and $receiver.$nativeName($args) or nil"
+                    }
                 } else {
                     "$receiver and $receiver:$nativeName($args)"
                 }

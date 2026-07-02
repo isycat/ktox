@@ -102,6 +102,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.localInvoke")
 
         /**
+         * CLASSIFICATION tag: this SAFE call's result type is Boolean — `x?.isAlive()`. Lua's
+         * `recv ~= nil and call or nil` idiom degrades a `false` result to `nil`; a tagged call
+         * routes through the false-preserving `ktox_safe_result` helper instead. Only stamped when
+         * the type is KNOWN Boolean, so the common (non-Boolean) case keeps the cheap idiom.
+         */
+        val BOOLEAN_RESULT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.booleanResult")
+
+        /**
          * Stamped on a TOKEN-operator binary (`a += b`, `x in xs`, `a..b`) whose synthesized operator
          * method (`plusAssign`, `contains`, `rangeTo`, …) carries a `@NativeName` on the receiver's
          * type: the FINAL method name. The token form has no identifier in the tree to rename, so the
@@ -369,6 +378,28 @@ class KtoxLoweringPass(
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(SCOPE_FUNCTION, source)
+    }
+
+    /**
+     * Classifies a SAFE call whose result type is KNOWN Boolean (`x?.isAlive()`, `s?.startsWith(p)`)
+     * — via the stdlib fixed-return table or classpath return-type resolution. Emitters use the tag
+     * to pick a false-preserving nil-guard shape.
+     */
+    private fun classifyBooleanResult(
+        e: KtQualifiedExpression,
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ) {
+        val fixed = KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[source]
+        val resultType =
+            if (fixed != null && resolution.resolveSymbolForReceiver(source, null) == null) {
+                fixed
+            } else {
+                resolution.getReceiverFqn(e, owner)
+            }
+        val simple = resultType?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+        if (simple == "Boolean" || simple == "boolean") call.putUserData(BOOLEAN_RESULT, true)
     }
 
     /**
@@ -670,6 +701,7 @@ class KtoxLoweringPass(
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
         classifyScopeFunction(call, source, e.receiverExpression, owner)
+        if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
         if (final == null) {

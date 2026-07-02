@@ -1228,3 +1228,9 @@ fun KtCallExpression.isLocalInvokeCall(): Boolean {
         ref.isLocalVariableName(ref.getReferencedName())
     } == true
 }
+
+/**
+ * True when this safe call's result type is KNOWN Boolean (classified at lowering) — the emitter
+ * must use a false-preserving nil-guard shape (lua's `and … or nil` idiom degrades false to nil).
+ */
+fun KtCallExpression.isBooleanResultCall(): Boolean = getUserData(KtoxLoweringPass.BOOLEAN_RESULT) == true
