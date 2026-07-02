@@ -355,6 +355,9 @@ class KtoxResolution(
         receiver: KtExpression?,
         ownerClass: KtClassOrObject?,
     ): String? {
+        // A lowered accessor call carries its RESOLVED type — the source property name that inference
+        // would have keyed on no longer exists in the tree.
+        receiver?.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
         if (receiver == null) return null
 
         // Strip !! (not-null assertion) — it does not change the receiver type.
