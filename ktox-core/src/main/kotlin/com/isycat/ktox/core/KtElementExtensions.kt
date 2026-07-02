@@ -154,8 +154,10 @@ fun KtCallExpression.isConstructorCall(): Boolean {
     if (isKnownConstructorCall()) return true
 
     // 1. Try to resolve the symbol to be certain.
-    val callee = calleeExpression as? KtNameReferenceExpression ?: return false
-    val name = callee.getReferencedName()
+    if (calleeExpression !is KtNameReferenceExpression) return false
+    // The SOURCE callee name (lowering stamp): a renamed native like `Nessage` must not trip the
+    // uppercase heuristic — constructor-ness is a property of the SOURCE symbol.
+    val name = sourceCalleeName() ?: return false
 
     // We need the file transpiler context to resolve symbols properly.
     // If it's not available (e.g. from tests or simple PSI usage), we fall back to naming.
@@ -191,7 +193,7 @@ private val knownConstructorCache = java.util.concurrent.ConcurrentHashMap<Strin
 fun KtCallExpression.isKnownConstructorCall(): Boolean {
     val name = sourceCalleeName() ?: return false
     val fqn = resolveFqn(name, containingKtFile) ?: return false
-    return knownConstructorCache.getOrPut(fqn) {
+    return knownConstructorCache.getOrPut(loaderScopedKey(fqn)) {
         val cls = forName(fqn) ?: return@getOrPut false
         !cls.isInterface &&
             !cls.isAnnotation &&
