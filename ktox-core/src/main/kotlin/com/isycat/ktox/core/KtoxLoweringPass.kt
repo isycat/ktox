@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -69,6 +70,23 @@ class KtoxLoweringPass(
         val IDENTITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.identity")
 
+        /**
+         * CLASSIFICATION tag: this call is a Kotlin stdlib SCOPE FUNCTION (let/also/apply/run/takeIf/
+         * takeUnless/with), classified at lowering: the name matches AND no user symbol shadows it for
+         * this receiver. Languages check the tag (via [isScopeFunctionCall]) instead of raw name
+         * equality — a user-defined `fun let(...)` no longer gets hijacked by name.
+         */
+        val SCOPE_FUNCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.scopeFunction")
+
+        /** Stamped on the FILE when the lowering has processed it (distinguishes classified-absent from unlowered). */
+        val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
+
+        /** The Kotlin scope functions the lowering classifies. */
+        private val SCOPE_FUNCTIONS =
+            setOf("let", "also", "apply", "run", "takeIf", "takeUnless", "with")
+
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
             mapOf(
@@ -93,7 +111,10 @@ class KtoxLoweringPass(
 
     private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
 
-    fun lower(file: KtFile) = lowerChildren(file, owner = null)
+    fun lower(file: KtFile) {
+        lowerChildren(file, owner = null)
+        file.putUserData(LOWERED, true)
+    }
 
     /**
      * Walks the tree maintaining the OWNER-CLASS context (needed for `this`/implicit-receiver typing —
@@ -244,6 +265,23 @@ class KtoxLoweringPass(
         return skeleton
     }
 
+    /**
+     * Classifies a stdlib SCOPE-FUNCTION call: the name matches and NO user symbol (source, receiver-
+     * scoped) shadows it. The stdlib scope functions never carry a @NativeName, so a resolvable symbol
+     * for the name means a user override — not a scope function.
+     */
+    private fun classifyScopeFunction(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        if (source !in SCOPE_FUNCTIONS) return
+        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+        if (resolution.resolveSymbolForReceiver(source, receiverFqn) != null) return
+        call.putUserData(SCOPE_FUNCTION, source)
+    }
+
     private fun isCleanIdentifier(name: String): Boolean =
         name.isNotEmpty() &&
             name.first().let { it.isLetter() || it == '_' } &&
@@ -318,6 +356,7 @@ class KtoxLoweringPass(
         if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
+        classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         val final =
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner) ?: return
         if (final == source) return
@@ -342,6 +381,7 @@ class KtoxLoweringPass(
         val call = e.selectorExpression as? KtCallExpression ?: return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
+        classifyScopeFunction(call, source, e.receiverExpression, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
                 ?: return

@@ -12,6 +12,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
@@ -1011,7 +1012,7 @@ class JsExpressionTranspiler(
                 // be INLINED (see the `when (funcName)` in transpileDotCall), even behind a safe call.
                 // `x?.let { … }` → `(x != null ? ((it) => …)(x) : null)`, NOT `x.let(...)` (TypeError on a
                 // value-class / primitive receiver, which is a bare number/string in JS).
-                if (funcName in jsInlinedScopeFunctions) {
+                if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) }) {
                     val inlined =
                         transpileDotCall(receiver, funcName, selector, context, e.receiverExpression, resolvedCallName)
                     "($receiver != null ? $inlined : null)"

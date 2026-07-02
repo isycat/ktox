@@ -1151,3 +1151,14 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
 fun KtCallExpression.sourceCalleeName(): String? =
     getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
         ?: (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+
+/**
+ * True when this call IS the stdlib scope function [name] — classified by the lowering pass (a
+ * user-defined same-named function is NOT). For unlowered trees falls back to the historic name check.
+ * Language modules use THIS, never raw callee-name equality.
+ */
+fun KtCallExpression.isScopeFunctionCall(name: String): Boolean {
+    getUserData(KtoxLoweringPass.SCOPE_FUNCTION)?.let { return it == name }
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
+    return (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == name
+}
