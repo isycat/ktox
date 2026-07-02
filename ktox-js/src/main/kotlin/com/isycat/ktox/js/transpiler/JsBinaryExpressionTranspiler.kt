@@ -6,6 +6,7 @@ import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.nativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtThrowExpression
 
 /**
  * Transpiles Kotlin binary expressions into JavaScript.
@@ -44,9 +45,37 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
 
-        // Elvis operator: `a ?: b` → `a ?? b` (nullish coalescing)
+        // Named bitwise / non-short-circuit infix operators (Kotlin `and`/`or`/`xor`/`shl`/`shr`/`ushr`).
+        // JS has no such keywords, so map to the symbolic operators — parenthesised, since JS bitwise
+        // precedence is lower than comparison (unlike Kotlin's infix). `and`/`or` are bitwise on integer
+        // operands and logical on anything else (Boolean), mirroring the lua transpiler.
+        when (op) {
+            "and" -> return if (integerOperand(e, expr)) "($left & $right)" else "($left && $right)"
+            "or" -> return if (integerOperand(e, expr)) "($left | $right)" else "($left || $right)"
+            "xor" -> return "($left ^ $right)"
+            "shl" -> return "($left << $right)"
+            "shr" -> return "($left >> $right)"
+            "ushr" -> return "($left >>> $right)"
+        }
+
+        // Elvis operator: `a ?: b`.
+        // On ES2020 targets emit nullish coalescing (`a ?? b`); `a ?: throw X` wraps the throw
+        // (a statement, not an expression) in an IIFE. On older V8 targets (e.g. Dota 2
+        // Panorama, useOptionalChaining = false) `??` is unsupported, so emit an ES2017-safe
+        // IIFE that evaluates the left side once and falls back via a `== null` check.
         if (e.operationToken == KtTokens.ELVIS) {
-            return "$left ?? $right"
+            if (expr.useOptionalChaining) {
+                return if (e.right is KtThrowExpression) {
+                    "$left ?? (() => { $right; })()"
+                } else {
+                    "$left ?? $right"
+                }
+            }
+            return if (e.right is KtThrowExpression) {
+                "((__elvis) => { if (__elvis == null) { $right; } return __elvis; })($left)"
+            } else {
+                "((__elvis) => __elvis != null ? __elvis : $right)($left)"
+            }
         }
 
         // `in` operator: `x in collection` → `collection.includes(x)` or `collection.has(x)`
@@ -71,6 +100,24 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             "downTo" -> return "ktox_rangeDownTo($left, $right)"
         }
 
+        // Integer division: Kotlin truncates toward zero, but JS `/` is always floating-point. When both
+        // operands are statically integer-typed, truncate (Math.trunc matches Kotlin's toward-zero result).
+        if (expr.producesInteger(e.left) && expr.producesInteger(e.right)) {
+            if (e.operationToken == KtTokens.DIV) return "Math.trunc($left / $right)"
+            if (e.operationToken == KtTokens.DIVEQ) return "$left = Math.trunc($left / $right)"
+        }
+
         return "$left $jsOp $right"
     }
+
+    /**
+     * Whether `and`/`or` is the integer-bitwise overload (→ `&`/`|`) rather than the Boolean logical one
+     * (→ `&&`/`||`). Kotlin defines these only on matching integer types (and on Boolean), so a single
+     * integer-typed operand disambiguates — and [JsExpressionTranspiler.producesInteger] classifies any
+     * expression (call result, qualified/const access, typed or inferred local), not just bare names.
+     */
+    private fun integerOperand(
+        e: KtBinaryExpression,
+        expr: JsExpressionTranspiler,
+    ): Boolean = expr.producesInteger(e.left) || expr.producesInteger(e.right)
 }

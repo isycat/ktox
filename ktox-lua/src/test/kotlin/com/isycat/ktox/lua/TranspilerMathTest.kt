@@ -651,6 +651,46 @@ class TranspilerMathTest {
     }
 
     @Test
+    fun `Int divided by Int lowers to truncating ktox_idiv`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int): Int = a / b
+            """.trimIndent()
+        )
+        assertContains(lua, "return ktox_idiv(a, b)")
+    }
+
+    @Test
+    fun `Int literal divided by Int literal lowers to ktox_idiv`() {
+        val lua = transpileSource(
+            """
+            fun test(): Int = 7 / 2
+            """.trimIndent()
+        )
+        assertContains(lua, "return ktox_idiv(7, 2)")
+    }
+
+    @Test
+    fun `Double divided by Int stays floating-point division`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Double, b: Int): Double = a / b
+            """.trimIndent()
+        )
+        assertContains(lua, "return a / b")
+    }
+
+    @Test
+    fun `Int divided by Double stays floating-point division`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Double): Double = a / b
+            """.trimIndent()
+        )
+        assertContains(lua, "return a / b")
+    }
+
+    @Test
     fun `roundToInt routes to ktox_math dot roundToInt`() {
         val lua = transpileSource(
             """
@@ -702,5 +742,33 @@ class TranspilerMathTest {
             end
             """.trimIndent(),
         )
+    }
+
+    // -------------------------------------------------------------------------
+    // Scalar minOf / maxOf (kotlin.comparisons — auto-imported, no import directive)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `scalar minOf maxOf map to ktox_math min max without an import and require it`() {
+        val lua = transpileSource(
+            """
+            fun test(a: Int, b: Int, c: Int): Int = minOf(a, b) + maxOf(a, b, c)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.min(a, b)")
+        assertContains(lua, "ktox_math.max(a, b, c)")
+        assertContains(lua, """ktox_require("ktox_math")""")
+    }
+
+    @Test
+    fun `coerce extensions map to ktox_math min max clamp and require it`() {
+        val lua = transpileSource(
+            """
+            fun f(x: Int): Int = x.coerceAtMost(10).coerceIn(0, 5)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.min(")
+        assertContains(lua, "ktox_math.clamp(")
+        assertContains(lua, """ktox_require("ktox_math")""")
     }
 }

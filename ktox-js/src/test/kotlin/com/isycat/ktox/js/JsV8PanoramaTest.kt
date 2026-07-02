@@ -123,7 +123,7 @@ class JsV8PanoramaTest {
                     this.id = id;
                 }
                 activate() {
-                    console.log(id);
+                    console.log(this.id);
                 }
             }
             """.trimIndent(),

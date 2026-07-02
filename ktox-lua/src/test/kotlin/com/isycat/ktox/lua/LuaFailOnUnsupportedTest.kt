@@ -46,12 +46,14 @@ class LuaFailOnUnsupportedTest {
 
     @Test
     fun `error message contains location and suppress hint`() {
-        // Use a construct that genuinely remains unsupported (collection literal)
+        // Use a construct that genuinely remains unsupported (a `super` member access).
         val ex =
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
                     """
-                    val x = String::class
+                    class C {
+                        fun f() = super.hashCode()
+                    }
                     """.trimIndent(),
                 )
             }

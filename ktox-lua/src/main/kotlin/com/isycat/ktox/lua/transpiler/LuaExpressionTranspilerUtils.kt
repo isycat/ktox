@@ -71,6 +71,7 @@ fun ktoxCall(
 fun isKtoxLibFunction(name: String): Boolean =
     name in KotlinMetadata.SCOPE_FUNCTIONS ||
         name in KotlinMetadata.ITERABLE_FUNCTIONS ||
+        name in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
         name in KotlinMetadata.MAP_FUNCTIONS ||
         name in KotlinMetadata.STRING_FUNCTIONS
 
@@ -125,7 +126,11 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         (step.calleeExpression as? KtNameReferenceExpression)
                             ?.getReferencedName() ?: transpileExpression(step.calleeExpression, context)
                     val args = transpileArgs(step, context)
-                    if (isKtoxLibFunction(name)) {
+                    // For the first step the receiver is the chain root, whose type we can resolve, so
+                    // an ambiguous mutator on a user class / unknown type stays a method call. Deeper
+                    // steps act on a prior result we can't type, so keep the collection-helper default.
+                    val routeToHelper = if (i == 0) routesToCollectionHelper(chain.root, name) else true
+                    if (isKtoxLibFunction(name) && routeToHelper) {
                         val effectiveName =
                             LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]
                                 ?.takeIf { step.hasDestructuringLambdaArg }

@@ -196,6 +196,10 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.source(ext.stylesSourceDir)
                 task.include("**/*.sass", "**/*.scss")
                 task.destinationDir.convention(sassCompiledDir)
+                // Dota's Panorama CSS parser cannot consume source maps, so emitting them
+                // only leaves a dangling `/*# sourceMappingURL */` comment and stray .map
+                // files. Disable them outright.
+                task.sourceMapEnabled.convention(false)
             }
 
         // copyPanoramaStyles: Sync plain CSS from stylesSourceDir and compiled CSS from
@@ -224,13 +228,33 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // cannot delete compiled XML outputs that were generated in a previous run.
         compileDotaXmlKts.configure { task -> task.mustRunAfter(copyLayout) }
 
+        // injectPanoramaScripts: auto-register the <scripts> block of every layout XML to include
+        // all transpiled JS. Runs after the layouts are in place (copy + compile) and after the JS
+        // is transpiled, rewriting layoutOutputDir in place. Layout authors never hand-list scripts.
+        val injectScripts =
+            project.tasks.register("injectPanoramaScripts", InjectPanoramaScriptsTask::class.java) { task ->
+                task.scriptsDir.convention(ext.outputDirectory)
+                task.layoutDir.convention(ext.layoutOutputDir)
+                task.dependsOn(copyLayout, compileDotaXmlKts)
+                task.mustRunAfter(copyLayout, compileDotaXmlKts)
+                // Depend on the JS transpile so the script set is complete when we enumerate it.
+                task.dependsOn(project.tasks.withType(TranspileKotlinToJsTask::class.java))
+                task.mustRunAfter(project.tasks.withType(TranspileKotlinToJsTask::class.java))
+                task.onlyIf {
+                    ext.layoutOutputDir
+                        .get()
+                        .asFile
+                        .exists()
+                }
+            }
+
         // Wire copy/compile tasks into the assemble lifecycle task.
         // Use plugins.withId("base") so the wiring is deferred until `base` is applied —
         // this avoids "task not found" errors when the plugin is applied cross-project
         // before the target project's own build script has run.
         project.plugins.withId("base") {
             project.tasks.named("assemble") { task ->
-                task.dependsOn(copyLayout, copyStyles, compileDotaXmlKts)
+                task.dependsOn(copyLayout, copyStyles, compileDotaXmlKts, injectScripts)
             }
         }
 

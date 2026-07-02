@@ -1,16 +1,18 @@
 package com.isycat.ktox.core
 
+import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotatedExpression
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
-import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
@@ -31,9 +33,9 @@ import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
-import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtPrefixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
@@ -45,6 +47,16 @@ import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+
+/** Integer type names (Kotlin + JVM-primitive forms) for [KtExpressionTranspiler.producesInteger]. */
+private val INTEGER_TYPE_NAMES = setOf("Int", "Long", "Short", "Byte", "int", "long", "short", "byte")
+
+/** Arithmetic operators that preserve integer-ness (Int op Int → Int), for `producesInteger`. */
+private val INTEGER_ARITHMETIC_OPS =
+    setOf(KtTokens.PLUS, KtTokens.MINUS, KtTokens.MUL, KtTokens.DIV, KtTokens.PERC)
+
+/** Standard-library conversion calls whose result is an integer type, regardless of receiver. */
+private val INTEGER_CONVERSION_CALLS = setOf("toInt", "toLong", "toShort", "toByte")
 
 /**
  * Strong type for the `inline` boolean parameter used in [KtExpressionTranspiler.transpileIf],
@@ -113,6 +125,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // we want to transpile their contents, not wrap them in (function() end)()
         if (element is KtBlockExpression) {
             transpileBlock(element, context)
+        } else if (tryTranspileJumpElvisStatement(element, context)) {
+            // Handled: a `lhs ?: <jump>` in statement position was lowered to a guard.
         } else {
             val result = dispatch(element, context, Inline.AS_STATEMENT)
             if (result != null && result.isNotEmpty()) {
@@ -120,6 +134,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
         }
     }
+
+    /**
+     * Hook for `lhs ?: <jump>` (an elvis whose RHS is `return`/`throw`/`break`/`continue`) appearing
+     * in **statement** position. The RHS is a statement, not a value, so it cannot be lowered to the
+     * usual `ktox_elvis(lhs, rhs)` expression — the language must instead emit a null-guard that takes
+     * the jump when `lhs` is null.
+     *
+     * Returns `true` if the element was handled (the language wrote a guard); `false` to fall through
+     * to normal expression dispatch. The default does not handle it, preserving existing behaviour for
+     * languages that have not yet implemented the lowering.
+     */
+    fun tryTranspileJumpElvisStatement(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): Boolean = false
 
     /**
      * Transpile a block body, writing each statement on its own line(s).
@@ -177,6 +206,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
+            is KtClassLiteralExpression -> transpileClassLiteral(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)
@@ -195,7 +225,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtBreakExpression -> inlineOrOther { transpileBreak(e, context) }
             is KtContinueExpression -> inlineOrOther { transpileContinue(e, context) }
             is KtTryExpression -> inlineOrOther { transpileTry(e, context) }
-            is KtNamedFunction -> inlineOrOther { context.transpileDefault(e) }
+            // An anonymous function (`fun(a, b) { … }`, no name) used as an expression is a function
+            // VALUE — emit it as one (language-specific). A named local function keeps the default path.
+            is KtNamedFunction ->
+                if (e.name == null) {
+                    transpileAnonymousFunction(e, context)
+                } else {
+                    inlineOrOther { context.transpileDefault(e) }
+                }
             is KtClass -> inlineOrOther { context.transpileDefault(e) }
             else -> transpileOther(e, context)
         }
@@ -227,9 +264,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileDestructuringDeclaration(
         declaration: KtDestructuringDeclaration,
         context: TranspilerContext,
-    ) {
-        throw KtoxUnsupportedException.forElement(declaration)
-    }
+    ): Unit = throw KtoxUnsupportedException.forElement(declaration)
 
     /**
      * Transpiles a `while` loop statement.
@@ -351,6 +386,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         val name = expression.getReferencedName()
 
+        // A name bound to a closer local (val/var/parameter/for-loop var) is THAT variable — return it
+        // verbatim before any @NativeName / @ReplaceReferences / property resolution can hijack it. Without
+        // this a local whose name collides with a classpath property lowers to that property's native name
+        // (e.g. a local `center` → the classpath `val center @get:NativeName("GetCenter")` → bare `GetCenter`).
+        if (expression.isShadowedByLocalBinding(name)) {
+            return transpileResolvedName(expression, name, context)
+        }
+
         // Core: @ReplaceReferencesWithLiteral substitution (PSI map – current source files).
         getReplaceReferencesMap()[name]?.let { return renderReplacementLiteral(it) }
 
@@ -360,9 +403,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // Core: classpath fallback for @ReplaceReferencesWithLiteral on compiled top-level
         // properties (i.e. the symbol lives in a compiled dependency, not the current source set).
         if (resolved == null) {
-            getSourceFile()?.let {
-                resolveTopLevelPropertyReplaceReferencesWithLiteralByShortName(name, it)
-            }?.let { return renderReplacementLiteral(it) }
+            getSourceFile()
+                ?.let {
+                    resolveTopLevelPropertyReplaceReferencesWithLiteralByShortName(name, it)
+                }?.let { return renderReplacementLiteral(it) }
         }
 
         // Core: detect @get:NativeName function-call getter on a class-member property or
@@ -385,6 +429,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             // transpileResolvedName receives the already-resolved name.
             if (access.name != name) {
                 return transpileResolvedName(expression, access.name, context)
+            }
+        }
+
+        // Core: a bare reference to a member PROPERTY inherited from a compiled supertype (not declared
+        // in this class, not shadowed by a local) — qualify with the implicit receiver so it does not
+        // lower to an undefined free name. The property analog of the ownerDeclaresMemberFunction path
+        // (e.g. a @PanoramaView's inherited `visible`). The language module decides the receiver.
+        if (resolved == null && !expression.isShadowedByLocalBinding(name)) {
+            ownerInheritedPropertyNativeName(name)?.let {
+                return transpileImplicitReceiverMemberProperty(it, context)
             }
         }
 
@@ -445,6 +499,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
                 return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
                     ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
+                    // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
+                    // getter, so the method lookups above miss it — fall back to the field's type.
+                    ?: resolveFieldTypeFromClasspath(innerFqn, propName)
             }
             // Method call: resolve the return type of the called method on the inner type.
             if (selector is KtCallExpression) {
@@ -454,6 +511,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return resolveMethodReturnTypeFromClasspath(innerFqn, funcName)
             }
             return null
+        }
+
+        // Bare (receiver-less) function-call result as receiver: `foo().member` — resolve the top-level
+        // function's return type so @NativeName members still resolve on the result. (A qualified call
+        // `a.b().member` is a KtDotQualifiedExpression and is handled above; this is the no-receiver case.)
+        if (receiver is KtCallExpression) {
+            val funcName =
+                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    ?: return null
+            val file = getSourceFile() ?: return null
+            return resolveTopLevelFunctionReturnType(file, funcName)
         }
 
         val ownerClass = getOwnerClass()
@@ -481,6 +549,57 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * True when [expr] statically produces a Kotlin integer type (Int/Long/Short/Byte). Language-agnostic
+     * type classification (it emits nothing): a language backend uses it to decide HOW to lower division —
+     * Kotlin integer division truncates toward zero, but Lua's `/` is always floating-point and JS's `/`
+     * likewise (cpp's native int `/` already truncates). Conservative: true ONLY when the type is known to
+     * be integral — an integer literal, a unary minus of one, an integer-typed local/member/`const`, or
+     * integer arithmetic of those. An unknown type returns false so the division stays a plain `/` and a
+     * float is never wrongly truncated.
+     */
+    fun producesInteger(expr: KtExpression?): Boolean =
+        when (val e = (expr as? KtParenthesizedExpression)?.expression ?: expr) {
+            null -> false
+            is KtConstantExpression -> e.node.elementType == KtNodeTypes.INTEGER_CONSTANT
+            is KtPrefixExpression -> e.operationToken == KtTokens.MINUS && producesInteger(e.baseExpression)
+            is KtBinaryExpression ->
+                e.operationToken in INTEGER_ARITHMETIC_OPS &&
+                    producesInteger(e.left) &&
+                    producesInteger(e.right)
+            is KtNameReferenceExpression -> {
+                val name = e.getReferencedName()
+                isIntegerTypeName(e.resolveLocalVariableType(name)) ||
+                    (resolveSourceSymbol(name) as? KtProperty)?.let { integerProperty(it) } == true
+            }
+            // Qualified property/const (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) or a call result.
+            // A `.toInt()`/`.toLong()`/… conversion is integral whatever the receiver's type resolves to.
+            is KtDotQualifiedExpression ->
+                isIntegerConversionCall(e.selectorExpression) || isIntegerTypeName(getReceiverFqn(e))
+            is KtCallExpression -> isIntegerConversionCall(e) || isIntegerTypeName(getReceiverFqn(e))
+            else -> false
+        }
+
+    /** A `toInt()` / `toLong()` / `toShort()` / `toByte()` call — its result is an integer type. */
+    private fun isIntegerConversionCall(expr: KtExpression?): Boolean =
+        (expr as? KtCallExpression)
+            ?.calleeExpression
+            ?.let { it as? KtNameReferenceExpression }
+            ?.getReferencedName() in INTEGER_CONVERSION_CALLS
+
+    /** A type name (simple or FQN, JVM-primitive or Kotlin) that is one of the integer types. */
+    private fun isIntegerTypeName(type: String?): Boolean =
+        (type?.removeSuffix("?")?.substringAfterLast('.')?.trim() ?: return false) in INTEGER_TYPE_NAMES
+
+    /** A property is integer-typed via its explicit type, or (no explicit type) its initializer's type. */
+    private fun integerProperty(prop: KtProperty): Boolean {
+        prop.typeReference
+            ?.typeElement
+            ?.text
+            ?.let { return isIntegerTypeName(it) }
+        return producesInteger(prop.initializer)
+    }
+
+    /**
      * Resolves the `@NativeName` for a symbol, optionally with a receiver type.
      */
     fun resolveNativeName(
@@ -505,33 +624,464 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
+     * The object-literal key for [prop] inside an anonymous [objectLiteral] (`object : Iface {
+     * override var x = … }`): its own `@NativeName`, else the `@NativeName` of the matching member in
+     * an implemented supertype (the binding interface), else the Kotlin name.
+     *
+     * This is language-AGNOSTIC: every target emits the SAME key — only the table syntax (`k: v` in JS
+     * vs `k = v` in Lua) differs — so the resolution lives here in core rather than being duplicated
+     * per language module. Language modules call this and render the surrounding literal.
+     */
+    fun objectLiteralPropertyKey(
+        prop: KtProperty,
+        objectLiteral: KtObjectLiteralExpression,
+    ): String {
+        val name = prop.name ?: return "_"
+        prop.nativeName()?.let { return it }
+        val file = getSourceFile()
+        for (entry in objectLiteral.objectDeclaration.superTypeListEntries) {
+            val typeName =
+                entry.typeReference
+                    ?.typeElement
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?: continue
+            val fqn = simpleTypeNameToFqn(typeName, file)
+            for (useSite in listOf(null, "get", "set")) {
+                resolveNativeNameFromClasspath(fqn, name, useSite)?.let { return it }
+            }
+        }
+        return name
+    }
+
+    /** Resolves a simple type name to its FQN via [file]'s imports (or the file's own package). */
+    private fun simpleTypeNameToFqn(
+        typeName: String,
+        file: KtFile?,
+    ): String {
+        if (file == null) return typeName
+        file.importDirectives
+            .find { it.importedFqName?.shortName()?.asString() == typeName }
+            ?.importedFqName
+            ?.asString()
+            ?.let { return it }
+        val pkg = file.packageFqName.asString()
+        return if (pkg.isNotEmpty()) "$pkg.$typeName" else typeName
+    }
+
+    /**
      * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
      */
     fun resolveCallNativeName(
         funcName: String,
         receiverExpr: KtExpression?,
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>? = null,
     ): String? {
         val ownerClass = getOwnerClass()
         val receiverType =
             (receiverExpr as? KtNameReferenceExpression)?.let {
                 receiverExpr.resolveLocalVariableType(it.getReferencedName())
             } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
-        val resolved = resolveSourceSymbol(funcName)
         val receiverFqn =
             if (receiverType != null) {
                 // Strip trailing `?` — nullable types (e.g. `Panel?`) share the same import
                 // as their non-nullable counterpart (`Panel`).
                 val normalizedType = receiverType.trimEnd('?')
-                getSourceFile()?.let { f ->
-                    val imports = f.importDirectives
-                    val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
-                    imported?.importedFqName?.asString()
-                        ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
-                } ?: normalizedType
+                // The type may already be a fully-qualified name (e.g. from call-result type inference,
+                // which returns FQNs). Only resolve a SIMPLE name via imports/package — prepending the
+                // file's package to an already-qualified name would mangle it (`pkg.a.b.C`).
+                if (normalizedType.contains('.')) {
+                    normalizedType
+                } else {
+                    getSourceFile()?.let { f ->
+                        val imports = f.importDirectives
+                        val imported =
+                            imports.find {
+                                it.importedFqName?.shortName()?.asString() ==
+                                    normalizedType
+                            }
+                        imported?.importedFqName?.asString()
+                            ?: if (f.packageFqName.asString().isNotEmpty()) {
+                                "${f.packageFqName.asString()}.$normalizedType"
+                            } else {
+                                normalizedType
+                            }
+                    } ?: normalizedType
+                }
             } else {
                 getReceiverFqn(receiverExpr)
             }
-        return resolveNativeName(resolved, funcName, receiverFqn, null, getSourceFile())
+        // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
+        // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
+        // back to a name lookup only when there is no receiver (a top-level / same-object call).
+        val rawResolved = resolveSourceSymbolForReceiver(funcName, receiverFqn)
+        // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
+        // when several methods share the name); null when the caller didn't supply the arguments.
+        val argTypeFqns = args?.let { argumentTypeFqns(it) }
+        // Overload resolution across a source/imported function and a same-named classpath member: if the
+        // resolved source symbol is a function whose parameter types do NOT match the call's arguments
+        // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
+        // classpath member. This lets a ktox-dota-lib extension overload (e.g. addNewModifier(KClass)) and
+        // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
+        val resolved =
+            if (rawResolved is KtNamedFunction && argTypeFqns != null) {
+                // Source overload resolution: among ALL same-named source functions, pick the one whose
+                // parameter types match the call's arguments (the source analog of the classpath overload
+                // matcher) — e.g. `@NativeName("AddByName") fun add(String)` vs `@NativeName("AddByCount")
+                // fun add(Int)` called `add(5)` resolves to AddByCount. With a single resolution, fall back
+                // to dropping it on a known mismatch so it can resolve to a classpath member instead (#4).
+                val overloads = resolveSourceSymbols(funcName).filterIsInstance<KtNamedFunction>()
+                if (overloads.size > 1) {
+                    overloads.firstOrNull { sourceFunctionParamsMatch(it, argTypeFqns) }
+                        ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, argTypeFqns) }
+                        ?: rawResolved
+                } else if (sourceFunctionHasKnownArgMismatch(rawResolved, argTypeFqns)) {
+                    null
+                } else {
+                    rawResolved
+                }
+            } else {
+                rawResolved
+            }
+        // Prefer an IMPORTED classpath extension overload (e.g. a ktox-dota-lib `fun BaseNPC.addNewModifier(
+        // …, KClass<out ModifierLua>, …)`) when no member of the receiver matches the call's args — the
+        // classpath analog of the source-extension overload resolution above (#4 covered only source). Safe
+        // to try unconditionally: it returns null unless a member mismatches AND an extension positively
+        // matches, so it never hijacks a normal member call.
+        if (resolved == null && argTypeFqns != null && receiverFqn != null) {
+            getSourceFile()?.let { f ->
+                resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
+            }
+        }
+        return resolveNativeName(resolved, funcName, receiverFqn, null, getSourceFile(), argTypeFqns)
+    }
+
+    /**
+     * True when [fn]'s parameters POSITIVELY match the call's [argTypeFqns]: same arity, no known mismatch,
+     * and at least one argument's type simple-name equals its parameter's — so overload selection picks the
+     * specific matching overload rather than merely a non-conflicting one.
+     */
+    private fun sourceFunctionParamsMatch(
+        fn: KtNamedFunction,
+        argTypeFqns: List<String?>,
+    ): Boolean {
+        val params = fn.valueParameters
+        if (params.size != argTypeFqns.size) return false
+        if (sourceFunctionHasKnownArgMismatch(fn, argTypeFqns)) return false
+        return params.indices.any { i ->
+            val argSimple = argTypeFqns[i]?.substringAfterLast('.')?.trimEnd('?') ?: return@any false
+            val paramSimple =
+                params[i]
+                    .typeReference
+                    ?.text
+                    ?.substringBefore(
+                        "<",
+                    )?.substringAfterLast('.')
+                    ?.trim()
+                    ?.trimEnd('?')
+                    ?: return@any false
+            paramSimple == argSimple
+        }
+    }
+
+    /**
+     * True when [fn]'s value parameters and the call's [argTypeFqns] are the same arity but at least one
+     * argument has a KNOWN reference type whose simple name differs from the parameter's declared type
+     * simple name — i.e. this overload can't accept the call. Scalar/numeric/unknown args never flag a
+     * mismatch (their literal types are ambiguous), mirroring the classpath overload matcher.
+     */
+    private fun sourceFunctionHasKnownArgMismatch(
+        fn: KtNamedFunction,
+        argTypeFqns: List<String?>,
+    ): Boolean {
+        val params = fn.valueParameters
+        if (params.size != argTypeFqns.size) return false
+        for (i in params.indices) {
+            val argFqn = argTypeFqns[i] ?: continue
+            val argSimple = argFqn.substringAfterLast('.').trimEnd('?')
+            val paramSimple =
+                params[i]
+                    .typeReference
+                    ?.text
+                    ?.substringBefore("<")
+                    ?.substringAfterLast('.')
+                    ?.trim()
+                    ?.trimEnd('?')
+                    ?: continue
+            // Only NUMERIC-vs-NUMERIC is ambiguous (an Int literal may widen to Float/Long/Double/…); skip
+            // those. A scalar arg against a non-numeric param (e.g. Int vs String) IS a real mismatch.
+            if (isNumericSimpleName(argSimple) && isNumericSimpleName(paramSimple)) continue
+            if (!paramSimple.equals(argSimple, ignoreCase = false)) return true
+        }
+        return false
+    }
+
+    private fun isNumericSimpleName(simple: String): Boolean =
+        simple in setOf("Int", "Long", "Short", "Byte", "Double", "Float", "Number")
+
+    /**
+     * Best-effort resolution of each call argument's Kotlin type FQN, for overload selection. A `null`
+     * entry means the type couldn't be determined (treated as a wildcard during matching). Literals are
+     * mapped directly; everything else defers to [getReceiverFqn] (locals, members, call results, etc.).
+     */
+    fun argumentTypeFqns(args: List<org.jetbrains.kotlin.psi.ValueArgument>): List<String?> =
+        args.map { arg ->
+            when (val e = arg.getArgumentExpression()) {
+                null -> null
+                is KtStringTemplateExpression -> "kotlin.String"
+                is KtClassLiteralExpression -> "kotlin.reflect.KClass"
+                is KtConstantExpression -> constantTypeFqn(e)
+                else -> getReceiverFqn(e)
+            }
+        }
+
+    private fun constantTypeFqn(e: KtConstantExpression): String? {
+        val t = e.text
+        return when {
+            t == "true" || t == "false" -> "kotlin.Boolean"
+            t == "null" -> null
+            t.startsWith("'") -> "kotlin.Char"
+            t.endsWith("L") || t.endsWith("l") -> "kotlin.Long"
+            t.endsWith("f") || t.endsWith("F") -> "kotlin.Float"
+            t.contains('.') || t.contains('e') || t.contains('E') -> "kotlin.Double"
+            else -> "kotlin.Int"
+        }
+    }
+
+    /**
+     * True when [receiverType] (a simple class name or FQN) has a user-defined **extension**
+     * function named [functionName] reachable on the classpath — i.e. one imported under that
+     * name and compiled as a static method whose first parameter is the receiver type.
+     *
+     * This is pure, language-agnostic PSI/classpath analysis: it answers *that* an operator such
+     * as `get` / `set` / `invoke` on this receiver resolves to a user extension function (rather
+     * than a builtin index / call). A language module uses the answer to decide whether to emit
+     * a scoped extension-function call — and renders that call however its target requires.
+     * It deliberately returns `false` for builtin collections / arrays / strings, which have no
+     * such imported extension, so those keep their native indexing semantics.
+     */
+    fun hasExtensionFunction(
+        receiverType: String,
+        functionName: String,
+    ): Boolean {
+        val file = getSourceFile() ?: return false
+        // The receiver is matched by *simple name*: an array-access receiver is often only known
+        // by its simple name (e.g. `DollarStatic`, inferred from an imported top-level property
+        // whose own type class is never imported here), so reconstructing an FQN to `forName`
+        // would fail.  The extension function itself is located via the explicit `import …<name>`.
+        val receiverSimple = receiverType.trimEnd('?').substringAfterLast('.')
+        for (import in file.importDirectives) {
+            if (import.isAllUnder) continue
+            if (import.importedFqName?.shortName()?.asString() != functionName) continue
+            val pkg = import.importedFqName!!.asString().substringBeforeLast('.')
+            if (hasStaticExtensionMethodInPackage(pkg, functionName, receiverSimple)) return true
+        }
+        return false
+    }
+
+    /**
+     * The simple name of the enclosing owner when it is a singleton (non-companion) `object`, else
+     * `null` (instance class, or no owner).
+     *
+     * Language-agnostic: a bare reference to a member of the enclosing type needs an implicit
+     * receiver, and for a singleton object that receiver is the object's own global name (the
+     * language module renders an instance receiver — `this`/`self` — when this returns `null`).
+     */
+    fun ownerObjectName(): String? =
+        (getOwnerClass() as? KtObjectDeclaration)?.takeUnless { it.isCompanion() }?.name
+
+    /**
+     * True when the enclosing class/object declares a member **function** named [name] (in its
+     * body). Used to decide *that* a bare call like `onState()` actually targets an enclosing-type
+     * member and must be qualified with the implicit receiver — without which it would lower to an
+     * undefined free call. The language module decides *how* to render the receiver (e.g.
+     * `Object.onState()` vs `this.onState()` / `self:onState()`).
+     */
+    fun ownerDeclaresMemberFunction(name: String): Boolean {
+        val owner = getOwnerClass() ?: return false
+        val declaresInBody =
+            owner.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == name } == true
+        if (declaresInBody) return true
+
+        // Also count functions inherited from a compiled supertype. A `@PanoramaView` class extends
+        // the Panorama `Panel`, whose native methods (`addClass` → `AddClass`, …) live on the
+        // classpath — and `Panel` is a typealias, so the lookup goes through forNameOrPropertyType's
+        // typealias expansion. Without this, a bare `addClass(...)` on the implicit receiver would
+        // lower to an undefined free call instead of `this.AddClass(...)`.
+        val file = owner.containingKtFile
+        for (entry in owner.superTypeListEntries) {
+            val typeName =
+                entry.typeReference
+                    ?.typeElement
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?: continue
+            val fqn = resolveFqn(typeName, file) ?: continue
+            val cls = forNameOrPropertyType(fqn) ?: continue
+            if (cls.methods.any { it.name == name || it.name.startsWith("$name-") }) return true
+        }
+        return false
+    }
+
+    /**
+     * If the enclosing class inherits — but does not itself declare — a member **property** named
+     * [name] from a compiled supertype, returns its native property name (`@NativeName` on the
+     * get/set accessor if present, otherwise [name]); else `null`. The property analog of
+     * [ownerDeclaresMemberFunction]: a bare reference/assignment to an inherited property (e.g. a
+     * `@PanoramaView`'s `visible = false`, where `visible` is inherited from the Panorama `Panel`)
+     * must be qualified with the implicit receiver — without this it lowers to an undefined free name.
+     * A getter-call-style property (`@get:NativeName("GetX")`) is returned in its call form (`"GetX()"`),
+     * so [transpileImplicitReceiverMemberProperty] can render it as a method call on the receiver
+     * (`self:GetX()` / `this.GetX()`) — the function-getter path only fires for a symbol resolved in source,
+     * never for one inherited from a compiled supertype.
+     */
+    fun ownerInheritedPropertyNativeName(name: String): String? {
+        val owner = getOwnerClass() ?: return null
+        // Declared in this class's own body → handled by normal member resolution, not inherited.
+        if (owner.body
+                ?.declarations
+                ?.filterIsInstance<KtProperty>()
+                ?.any { it.name == name } == true
+        ) {
+            return null
+        }
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
+            val hasProperty =
+                cls.methods.any { it.name == "get$cap" || it.name == "is$cap" || it.name == "set$cap" } ||
+                    cls.fields.any { it.name == name }
+            if (hasProperty) {
+                // A `@get:NativeName` accessor lands the annotation on the getter METHOD → emit a getter CALL
+                // on the receiver (`GetCaster()`). A bare `@NativeName` on the property lands on the
+                // `name$annotations` carrier (not the getter), so the getter has none → a plain field access.
+                cls.methods
+                    .firstOrNull { it.name == "get$cap" || it.name == "is$cap" }
+                    ?.nativeName()
+                    ?.let { return "$it()" }
+                return resolveNativeNameFromClasspath(cls.name, name) ?: name
+            }
+        }
+        return null
+    }
+
+    /**
+     * If the enclosing class inherits — but does not itself declare — a member **function** named [name]
+     * from a compiled supertype, returns its native name (`@NativeName` if present, else [name]); else
+     * `null`. The function analog of [ownerInheritedPropertyNativeName]: a bare call to an inherited member
+     * (e.g. an `AbilityLua` subclass calling `getSpecialValueFor(...)`, inherited from the dota types) must
+     * lower to a call on the implicit receiver with the native name (`self:GetSpecialValueFor(...)`) — not a
+     * bare free call (`GetSpecialValueFor(...)`, which is a nil global at runtime). The language module
+     * decides how to render the receiver.
+     */
+    fun ownerInheritedFunctionNativeName(name: String): String? {
+        val owner = getOwnerClass() ?: return null
+        // Declared in this class's own body → handled by normal member resolution, not inherited.
+        if (owner.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == name } == true
+        ) {
+            return null
+        }
+        for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
+            val method = cls.methods.firstOrNull { it.name == name || it.name.startsWith("$name-") }
+            if (method != null) return method.nativeName() ?: name
+        }
+        return null
+    }
+
+    /**
+     * If the enclosing class inherits — but does not itself declare — a member property named [name] from a
+     * compiled supertype whose setter is a `@set:NativeName` function-call accessor, returns that setter's
+     * native name (e.g. `SetAcceptsFocus`); else `null`. The write-side analog of
+     * [ownerInheritedPropertyNativeName]: a bare assignment `acceptsfocus = true` to such an inherited
+     * property must emit a setter CALL (`this.SetAcceptsFocus(true)`), not `this.BAcceptsFocus() = true`
+     * (assigning to the getter call). A plain inherited field returns `null` here → a normal `this.x = v`.
+     */
+    fun ownerInheritedPropertySetterCall(name: String): String? {
+        val owner = getOwnerClass() ?: return null
+        if (owner.body
+                ?.declarations
+                ?.filterIsInstance<KtProperty>()
+                ?.any { it.name == name } == true
+        ) {
+            return null
+        }
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
+            // A `@set:NativeName` accessor lands the annotation on the setter METHOD → a setter call.
+            cls.methods
+                .firstOrNull { it.name == "set$cap" }
+                ?.nativeName()
+                ?.let { return it }
+            // Property exists on this supertype but has no @set:NativeName setter → a plain field write.
+            val hasProperty =
+                cls.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
+                    cls.fields.any { it.name == name }
+            if (hasProperty) return null
+        }
+        return null
+    }
+
+    /**
+     * Renders a bare reference to an inherited member property (see [ownerInheritedPropertyNativeName])
+     * qualified with the implicit instance receiver. [nativeName] is either a plain field name (`"visible"`)
+     * or a getter-call form (`"GetCaster()"`, ending in `()`) for a `@get:NativeName` accessor. Language
+     * modules override to add the receiver: JS `this.visible` / `this.GetCaster()` (the call form already
+     * carries its parens), Lua `self.visible` / `self:GetCaster()`. The default leaves it bare — correct for
+     * C++, where an unqualified member read/call resolves through the implicit `this`.
+     */
+    fun transpileImplicitReceiverMemberProperty(
+        nativeName: String,
+        context: TranspilerContext,
+    ): String = nativeName
+
+    /**
+     * Decides whether a call to stdlib-helper-eligible [funcName] on [receiver] should route through a
+     * collection helper (e.g. Lua's `ktox_add`) rather than a plain method call.
+     *
+     * Most stdlib helper names (`filter`, `map`, string ops, …) are not plausible user-method names, so
+     * they always route to the helper. The in-place mutators ([KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS]
+     * — `add`, `remove`, `clear`, …) are the ambiguous ones. They route to a normal method call ONLY
+     * when the receiver resolves to a KNOWN non-collection type (a user class, e.g. `tracker.add(x)`);
+     * a known collection type AND any receiver whose type can't be resolved both default to the helper.
+     * The unresolved-default is critical: a collection with an inferred type (`val xs = mutableListOf()`,
+     * a class property, etc.) often doesn't resolve to a `MutableList` name, and emitting `xs:add()` for
+     * a plain Lua table would crash ("attempt to call method 'add'").
+     */
+    fun routesToCollectionHelper(
+        receiver: org.jetbrains.kotlin.psi.KtExpression?,
+        funcName: String,
+    ): Boolean {
+        if (funcName !in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS) return true
+        // Resolve the receiver's TYPE, not getReceiverFqn — for a bare name receiver getReceiverFqn
+        // falls back to the variable NAME when the type is unknown, which would misread an inferred-type
+        // collection (`val xs = mutableListOf<…>()`, a class property, …) as a user type and emit
+        // `xs:add()` (a crash — Lua tables have no methods). An unresolved type → collection helper.
+        val typeName =
+            when (receiver) {
+                is org.jetbrains.kotlin.psi.KtNameReferenceExpression ->
+                    receiver.resolveLocalVariableType(receiver.getReferencedName())
+                else -> getReceiverFqn(receiver)
+            } ?: return true
+        val simple =
+            typeName
+                .substringAfterLast('.')
+                .substringBefore('<')
+                .trimEnd('?')
+                .trim()
+        // A collection type name, OR a collection-factory function name: resolveTypeFromProperty reports
+        // a `val xs = mutableListOf<…>()` property's "type" as the callee `mutableListOf`, so treat the
+        // collection constructors as collections too. A real non-collection type name (a user class) is
+        // the method-call case.
+        return simple in KotlinMetadata.STDLIB_DISPATCH_TYPES ||
+            simple in KotlinMetadata.LIST_CONSTRUCTORS ||
+            simple in KotlinMetadata.MAP_CONSTRUCTORS
     }
 
     /**
@@ -566,6 +1116,61 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * to forward the call to their file transpiler.
      */
     fun resolveSourceSymbol(name: String): KtNamedDeclaration? = null
+
+    /**
+     * All source-set declarations with simple [name] — used to pick the right OVERLOAD of a source-defined
+     * `@NativeName` function by argument types. The default returns empty; language modules forward to their
+     * file transpiler's `resolveSymbols`.
+     */
+    fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = emptyList()
+
+    /**
+     * The source symbol named [name] to use for a member access `receiver.name`, where [receiverFqn] is the
+     * receiver's type. Since [resolveSourceSymbol] matches purely by NAME, a same-named member from an
+     * UNRELATED type can be returned — e.g. `spec.unitName` on a plain data class `Spec` picking up an
+     * `Entity.unitName @get:NativeName("GetUnitName")`. When several source symbols share the name, this
+     * prefers the one whose enclosing class matches [receiverFqn]; otherwise it falls back to the first
+     * (the historic behaviour, correct when the name is unambiguous or the receiver type is a `val`'s fqn).
+     */
+    fun resolveSourceSymbolForReceiver(
+        name: String,
+        receiverFqn: String?,
+    ): KtNamedDeclaration? {
+        val symbols = resolveSourceSymbols(name)
+        if (symbols.isEmpty()) return resolveSourceSymbol(name)
+        // No receiver type to scope by (a bare / top-level / same-object call): historic first-match.
+        if (receiverFqn == null) return symbols.first()
+        val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
+        // The source member whose enclosing class IS the receiver's type — the correct receiver-scoped pick.
+        symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
+        // A top-level declaration (no owning type) is valid for any receiver (e.g. an imported top-level fn).
+        symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
+        // The receiver IS a resolvable classpath type but NO source symbol belongs to it → do NOT borrow a
+        // same-named member from an unrelated SOURCE type. Return null so @NativeName resolves on the
+        // receiver's classpath type BY FQN (the @NativeName mandate: never cross-borrow by bare name).
+        if (forNameOrPropertyType(receiverFqn) != null) return null
+        // The receiver type isn't classpath-resolvable (e.g. receiverFqn is actually a val's FQN, or an
+        // unresolved source type) → historic first-match rather than losing resolution entirely.
+        return symbols.first()
+    }
+
+    /**
+     * Fully resolves how `receiver.propName` is accessed — the RECEIVER-SCOPED native name and whether the
+     * access is a function call — in ONE core call, so a language module never re-orchestrates the pieces
+     * (getReceiverFqn → resolveSourceSymbolForReceiver → resolvePropertyAccess). @NativeName resolution is
+     * owned by core and is identical for every target; the language only FORMATS the returned name/kind in
+     * its own syntax (`recv:Name()` / `recv.Name` / `recv->Name()`). ALWAYS call this rather than the
+     * pieces — re-orchestrating per language is how targets diverge and reintroduce cross-type borrows.
+     */
+    fun resolveMemberPropertyAccess(
+        receiverExpr: KtExpression?,
+        propName: String,
+        isSetter: Boolean = false,
+    ): PropertyAccessInfo {
+        val receiverFqn = getReceiverFqn(receiverExpr)
+        val resolved = resolveSourceSymbolForReceiver(propName, receiverFqn)
+        return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, getSourceFile())
+    }
 
     /**
      * Formats a `@ReplaceReferencesWithLiteral` value as an inline literal in the target
@@ -671,14 +1276,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         val rhsStr = asExpression(rhs, context)
-        val op = when (token) {
-            KtTokens.PLUSEQ -> "+"
-            KtTokens.MINUSEQ -> "-"
-            KtTokens.MULTEQ -> "*"
-            KtTokens.DIVEQ -> "/"
-            KtTokens.PERCEQ -> "%"
-            else -> token.toString().removeSuffix("=")
-        }
+        val op =
+            when (token) {
+                KtTokens.PLUSEQ -> "+"
+                KtTokens.MINUSEQ -> "-"
+                KtTokens.MULTEQ -> "*"
+                KtTokens.DIVEQ -> "/"
+                KtTokens.PERCEQ -> "%"
+                else -> token.toString().removeSuffix("=")
+            }
         return "$getterExpr $op $rhsStr"
     }
 
@@ -701,6 +1307,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         rhs: String,
         context: TranspilerContext,
     ): String = "$nativePropName = $rhs"
+
+    /**
+     * A plain field write to a qualified property (`receiver.prop = rhs`) — the fallback used by
+     * [transpileBinary] when an assignment's property has no function-call setter but its read WOULD be a
+     * getter call, so `receiver.Getter() = rhs` would be emitted (invalid). Both [receiver] and [rhs] are
+     * already-rendered target expressions. The default uses `.`-member syntax (valid for Lua and JS);
+     * languages with different member syntax override it.
+     */
+    fun transpileQualifiedFieldAssignment(
+        receiver: String,
+        propName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "$receiver.$propName = $rhs"
 
     /**
      * Transpiles a `this` expression.
@@ -730,26 +1350,127 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
-        if (e.selectorExpression is KtNameReferenceExpression) {
-            val access = resolveQualifiedPropertyAccess(e, isSetter = false, context)
-            if (access != null && access.isFunctionCall) {
-                return transpileQualifiedPropertyRead(e, access, context)
-            }
-        }
-        return transpileDotFallback(e, context)
+        transpileResolvedMemberRead(e, context)?.let { return it }
+        return transpileDotFallback(e, context, resolveSelectorCallName(e))
     }
 
     /**
-     * Language-module-specific fallback for dot-qualified expressions that do not involve a
-     * `@NativeName` getter call.  Core calls this from the default [transpileDot] after
-     * NativeName interception; language modules implement all their language-specific logic here
-     * (stdlib mappings, extension functions, method-call syntax, etc.).
+     * The FINAL target-language callee name for `receiver.func(...)` / `receiver?.func(...)` — the
+     * `@NativeName` resolved by CORE against the RECEIVER's type, or the source name when no explicit
+     * native name applies. `null` ONLY when the selector is not a call (no callee name exists). CORE
+     * always computes this and passes it INTO the language fallbacks; the language emits it verbatim
+     * (it never resolves and never falls back to the source name itself).
+     */
+    fun resolveSelectorCallName(e: KtQualifiedExpression): String? {
+        val call = e.selectorExpression as? KtCallExpression ?: return null
+        val funcName =
+            (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                ?: call.calleeExpression?.text
+                ?: return null
+        return resolveCallNativeName(funcName, e.receiverExpression, call.valueArguments) ?: funcName
+    }
+
+    /**
+     * CORE-owned resolution of a member READ `receiver.prop` / `receiver?.prop`. Core resolves the
+     * receiver's type and the member (enum entry, value-class identity, `@NativeName` accessor, custom
+     * getter body, field rename) and PUSHES the finished result into the language's emit hooks — the
+     * language only formats; it never resolves and never sees `@NativeName`. Returns `null` when nothing
+     * resolves specially (a plain member): the language fallback then applies its stdlib mappings and
+     * plain field syntax.
+     */
+    fun transpileResolvedMemberRead(
+        e: KtQualifiedExpression,
+        context: TranspilerContext,
+    ): String? {
+        val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverExpr = e.receiverExpression
+        // 1. Enum-constant access (`DOTATeam.BADGUYS`, or `.value` on one) → a target-language CONSTANT.
+        //    Core resolves both native names; the language formats (bare global vs class-qualified).
+        resolveQualifiedEnumEntry(receiverExpr, propName)?.let { (classNative, entryNative) ->
+            return transpileEnumEntryReference(classNative, entryNative)
+        }
+        val receiverFqn = getReceiverFqn(receiverExpr)
+        // 2. A value class is erased to its underlying value: reading that single property is the identity.
+        if (receiverFqn != null && valueClassUnderlyingProperty(receiverFqn) == propName) {
+            return asExpression(receiverExpr, context)
+        }
+        // 3. A bare-global enum constant already IS its `.value` → identity.
+        if (propName == "value" && receiverFqn != null && isBareGlobalEnum(receiverFqn)) {
+            return asExpression(receiverExpr, context)
+        }
+        // 4. Member accessor / rename, resolved against the RECEIVER's type.
+        val access = resolveMemberPropertyAccess(receiverExpr, propName, isSetter = false)
+        if (access.isFunctionCall) return transpileQualifiedPropertyRead(e, access, context)
+        if (access.name != propName) return transpileQualifiedFieldRead(e, access.name, context)
+        return null
+    }
+
+    /**
+     * Resolves `receiver.prop` as an ENUM-ENTRY access — `EnumType.ENTRY` or `EnumType.ENTRY.value` —
+     * returning the enum class's `@NativeName` (null when the class carries none) and the entry's
+     * `@NativeName`. Returns `null` when it is not an enum-entry access.
+     */
+    fun resolveQualifiedEnumEntry(
+        receiverExpr: KtExpression?,
+        propName: String,
+    ): Pair<String?, String>? {
+        fun resolve(
+            enumFqn: String,
+            entry: String,
+        ): Pair<String?, String>? =
+            resolveEnumEntryNativeName(enumFqn, entry)?.let { entryNative ->
+                resolveEnumClassNativeName(enumFqn) to entryNative
+            }
+        getReceiverFqn(receiverExpr)?.let { fqn -> resolve(fqn, propName)?.let { return it } }
+        // `.value` on an enum entry (`EnumType.ENTRY.value`) is the same constant.
+        if (propName == "value" && receiverExpr is KtDotQualifiedExpression) {
+            val innerEntry =
+                (receiverExpr.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val innerFqn = getReceiverFqn(receiverExpr.receiverExpression)
+            if (innerEntry != null && innerFqn != null) {
+                resolve(innerFqn, innerEntry)?.let { return it }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Emits a resolved enum-entry constant. Core has already resolved both native names; the language
+     * only picks its constant convention. Default: the bare entry global (Lua/C++). JS overrides to
+     * qualify by the enum type's object (`EnumType_t.ENTRY`).
+     */
+    fun transpileEnumEntryReference(
+        enumClassNativeName: String?,
+        entryNativeName: String,
+    ): String = entryNativeName
+
+    /**
+     * Emits a resolved member FIELD read whose target-language name differs from the source name (a bare
+     * `@NativeName` rename). Core has already resolved [name] against the receiver's type; the language
+     * only formats the access (including its null-guard form for `?.`). Default: plain `.` access.
+     */
+    fun transpileQualifiedFieldRead(
+        qualified: KtQualifiedExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String = "${asExpression(qualified.receiverExpression, context)}.$name"
+
+    /**
+     * Language-module-specific fallback for dot-qualified expressions that core's member-read
+     * interception did not fully resolve. Core calls this from the default [transpileDot] and passes
+     * [resolvedCallName] — the FINAL callee name, already resolved by CORE against the receiver's
+     * type (the `@NativeName` when one applies, else the source name; `null` only when the selector is
+     * not a call). The language implements only its language-specific FORMATTING here (stdlib mappings,
+     * scope functions, method-call syntax) and emits [resolvedCallName] verbatim — it never resolves and
+     * never substitutes its own name.
      *
      * Example: `obj.method()`
      */
     fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String? = null,
     ): String
 
     /**
@@ -765,24 +1486,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
     ): String {
-        if (e.selectorExpression is KtNameReferenceExpression) {
-            val access = resolveQualifiedPropertyAccess(e, isSetter = false, context)
-            if (access != null && access.isFunctionCall) {
-                return transpileQualifiedPropertyRead(e, access, context)
-            }
-        }
-        return transpileSafeDotFallback(e, context)
+        transpileResolvedMemberRead(e, context)?.let { return it }
+        return transpileSafeDotFallback(e, context, resolveSelectorCallName(e))
     }
 
     /**
-     * Language-module-specific fallback for safe dot-qualified expressions that do not involve a
-     * `@NativeName` getter call.  Mirrors [transpileDotFallback] for the `?.` case.
+     * Language-module-specific fallback for safe dot-qualified expressions that core's member-read
+     * interception did not fully resolve. Mirrors [transpileDotFallback] for the `?.` case —
+     * [resolvedCallName] is the FINAL callee name already resolved by CORE against the receiver's
+     * type; the language only formats and must never resolve.
      *
      * Example: `obj?.method()`
      */
     fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
+        resolvedCallName: String? = null,
     ): String
 
     /**
@@ -831,7 +1550,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
-        if (isKnownNonConstructorCall(callee)) return transpileFunctionCall(e, context)
+        if (isKnownNonConstructorCall(callee)) {
+            return transpileFunctionCall(e, context, resolveBareCallName(callee, e))
+        }
 
         // Try resolution first to avoid heuristic mistakes
         val resolved = callee?.let { resolveSourceSymbol(it) }
@@ -856,12 +1577,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     // constructor call in that case.
                     e.isConstructorCall() ||
                         (
-                            callee != null && callee.firstOrNull()?.isUpperCase() == true &&
+                            callee != null &&
+                                callee.firstOrNull()?.isUpperCase() == true &&
                                 e.typeArguments.isEmpty()
                         )
                 }
             }
-        if (!isConstructor) return transpileFunctionCall(e, context)
+        if (!isConstructor) return transpileFunctionCall(e, context, resolveBareCallName(callee, e))
 
         // Core: Kotlin value/inline classes and typealiases are transparent wrappers
         // whose single-arg "constructor" call is replaced by the unwrapped argument.
@@ -878,7 +1600,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return it.transpileConstructorCall(e, context)
             }
         }
-        return transpileConstructorCall(e, context)
+        return transpileConstructorCall(e, context, resolveBareCallName(callee, e))
     }
 
     /**
@@ -897,13 +1619,28 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     /**
      * Transpiles a non-constructor function call expression.
      * Called by [transpileCall] whenever [BindingContext] confirms the call is NOT
-     * a constructor call.
+     * a constructor call. [resolvedCalleeName] is the FINAL callee name, already resolved by CORE
+     * (the `@NativeName` when one applies — source or classpath, overload-aware — else the source name;
+     * `null` only when the callee is not a simple name) — the language emits it verbatim for plain-call
+     * emission and must never resolve.
      * Example: `foo(1, 2)`
      */
     fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String? = null,
     ): String
+
+    /**
+     * The FINAL target-language callee name for a BARE (receiver-less) call — the `@NativeName` resolved
+     * by CORE, or the source name when no explicit native name applies. `null` ONLY when the callee is
+     * not a simple name. CORE always computes this and passes it into [transpileFunctionCall]; the
+     * language emits it verbatim.
+     */
+    fun resolveBareCallName(
+        callee: String?,
+        e: KtCallExpression,
+    ): String? = callee?.let { resolveCallNativeName(it, null, e.valueArguments) ?: it }
 
     /**
      * Transpiles a binary expression.
@@ -934,6 +1671,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val token = e.operationToken
         if (token == KtTokens.EQ || token in COMPOUND_ASSIGN_TOKENS) {
             val leftExpr = e.left
+            // Safe-qualified LHS (`a?.b = c`) is a CONDITIONAL assignment — "if a != null, a.b = c" —
+            // NOT an assignment to a safe-call READ. Handle it before the dot-qualified path below: a
+            // safe call as a plain read lowers to a ternary, and `(a != null ? a.b : null) = c` is
+            // invalid (JS) / nonsense (lua); and the setter-call path would drop the null guard entirely
+            // (`a.SetB(c)`, crashing when a is null). Emit the guarded form instead.
+            if (leftExpr is KtSafeQualifiedExpression &&
+                leftExpr.selectorExpression is KtNameReferenceExpression
+            ) {
+                val rhs = e.right ?: return ""
+                return transpileSafeQualifiedAssignment(leftExpr, rhs, token, context)
+            }
             if (leftExpr is KtQualifiedExpression &&
                 leftExpr.selectorExpression is KtNameReferenceExpression
             ) {
@@ -953,6 +1701,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                         transpileCompoundAssignWithSetter(leftExpr, getter, setter, rhs, token, context)
                     }
                 }
+                // No function-call setter resolved, but if the property READ is a function-call getter the
+                // LHS is not an lvalue — NEVER emit `receiver.Getter() = value` (invalid in every target).
+                // Fall back to a plain field write (valid syntax; correct for a getter-only var). This is
+                // reached when the receiver type can't be resolved (e.g. an implicit chained-lambda `it`);
+                // assign through a typed local so a @set:NativeName setter resolves properly.
+                if (token == KtTokens.EQ &&
+                    resolveQualifiedPropertyAccess(leftExpr, isSetter = false, context)?.isFunctionCall ==
+                    true
+                ) {
+                    val rhs = e.right ?: return ""
+                    val receiver = asExpression(leftExpr.receiverExpression, context)
+                    val propName =
+                        (leftExpr.selectorExpression as KtNameReferenceExpression)
+                            .getReferencedName()
+                    return transpileQualifiedFieldAssignment(
+                        receiver,
+                        propName,
+                        asExpression(rhs, context),
+                        context,
+                    )
+                }
             }
 
             // Bare-name assignment: handle @set:NativeName on class-member properties and
@@ -964,21 +1733,49 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     (resolved is KtProperty || resolved is KtParameter) &&
                     !leftExpr.isShadowedByLocalBinding(propName)
                 ) {
-                    val setter = resolvePropertyAccess(resolved, propName, null, isSetter = true, getSourceFile())
+                    val setter =
+                        resolvePropertyAccess(resolved, propName, null, isSetter = true, getSourceFile())
                     if (setter.isFunctionCall) {
                         val rhs = e.right ?: return ""
                         return if (token == KtTokens.EQ) {
                             transpileBareMemberPropertyFunctionAssignment(
-                                leftExpr, setter, asExpression(rhs, context), context)
-                        } else {
-                            val getter = resolvePropertyAccess(
-                                resolved,
-                                propName,
-                                null,
-                                isSetter = false,
-                                getSourceFile(),
+                                leftExpr,
+                                setter,
+                                asExpression(rhs, context),
+                                context,
                             )
+                        } else {
+                            val getter =
+                                resolvePropertyAccess(
+                                    resolved,
+                                    propName,
+                                    null,
+                                    isSetter = false,
+                                    getSourceFile(),
+                                )
                             val getterExpr = transpileBarePropertyFunctionRead(leftExpr, getter, context)
+                            val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+                            transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, newVal, context)
+                        }
+                    }
+                }
+
+                // Inherited @set:NativeName setter-call property (resolved in a compiled supertype, not in
+                // source): a bare assignment must emit the setter call, not assign to the getter call.
+                if (resolved == null && !leftExpr.isShadowedByLocalBinding(propName)) {
+                    ownerInheritedPropertySetterCall(propName)?.let { setterName ->
+                        val rhs = e.right ?: return ""
+                        val setter = PropertyAccessInfo(setterName, isFunctionCall = true)
+                        return if (token == KtTokens.EQ) {
+                            transpileBareMemberPropertyFunctionAssignment(
+                                leftExpr,
+                                setter,
+                                asExpression(rhs, context),
+                                context,
+                            )
+                        } else {
+                            val getterNative = ownerInheritedPropertyNativeName(propName) ?: propName
+                            val getterExpr = transpileImplicitReceiverMemberProperty(getterNative, context)
                             val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
                             transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, newVal, context)
                         }
@@ -994,19 +1791,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
 
     /**
      * Resolves how the selected property of [qualified] (`a.prop` or `a?.prop`) is
-     * accessed in the target language.
+     * accessed — CORE-owned resolution, scoped to the RECEIVER's type.
      *
-     * Core calls this from:
-     * - [transpileBinary] for `=` and compound assignments (`+=`, `-=`, etc.)
-     * - [transpileDot] / [transpileSafeDot] for property reads
+     * Core calls this from [transpileBinary] for `=` and compound assignments (`+=`, `-=`, etc.);
+     * reads go through [transpileResolvedMemberRead]. Language modules do NOT re-resolve — the only
+     * legitimate override is ADDING a language-side emission rule on top of `super` (e.g. C++ routing
+     * writes through its own generated setters); never a competing `@NativeName` lookup.
      *
-     * The **default implementation** performs a language-agnostic `@NativeName` lookup via
-     * [getReceiverFqn] + [resolvePropertyAccess], covering both source-defined symbols (PSI)
-     * and compiled classpath dependencies.  Language modules override this to add
-     * language-specific rules on top of the default (e.g. Lua/C++ custom getter bodies).
-     *
-     * Returns `null` when the property has no special accessor, causing callers to fall
-     * through to normal field-access emission or the [KtBinaryExpressionTranspiler].
+     * Returns `null` for a non-property selector or an enum-constant access (a bare constant, not a
+     * property). Callers gate on [PropertyAccessInfo.isFunctionCall].
      *
      * @param isSetter  When `true`, resolve the setter; otherwise the getter.
      */
@@ -1017,10 +1810,64 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): PropertyAccessInfo? {
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
+        // An enum-constant access is a target-language constant, not a property.
+        if (resolveQualifiedEnumEntry(qualified.receiverExpression, propName) != null) return null
+        return resolveMemberPropertyAccess(qualified.receiverExpression, propName, isSetter)
+    }
+
+    /**
+     * Transpiles a safe-qualified assignment `a?.b = c` (or compound `a?.b += c`) to the language's
+     * null-guarded form. The property write uses a `@set:NativeName` setter call when one applies, else
+     * a plain field write; compound assignments read the current value (getter call or field) for the
+     * new value. Resolution lives here (core); the language emits the guard + access syntax via
+     * [emitGuardedQualifiedAssignment].
+     */
+    fun transpileSafeQualifiedAssignment(
+        qualified: KtSafeQualifiedExpression,
+        rhs: KtExpression,
+        token: IElementType,
+        context: TranspilerContext,
+    ): String {
+        val selector = qualified.selectorExpression as KtNameReferenceExpression
+        val propName = selector.getReferencedName()
+        val receiver = asExpression(qualified.receiverExpression, context)
         val receiverFqn = getReceiverFqn(qualified.receiverExpression)
         val resolved = resolveSourceSymbol(propName)
-        val access = resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, getSourceFile())
-        return access.takeIf { it.isFunctionCall }
+        val writeAccess =
+            resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = true, getSourceFile())
+        val newValue =
+            if (token == KtTokens.EQ) {
+                asExpression(rhs, context)
+            } else {
+                val readAccess =
+                    resolvePropertyAccess(resolved, propName, receiverFqn, isSetter = false, getSourceFile())
+                val readExpr =
+                    if (readAccess.isFunctionCall) "$receiver.${readAccess.name}()" else "$receiver.${readAccess.name}"
+                computeCompoundAssignNewValue(readExpr, rhs, token, context)
+            }
+        return emitGuardedQualifiedAssignment(receiver, writeAccess, newValue, context)
+    }
+
+    /**
+     * Emits a null-guarded property write for a safe-qualified LHS: `if (receiver != null) <write>`,
+     * where `<write>` is a setter call ([PropertyAccessInfo.isFunctionCall] true) or a plain field write.
+     *
+     * The default is the C-family form, used as-is by JavaScript. Lua and C++ override it for their null
+     * check, block delimiters and member-access syntax.
+     */
+    open fun emitGuardedQualifiedAssignment(
+        receiver: String,
+        writeAccess: PropertyAccessInfo,
+        newValue: String,
+        context: TranspilerContext,
+    ): String {
+        val write =
+            if (writeAccess.isFunctionCall) {
+                "$receiver.${writeAccess.name}($newValue)"
+            } else {
+                "$receiver.${writeAccess.name} = $newValue"
+            }
+        return "if ($receiver != null) $write"
     }
 
     /**
@@ -1134,6 +1981,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      */
     fun transpileLambda(
         e: KtLambdaExpression,
+        context: TranspilerContext,
+    ): String
+
+    /**
+     * Transpiles an anonymous function expression used as a value — `fun(a, b) { … }` or `fun(a) = expr`.
+     * Unlike a lambda, a block body does NOT implicitly return its last statement (it uses explicit
+     * `return`s); an expression body (`= expr`) returns its value. Routed from the expression dispatch
+     * for anonymous (unnamed) functions.
+     */
+    fun transpileAnonymousFunction(
+        e: KtNamedFunction,
         context: TranspilerContext,
     ): String
 
@@ -1332,6 +2190,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
+        resolvedCalleeName: String? = null,
     ): String
 
     /**
@@ -1351,20 +2210,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      */
     sealed class CallableReferenceKind {
         /** `::topLevelFun` — top-level or package-level function; emit bare name. */
-        data class TopLevel(val name: String) : CallableReferenceKind()
+        data class TopLevel(
+            val name: String,
+        ) : CallableReferenceKind()
 
         /**
          * `::companionFun` or `::objectMemberFun` — member of a Kotlin `object` or
          * `companion object`; emit as `OwnerName.memberName`.
          */
-        data class ObjectMember(val ownerName: String, val name: String) : CallableReferenceKind()
+        data class ObjectMember(
+            val ownerName: String,
+            val name: String,
+        ) : CallableReferenceKind()
 
         /**
          * `::instanceMethod` — instance method of the enclosing class (or an unresolved
          * name that may be an instance method); wrap with a language-specific lambda that
          * captures the implicit receiver (`this` / `self`).
          */
-        data class InstanceMethod(val name: String) : CallableReferenceKind()
+        data class InstanceMethod(
+            val name: String,
+        ) : CallableReferenceKind()
     }
 
     /**
@@ -1464,6 +2330,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     transpileBoundCallableReference(e, kind.name, context)
             }
         }
+    }
+
+    /**
+     * Lowers a class literal `Foo::class` to a reference to the class itself. ktox targets have no
+     * runtime KClass/reflection object, so the class literal is simply the class reference — its global
+     * table in Lua/JS, the type name in C++ — i.e. the transpilation of the receiver expression. A
+     * one-line conversion shared by every language. This is what lets a `@Dota2Class` be handed to the
+     * name-accepting Dota overloads, which read its transpiler-injected `__dota_class_name` off the
+     * reference.
+     */
+    fun transpileClassLiteral(
+        e: KtClassLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val receiver = e.receiverExpression ?: return ""
+        return asExpression(receiver, context)
     }
 
     /**

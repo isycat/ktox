@@ -29,4 +29,7 @@ open class V8JsFileTranspiler(
     failOnUnsupported: Boolean = true,
 ) : JsFileTranspiler(file, skipImportPackages, rootNamespace, symbolIndex, allFiles, envConfig, failOnUnsupported) {
     override val moduleSystem: JsModuleSystem = JsModuleSystem.None
+
+    // No auto-call of top-level `main()`: a Panorama entry point runs from a panel `onload`
+    // (which DOES fire), in that layout's own JS context — never as code on script import.
 }

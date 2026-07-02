@@ -1,5 +1,7 @@
 package com.isycat.ktox.js
 
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
 import com.isycat.ktox.js.transpiler.JsFileTranspiler
@@ -34,6 +36,15 @@ class KotlinToJsWatchSession(
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
     private val transpiler = KotlinToJsTranspiler(classpath, useV8 = useV8)
+
+    /**
+     * FQN → import-path index of library symbols bundled in dependency JARs, merged into every symbol
+     * index so imports of those symbols resolve to the right require/import — matching the full build
+     * (TranspileJsWorkAction: `projectSymbolIndex + librarySymbolIndex`). Without it the dev watcher
+     * omits the import and the symbol is undefined at runtime. Read once; the classpath is fixed.
+     */
+    private val librarySymbolIndex: Map<String, String> =
+        KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.JS, classpath.toList())
 
     /**
      * Parse cache: absolute path → (original [File], parsed [KtFile]).
@@ -105,13 +116,17 @@ class KotlinToJsWatchSession(
 
     // ── Private helpers ────────────────────────────────────────────────────
 
-    /** Build the symbol index entirely from the in-memory [fileCache] — zero disk I/O. */
+    /**
+     * Build the symbol index from the in-memory [fileCache], merged with [librarySymbolIndex] so that
+     * imports of dependency-JAR library symbols resolve correctly — matching the full build
+     * (TranspileJsWorkAction: `projectSymbolIndex + librarySymbolIndex`).
+     */
     private fun buildIndexFromCache(): Map<String, String> =
         transpiler.buildSymbolIndexFromParsed(
             fileCache.values.asIterable(),
             sourceDirs,
             rootNamespace,
-        )
+        ) + librarySymbolIndex
 
     private fun transpileFile(file: File) {
         try {

@@ -131,7 +131,7 @@ class TranspilerUserInfixTest {
             lua,
             """
             function string_concat(self, other)
-                return self + other
+                return self .. other
             end
             """.trimIndent().trim()
         )

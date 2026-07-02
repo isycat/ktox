@@ -60,16 +60,34 @@ end
 -- Min / max / clamp
 -- -------------------------------------------------------------------------
 
-function ktox_math.max(a, b)
-    if type(a) ~= "number" then error("kotlin.math.max: expected number for a, got " .. type(a)) end
-    if type(b) ~= "number" then error("kotlin.math.max: expected number for b, got " .. type(b)) end
-    return math.max(a, b)
+-- Variadic so they serve both kotlin.math.max/min(a, b) AND the scalar maxOf/minOf(a, b, c, …).
+function ktox_math.max(...)
+    local n = select("#", ...)
+    if n == 0 then error("kotlin.math.max/maxOf: requires at least one argument") end
+    for i = 1, n do
+        local v = select(i, ...)
+        if type(v) ~= "number" then error("kotlin.math.max/maxOf: expected number, got " .. type(v)) end
+    end
+    return math.max(...)
 end
 
-function ktox_math.min(a, b)
-    if type(a) ~= "number" then error("kotlin.math.min: expected number for a, got " .. type(a)) end
-    if type(b) ~= "number" then error("kotlin.math.min: expected number for b, got " .. type(b)) end
-    return math.min(a, b)
+function ktox_math.min(...)
+    local n = select("#", ...)
+    if n == 0 then error("kotlin.math.min/minOf: requires at least one argument") end
+    for i = 1, n do
+        local v = select(i, ...)
+        if type(v) ~= "number" then error("kotlin.math.min/minOf: expected number, got " .. type(v)) end
+    end
+    return math.min(...)
+end
+
+-- Kotlin x.coerceIn(lo, hi) — clamp value into [lo, hi].
+function ktox_math.clamp(v, lo, hi)
+    if type(v) ~= "number" then error("kotlin.coerceIn: expected number value, got " .. type(v)) end
+    if type(lo) ~= "number" or type(hi) ~= "number" then error("kotlin.coerceIn: expected number bounds") end
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
 end
 
 -- -------------------------------------------------------------------------
@@ -316,16 +334,21 @@ end
 -- Requires Lua 5.3+ bitwise operators. Falls back gracefully on older Lua.
 -- -------------------------------------------------------------------------
 
-local _has_bitops = (type(string.pack) == "function") -- Lua 5.3+
+-- These 32-bit Int bit-ops are implemented with ARITHMETIC (mod / floor-div / mul by powers of two),
+-- NOT Lua 5.3 bitwise operators (`&`, `>>`, `<<`, `|`). The operators are a *parse* error under Lua
+-- 5.1 / LuaJIT (which Dota uses), which would break loading this whole module. Arithmetic parses on
+-- every Lua version and is exact for 32-bit values (every power of two up to 2^32 is exact in a
+-- double). `n % 0x100000000` reduces to the unsigned 32-bit range (Lua's floored `%` maps negatives
+-- to their unsigned representation).
 
 -- countOneBits: number of set bits in the 32-bit representation of n.
 function ktox_math.countOneBits(n)
     if type(n) ~= "number" then error("Int.countOneBits: expected number, got " .. type(n)) end
-    n = n & 0xFFFFFFFF  -- treat as 32-bit unsigned
+    n = n % 0x100000000 -- treat as 32-bit unsigned
     local count = 0
-    while n ~= 0 do
-        count = count + (n & 1)
-        n = n >> 1
+    while n > 0 do
+        count = count + (n % 2)
+        n = math.floor(n / 2)
     end
     return count
 end
@@ -333,13 +356,13 @@ end
 -- countLeadingZeroBits: number of leading zero bits in 32-bit representation.
 function ktox_math.countLeadingZeroBits(n)
     if type(n) ~= "number" then error("Int.countLeadingZeroBits: expected number, got " .. type(n)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     if n == 0 then return 32 end
     local count = 0
     local mask = 0x80000000
-    while mask & n == 0 do
+    while math.floor(n / mask) % 2 == 0 do
         count = count + 1
-        mask = mask >> 1
+        mask = math.floor(mask / 2)
     end
     return count
 end
@@ -347,12 +370,12 @@ end
 -- countTrailingZeroBits: number of trailing zero bits in 32-bit representation.
 function ktox_math.countTrailingZeroBits(n)
     if type(n) ~= "number" then error("Int.countTrailingZeroBits: expected number, got " .. type(n)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     if n == 0 then return 32 end
     local count = 0
-    while n & 1 == 0 do
+    while n % 2 == 0 do
         count = count + 1
-        n = n >> 1
+        n = math.floor(n / 2)
     end
     return count
 end
@@ -360,7 +383,7 @@ end
 -- takeHighestOneBit: value with only the highest set bit of n.
 function ktox_math.takeHighestOneBit(n)
     if type(n) ~= "number" then error("Int.takeHighestOneBit: expected number, got " .. type(n)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     if n == 0 then return 0 end
     local bit = 1
     while bit * 2 <= n do bit = bit * 2 end
@@ -370,27 +393,39 @@ end
 -- takeLowestOneBit: value with only the lowest set bit of n.
 function ktox_math.takeLowestOneBit(n)
     if type(n) ~= "number" then error("Int.takeLowestOneBit: expected number, got " .. type(n)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     if n == 0 then return 0 end
-    return n & (-n)
+    local bit = 1
+    while n % 2 == 0 do
+        n = math.floor(n / 2)
+        bit = bit * 2
+    end
+    return bit
 end
 
 -- rotateLeft: rotate n left by bitCount positions in 32-bit space.
 function ktox_math.rotateLeft(n, bitCount)
     if type(n) ~= "number" then error("Int.rotateLeft: expected number for n, got " .. type(n)) end
     if type(bitCount) ~= "number" then error("Int.rotateLeft: expected number for bitCount, got " .. type(bitCount)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     bitCount = bitCount % 32
     if bitCount == 0 then return n end
-    return ((n << bitCount) | (n >> (32 - bitCount))) & 0xFFFFFFFF
+    -- Keep the low (32 - bitCount) bits and shift them up; the top bitCount bits wrap to the bottom.
+    -- Both parts are < 2^32 and non-overlapping, so `+` is the bitwise OR.
+    local high = (n % (2 ^ (32 - bitCount))) * (2 ^ bitCount)
+    local low = math.floor(n / (2 ^ (32 - bitCount)))
+    return high + low
 end
 
 -- rotateRight: rotate n right by bitCount positions in 32-bit space.
 function ktox_math.rotateRight(n, bitCount)
     if type(n) ~= "number" then error("Int.rotateRight: expected number for n, got " .. type(n)) end
     if type(bitCount) ~= "number" then error("Int.rotateRight: expected number for bitCount, got " .. type(bitCount)) end
-    n = n & 0xFFFFFFFF
+    n = n % 0x100000000
     bitCount = bitCount % 32
     if bitCount == 0 then return n end
-    return ((n >> bitCount) | (n << (32 - bitCount))) & 0xFFFFFFFF
+    -- The low bitCount bits wrap to the top; the rest shift down. Non-overlapping, so `+` is OR.
+    local high = (n % (2 ^ bitCount)) * (2 ^ (32 - bitCount))
+    local low = math.floor(n / (2 ^ bitCount))
+    return high + low
 end

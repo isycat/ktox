@@ -49,6 +49,24 @@ class TranspilerAdvancedFeaturesTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun `unqualified call resolves NativeName and source overloads by argument type`() {
+        // cpp previously emitted the raw callee for bare calls (missing @NativeName + overload resolution).
+        val cpp = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            @NativeName("AddByName") external fun addThing(name: String)
+            @NativeName("AddByCount") external fun addThing(count: Int)
+            fun doStuff() {
+                addThing("x")
+                addThing(5)
+            }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "AddByName(")
+        assertContains(cpp, "AddByCount(5)")
+    }
+
+    @Test
     fun `generic top-level function emits C++ function template`() {
         val cpp = transpileSource(
             """

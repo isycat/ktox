@@ -228,6 +228,48 @@ function ktox_forEachIndexed(t, fn)
 end
 
 -- -------------------------------------------------------------------------
+-- Mutation (MutableList / MutableCollection in-place ops)
+-- -------------------------------------------------------------------------
+
+-- add: MutableList.add(element) or add(index, element). The index form is
+-- 0-based in Kotlin, so it is shifted to Lua's 1-based table.insert. Returns true.
+function ktox_add(t, a, b)
+    if b == nil then
+        table.insert(t, a)
+    else
+        table.insert(t, a + 1, b)
+    end
+    return true
+end
+
+-- addAll: appends every element of `other` to `t`. Returns true.
+function ktox_addAll(t, other)
+    for i = 1, #other do table.insert(t, other[i]) end
+    return true
+end
+
+-- remove: removes the first element equal to `value`. Returns true if found.
+function ktox_remove(t, value)
+    for i = 1, #t do
+        if t[i] == value then
+            table.remove(t, i)
+            return true
+        end
+    end
+    return false
+end
+
+-- removeAt: removes the element at a 0-based index and returns it.
+function ktox_removeAt(t, index)
+    return table.remove(t, index + 1)
+end
+
+-- clear: empties the list in place, preserving the table reference.
+function ktox_clear(t)
+    for i = #t, 1, -1 do t[i] = nil end
+end
+
+-- -------------------------------------------------------------------------
 -- Transformation
 -- -------------------------------------------------------------------------
 
@@ -570,6 +612,18 @@ function ktox_toList(t)
     local r = {}
     for i = 1, n do r[i] = t[i] end
     return r
+end
+
+-- idiv: Kotlin integer division (Int / Int). Lua's `/` is always floating-point, but Kotlin truncates
+-- toward zero (7/2 == 3, -7/2 == -3). Emitted by the transpiler only when both operands are statically
+-- integer-typed, so the inputs are whole numbers; this just removes the fractional part toward zero.
+function ktox_idiv(a, b)
+    local q = a / b
+    if q >= 0 then
+        return math.floor(q)
+    else
+        return math.ceil(q)
+    end
 end
 
 -- plus: concatenates two sequences, appends a scalar to a list, or merges maps.
@@ -2046,5 +2100,21 @@ end
 -- Corresponds to Kotlin's String.format(vararg args).
 function ktox_format(fmt, ...)
     return string.format(fmt, ...)
+end
+
+-- -------------------------------------------------------------------------
+-- Dota 2 @Dota2Class auto-registration
+-- -------------------------------------------------------------------------
+
+-- ktox_link_modifier: registers a @Dota2Class Lua modifier with the engine. A hand-written Dota
+-- modifier must call LinkLuaModifier(name, scriptPath, motionType); the transpiler emits this helper
+-- instead so the script path is derived at load time from the calling chunk's own source
+-- (debug.getinfo), stripped to the path relative to scripts/vscripts. That keeps the transpiler free of
+-- any knowledge of the on-disk output layout. `motionType` is a LUA_MODIFIER_MOTION_* constant.
+function ktox_link_modifier(name, motionType)
+    local info = debug.getinfo(2, "S")
+    local source = (info and info.source) or ""
+    local fileName = string.gsub(source, ".*scripts[\\/]vscripts[\\/]", "")
+    LinkLuaModifier(name, fileName, motionType)
 end
 

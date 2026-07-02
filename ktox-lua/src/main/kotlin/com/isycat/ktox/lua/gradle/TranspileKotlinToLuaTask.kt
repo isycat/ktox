@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
 import com.isycat.ktox.lua.LUA
+import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
@@ -63,6 +64,13 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
     @get:Input
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
+    /**
+     * Target Lua language version, selecting how integer bitwise operators are emitted
+     * ([LuaVersion.LUA_5_1] `bit` library form by default, [LuaVersion.LUA_5_3] native operators).
+     */
+    @get:Input
+    abstract val luaVersion: Property<LuaVersion>
+
     override fun submitWork(
         workQueue: WorkQueue,
         allSourceFiles: Set<File>,
@@ -90,6 +98,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.skipRequirePackages.set(skipRequirePackages)
             p.writeMappingsYaml.set(writeMappingsYaml)
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)
+            p.luaVersion.set(luaVersion)
         }
     }
 

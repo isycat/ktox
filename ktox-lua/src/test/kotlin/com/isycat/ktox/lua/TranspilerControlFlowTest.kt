@@ -830,4 +830,143 @@ class TranspilerControlFlowTest {
             """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `elvis with return in a local property lowers to a guard, not ktox_elvis`() {
+        val lua = transpileSource(
+            """
+            fun f(x: String?) {
+                val y = x ?: return
+                println(y)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local y = x")
+        assertContains(lua, "if y == nil then")
+        assertFalse(
+            lua.contains("ktox_elvis"),
+            "an elvis whose RHS is `return` must not be lowered to a ktox_elvis(...) expression",
+        )
+    }
+
+    @Test
+    fun `elvis with return as a bare statement lowers to a guard`() {
+        val lua = transpileSource(
+            """
+            fun f(x: String?) {
+                x ?: return
+                println(x)
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "if x == nil then")
+        assertFalse(lua.contains("ktox_elvis"), "bare `x ?: return` must not use ktox_elvis")
+    }
+
+    @Test
+    fun `elvis with throw in a local property lowers to a guard`() {
+        val lua = transpileSource(
+            """
+            fun f(x: String?): String {
+                val y = x ?: throw RuntimeException("nope")
+                return y
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local y = x")
+        assertContains(lua, "if y == nil then")
+        assertFalse(
+            lua.contains("ktox_elvis(x, error"),
+            "an elvis whose RHS is `throw` must not be lowered to a ktox_elvis(...) expression",
+        )
+    }
+
+    @Test
+    fun `safe-call chain with a jump elvis bound to a local guards instead of assigning the jump`() {
+        val lua = transpileSource(
+            """
+            fun f(x: String?): Int {
+                val y = x?.length ?: return -1
+                return y
+            }
+            """.trimIndent()
+        )
+        // The null-safe-chain path must emit the jump as a statement in the null branch, never
+        // `y = return -1` (a statement assigned as a value — invalid Lua).
+        assertContains(lua, "return -1")
+        assertFalse(
+            lua.contains("= return"),
+            "a jump elvisDefault in a null-safe chain must be a statement, not `y = return`:\n$lua",
+        )
+    }
+
+    @Test
+    fun `anonymous function expression transpiles to a function value`() {
+        val lua = transpileSource(
+            """
+            external fun onEvent(cb: Function<Unit>)
+            external fun doThing(x: Int)
+            fun setup() {
+                onEvent(fun(a: Int, b: Int) {
+                    doThing(b)
+                })
+            }
+            """.trimIndent(),
+        )
+        assertContains(lua, "function(a, b)")
+        assertContains(lua, "doThing(b)")
+    }
+
+    @Test
+    fun `safe-qualified assignment guards the receiver instead of assigning to a safe-call read`() {
+        val lua =
+            transpileSource(
+                """
+                class Box { var value: Int = 0 }
+                fun set(b: Box?) {
+                    b?.value = 5
+                }
+                """.trimIndent(),
+            )
+        // `b?.value = 5` must lower to a null-guarded write, not an assignment to a safe-call read.
+        assertContains(lua, "if b ~= nil then b.value = 5 end")
+    }
+
+    @Test
+    fun `external struct constructor lowers to a Lua table, not a new call`() {
+        val file = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import com.example.ext.DamageOptions
+                external fun apply(o: DamageOptions)
+                fun f(v: String) {
+                    apply(DamageOptions(victim = v, damage = 100))
+                }
+                """.trimIndent(),
+            )
+        }
+        // DamageOptions is in a skip-require package → external, no transpiled Lua class → table literal.
+        val lua = transpiler.transpile(file, skipRequirePackages = setOf("com.example.ext"), allSourceFiles = listOf(file))
+        assertContains(lua, "victim = v")
+        assertContains(lua, "damage = 100")
+        assertFalse(lua.contains("DamageOptions:new"), "external struct must not emit :new:\n$lua")
+    }
+
+    @Test
+    fun `elvis-return inline as a function argument guards then passes the value`() {
+        val lua =
+            transpileSource(
+                """
+                external fun sink(x: String)
+                fun g(x: String?) {
+                    sink(x ?: return)
+                }
+                """.trimIndent(),
+            )
+        // `sink(x ?: return)`: if x is nil, return; else pass x. Must NOT pass a bare `return` into the
+        // call, nor drop the guard.
+        assertContains(lua, "return")
+        assertContains(lua, "sink(")
+        assertFalse(lua.contains("sink(return"), "must not pass the `return` jump as the argument:\n$lua")
+    }
 }

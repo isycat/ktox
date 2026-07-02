@@ -5,7 +5,9 @@ plugins {
 
 allprojects {
     group = "com.isycat"
-    version = properties["version"] ?: "0.0.1"
+    // Release version for the ktox core suite: 0.4.EVEN (the dota track uses 0.4.ODD). Dev builds pass
+    // -Pversion=local-0.3.8.<n> to publish a cache-busting local build to Maven Local.
+    version = properties["version"] ?: "0.4.0"
 }
 
 tasks.register<Exec>("docs") {

@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.gradle.KtoxTranspileWorkParameters
+import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 
@@ -31,4 +32,10 @@ interface TranspileLuaWorkParameters : KtoxTranspileWorkParameters {
      * `-Dktox.lua.emitLuaLsAnnotations=false` always overrides this.
      */
     val emitLuaLsAnnotations: Property<Boolean>
+
+    /**
+     * Target Lua language version, selecting how integer bitwise operators are emitted
+     * ([LuaVersion.LUA_5_1] `bit` library form, [LuaVersion.LUA_5_3] native operators).
+     */
+    val luaVersion: Property<LuaVersion>
 }

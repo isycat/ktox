@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
 import org.gradle.api.logging.Logger
@@ -39,6 +41,20 @@ class KotlinToLuaWatchSession(
 ) : AutoCloseable {
     private val transpiler = KotlinToLuaTranspiler(classpath)
 
+    /** Compile classpath, retained to extract @KtoxLibrarySource `.lua` bundled in dependency JARs. */
+    private val classpathFiles: List<File> = classpath.toList()
+
+    /**
+     * FQN → require-path index of library symbols bundled in dependency JARs (e.g. `onGameEvent` in
+     * OnGameEvent.kt). Merged into every symbol index so that imports of those symbols emit the right
+     * `ktox_require(...)` — exactly as the full build does (TranspileLuaWorkAction). Without it the dev
+     * watcher transpiles, say, WaveDefense.lua WITHOUT the `ktox_require("…/OnGameEvent")` line, and the
+     * global is never loaded (`attempt to call global 'onGameEvent' (a nil value)`). Read once — the
+     * classpath is fixed for the session.
+     */
+    private val librarySymbolIndex: Map<String, String> =
+        KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.LUA, classpathFiles)
+
     /**
      * Parse cache: absolute path → (original [File], parsed [KtFile]).
      * Only the entry for a changed file is replaced on each [onFileChanged] call.
@@ -52,8 +68,14 @@ class KotlinToLuaWatchSession(
 
     /**
      * Parse every source file, build the initial symbol index, copy runtime
-     * libraries, and transpile all files.  Must be called before any file-change
-     * callbacks.
+     * libraries, extract dependency-JAR library sources, and transpile all files.
+     * Must be called before any file-change callbacks.
+     *
+     * This mirrors the full-build [com.isycat.ktox.core.gradle.KtoxTranspileRunner] so the dev loop
+     * has identical coverage (the only intentional difference between dev and the full build is that
+     * dev skips Valve's resource compiler). In particular it must extract `@KtoxLibrarySource` `.lua`
+     * bundled in dependency JARs (e.g. ktox-dota-lib's `onGameEvent`) — otherwise those runtime
+     * globals are simply absent and a clean dev build crashes at load with a nil global.
      */
     fun initialBuild() {
         outDir.mkdirs()
@@ -70,7 +92,21 @@ class KotlinToLuaWatchSession(
             for (lib in transpiler.detectStdlibLibs(allFiles)) copyResource("$lib.lua")
         }
 
+        // Runner step 1 — extract target-language library sources bundled in dependency JARs
+        // (those carrying a META-INF/ktox-lua-library.properties descriptor), e.g. ktox-dota-lib's
+        // onGameEvent. Without this the global is undefined in dev builds.
+        KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpathFiles, outDir, overwrite = true)
+
         for (f in allFiles) transpileFile(f)
+
+        // Runner step 3.5 — gap-fill runtime libs (ktox_math, …) that are required only by the
+        // extracted library `.lua` above (or other transpiled output), which the source-only
+        // detectStdlibLibs scan above wouldn't see.
+        if (copyKtoxLib) {
+            for (lib in KotlinToLuaTranspiler.detectDeployedRuntimeLibs(outDir)) {
+                if (!File(outDir, "$lib.lua").exists()) copyResource("$lib.lua")
+            }
+        }
     }
 
     /**
@@ -134,13 +170,17 @@ class KotlinToLuaWatchSession(
 
     // ── Private helpers ────────────────────────────────────────────────────
 
-    /** Build the symbol index entirely from the in-memory [fileCache] — zero disk I/O. */
+    /**
+     * Build the symbol index from the in-memory [fileCache], merged with [librarySymbolIndex] so that
+     * imports of dependency-JAR library symbols (e.g. onGameEvent) emit the correct `ktox_require(...)`
+     * — matching the full build (TranspileLuaWorkAction: `projectSymbolIndex + librarySymbolIndex`).
+     */
     private fun buildIndexFromCache(): Map<String, String> =
         transpiler.buildSymbolIndexFromParsed(
             fileCache.values.asIterable(),
             sourceDirs,
             rootNamespace,
-        )
+        ) + librarySymbolIndex
 
     private fun transpileFile(file: File) {
         try {

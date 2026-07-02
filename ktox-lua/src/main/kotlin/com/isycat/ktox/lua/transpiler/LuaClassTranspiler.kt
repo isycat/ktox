@@ -47,10 +47,10 @@ object LuaClassTranspiler : KtClassTranspiler {
      */
     private val UNARY_OPERATOR_METAMETHODS: Map<String, String> =
         mapOf(
-            KotlinInfix.UNARY_PLUS to "__add",
-            // ^ Not really supported as unary in Lua < 5.4 but used by some patterns
-            // FIXME: check this is being handled correctly by transpiler,
-            //  even if we need a version-based behavior switch here
+            // NOTE: Kotlin's `unaryPlus` (`+x`) has no Lua metamethod — Lua has no unary-plus operator,
+            // and mapping it to `__add` was wrong (that is the *binary* `+` metamethod, so it collided
+            // with a real `plus` operator). A `unaryPlus` operator therefore stays a normal method, and
+            // a `+x` expression lowers to identity `x` (see LuaExpressionTranspiler.transpilePrefix).
             KotlinInfix.UNARY_MINUS to "__unm",
             KotlinInfix.TO_STRING to "__tostring",
         )
