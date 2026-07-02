@@ -1293,7 +1293,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        val callee = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        // The SOURCE callee name (the lowering stamps it when renaming the tree): constructor detection,
+        // value-class/typealias unwrapping and class-transpiler overrides are all keyed on source names.
+        val callee = e.sourceCalleeName()
         if (isKnownNonConstructorCall(callee)) {
             return transpileFunctionCall(e, context, resolveBareCallName(callee, e))
         }
