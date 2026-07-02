@@ -1,0 +1,50 @@
+package com.isycat.ktox.cpp
+
+import java.io.File
+import kotlin.test.Test
+import kotlin.test.assertTrue
+
+/**
+ * ARCHITECTURE GUARD (the one-name rule): language modules RENDER a lowered tree; core RESOLVES.
+ * No lua emission code may call name-resolution APIs — the lowering pass has already rewritten or
+ * stamped every final name.
+ */
+class ArchitectureNoResolutionTest {
+    private val forbidden =
+        listOf(
+            "resolveCallNativeName",
+            "resolveSymbolForReceiver",
+            "resolveMemberPropertyAccess",
+            "resolveNativeNameFromClasspath",
+            "resolveTopLevelPropertyNativeNameByShortName",
+            "resolveInheritedNativeName",
+            "resolveSourceSymbol",
+        )
+
+    @Test
+    fun `cpp emission code never calls name-resolution APIs`() {
+        val srcRoot = File("src/main/kotlin")
+        assertTrue(srcRoot.isDirectory, "test must run from the module dir (cwd=${File(".").absolutePath})")
+        val violations = mutableListOf<String>()
+        srcRoot.walkTopDown().filter { it.extension == "kt" }.forEach { file ->
+            file.readLines().forEachIndexed { i, line ->
+                val code = line.substringBefore("//")
+                val trimmed = code.trimStart()
+                // Skip KDoc/comment lines and imports — the guard targets CALLS.
+                if (trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("import")) {
+                    return@forEachIndexed
+                }
+                forbidden.forEach { name ->
+                    if (code.contains(name)) {
+                        violations += "${file.name}:${i + 1}: $name"
+                    }
+                }
+            }
+        }
+        assertTrue(
+            violations.isEmpty(),
+            "language modules render, core resolves — remove these resolution calls:\n" +
+                violations.joinToString("\n"),
+        )
+    }
+}
