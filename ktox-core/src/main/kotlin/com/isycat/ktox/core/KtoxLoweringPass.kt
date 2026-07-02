@@ -92,6 +92,15 @@ class KtoxLoweringPass(
         val DECLARED_RECEIVER_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")
 
+        /**
+         * Stamped on a TOKEN-operator binary (`a += b`, `x in xs`, `a..b`) whose synthesized operator
+         * method (`plusAssign`, `contains`, `rangeTo`, …) carries a `@NativeName` on the receiver's
+         * type: the FINAL method name. The token form has no identifier in the tree to rename, so the
+         * name travels as a stamp; languages render it, never resolve.
+         */
+        val OPERATOR_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.operatorNative")
+
         /** Stamped on the FILE when the lowering has processed it (distinguishes classified-absent from unlowered). */
         val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
@@ -202,8 +211,13 @@ class KtoxLoweringPass(
                 rewriteReadAccessor(child, childOwner)?.let { effective = it }
             }
             if (child is KtBinaryExpression) {
-                rewriteSetterAssignment(child, childOwner)?.let { effective = it }
-                rewriteInfixCallee(child, childOwner)
+                val replaced = rewriteSetterAssignment(child, childOwner)
+                if (replaced != null) {
+                    effective = replaced
+                } else {
+                    rewriteInfixCallee(child, childOwner)
+                    classifyOperatorOverload(child, childOwner)
+                }
             }
             if (child is KtCallExpression) rewriteBareCallee(child, childOwner)
             if (child is KtNamedFunction) stampExtensionReceiver(child)
@@ -369,6 +383,36 @@ class KtoxLoweringPass(
         val fqn = resolveFqn(raw, fn.containingKtFile) ?: return
         val native = resolveNativeNameFromClasspath(fqn) ?: return
         if (native != raw) fn.putUserData(DECLARED_RECEIVER_NATIVE, native)
+    }
+
+    /**
+     * Resolves the `@NativeName` of a TOKEN-operator's synthesized method (`a += b` → `plusAssign` on
+     * `a`'s type; `x in xs` → `contains` on `xs`'s type) and stamps the binary — the token form has no
+     * tree identifier to rename. Only stamped when a rename EXISTS; the source method name is the
+     * language default otherwise.
+     */
+    private fun classifyOperatorOverload(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val opRef = bin.operationReference
+        if (opRef.operationSignTokenType == null) return // named infix — handled by rewriteInfixCallee
+        val text = opRef.text
+        val (methodName, receiverExpr) =
+            when {
+                text in KotlinMetadata.COMPOUND_ASSIGN_MAP ->
+                    KotlinMetadata.COMPOUND_ASSIGN_MAP.getValue(text) to bin.left
+                text == "in" || text == "!in" ->
+                    KotlinInfix.CONTAINS to bin.right
+                text == ".." || text == "..<" ->
+                    KotlinMetadata.BINARY_OPERATOR_MAP.getValue(text) to bin.left
+                else -> return
+            }
+        if (receiverExpr == null) return
+        val final =
+            resolution.resolveCallNativeName(methodName, receiverExpr, emptyList(), owner) ?: return
+        if (final == methodName || !isCleanIdentifier(final)) return
+        bin.putUserData(OPERATOR_NATIVE, final)
     }
 
     /**
