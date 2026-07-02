@@ -199,7 +199,7 @@ class KtoxLoweringPass(
             var effective: PsiElement = child
             if (child is KtQualifiedExpression) {
                 rewriteSelectorCallee(child, childOwner)
-                rewriteReadAccessor(child, childOwner)
+                rewriteReadAccessor(child, childOwner)?.let { effective = it }
             }
             if (child is KtBinaryExpression) {
                 rewriteSetterAssignment(child, childOwner)?.let { effective = it }
@@ -451,54 +451,106 @@ class KtoxLoweringPass(
     private fun rewriteReadAccessor(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
-    ) {
-        val selector = e.selectorExpression as? KtNameReferenceExpression ?: return
+    ): PsiElement? {
+        val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverExpr = e.receiverExpression
-        if (receiverExpr is KtSuperExpression) return
-        // Write positions keep the emission hooks.
-        (e.parent as? KtBinaryExpression)?.let { bin ->
-            if (bin.left == e && bin.operationToken in ASSIGNMENT_TOKENS) return
-        }
-        (e.parent as? KtUnaryExpression)?.let { un ->
-            val op = un.operationReference.text
-            if (op == "++" || op == "--") return
-        }
+        if (receiverExpr is KtSuperExpression) return null
         // Identity / constant accesses: CLASSIFY here (once) — emission reads the tag and formats.
+        // Ordered FIRST: an enum-entry read must never be treated as a field rename below.
         val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
         if (receiverFqn != null) {
             resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
                 e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
-                return
+                return null
             }
             if (valueClassUnderlyingProperty(receiverFqn) == propName) {
                 e.putUserData(IDENTITY, true)
-                return
+                return null
             }
             if (propName == "value" && isBareGlobalEnum(receiverFqn)) {
                 e.putUserData(IDENTITY, true)
-                return
+                return null
             }
         }
         val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        // PLAIN-FIELD RENAME (a bare `@NativeName` on a property): position-AGNOSTIC — a read, an
+        // assignment LHS, a compound LHS and statement `++/--` all use the same renamed field, so it
+        // rewrites BEFORE the write-position guard (unlike accessor CALLS, which can't stand on an
+        // assignment LHS and keep the hooks there).
+        if (!access.isFunctionCall && access.name != propName) {
+            return rewriteFieldRename(e, selector, access.name, owner)
+        }
+        // Write positions keep the emission hooks.
+        (e.parent as? KtBinaryExpression)?.let { bin ->
+            if (bin.left == e && bin.operationToken in ASSIGNMENT_TOKENS) return null
+        }
+        (e.parent as? KtUnaryExpression)?.let { un ->
+            val op = un.operationReference.text
+            if (op == "++" || op == "--") return null
+        }
         if (!access.isFunctionCall) {
             // Plain, un-renamed member with NO user symbol claiming the name → the languages' stdlib
             // property lowerings may apply. (A rename or a user member disqualifies.)
-            if (access.name == propName &&
-                !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
-            ) {
+            if (!claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))) {
                 e.putUserData(STDLIB_ELIGIBLE, true)
             }
-            return
+            return null
         }
         val name = access.name
-        if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return
+        if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
         resolution.getReceiverFqn(e, owner)?.let { e.putUserData(RETURN_TYPE_FQN, it) }
         // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
         // rejects swapping a name reference for a call expression in some tree shapes.
         val newCall = factory.createExpression("$name()")
         e.node.replaceChild(selector.node, newCall.node)
+        return null
+    }
+
+    /**
+     * Rewrites a renamed FIELD access (`p.styleClip` where the property carries a bare
+     * `@NativeName`): a clean final name is a selector-leaf rename; a DOTTED final
+     * (`@NativeName("style.clip")`) structurally replaces the whole access with the parsed nested
+     * path, the original receiver subtree MOVED underneath (stamps survive). Returns the structural
+     * replacement (the walker descends into it), or null for in-place renames.
+     */
+    private fun rewriteFieldRename(
+        e: KtQualifiedExpression,
+        selector: KtNameReferenceExpression,
+        final: String,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        // Resolve the property's type NOW (the source name won't exist after the rewrite).
+        val typeFqn = resolution.getReceiverFqn(e, owner)
+        typeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+        if (isCleanIdentifier(final)) {
+            selector.replace(factory.createSimpleName(final))
+            return null
+        }
+        if (final.none { it == '.' || it == '(' || it == ')' || it == '`' }) {
+            // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
+            selector.replace(factory.createSimpleName("`$final`"))
+            return null
+        }
+        // DOTTED path: only for a plain dot access — a safe call's nil-guard shape can't be
+        // expressed by splicing (`a?.style.clip` guards the WRONG link), so it keeps the hooks.
+        if (e !is KtDotQualifiedExpression) return null
+        if (final.any { it == '(' || it == ')' || it == '`' }) return null
+        val parts = final.split('.')
+        if (parts.size < 2 || !parts.all { isCleanIdentifier(it) }) return null
+        val skeleton = factory.createExpression("__ktox_r.$final") as KtDotQualifiedExpression
+        var deepest: KtDotQualifiedExpression = skeleton
+        while (deepest.receiverExpression is KtDotQualifiedExpression) {
+            deepest = deepest.receiverExpression as KtDotQualifiedExpression
+        }
+        // MOVE the original receiver subtree into the placeholder slot (detach, then splice).
+        val receiverNode = e.receiverExpression.node
+        e.node.removeChild(receiverNode)
+        deepest.node.replaceChild(deepest.receiverExpression.node, receiverNode)
+        e.parent.node.replaceChild(e.node, skeleton.node)
+        typeFqn?.let { skeleton.putUserData(RETURN_TYPE_FQN, it) }
+        return skeleton
     }
 
     /**

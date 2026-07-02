@@ -1,0 +1,85 @@
+package com.isycat.ktox.lua
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Regressions for PLAIN-FIELD rename lowering (a bare `@NativeName` on a property): the rewrite is
+ * position-agnostic (read, assignment LHS, compound LHS, statement ++/--) and handles DOTTED finals
+ * (`@NativeName("style.clip")`) by structurally splicing the receiver under the parsed nested path.
+ */
+class LoweringFieldRenameTest {
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-field-rename-test").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpile(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    @Test
+    fun `a renamed field rewrites reads, writes, compound writes and inc-dec`() {
+        val lua =
+            transpile(
+                """
+                class Counter {
+                    @NativeName("hits_total")
+                    var hits: Int = 0
+                }
+
+                fun exercise(c: Counter): Int {
+                    c.hits = 5
+                    c.hits += 2
+                    c.hits++
+                    return c.hits
+                }
+                """.trimIndent(),
+            )
+        assertTrue(lua.contains("c.hits_total = 5"), "plain write must use the native field:\n$lua")
+        assertTrue(
+            lua.contains("c.hits_total = ktox_plusAssign(c.hits_total, 2)"),
+            "compound write must use the native field on both sides:\n$lua",
+        )
+        assertTrue(lua.contains("c.hits_total = c.hits_total + 1"), "++ must use the native field:\n$lua")
+        assertTrue(lua.contains("return c.hits_total"), "read must use the native field:\n$lua")
+        assertFalse(lua.contains("c.hits\n") || lua.contains("c.hits "), "the source field name must not survive:\n$lua")
+    }
+
+    @Test
+    fun `a dotted @NativeName field splices the receiver under the nested path`() {
+        val lua =
+            transpile(
+                """
+                class Widget {
+                    @NativeName("style.clip")
+                    var styleClip: String = ""
+                }
+
+                fun sweep(w: Widget, v: String) {
+                    w.styleClip = v
+                    val cur = w.styleClip
+                }
+                """.trimIndent(),
+            )
+        assertTrue(lua.contains("w.style.clip = v"), "dotted write must emit the nested path:\n$lua")
+        assertTrue(lua.contains("local cur = w.style.clip"), "dotted read must emit the nested path:\n$lua")
+        assertFalse(lua.contains("styleClip"), "the source property name must not survive:\n$lua")
+    }
+}
