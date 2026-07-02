@@ -221,11 +221,15 @@ class KotlinToLuaTranspiler(
 
         /**
          * The base names of every ktox runtime lib shipped as a `<name>.lua` resource.
-         * Used by [detectDeployedRuntimeLibs] to recognise which `ktox_require(...)` targets
-         * in deployed output refer to a runtime lib (as opposed to a project require path).
+         * Whether a `ktox_require(...)` target refers to a deployable RUNTIME LIB rather than a
+         * project require path: a bare `ktox_*` name whose `.lua` exists as a classpath resource.
+         * Resource-existence is the source of truth, so any plugin on the worker classpath can
+         * ship its own `ktox_*.lua` runtime lib without this module knowing its name.
          */
-        val RUNTIME_LIBS: Set<String> =
-            setOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")
+        fun isRuntimeLib(target: String): Boolean =
+            target.startsWith("ktox_") &&
+                !target.contains('/') &&
+                KotlinToLuaTranspiler::class.java.classLoader.getResource("$target.lua") != null
 
         private val KTOX_REQUIRE_REGEX = Regex("""ktox_require\(\s*["']([^"']+)["']\s*\)""")
 
@@ -246,7 +250,7 @@ class KotlinToLuaTranspiler(
                     try {
                         for (match in KTOX_REQUIRE_REGEX.findAll(file.readText())) {
                             val target = match.groupValues[1]
-                            if (target in RUNTIME_LIBS) found.add(target)
+                            if (isRuntimeLib(target)) found.add(target)
                         }
                     } catch (_: Exception) {
                         // Unreadable output file: skip; transpilation already surfaces real errors.
