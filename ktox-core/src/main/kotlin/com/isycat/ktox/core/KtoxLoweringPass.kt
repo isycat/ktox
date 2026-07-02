@@ -8,11 +8,15 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSuperExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 
 /**
  * The PSI LOWERING pass — rewritten-PSI-as-IR. Core resolves `@NativeName` (via [KtoxResolution],
@@ -95,6 +99,27 @@ class KtoxLoweringPass(
         /** The Kotlin scope functions the lowering classifies. */
         private val SCOPE_FUNCTIONS =
             setOf("let", "also", "apply", "run", "takeIf", "takeUnless", "with")
+
+        /**
+         * Names the language modules dispatch on for NAME-BASED stdlib CALL lowerings (collection/map/
+         * string helpers, scope functions, Pair `to`, `toString`, math int extensions, …). The lowering
+         * classifies selector calls with these names as [STDLIB_ELIGIBLE] when NO user symbol claims
+         * them for the receiver; the language stdlib branches are gated on the tag (via
+         * [isStdlibEligibleCall]) so a user member merely sharing a stdlib name is never hijacked.
+         */
+        private val STDLIB_CALL_NAMES: Set<String> =
+            SCOPE_FUNCTIONS +
+                KotlinMetadata.ITERABLE_FUNCTIONS +
+                KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS +
+                KotlinMetadata.MAP_FUNCTIONS +
+                KotlinMetadata.STRING_FUNCTIONS +
+                KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
+                setOf(
+                    "to", "toString", "get", "set", "size", "length", "put",
+                    "keys", "values", "entries", "contains", "zip", "matches",
+                    "absoluteValue", "coerceIn", "coerceAtMost", "coerceAtLeast",
+                    "println", "print",
+                )
 
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
@@ -287,9 +312,39 @@ class KtoxLoweringPass(
     ) {
         if (source !in SCOPE_FUNCTIONS) return
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
-        if (resolution.resolveSymbolForReceiver(source, receiverFqn) != null) return
+        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(SCOPE_FUNCTION, source)
     }
+
+    /**
+     * Classifies a stdlib-NAMED selector call that resolution could not attribute to any user or
+     * native symbol: the language modules may apply their name-based stdlib call lowerings
+     * (`list.add(x)` → `ktox_add(list, x)`, `s.split(…)` → helper, scope functions, …).
+     */
+    private fun classifyStdlibSelectorCall(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        if (source !in STDLIB_CALL_NAMES) return
+        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Whether [symbol] can be the target of a QUALIFIED `receiver.name` access. Kotlin only resolves
+     * a qualified access to a MEMBER or an EXTENSION — a top-level non-extension declaration merely
+     * sharing the name never claims it (it would shadow-suppress a legitimate stdlib lowering).
+     */
+    private fun claimsQualifiedAccess(symbol: KtNamedDeclaration?): Boolean =
+        when (symbol) {
+            null -> false
+            is KtNamedFunction -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            is KtProperty -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            else -> true
+        }
 
     private fun isCleanIdentifier(name: String): Boolean =
         name.isNotEmpty() &&
@@ -345,7 +400,7 @@ class KtoxLoweringPass(
             // Plain, un-renamed member with NO user symbol claiming the name → the languages' stdlib
             // property lowerings may apply. (A rename or a user member disqualifies.)
             if (access.name == propName &&
-                resolution.resolveSymbolForReceiver(propName, receiverFqn) == null
+                !claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))
             ) {
                 e.putUserData(STDLIB_ELIGIBLE, true)
             }
@@ -402,7 +457,10 @@ class KtoxLoweringPass(
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
-                ?: return
+        if (final == null) {
+            classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
+            return
+        }
         if (final == source) return
         // Dotted / call-form names can't be identifier leaves — structural increment handles them.
         if (final.any { it == '.' || it == '(' || it == ')' }) return

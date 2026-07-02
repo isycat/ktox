@@ -12,6 +12,7 @@ import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -966,6 +967,23 @@ class CppExpressionTranspiler(
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
 
+        // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
+        // classified this call as NOT stdlib-eligible (a user symbol claims the name).
+        fun plainDotCall(): String {
+            // The FINAL callee name, already resolved by CORE against the receiver's type and passed
+            // in (null only when this emitter is reached without core resolution — then funcName IS
+            // the final name).
+            val nativeName = resolvedCallName ?: funcName
+            val combinedArgs =
+                if (args.isEmpty()) {
+                    if (trailingLambda != null) lambdaStr() else ""
+                } else {
+                    if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                }
+            return "$receiver.$nativeName($combinedArgs)"
+        }
+        if (!call.isStdlibEligibleCall()) return plainDotCall()
+
         return when (funcName) {
             // ---- Scope functions ----
             "let" -> {
@@ -1456,19 +1474,7 @@ class CppExpressionTranspiler(
                 "ktox::reversed($receiver)"
             }
 
-            else -> {
-                // The FINAL callee name, already resolved by CORE against the receiver's type and passed
-                // in (null only when this emitter is reached without core resolution — then funcName IS
-                // the final name).
-                val nativeName = resolvedCallName ?: funcName
-                val combinedArgs =
-                    if (args.isEmpty()) {
-                        if (trailingLambda != null) lambdaStr() else ""
-                    } else {
-                        if (trailingLambda != null) "$args, ${lambdaStr()}" else args
-                    }
-                "$receiver.$nativeName($combinedArgs)"
-            }
+            else -> plainDotCall()
         }
     }
 

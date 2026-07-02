@@ -69,6 +69,84 @@ class LoweringStdlibEligibleTest {
     }
 
     @Test
+    fun `a user member function named add is NOT hijacked into the collection helper`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    class Tracker {
+                        fun add(x: Int) {}
+                    }
+
+                    fun track(t: Tracker) {
+                        t.add(5)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("t:add(5)"), "user member `add` must stay a method call:\n$lua")
+        assertFalse(lua.contains("ktox_add(t"), "user member `add` must not route to the helper:\n$lua")
+    }
+
+    @Test
+    fun `a user member function named filter is NOT hijacked into the collection helper`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    class Sieve {
+                        fun filter(x: Int): Int = x
+                    }
+
+                    fun run(s: Sieve): Int {
+                        return s.filter(3)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("s:filter(3)"), "user member `filter` must stay a method call:\n$lua")
+        assertFalse(lua.contains("ktox_filter(s"), "user member `filter` must not route to the helper:\n$lua")
+    }
+
+    @Test
+    fun `a real list add still routes to the collection helper`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    fun push(items: MutableList<Int>) {
+                        items.add(7)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("ktox_add(items, 7)"), "stdlib list `.add` must still route to the helper:\n$lua")
+    }
+
+    @Test
+    fun `a top-level non-extension function does not shadow-suppress a stdlib lowering`() {
+        // A top-level `fun count()` can never be the target of `xs.count()` (Kotlin resolves a
+        // qualified call only to a member or extension) — the stdlib lowering must survive.
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    fun count(): Int = 0
+
+                    fun tally(items: List<Int>): Int {
+                        return items.count()
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("ktox_count(items)"), "top-level `fun count` must not suppress the lowering:\n$lua")
+    }
+
+    @Test
     fun `a real list size still lowers to the length operator`() {
         val file =
             File(tempDir, "Test.kt").apply {

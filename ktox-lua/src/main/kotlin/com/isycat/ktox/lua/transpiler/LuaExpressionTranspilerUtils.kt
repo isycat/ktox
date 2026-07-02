@@ -5,6 +5,7 @@ import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.isStdlibEligibleCall
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -130,13 +131,13 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     // an ambiguous mutator on a user class / unknown type stays a method call. Deeper
                     // steps act on a prior result we can't type, so keep the collection-helper default.
                     val routeToHelper = if (i == 0) routesToCollectionHelper(chain.root, name) else true
-                    if (isKtoxLibFunction(name) && routeToHelper) {
+                    if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
                         val effectiveName =
                             LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]
                                 ?.takeIf { step.hasDestructuringLambdaArg }
                                 ?: name
                         "($prev ~= nil) and ${ktoxCall(effectiveName, prev, args)} or nil"
-                    } else if (name == "toString" && args.isEmpty()) {
+                    } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
