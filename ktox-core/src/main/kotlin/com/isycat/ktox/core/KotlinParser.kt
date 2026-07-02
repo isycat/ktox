@@ -73,7 +73,93 @@ open class KotlinParser(
                 addJvmClasspathRoots(classpath.toList())
             },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
-        )
+        ).also {
+            registerPsiMutationExtensionPoints()
+            registerPomModel(it.project)
+        }
+
+    private companion object {
+        /**
+         * PSI MUTATION support: `PsiElement.replace()` (used by [KtoxLoweringPass] to rewrite the tree)
+         * routes through ChangeUtil, which requires the `treeCopyHandler` application extension point —
+         * the headless compiler environment doesn't register it (the IDE normally does). Registered once
+         * per application container, guarded because multiple [KotlinParser] instances share it.
+         */
+        @Synchronized
+        private fun registerPsiMutationExtensionPoints() {
+            val area = org.jetbrains.kotlin.com.intellij.openapi.extensions.Extensions.getRootArea()
+            val name = "org.jetbrains.kotlin.com.intellij.treeCopyHandler"
+            if (!area.hasExtensionPoint(name)) {
+                org.jetbrains.kotlin.com.intellij.core.CoreApplicationEnvironment
+                    .registerApplicationExtensionPoint(
+                        org.jetbrains.kotlin.com.intellij.openapi.extensions.ExtensionPointName
+                            .create<org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.TreeCopyHandler>(
+                                name,
+                            ),
+                        org.jetbrains.kotlin.com.intellij.psi.impl.source.tree.TreeCopyHandler::class.java,
+                    )
+            }
+            // ChangeUtil also consults the IndentHelper application service when splicing multi-line
+            // replacements; the core environment ships none. Indentation of the REWRITTEN tree is
+            // irrelevant (only emitted target code matters), so a zero-indent no-op suffices.
+            val app =
+                org.jetbrains.kotlin.com.intellij.openapi.application.ApplicationManager
+                    .getApplication()
+            val indentHelperClass =
+                org.jetbrains.kotlin.com.intellij.psi.impl.source.codeStyle.IndentHelper::class.java
+            if (app.getService(indentHelperClass) == null) {
+                (app as org.jetbrains.kotlin.com.intellij.mock.MockApplication).registerService(
+                    indentHelperClass,
+                    object : org.jetbrains.kotlin.com.intellij.psi.impl.source.codeStyle.IndentHelper() {
+                        override fun getIndent(
+                            file: org.jetbrains.kotlin.com.intellij.psi.PsiFile,
+                            element: org.jetbrains.kotlin.com.intellij.lang.ASTNode,
+                        ): Int = 0
+
+                        override fun getIndent(
+                            file: org.jetbrains.kotlin.com.intellij.psi.PsiFile,
+                            element: org.jetbrains.kotlin.com.intellij.lang.ASTNode,
+                            includeNonSpace: Boolean,
+                        ): Int = 0
+                    },
+                )
+            }
+        }
+
+        /**
+         * PSI mutation routes changes through the POM transaction machinery ([PomManager.getModel]);
+         * the core environment ships no [PomModel] project service. A trivial run-the-transaction
+         * implementation suffices for tree rewriting (the same approach ktlint uses for formatting).
+         */
+        private fun registerPomModel(project: org.jetbrains.kotlin.com.intellij.openapi.project.Project) {
+            val pomModelClass = org.jetbrains.kotlin.com.intellij.pom.PomModel::class.java
+            if (project.getService(pomModelClass) != null) return
+            val pomModel =
+                object :
+                    org.jetbrains.kotlin.com.intellij.openapi.util.UserDataHolderBase(),
+                    org.jetbrains.kotlin.com.intellij.pom.PomModel {
+                    override fun runTransaction(
+                        transaction: org.jetbrains.kotlin.com.intellij.pom.PomTransaction,
+                    ) {
+                        (transaction as org.jetbrains.kotlin.com.intellij.pom.impl.PomTransactionBase).run()
+                    }
+
+                    private val treeAspect = org.jetbrains.kotlin.com.intellij.pom.tree.TreeAspect()
+
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : org.jetbrains.kotlin.com.intellij.pom.PomModelAspect> getModelAspect(
+                        aspect: Class<T>,
+                    ): T? =
+                        if (aspect == org.jetbrains.kotlin.com.intellij.pom.tree.TreeAspect::class.java) {
+                            treeAspect as T
+                        } else {
+                            null
+                        }
+                }
+            (project as org.jetbrains.kotlin.com.intellij.mock.MockProject)
+                .registerService(pomModelClass, pomModel)
+        }
+    }
 
     /** PSI factory shared by all parse calls on this instance. */
     val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)

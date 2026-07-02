@@ -396,7 +396,7 @@ class KtoxResolution(
         // `a.b().member` is a KtDotQualifiedExpression and is handled above; this is the no-receiver case.)
         if (receiver is KtCallExpression) {
             val funcName =
-                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                receiver.sourceCalleeName()
                     ?: return null
             // (file is always available in this context)
             return resolveTopLevelFunctionReturnType(file, funcName)

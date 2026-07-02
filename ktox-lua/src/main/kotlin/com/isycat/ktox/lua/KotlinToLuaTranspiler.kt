@@ -179,7 +179,13 @@ class KotlinToLuaTranspiler(
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
-                libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
+                libs.addAll(
+                    // Constructing a file transpiler runs the PSI lowering, which resolves against the
+                    // compile classpath — the thread-local loader must be set here like everywhere else.
+                    withTranspilerClassLoader(classpathClassLoader) {
+                        LuaFileTranspiler(ktFile).requiredStdlibLibs()
+                    },
+                )
             } catch (_: Exception) {
                 // Ignore parse failures; they'll be reported during transpilation.
             }
@@ -202,6 +208,9 @@ class KotlinToLuaTranspiler(
             val libs = mutableSetOf<String>()
             for (ktFile in parsedFiles) {
                 try {
+                    // NOTE: constructed without a transpiler classloader (static context) — the PSI
+                    // lowering inside construction resolves only source symbols here; classpath lookups
+                    // miss into their own loader-scoped cache and the real transpile re-lowers properly.
                     libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
                 } catch (_: Exception) {
                     // Ignore parse failures; they'll be reported during transpilation.
