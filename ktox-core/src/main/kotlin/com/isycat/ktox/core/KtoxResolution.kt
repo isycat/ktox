@@ -424,6 +424,14 @@ class KtoxResolution(
                 receiver.resolveLocalVariableType(it.getReferencedName())
             } ?: (receiver as? KtThisExpression)?.let {
                 ownerClass?.name
+            } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
+                // A bare reference to a TOP-LEVEL property (possibly in ANOTHER file): its declared/
+                // inferred type (e.g. `val ROSTER = listOf(…)` → List) — checked BEFORE the class-name
+                // guess so cross-file list vals get list treatment (Lua's 0→1 index conversion).
+                resolveSymbols(ref.getReferencedName())
+                    .filterIsInstance<KtProperty>()
+                    .firstOrNull { it.isTopLevel && it.receiverTypeReference == null }
+                    ?.let { resolveTypeFromProperty(it) }
             } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
 
         if (receiverType == null) return null

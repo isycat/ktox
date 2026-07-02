@@ -845,7 +845,7 @@ private fun collectionPropertyElementType(prop: KtProperty): String? {
     return firstArg.sourceCalleeName()?.cleanType()
 }
 
-private fun resolveTypeFromProperty(prop: KtProperty): String? {
+internal fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
     // Strip !! (not-null assertion) before inspecting the initializer kind.
