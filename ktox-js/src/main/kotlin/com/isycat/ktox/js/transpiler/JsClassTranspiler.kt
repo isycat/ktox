@@ -3,7 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -99,7 +99,7 @@ object JsClassTranspiler : KtClassTranspiler {
                     is KtProperty -> {
                         // Properties are initialised in the constructor; emit getter/setter only if
                         // an explicit getter or setter body is provided.
-                        val pName = decl.nativeName() ?: decl.name ?: continue
+                        val pName = decl.declaredNativeName() ?: decl.name ?: continue
                         val getter = decl.getter
                         val setter = decl.setter
                         if (getter?.bodyExpression != null) {

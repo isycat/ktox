@@ -16,7 +16,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -628,7 +628,7 @@ class LuaFileTranspiler(
             val receiverText = func.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
             val kotlinName = func.name ?: continue
-            val luaName = func.nativeName() ?: kotlinName
+            val luaName = func.declaredNativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
 
@@ -655,7 +655,7 @@ class LuaFileTranspiler(
             val receiverText = prop.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
             val kotlinName = prop.name ?: continue
-            val luaName = prop.nativeName() ?: kotlinName
+            val luaName = prop.declaredNativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
 
@@ -683,7 +683,7 @@ class LuaFileTranspiler(
                 luaExtensionPrefix(receiverText) == null
             }.mapNotNull { prop ->
                 val kotlinName = prop.name ?: return@mapNotNull null
-                val luaName = prop.nativeName() ?: kotlinName
+                val luaName = prop.declaredNativeName() ?: kotlinName
                 kotlinName to luaName
             }.toMap()
 

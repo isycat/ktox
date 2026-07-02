@@ -1234,3 +1234,20 @@ fun KtCallExpression.isLocalInvokeCall(): Boolean {
  * must use a false-preserving nil-guard shape (lua's `and … or nil` idiom degrades false to nil).
  */
 fun KtCallExpression.isBooleanResultCall(): Boolean = getUserData(KtoxLoweringPass.BOOLEAN_RESULT) == true
+
+/**
+ * A declaration's own effective native name (the trimmed `@NativeName` value for [useSiteTarget]),
+ * stamped once by the lowering. Language declaration emitters use THIS - they never read the
+ * annotation API. Unlowered trees fall back to the annotation read (core-owned).
+ */
+fun KtNamedDeclaration.declaredNativeName(useSiteTarget: String? = null): String? {
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
+        return when (useSiteTarget) {
+            null -> getUserData(KtoxLoweringPass.DECLARED_NATIVE)
+            "get" -> getUserData(KtoxLoweringPass.DECLARED_GET_NATIVE)
+            "set" -> getUserData(KtoxLoweringPass.DECLARED_SET_NATIVE)
+            else -> nativeName(useSiteTarget)
+        }
+    }
+    return nativeName(useSiteTarget)
+}

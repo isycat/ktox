@@ -18,6 +18,7 @@ class ArchitectureNoResolutionTest {
             "resolveNativeNameFromClasspath",
             "resolveTopLevelPropertyNativeNameByShortName",
             "resolveInheritedNativeName",
+            ".nativeName(",
             "resolveSourceSymbol",
         )
 

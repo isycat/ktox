@@ -2,7 +2,7 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
@@ -47,7 +47,7 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         }
 
         // Top-level property
-        val name = element.nativeName() ?: element.name ?: return
+        val name = element.declaredNativeName() ?: element.name ?: return
         val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
         val keyword = if (element.isVar) "" else "const "
 

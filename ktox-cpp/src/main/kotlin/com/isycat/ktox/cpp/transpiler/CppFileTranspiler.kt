@@ -13,7 +13,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveImportedClassNativeName
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtElement
@@ -75,7 +75,7 @@ class CppFileTranspiler(
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
             func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
-            val cppName = func.nativeName() ?: kotlinName
+            val cppName = func.declaredNativeName() ?: kotlinName
             result[kotlinName] = cppName
         }
         return result

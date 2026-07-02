@@ -3,7 +3,7 @@ package com.isycat.ktox.cpp.transpiler
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -33,7 +33,7 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             // transpileQualifiedPropertyAssignment — they never reach here.
             e.asMemberPropertyAssignment(expr.getOwnerClass())?.let { memberProp ->
                 val nativePropName =
-                    memberProp.nativeName() ?: memberProp.name
+                    memberProp.declaredNativeName() ?: memberProp.name
                         ?: e.left?.let { expr.asExpression(it, context) } ?: ""
                 return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
             }
