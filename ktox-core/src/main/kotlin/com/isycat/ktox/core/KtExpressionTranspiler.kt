@@ -1884,6 +1884,23 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 return
             }
 
+            // Assignments (incl. compound forms the lowering leaves as binaries) are STATEMENTS in
+            // Kotlin - no value exists to return, and return-wrapping one emits invalid code in
+            // targets where assignment is not an expression (lua).
+            is KtBinaryExpression -> {
+                val token = expression.operationToken
+                if (token == org.jetbrains.kotlin.lexer.KtTokens.EQ ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.MULTEQ ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.DIVEQ ||
+                    token == org.jetbrains.kotlin.lexer.KtTokens.PERCEQ
+                ) {
+                    transpile(expression, context)
+                    return
+                }
+            }
+
             else -> {
                 Unit
             }

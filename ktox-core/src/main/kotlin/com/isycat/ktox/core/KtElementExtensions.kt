@@ -584,9 +584,15 @@ private fun inferReceiverElementType(
     findElementTypeInChain(receiver)?.let { return it }
     inferElementTypeFromCallReceiver(receiver, context)?.let { return it }
     if (receiver is KtNameReferenceExpression) {
-        findDeclaringProperty(receiver, receiver.getReferencedName())
-            ?.let { collectionPropertyElementType(it) }
-            ?.let { return it }
+        findDeclaringProperty(receiver, receiver.getReferencedName())?.let { prop ->
+            collectionPropertyElementType(prop)?.let { return it }
+            // A local bound to a collection CHAIN (`val kit = (0 until n).mapNotNull { … }.filter
+            // { … }`): the element type flows through the initializer chain exactly as it would for
+            // a directly-chained receiver — `kit.firstOrNull { it.… }` types `it` the same either way.
+            (stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression)
+                ?.let { inferReceiverElementType(it, context) }
+                ?.let { return it }
+        }
     }
     return null
 }
@@ -666,7 +672,19 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
  * The traversal recurses through the receiver chain and therefore handles chains of
  * arbitrary length.
  */
+/** Reentrancy guard: receiver inference can route back into the SAME literal (a cycle, not progress). */
+private val implicitItInProgress = ThreadLocal.withInitial { HashSet<KtFunctionLiteral>() }
+
 private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
+    if (!implicitItInProgress.get().add(literal)) return null
+    try {
+        return inferImplicitItTypeInner(literal)
+    } finally {
+        implicitItInProgress.get().remove(literal)
+    }
+}
+
+private fun inferImplicitItTypeInner(literal: KtFunctionLiteral): String? {
     val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
     val callExpr: KtCallExpression =
         when (val p = lambdaExpr.parent) {
@@ -674,11 +692,19 @@ private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
             is KtValueArgumentList -> p.parent as? KtCallExpression
             else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
         } ?: return null
-    val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
+    // Works for `.` AND `?.` chains alike (`minByOrNull { … }?.let { it.… }`).
+    val qualExpr = callExpr.parent as? KtQualifiedExpression ?: return null
+    val opName = (callExpr.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+    // A SCOPE FUNCTION binds `it` to the RECEIVER VALUE itself (`x?.let { it }`), not an element
+    // of it - a chain like `list.minByOrNull { … }?.let { it }` types `it` as the picked ELEMENT
+    // because the receiver IS the terminal-op result.
+    if (opName == "let" || opName == "also" || opName == "takeIf" || opName == "takeUnless") {
+        return inferExpressionType(qualExpr.receiverExpression, literal)
+    }
     // The unified chain resolver: mapping ops (.map/.mapNotNull → lambda-body type), element-preserving
     // ops (.filter/.sorted… → recurse), a `.map { it as T }` cast, a receiver function's List<T> return,
     // or a collection variable's element type. Handles `(0 until n).mapNotNull { x.get(it) }.firstOrNull {}`.
-    return inferReceiverElementType(dotExpr.receiverExpression, literal)
+    return inferReceiverElementType(qualExpr.receiverExpression, literal)
 }
 
 /**
