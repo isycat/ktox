@@ -1193,3 +1193,11 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
  * the tree name IS the source name then.
  */
 fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
+
+/**
+ * The native class name an extension function's emitted method must land on, resolved by the
+ * lowering from the receiver type's classpath `@NativeName` (`fun BaseNPC.heal()` → `CDOTA_BaseNPC`).
+ * Null when the receiver is a plain Kotlin type (or the tree is unlowered) — the source receiver
+ * name is correct then.
+ */
+fun KtNamedFunction.declaredReceiverNativeType(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_NATIVE)
