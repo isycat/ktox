@@ -50,7 +50,7 @@ class TranspilerApplyTest {
             """
             function test(box)
                 return ktox_apply(box, function(self)
-                    return self.value = 42
+                    self.value = 42
                 end)
             end
             """.trimIndent(),
@@ -72,7 +72,7 @@ class TranspilerApplyTest {
             """
             function test(c)
                 return ktox_apply(c, function(self)
-                    return count = 0
+                    count = 0
                 end)
             end
             """.trimIndent(),
@@ -94,7 +94,7 @@ class TranspilerApplyTest {
             """
             function test()
                 return ktox_apply(Box:new(1), function(self)
-                    return self.value = 99
+                    self.value = 99
                 end)
             end
             """.trimIndent(),
@@ -117,7 +117,7 @@ class TranspilerApplyTest {
             """
             function test()
                 local box = ktox_apply(Box:new(0), function(self)
-                    return self.value = 7
+                    self.value = 7
                 end)
                 return box
             end
@@ -140,7 +140,7 @@ class TranspilerApplyTest {
             """
             function test(box)
                 return box ~= nil and ktox_apply(box, function(self)
-                    return self.value = 1
+                    self.value = 1
                 end) or nil
             end
             """.trimIndent(),
