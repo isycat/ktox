@@ -23,7 +23,8 @@ object KtSymbolResolver {
         val resolved =
             when (val callee = call.calleeExpression) {
                 is KtNameReferenceExpression -> {
-                    fileTranspiler.resolveSymbol(callee.getReferencedName())
+                    // The SOURCE callee (lowering stamp) — parameter lists live on the source symbol.
+                    fileTranspiler.resolveSymbol(call.sourceCalleeName() ?: callee.getReferencedName())
                 }
 
                 is KtDotQualifiedExpression -> {
@@ -54,7 +55,7 @@ object KtSymbolResolver {
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
     ): List<String?> {
-        val calleeText = call.calleeExpression?.text ?: return emptyList()
+        val calleeText = call.sourceCalleeName() ?: call.calleeExpression?.text ?: return emptyList()
         val fqn = fileTranspiler.resolveFqn(calleeText, fileTranspiler.file) ?: return emptyList()
 
         return try {

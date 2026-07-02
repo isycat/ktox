@@ -189,6 +189,12 @@ class KtoxLoweringPass(
         e.node.replaceChild(selector.node, newCall.node)
     }
 
+    // NOTE: BARE-call/constructor renames (3c) are NOT lowered yet — emission machinery beyond
+    // transpileCall keys on the SOURCE callee name (require-path emission via the symbol index,
+    // named-argument parameter preservation, event glue). Those must read sourceCalleeName() first;
+    // see the design mandate for the audit list. Until then bare calls flow through the core-resolved
+    // pass-through (resolveBareCallName) at emission, which is receiver-scoped and correct.
+
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
