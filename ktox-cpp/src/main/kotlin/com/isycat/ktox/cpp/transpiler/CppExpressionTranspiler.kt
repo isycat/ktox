@@ -1,6 +1,7 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.AsImplicitReturn
+import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
@@ -112,6 +113,10 @@ class CppExpressionTranspiler(
             transpileBlock(element, context)
             return
         }
+
+        // `lhs ?: <jump>` in statement position: the jump is a statement and cannot sit inside
+        // value_or(...) - lower to an optional guard (same hook the base dispatch consults).
+        if (tryTranspileJumpElvisStatement(element, context)) return
 
         // Statement-only constructs: write directly to the writer (Unit-returning methods).
         when (element) {
@@ -248,6 +253,19 @@ class CppExpressionTranspiler(
         val name = property.name ?: return
         val typeRef = property.typeReference?.text
         val init = property.initializer
+        // `val y = x ?: return` (elvis with a return/throw/break/continue RHS): the RHS is a
+        // statement, not a value, so `x.value_or(<jump>)` is invalid C++ - evaluate once into a
+        // temp, guard, then unwrap.
+        init?.asElvisWithJump()?.let { (lhs, jump) ->
+            val tmp = "__ktox_opt_$name"
+            writer.line("auto $tmp = ${asExpression(lhs, context)};")
+            writer.beginBlock("if (!$tmp.has_value())")
+            transpile(jump, context)
+            writer.endBlock()
+            val keyword = if (property.isVar) "" else "const "
+            writer.line("${keyword}auto $name = $tmp.value();")
+            return
+        }
         // A `var` or `val` initialized with a bare string literal deduces as `const char*` under
         // `auto`, which prevents later std::string assignments.  Use the explicit `std::string`
         // type whenever the initializer is a string template (including plain string literals).
@@ -263,6 +281,21 @@ class CppExpressionTranspiler(
         } else {
             writer.line("$keyword$cppType $name;")
         }
+    }
+
+    /**
+     * Lowers statement-position `lhs ?: <jump>` to an optional guard - the jump is a statement
+     * and cannot sit inside `value_or(...)`.
+     */
+    override fun tryTranspileJumpElvisStatement(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): Boolean {
+        val (lhs, jump) = element.asElvisWithJump() ?: return false
+        writer.beginBlock("if (!(${asExpression(lhs, context)}).has_value())")
+        transpile(jump, context)
+        writer.endBlock()
+        return true
     }
 
     override fun transpileDestructuringDeclaration(
@@ -982,6 +1015,13 @@ class CppExpressionTranspiler(
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
+        // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
+        // x.coerceAtLeast(lo) -> std::max(x, lo), x.coerceIn(lo, hi) -> std::clamp(x, lo, hi).
+        if (funcName in KotlinMetadata.COERCE_FUNCTIONS && trailingLambda == null) {
+            val op = KotlinMetadata.COERCE_FUNCTIONS.getValue(funcName)
+            return "std::$op($receiver, $args)"
+        }
+
         return when (funcName) {
             // ---- Scope functions ----
             "let" -> {
@@ -1666,6 +1706,17 @@ class CppExpressionTranspiler(
                 val lambdaStr = "[&](int32_t __i) {\n$innerWriter}"
                 return "ktox::repeat($regularArgs, $lambdaStr)"
             }
+        }
+
+        // Scalar minOf/maxOf(a, b, ...) -> std::min/std::max (3+ args take the initializer-list
+        // form). Auto-imported (no import to key off), so mapped for the top-level no-lambda form;
+        // the collection form (`receiver.minOf { ... }`) is a dot-qualified call handled elsewhere.
+        if (callee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
+            e.isStdlibEligibleCall() &&
+            e.lambdaArguments.isEmpty()
+        ) {
+            val op = KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.getValue(callee!!)
+            return if (e.valueArguments.size > 2) "std::$op({$args})" else "std::$op($args)"
         }
 
         if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
