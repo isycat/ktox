@@ -4,6 +4,7 @@ import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isScopeFunctionCall
@@ -1968,6 +1969,18 @@ class LuaExpressionTranspiler(
 
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
+
+        // A classpath-only data class never exists in the emitted program (`X:new` would crash) —
+        // core classified the construction with per-argument keys, so it renders as a table literal.
+        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { keys ->
+            val values =
+                e.valueArguments.mapNotNull { arg ->
+                    arg.getArgumentExpression()?.let { transpileExpression(it, context) }
+                }
+            return keys
+                .zip(values)
+                .joinToString(", ", "{ ", " }") { (key, value) -> "$key = $value" }
+        }
 
         // External engine "struct" types have no transpiled Lua class to `:new`,
         // and the engine API wants a plain table — lower the constructor to a table literal built from its
