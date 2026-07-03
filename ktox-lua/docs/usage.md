@@ -82,6 +82,7 @@ The plugin adds several tasks to your Gradle project:
 | `transpileKotlinToLua` | Transpiles Kotlin sources to Lua. Wired into `assemble`. | `build` |
 | `runLua` | Runs the Lua entry point (set by `luaEntryPoint`). | `build` |
 | `runLuaTests` | Executes Lua tests in `luaTestDirectory`. Wired into `check`. | `verification` |
+| `checkLuaOutput` | Compile-checks every emitted `.lua` file (load only) with the bundled LuaJ. Wired into `check`. | `verification` |
 
 ### runLua
 This task depends on `transpileKotlinToLua`. It uses the bundled LuaJ interpreter to execute your code. Ensure you have set `luaEntryPoint` in the configuration.

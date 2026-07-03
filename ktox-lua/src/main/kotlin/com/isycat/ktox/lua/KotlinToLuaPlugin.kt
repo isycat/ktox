@@ -2,6 +2,7 @@ package com.isycat.ktox.lua
 
 import com.isycat.ktox.core.gradle.KtoxPluginSupport
 import com.isycat.ktox.core.gradle.KtoxTranspileExtension
+import com.isycat.ktox.lua.gradle.CheckLuaOutputTask
 import com.isycat.ktox.lua.gradle.RunLuaTask
 import com.isycat.ktox.lua.gradle.RunLuaTestsTask
 import com.isycat.ktox.lua.gradle.TranspileKotlinToLuaTask
@@ -74,6 +75,13 @@ class KotlinToLuaPlugin : Plugin<Project> {
             task.group = "build"
         }
 
+        project.tasks.register("checkLuaOutput", CheckLuaOutputTask::class.java) { task ->
+            task.luaDirectory.convention(extension.outputDirectory)
+            task.dependsOn("transpileKotlinToLua")
+            task.description = "Compile-checks every emitted .lua file (load only, nothing executes)."
+            task.group = "verification"
+        }
+
         project.tasks.register("runLuaTests", RunLuaTestsTask::class.java) { task ->
             task.luaDirectory.convention(extension.outputDirectory)
             task.luaTestDirectory.convention(extension.luaTestDirectory)
@@ -96,10 +104,11 @@ class KotlinToLuaPlugin : Plugin<Project> {
             assemble.dependsOn("transpileKotlinToLua")
         }
 
-        // Wire runLuaTests into the check lifecycle so that
-        // `./gradlew build` (which runs check) also runs the Lua test suite.
+        // Wire runLuaTests + the emitted-output compile check into the check lifecycle so that
+        // `./gradlew build` (which runs check) validates the Lua output as well as the test suite.
         project.tasks.matching { it.name == "check" }.configureEach { check ->
             check.dependsOn("runLuaTests")
+            check.dependsOn("checkLuaOutput")
         }
 
         // Wire runLuaTests into the test lifecycle so that `./gradlew test`
