@@ -20,6 +20,9 @@ import org.jetbrains.kotlin.psi.KtSuperExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaField
 
 /**
  * The PSI LOWERING pass — rewritten-PSI-as-IR. Core resolves `@NativeName` (via [KtoxResolution],
@@ -147,6 +150,16 @@ class KtoxLoweringPass(
          */
         val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
+
+        /**
+         * CLASSIFICATION tag: a constructor call of a CLASSPATH-ONLY Kotlin data class (a typed value
+         * shape from a types jar, e.g. an engine-event payload) — no class definition ever reaches the
+         * emitted program, so `new X(...)` / `X:new(...)` would crash. Languages with dynamic object
+         * shapes render the call as a NATIVE LITERAL instead; the value is the argument list's literal
+         * key per argument, in argument order (named arguments already resolved to their param's key).
+         */
+        val EXTERNAL_DATA_LITERAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.externalDataLiteral")
 
         /** The Kotlin scope functions the lowering classifies. */
         private val SCOPE_FUNCTIONS =
@@ -917,6 +930,7 @@ class KtoxLoweringPass(
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
+        classifyExternalDataConstruction(call, source)
         val final =
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
         if (final == null) {
@@ -936,6 +950,78 @@ class KtoxLoweringPass(
                 "`$final`"
             }
         calleeRef.replace(factory.createSimpleName(identifier))
+    }
+
+    /**
+     * Classifies a constructor call of a CLASSPATH-ONLY Kotlin DATA class (see
+     * [EXTERNAL_DATA_LITERAL]): the emitted program never contains the class, so dynamic-object
+     * languages must render the construction as a native literal. The literal key for each argument
+     * is the parameter's `@NativeName` (parameter / property / getter / backing field) when present,
+     * else the parameter name; named arguments map to their parameter's key. Bails silently (no
+     * stamp — ordinary constructor emission) for stdlib/JDK types, source-defined classes (never on
+     * the classpath), non-data classes, and argument lists it can't map.
+     */
+    private fun classifyExternalDataConstruction(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        if (source.isEmpty() || !source.first().isUpperCase()) return
+        val fqn = resolveFqn(source, call.containingKtFile) ?: return
+        if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
+        val cls = forName(fqn) ?: return
+        externalDataLiteralKeys(cls, call)?.let { call.putUserData(EXTERNAL_DATA_LITERAL, it) }
+    }
+
+    /** Per-argument literal keys for [call] constructing data class [cls], or null when unmappable. */
+    private fun externalDataLiteralKeys(
+        cls: Class<*>,
+        call: KtCallExpression,
+    ): List<String>? =
+        runCatching {
+            val kclass = cls.kotlin
+            if (!kclass.isData) return@runCatching null
+            val params =
+                kclass.primaryConstructor
+                    ?.parameters
+                    ?.filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    ?: return@runCatching null
+            val keyByParam =
+                params.associate { p ->
+                    val name = p.name ?: return@runCatching null
+                    name to (nativeLiteralKey(kclass, p, name) ?: name)
+                }
+            val positional = params.map { keyByParam.getValue(it.name!!) }
+            call.valueArguments.mapIndexed { i, arg ->
+                val named =
+                    arg
+                        .getArgumentName()
+                        ?.asName
+                        ?.asString()
+                (if (named != null) keyByParam[named] else positional.getOrNull(i))
+                    ?: return@runCatching null
+            }
+        }.getOrNull()
+
+    /** The `@NativeName` value on a data-class parameter / its property / getter / field, if any. */
+    private fun nativeLiteralKey(
+        kclass: kotlin.reflect.KClass<*>,
+        param: kotlin.reflect.KParameter,
+        name: String,
+    ): String? {
+        val property = kclass.memberProperties.find { it.name == name }
+        val annotations =
+            param.annotations +
+                (property?.annotations ?: emptyList()) +
+                (property?.getter?.annotations ?: emptyList()) +
+                (property?.javaField?.annotations?.toList() ?: emptyList())
+        return annotations.firstNotNullOfOrNull { ann ->
+            if (ann.annotationClass.simpleName != "NativeName") return@firstNotNullOfOrNull null
+            runCatching {
+                ann.annotationClass.java.methods
+                    .find { it.name == "value" }
+                    ?.invoke(ann) as? String
+            }.getOrNull()
+        }
     }
 
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */

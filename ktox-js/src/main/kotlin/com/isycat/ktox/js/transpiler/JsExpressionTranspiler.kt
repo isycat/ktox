@@ -11,6 +11,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isLocalInvokeCall
@@ -1669,6 +1670,17 @@ class JsExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
+        // A classpath-only data class never exists in the emitted program (`new X` would throw a
+        // ReferenceError) — core classified the construction, so it renders as an object literal.
+        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { keys ->
+            val values =
+                e.valueArguments.mapNotNull { arg ->
+                    arg.getArgumentExpression()?.let { asExpression(it, context) }
+                }
+            return keys
+                .zip(values)
+                .joinToString(", ", "{ ", " }") { (key, value) -> "$key: $value" }
+        }
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 ?: asExpression(e.calleeExpression ?: return "", context)
