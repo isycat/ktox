@@ -111,6 +111,15 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:Input
     abstract val failOnUnsupported: Property<Boolean>
 
+    /**
+     * Output-relative paths (forward slashes) the ORPHAN SWEEP must never delete — files
+     * other tooling legitimately generates into the output directory (e.g. a plugin's
+     * generated entry-point script). Everything else with the output extension that no
+     * current source, library, or runtime lib accounts for is pruned on every run.
+     */
+    @get:org.gradle.api.tasks.Input
+    abstract val preserveOutputs: org.gradle.api.provider.SetProperty<String>
+
     /** Language type constant for this transpiler, e.g. `LanguageType.LUA`. */
     @get:Internal
     abstract val languageType: LanguageType

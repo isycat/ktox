@@ -3,6 +3,7 @@ package com.isycat.ktox.core.gradle
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.ListProperty
+import org.gradle.api.provider.SetProperty
 import org.gradle.api.provider.Property
 import org.gradle.workers.WorkParameters
 import org.jetbrains.kotlin.psi.KtFile
@@ -86,6 +87,21 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     val treatAllAsLibrarySource: Property<Boolean>
 
     /**
+     * File-level marker annotations that EXCLUDE a file from transpilation (e.g. a file
+     * carrying `@file:KvSource` is build-time DATA consumed by other tooling, not runtime
+     * code). Language-agnostic: enforced by the shared runner for every target.
+     */
+    val excludeFileAnnotations: SetProperty<String>
+
+    /**
+     * Output-relative paths (forward slashes) the ORPHAN SWEEP must never delete — files
+     * other tooling legitimately generates into the output directory (e.g. a plugin's
+     * generated entry-point script). Everything else with the output extension that no
+     * current source, library, or runtime lib accounts for is pruned after every run.
+     */
+    val preserveOutputs: SetProperty<String>
+
+    /**
      * When `true` (the default), any unsupported Kotlin construct encountered during
      * transpilation throws a [com.isycat.ktox.core.KtoxUnsupportedException] with a clear
      * error message, failing the build immediately.
@@ -149,5 +165,10 @@ fun KtoxTranspileWorkParameters.toRunnerParams(
         temporaryDir = File(temporaryDirPath.get()),
         treatAllAsLibrarySource = treatAllAsLibrarySource.get(),
         failOnUnsupported = failOnUnsupported.get(),
+        excludeFileAnnotations = excludeFileAnnotations.getOrElse(emptySet()),
+        preserveOutputs = preserveOutputs.getOrElse(emptySet()),
         detectCompanionLibs = detectCompanionLibs,
+        // (This was silently DROPPED before - the deployed-runtime-libs gap-fill never ran
+        // in the task path, only in dev watch. Passing it through fixes the parity hole.)
+        detectDeployedLibs = detectDeployedLibs,
     )

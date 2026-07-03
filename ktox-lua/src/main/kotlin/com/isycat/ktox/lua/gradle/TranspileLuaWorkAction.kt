@@ -97,17 +97,7 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        // Files carrying a CONFIGURED file-level annotation declare build-time DATA a
-                        // consumer's own tooling reads from the compiled classes, not runtime code —
-                        // they are excluded from transpilation (see `kotlinToLua { excludeFileAnnotations }`).
-                        val excludedAnnotations = p.excludeFileAnnotations.get()
-                        if (excludedAnnotations.isNotEmpty() &&
-                            ktFile.fileAnnotationList
-                                ?.annotationEntries
-                                ?.any { it.shortName?.asString() in excludedAnnotations } == true
-                        ) {
-                            return@forEach
-                        }
+                        // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
                         val relativePath =
                             KtoxTranspileTask.resolveRelativePath(
                                 sourceFile,
@@ -129,12 +119,15 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                                 allParsedList,
                                 effectiveEmitAnnotations,
                             )
+                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+                        val outFile = File(outDir, luaRelative)
                         if (result.content.isNotBlank()) {
-                            val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
-                            val outFile = File(outDir, luaRelative)
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
                             allMappings[luaRelative] = relativePath to result.mapping
+                        } else if (outFile.exists()) {
+                            // The source now emits nothing - its previous output is stale.
+                            outFile.delete()
                         }
                     } catch (e: KtoxUnsupportedException) {
                         throw e

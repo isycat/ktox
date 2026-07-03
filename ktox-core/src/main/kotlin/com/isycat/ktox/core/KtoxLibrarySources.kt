@@ -102,17 +102,21 @@ object KtoxLibrarySources {
         classpath: Iterable<File>,
         outputDir: File,
         overwrite: Boolean = true,
-    ) {
+    ): Set<String> {
+        // Every output-relative path LISTED by a descriptor (copied this run or already
+        // present) — callers use this to account for library files during orphan sweeps.
+        val listedPaths = mutableSetOf<String>()
         val descriptorPath = descriptorResourcePath(languageType)
         // Track visited directories to avoid double-scanning when both a classes dir and
         // its sibling resources dir happen to be on the classpath.
         val visitedDirs = mutableSetOf<File>()
         for (entry in classpath) {
             when {
-                entry.isFile && entry.extension == "jar" -> copyFromJar(entry, descriptorPath, outputDir, overwrite)
+                entry.isFile && entry.extension == "jar" ->
+                    listedPaths += copyFromJar(entry, descriptorPath, outputDir, overwrite)
                 entry.isDirectory -> {
                     if (visitedDirs.add(entry)) {
-                        copyFromDirectory(entry, descriptorPath, outputDir, overwrite)
+                        listedPaths += copyFromDirectory(entry, descriptorPath, outputDir, overwrite)
                     }
                     // In a Gradle composite build, compile classpath entries for project
                     // dependencies are classes directories (e.g. build/classes/kotlin/main),
@@ -123,7 +127,7 @@ object KtoxLibrarySources {
                     // and also scan the sibling <build>/resources/<sourceSet> directory.
                     val sibling = siblingResourcesDir(entry)
                     if (sibling != null && sibling.isDirectory && visitedDirs.add(sibling)) {
-                        copyFromDirectory(sibling, descriptorPath, outputDir, overwrite)
+                        listedPaths += copyFromDirectory(sibling, descriptorPath, outputDir, overwrite)
                     }
                     // In a composite build the processed resources (build/resources/main)
                     // may not exist because processResources only runs when the JAR is
@@ -131,11 +135,12 @@ object KtoxLibrarySources {
                     // build/generated/<lang>-library-resources instead — scan that too.
                     val generated = siblingGeneratedLibResourcesDir(entry, languageType)
                     if (generated != null && generated.isDirectory && visitedDirs.add(generated)) {
-                        copyFromDirectory(generated, descriptorPath, outputDir, overwrite)
+                        listedPaths += copyFromDirectory(generated, descriptorPath, outputDir, overwrite)
                     }
                 }
             }
         }
+        return listedPaths
     }
 
     /**
@@ -219,14 +224,16 @@ object KtoxLibrarySources {
         descriptorPath: String,
         outputDir: File,
         overwrite: Boolean,
-    ) {
+    ): Set<String> {
+        val listed = mutableSetOf<String>()
         try {
             JarFile(jar).use { zipFile ->
-                val descriptorEntry = zipFile.getEntry(descriptorPath) ?: return
+                val descriptorEntry = zipFile.getEntry(descriptorPath) ?: return emptySet()
                 val props = java.util.Properties()
                 zipFile.getInputStream(descriptorEntry).use { props.load(it) }
                 for ((outputPath, resourcePath) in props) {
-                    val outFile = File(outputDir, outputPath as String)
+                    listed += outputPath as String
+                    val outFile = File(outputDir, outputPath)
                     if (!overwrite && outFile.exists()) continue
                     val resourceEntry = zipFile.getEntry(resourcePath as String) ?: continue
                     outFile.parentFile?.mkdirs()
@@ -240,6 +247,7 @@ object KtoxLibrarySources {
         } catch (_: java.io.IOException) {
             // I/O failures reading a single JAR should not abort the overall build.
         }
+        return listed
     }
 
     private fun copyFromDirectory(
@@ -247,14 +255,16 @@ object KtoxLibrarySources {
         descriptorPath: String,
         outputDir: File,
         overwrite: Boolean,
-    ) {
+    ): Set<String> {
         val descriptorFile = File(dir, descriptorPath)
-        if (!descriptorFile.exists()) return
+        if (!descriptorFile.exists()) return emptySet()
+        val listed = mutableSetOf<String>()
         val props = java.util.Properties()
         try {
             descriptorFile.inputStream().use { props.load(it) }
             for ((outputPath, resourcePath) in props) {
-                val outFile = File(outputDir, outputPath as String)
+                listed += outputPath as String
+                val outFile = File(outputDir, outputPath)
                 if (!overwrite && outFile.exists()) continue
                 val src = File(dir, resourcePath as String)
                 if (!src.exists()) continue
@@ -264,6 +274,7 @@ object KtoxLibrarySources {
         } catch (_: java.io.IOException) {
             // I/O failures reading a classpath directory should not abort the overall build.
         }
+        return listed
     }
 
     /**

@@ -112,6 +112,17 @@ object KtoxTranspileRunner {
          */
         val failOnUnsupported: Boolean = true,
         /**
+         * File-level marker annotations that EXCLUDE a file from transpilation (build-time
+         * data files, e.g. `@file:KvSource`). Enforced here in the runner so every language
+         * gets the same behavior, and so the ORPHAN SWEEP knows the file has no output.
+         */
+        val excludeFileAnnotations: Set<String> = emptySet(),
+        /**
+         * Output-relative paths (forward slashes) the orphan sweep must never delete —
+         * files other tooling legitimately generates into the output directory.
+         */
+        val preserveOutputs: Set<String> = emptySet(),
+        /**
          * Language-specific companion-library detector.  Called with the full set of
          * parsed [KtFile] objects when [copyKtoxLib] is `true`; should return the base
          * names (without extension) of any companion stdlib files that are needed by the
@@ -191,8 +202,10 @@ object KtoxTranspileRunner {
             // On full builds, always overwrite so an updated lib is deployed;
             // on incremental builds, copy only when the file is absent (e.g. first
             // use of sequenceOf after a previous build that did not need it).
+            val runtimeLibNames = mutableSetOf<String>()
             if (params.copyKtoxLib) {
                 val neededLibs = params.detectCompanionLibs(parsedFiles.values)
+                runtimeLibNames += neededLibs
                 val ext = params.outputFileExtension
                 for (lib in neededLibs) {
                     // On full builds always overwrite so an updated lib is deployed;
@@ -207,12 +220,13 @@ object KtoxTranspileRunner {
             // every build; on incremental runs, existing files are preserved so only
             // files that are absent (e.g. a newly added dependency or partially cleaned
             // output) are extracted.
-            KtoxLibrarySources.copyFromJars(
-                languageType,
-                params.classpath,
-                outDir,
-                overwrite = !params.incremental,
-            )
+            val extractedLibraryPaths =
+                KtoxLibrarySources.copyFromJars(
+                    languageType,
+                    params.classpath,
+                    outDir,
+                    overwrite = !params.incremental,
+                )
 
             // Step 2 — @KtoxLibrarySource annotation handling.
             // Scans every parsed KtFile for @KtoxLibrarySource annotations:
@@ -249,13 +263,24 @@ object KtoxTranspileRunner {
             // When the filter list is non-empty, only files whose declared package
             // starts with one of the listed prefixes are passed to doTranspile.
             // This is identical across all languages so it belongs here in the runner.
-            val filteredFilesToProcess: Set<File> =
+            val packageFiltered: Set<File> =
                 if (params.includePackages.isEmpty()) {
                     filesToProcess
                 } else {
                     filesToProcess.filterTo(mutableSetOf()) { file ->
                         val pkg = parsedFiles[file]?.packageFqName?.asString() ?: ""
                         params.includePackages.any { pkg.startsWith(it) }
+                    }
+                }
+            // Step 2.7 — excludeFileAnnotations filter (language-agnostic, so it lives here):
+            // a file whose header carries a configured marker annotation is build-time DATA,
+            // not runtime code — no output is generated for it.
+            val filteredFilesToProcess: Set<File> =
+                if (params.excludeFileAnnotations.isEmpty()) {
+                    packageFiltered
+                } else {
+                    packageFiltered.filterTo(mutableSetOf()) { file ->
+                        !isExcludedByFileAnnotation(parsedFiles[file], params.excludeFileAnnotations)
                     }
                 }
 
@@ -274,6 +299,7 @@ object KtoxTranspileRunner {
             if (params.copyKtoxLib) {
                 val ext = params.outputFileExtension
                 for (lib in params.detectDeployedLibs(outDir)) {
+                    runtimeLibNames += lib
                     copyRuntimeLib(lib, ext, outDir, overwrite = false)
                 }
             }
@@ -299,10 +325,84 @@ object KtoxTranspileRunner {
                 val fqnIndex = buildLibraryFqnIndex(parsedFiles, allLibraryPaths, params)
                 generateLibraryResources(outDir, allLibraryPaths, languageType, params.libResDir, fqnIndex)
             }
+
+            // Step 5 — Orphan sweep (the accuracy guarantee).
+            // Every step that legitimately writes *.<ext> into outDir has run; any remaining
+            // *.<ext> nothing accounts for is a STALE artifact — a deleted/renamed source, a
+            // branch switch, an annotation newly excluding a file. Step 2.5 handles the cases
+            // Gradle REPORTS; this sweep guarantees the rest, every single run. Deploy tasks
+            // use Sync semantics, so a clean output dir guarantees a clean live addon.
+            val keep = mutableSetOf<String>()
+            val ext = params.outputFileExtension
+            if (params.copyKtoxLib) keep += "ktox-lib.$ext"
+            keep += runtimeLibNames.map { "$it.$ext" }
+            keep += extractedLibraryPaths
+            keep += explicitLibraryPaths
+            keep += params.preserveOutputs
+            // Sources that WOULD emit on a full build (independent of this run's incremental
+            // subset): everything else with the extension is stale.
+            for ((file, ktFile) in parsedFiles) {
+                val libSources = ktFile.ktoxLibrarySources()
+                val excludedByLanguage =
+                    libSources.isNotEmpty() && libSources.none { it.first == languageType.id }
+                val explicitLibrary = libSources.any { it.first == languageType.id && it.second.isNotEmpty() }
+                if (excludedByLanguage || explicitLibrary) continue
+                if (params.includePackages.isNotEmpty() &&
+                    params.includePackages.none { ktFile.packageFqName.asString().startsWith(it) }
+                ) {
+                    continue
+                }
+                if (isExcludedByFileAnnotation(ktFile, params.excludeFileAnnotations)) continue
+                keep += relativeOutputPath(file, params)
+            }
+            sweepStaleOutputs(outDir, ext, keep)
         }
     }
 
     // ── Private helpers ───────────────────────────────────────────────────────
+
+    /** Whether [ktFile]'s header carries any of the configured exclusion marker annotations. */
+    fun isExcludedByFileAnnotation(
+        ktFile: KtFile?,
+        excludeFileAnnotations: Set<String>,
+    ): Boolean =
+        excludeFileAnnotations.isNotEmpty() &&
+            ktFile
+                ?.fileAnnotationList
+                ?.annotationEntries
+                ?.any { it.shortName?.asString() in excludeFileAnnotations } == true
+
+    /**
+     * Deletes every `*.[ext]` under [outDir] whose output-relative path (forward slashes) is
+     * not in [keepRelativePaths], then removes emptied directories. The accuracy backbone of
+     * both the build tasks and the dev watch sessions: after a full accounting of everything
+     * that legitimately exists, whatever remains is stale and must go.
+     */
+    fun sweepStaleOutputs(
+        outDir: File,
+        ext: String,
+        keepRelativePaths: Set<String>,
+    ) {
+        if (!outDir.isDirectory) return
+        val keep = keepRelativePaths.map { it.replace('\\', '/') }.toSet()
+        outDir
+            .walkTopDown()
+            .filter { it.isFile && it.extension == ext }
+            .forEach { file ->
+                val rel = file.relativeTo(outDir).path.replace('\\', '/')
+                if (rel !in keep) {
+                    if (file.delete()) {
+                        logger.lifecycle("[ktox] pruned stale output: $rel")
+                    } else {
+                        logger.warn("[ktox] failed to prune stale output: $rel")
+                    }
+                }
+            }
+        outDir
+            .walkBottomUp()
+            .filter { it.isDirectory && it != outDir }
+            .forEach { dir -> if (dir.listFiles()?.isEmpty() == true) dir.delete() }
+    }
 
     /**
      * Copies the bundled runtime lib `[lib].[ext]` from the worker classloader into
