@@ -71,6 +71,13 @@ println(js)
 | `outputDirectory` | Directory where the generated `.js` files will be written. | `build/generated/js[-v8]` |
 | `failOnKotlinErrors` | Whether to wait for `compileKotlin` and fail if there are errors. | `true` |
 
+## Gradle Tasks
+
+| Task | Description | Group |
+| :--- | :--- | :--- |
+| `transpileKotlinToJs` / `transpileKotlinToV8Js` | Transpiles Kotlin sources to JavaScript. Wired into `assemble`. | `build` |
+| `checkJsOutput` | Syntax-checks every emitted `.js` with `node --check` (skips when `node` is not on the PATH). Wired into `check`. | `verification` |
+
 ## Targets
 
 ### ES6 Modules (Default)
