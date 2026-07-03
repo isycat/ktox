@@ -51,6 +51,11 @@ kotlinToLua {
     // Package prefixes that should NOT generate require() calls (e.g. game APIs).
     skipRequirePackages = setOf("com.example.game.api.", "native.")
 
+    // File-level marker annotations that EXCLUDE a file from transpilation.
+    // A file whose header carries any of these (e.g. `@file:KvSource`) is treated as
+    // build-time DATA consumed by other tooling, not code - no .lua is generated for it.
+    excludeFileAnnotations = setOf("KvSource")
+
     // Copies `ktox-lib.lua` runtime to the output directory. Defaults to true.
     copyKtoxLib = true
 
