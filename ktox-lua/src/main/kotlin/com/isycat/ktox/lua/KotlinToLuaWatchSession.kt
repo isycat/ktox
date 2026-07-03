@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua
 
 import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler
@@ -37,6 +38,8 @@ class KotlinToLuaWatchSession(
     private val outDir: File,
     private val copyKtoxLib: Boolean = true,
     private val excludeFileAnnotations: Set<String> = emptySet(),
+    /** Output-relative paths the ORPHAN SWEEP must never delete (other tooling's generated files). */
+    private val preserveOutputs: Set<String> = emptySet(),
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
@@ -88,15 +91,20 @@ class KotlinToLuaWatchSession(
 
         symbolIndex = buildIndexFromCache()
 
+        val runtimeLibNames = mutableSetOf<String>()
         if (copyKtoxLib) {
             copyResource("ktox-lib.lua")
-            for (lib in transpiler.detectStdlibLibs(allFiles)) copyResource("$lib.lua")
+            for (lib in transpiler.detectStdlibLibs(allFiles)) {
+                runtimeLibNames += lib
+                copyResource("$lib.lua")
+            }
         }
 
         // Runner step 1 — extract target-language library sources bundled in dependency JARs
         // (those carrying a META-INF/ktox-lua-library.properties descriptor), e.g. a library's
         // onGameEvent. Without this the global is undefined in dev builds.
-        KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpathFiles, outDir, overwrite = true)
+        val extractedLibraryPaths =
+            KtoxLibrarySources.copyFromJars(LanguageType.LUA, classpathFiles, outDir, overwrite = true)
 
         for (f in allFiles) transpileFile(f)
 
@@ -105,9 +113,25 @@ class KotlinToLuaWatchSession(
         // detectStdlibLibs scan above wouldn't see.
         if (copyKtoxLib) {
             for (lib in KotlinToLuaTranspiler.detectDeployedRuntimeLibs(outDir)) {
+                runtimeLibNames += lib
                 if (!File(outDir, "$lib.lua").exists()) copyResource("$lib.lua")
             }
         }
+
+        // Runner step 5 — orphan sweep (the accuracy guarantee, identical to the full build):
+        // any *.lua nothing above accounts for is a stale artifact of a deleted/renamed source
+        // or an earlier session/build state, and must go before it reaches the live addon.
+        val keep = mutableSetOf<String>()
+        if (copyKtoxLib) keep += "ktox-lib.lua"
+        keep += runtimeLibNames.map { "$it.lua" }
+        keep += extractedLibraryPaths
+        keep += preserveOutputs
+        for (f in allFiles) {
+            val ktFile = fileCache[f.absolutePath]?.second ?: continue
+            if (KtoxTranspileRunner.isExcludedByFileAnnotation(ktFile, excludeFileAnnotations)) continue
+            keep += resolveRelativePath(f).removeSuffix(".kt") + ".lua"
+        }
+        KtoxTranspileRunner.sweepStaleOutputs(outDir, "lua", keep)
     }
 
     /**
@@ -217,9 +241,13 @@ class KotlinToLuaWatchSession(
                 )
             }
 
+            val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
+            if (result.content.isBlank() && outFile.exists()) {
+                // The source now emits nothing - its previous output is stale.
+                outFile.delete()
+            }
             if (result.content.isNotBlank()) {
                 val tWrite = System.currentTimeMillis()
-                val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(result.content)
                 if (detailedPerformanceLogging) {

@@ -33,11 +33,6 @@ interface TranspileLuaWorkParameters : KtoxTranspileWorkParameters {
      */
     val emitLuaLsAnnotations: Property<Boolean>
 
-    /**
-     * SIMPLE names of file-level annotations whose files are excluded from transpilation
-     * (build-time data files a consumer's tooling reads from the compiled classes).
-     */
-    val excludeFileAnnotations: SetProperty<String>
 
     /**
      * Target Lua language version, selecting how integer bitwise operators are emitted

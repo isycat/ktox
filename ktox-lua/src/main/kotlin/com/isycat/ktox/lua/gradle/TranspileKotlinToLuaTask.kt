@@ -106,6 +106,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.writeMappingsYaml.set(writeMappingsYaml)
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)
             p.excludeFileAnnotations.set(excludeFileAnnotations)
+            p.preserveOutputs.set(preserveOutputs)
             p.luaVersion.set(luaVersion)
         }
     }

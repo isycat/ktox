@@ -86,11 +86,14 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                                 symbolIndex,
                                 allParsedList,
                             )
+                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                        val outFile = File(outDir, jsRelative)
                         if (result.content.isNotBlank()) {
-                            val jsRelative = relativePath.removeSuffix(".kt") + ".js"
-                            val outFile = File(outDir, jsRelative)
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
+                        } else if (outFile.exists()) {
+                            // The source now emits nothing - its previous output is stale.
+                            outFile.delete()
                         }
                     } catch (e: KtoxUnsupportedException) {
                         throw e
