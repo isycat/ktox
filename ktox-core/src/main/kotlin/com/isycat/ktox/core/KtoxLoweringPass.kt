@@ -966,6 +966,9 @@ class KtoxLoweringPass(
         source: String,
     ) {
         if (source.isEmpty() || !source.first().isUpperCase()) return
+        // A class declared ANYWHERE in the source set IS emitted (e.g. a `:shared` module both on the
+        // compile classpath as a jar AND transpiled into the program) — ordinary construction wins.
+        if (resolution.resolveSymbols(source).any { it is KtClassOrObject }) return
         val fqn = resolveFqn(source, call.containingKtFile) ?: return
         if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
         val cls = forName(fqn) ?: return
