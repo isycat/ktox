@@ -95,6 +95,20 @@ class JsIrShapeParityTest {
     }
 
     @Test
+    fun `coerceIn bounds with internal commas stay intact`() {
+        // A bound containing a call with its own commas (nested .toInt() emits parseInt(x, 10))
+        // must never be comma-SPLIT into fragments (this emitted unparseable JS).
+        val js =
+            transpile(
+                """
+                fun clampDeg(fraction: Double, full: Double): Int = (fraction * full).toInt().coerceIn(1, full.toInt())
+                """.trimIndent(),
+            )
+        assertTrue(js.contains("parseInt(full, 10))"), "the upper bound keeps its full expression:\n$js")
+        assertFalse(js.contains("parseInt(full);"), "no truncated fragment:\n$js")
+    }
+
+    @Test
     fun `complex receivers of compounds evaluate once via the hoisted local`() {
         val js =
             transpile(
