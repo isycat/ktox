@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
+import com.isycat.ktox.lua.LuaOutputChecker
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
@@ -8,8 +9,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
-import org.luaj.vm2.LuaError
-import org.luaj.vm2.lib.jse.JsePlatform
 
 /**
  * Compile-checks EVERY `.lua` file in the output directory (transpiled files AND copied runtime
@@ -34,7 +33,6 @@ abstract class CheckLuaOutputTask : DefaultTask() {
             logger.info("[ktox] checkLuaOutput: no output directory at $dir — nothing to check")
             return
         }
-        val globals = JsePlatform.standardGlobals()
         val failures = mutableListOf<String>()
         var checked = 0
         dir
@@ -42,11 +40,9 @@ abstract class CheckLuaOutputTask : DefaultTask() {
             .filter { it.isFile && it.extension == "lua" }
             .forEach { file ->
                 checked++
-                try {
-                    // Compile only — the chunk is never called, so requires/globals don't resolve.
-                    globals.load(file.readText(), "@${file.relativeTo(dir).path}")
-                } catch (e: LuaError) {
-                    failures += "${file.relativeTo(dir).path}: ${e.message?.lineSequence()?.firstOrNull()}"
+                // Compile only — the chunk is never called, so requires/globals don't resolve.
+                LuaOutputChecker.checkFile(file)?.let { error ->
+                    failures += "${file.relativeTo(dir).path}: $error"
                 }
             }
         if (failures.isNotEmpty()) {
