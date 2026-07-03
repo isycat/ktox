@@ -1091,6 +1091,18 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
     ): String {
+        // Individual-argument transpile for lowerings that place args in distinct slots. NEVER
+        // split the joined `args` string on commas - an argument containing a call with its own
+        // commas (e.g. `parseInt(x, 10)` from a nested .toInt()) shatters into fragments.
+        fun argAt(
+            index: Int,
+            fallback: String,
+        ): String =
+            call.valueArguments
+                .getOrNull(index)
+                ?.getArgumentExpression()
+                ?.let { asExpression(it, context) }
+                ?: fallback
         val trailingLambda =
             call.lambdaArguments.firstOrNull()?.getLambdaExpression()
                 ?: call.valueArguments
@@ -1377,11 +1389,7 @@ class JsExpressionTranspiler(
             }
 
             "getOrDefault" -> {
-                "$receiver.get(${
-                    args.split(
-                        ", ",
-                    ).getOrElse(0) { "" }
-                }) ?? ${args.split(", ").getOrElse(1) { "null" }}"
+                "$receiver.get(${argAt(0, "")}) ?? ${argAt(1, "null")}"
             }
 
             "put" -> {
@@ -1475,8 +1483,7 @@ class JsExpressionTranspiler(
             }
 
             "coerceIn" -> {
-                val (min, max) = args.split(", ").let { it.getOrElse(0) { "0" } to it.getOrElse(1) { "0" } }
-                "Math.min(Math.max($receiver, $min), $max)"
+                "Math.min(Math.max($receiver, ${argAt(0, "0")}), ${argAt(1, "0")})"
             }
 
             "coerceAtMost" -> {
