@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.gradle
 
+import com.isycat.ktox.js.JsOutputChecker
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
@@ -8,7 +9,6 @@ import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
 import org.gradle.work.DisableCachingByDefault
-import java.util.concurrent.TimeUnit
 
 /**
  * Syntax-checks EVERY `.js` file in the output directory with `node --check` (parse only, nothing
@@ -35,7 +35,7 @@ abstract class CheckJsOutputTask : DefaultTask() {
             logger.info("[ktox] checkJsOutput: no output directory at $dir — nothing to check")
             return
         }
-        if (!nodeAvailable()) {
+        if (!JsOutputChecker.nodeAvailable) {
             logger.info("[ktox] checkJsOutput: no `node` on PATH — skipping the emitted-JS syntax check")
             return
         }
@@ -46,21 +46,8 @@ abstract class CheckJsOutputTask : DefaultTask() {
             .filter { it.isFile && it.extension == "js" }
             .forEach { file ->
                 checked++
-                val proc =
-                    ProcessBuilder("node", "--check", file.absolutePath)
-                        .redirectErrorStream(true)
-                        .start()
-                val output = proc.inputStream.bufferedReader().readText()
-                if (!proc.waitFor(30, TimeUnit.SECONDS)) {
-                    proc.destroyForcibly()
-                    failures += "${file.relativeTo(dir).path}: node --check timed out"
-                } else if (proc.exitValue() != 0) {
-                    val firstError =
-                        output
-                            .lineSequence()
-                            .firstOrNull { it.contains("Error") }
-                            ?: output.lineSequence().firstOrNull().orEmpty()
-                    failures += "${file.relativeTo(dir).path}: $firstError"
+                JsOutputChecker.checkFile(file)?.let { error ->
+                    failures += "${file.relativeTo(dir).path}: $error"
                 }
             }
         if (failures.isNotEmpty()) {
@@ -71,11 +58,4 @@ abstract class CheckJsOutputTask : DefaultTask() {
         }
         logger.lifecycle("[ktox] checkJsOutput: $checked JS file(s) parse clean")
     }
-
-    private fun nodeAvailable(): Boolean =
-        runCatching {
-            val probe = ProcessBuilder("node", "--version").redirectErrorStream(true).start()
-            probe.inputStream.bufferedReader().readText()
-            probe.waitFor(10, TimeUnit.SECONDS) && probe.exitValue() == 0
-        }.getOrDefault(false)
 }
