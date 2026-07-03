@@ -35,6 +35,50 @@ fun kotlinFunction(x: Int)
 
 Calls to `kotlinFunction(42)` will transpile to `externalFunction(42)`.
 
+Where the annotation sits decides the emitted SHAPE:
+
+- **`@get:NativeName` / `@set:NativeName` on a property** — reads and writes become native METHOD
+  CALLS: `unit.health += 50` → `unit.SetHealth(unit.GetHealth() + 50)`.
+- **A bare `@NativeName` on a property** — a FIELD rename (reads and writes stay property
+  accesses); a dotted name (`@NativeName("style.clip")`) renames onto a nested path. Mixing get/set
+  and bare is fine — each side resolves independently.
+
+Resolution is receiver-type-aware: the annotation is looked up on the RECEIVER's type (source or
+compiled jar, following supertypes), so two types can map the same Kotlin name to different native
+names, and a plain `data class` field never borrows an unrelated type's accessor.
+
+### External data classes
+
+Constructing a `data class` that exists ONLY in a types jar (no transpiled output — e.g. an engine
+event payload) emits an object literal, because the class never exists in the generated program:
+
+```kotlin
+send(LinkPayload(link = "item_blink", nav = true, shop = 1))
+```
+
+```javascript
+send({ link: "item_blink", nav: true, shop: 1 });
+```
+
+Data classes that ARE part of the program (your own modules, shared modules) construct normally
+with `new`.
+
+### Value classes
+
+A `@JvmInline value class` is an identity at runtime — construction and `.value` reads vanish:
+
+```kotlin
+@JvmInline value class PanelID(val value: Int)
+
+val id = PanelID(3)
+val raw = id.value
+```
+
+```javascript
+const id = 3;
+const raw = id;
+```
+
 ### @ReplaceReferencesWithLiteral
 
 This annotation suppresses the declaration of a Kotlin property and replaces all references to it with a literal string. This is useful for mapping to global object paths.
