@@ -41,8 +41,20 @@ class V8JsPlugin : Plugin<Project> {
             KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)
         }
 
+        project.tasks.register("checkJsOutput", com.isycat.ktox.js.gradle.CheckJsOutputTask::class.java) { task ->
+            task.jsDirectory.convention(extension.outputDirectory)
+            task.dependsOn("transpileKotlinToV8Js")
+            task.description = "Syntax-checks every emitted .js file with node --check (skips without node)."
+            task.group = "verification"
+        }
+
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
             assemble.dependsOn("transpileKotlinToV8Js")
+        }
+
+        // Emitted-output syntax check rides the check lifecycle (best-effort: skips without node).
+        project.tasks.matching { it.name == "check" }.configureEach { check ->
+            check.dependsOn("checkJsOutput")
         }
 
         KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToV8Js")
