@@ -51,4 +51,30 @@ class LuaExternalDataLiteralTest {
         assertTrue(lua.contains("{ shop = 2, link = \"y\", nav = false }"), "named args must keep their keys:\n$lua")
         assertFalse(lua.contains("LinkPayload:new"), "the class must never be constructed:\n$lua")
     }
+
+    @Test
+    fun `an index-known classpath class constructs normally`() {
+        // A sibling module's jar bundles its transpiled output; the symbol index knows the FQN, so
+        // the class IS in the program and ordinary construction stands.
+        val file = File(tempDir, "Indexed.kt")
+        file.writeText(
+            """
+            import com.isycat.ktox.lua.fixtures.LinkPayload
+
+            fun fire(send: (Any) -> Unit) {
+                send(LinkPayload("item_x", true, 1))
+            }
+            """.trimIndent(),
+        )
+        val lua =
+            transpiler.transpile(
+                file,
+                symbolIndex = mapOf("com.isycat.ktox.lua.fixtures.LinkPayload" to "fixtures/LinkPayload"),
+                allSourceFiles = listOf(file),
+            )
+        assertTrue(
+            lua.contains("LinkPayload:new(\"item_x\", true, 1)"),
+            "index-known classes must construct normally:\n$lua",
+        )
+    }
 }

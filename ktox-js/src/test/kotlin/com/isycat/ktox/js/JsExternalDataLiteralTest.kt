@@ -55,6 +55,38 @@ class JsExternalDataLiteralTest {
     }
 
     @Test
+    fun `an index-known classpath class constructs normally`() {
+        // A sibling module's jar bundles its transpiled output; the symbol index knows the FQN, so
+        // the class IS in the program and ordinary construction stands.
+        val tempDir = Files.createTempDirectory("ktox-js-ext-data-indexed").toFile()
+        try {
+            val file =
+                File(tempDir, "Indexed.kt").apply {
+                    writeText(
+                        """
+                        import com.isycat.ktox.js.fixtures.LinkPayload
+
+                        fun fire(send: (Any) -> Unit) {
+                            send(LinkPayload("item_x", true, 1))
+                        }
+                        """.trimIndent(),
+                    )
+                }
+            val js =
+                KotlinToJsTranspiler(useV8 = true).use {
+                    it.transpile(
+                        file,
+                        symbolIndex = mapOf("com.isycat.ktox.js.fixtures.LinkPayload" to "fixtures/LinkPayload"),
+                        allSourceFiles = listOf(file),
+                    )
+                }
+            assertTrue(js.contains("new LinkPayload(\"item_x\", true, 1)"), "index-known classes construct normally:\n$js")
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `source-defined data classes keep ordinary constructor emission`() {
         val js =
             transpile(

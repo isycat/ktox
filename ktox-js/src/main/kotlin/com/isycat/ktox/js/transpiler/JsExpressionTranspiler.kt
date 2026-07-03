@@ -1670,16 +1670,21 @@ class JsExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        // A classpath-only data class never exists in the emitted program (`new X` would throw a
-        // ReferenceError) — core classified the construction, so it renders as an object literal.
-        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { keys ->
-            val values =
-                e.valueArguments.mapNotNull { arg ->
-                    arg.getArgumentExpression()?.let { asExpression(it, context) }
-                }
-            return keys
-                .zip(values)
-                .joinToString(", ", "{ ", " }") { (key, value) -> "$key: $value" }
+        // A classpath data class with NO transpiled JS artifact (types-jar value shape) never
+        // exists in the emitted program (`new X` would throw a ReferenceError) — core classified
+        // the construction with per-argument keys, so it renders as an object literal. A class the
+        // symbol index KNOWS (e.g. a sibling module's jar bundling its transpiled output)
+        // constructs normally below.
+        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { info ->
+            if (!fileTranspiler.hasTranspiledSymbol(info.fqn)) {
+                val values =
+                    e.valueArguments.mapNotNull { arg ->
+                        arg.getArgumentExpression()?.let { asExpression(it, context) }
+                    }
+                return info.keys
+                    .zip(values)
+                    .joinToString(", ", "{ ", " }") { (key, value) -> "$key: $value" }
+            }
         }
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()

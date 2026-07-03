@@ -462,6 +462,13 @@ class LuaFileTranspiler(
      * is no Lua class to call). Library-source types (in the symbol index) DO have output, so they return
      * false.
      */
+    /**
+     * True when [fqn] has a transpiled Lua artifact in the program (its own module or a classpath
+     * jar bundling transpiled output) — such a class constructs normally; only index-unknown
+     * classpath data classes lower to table literals (see KtoxLoweringPass.EXTERNAL_DATA_LITERAL).
+     */
+    fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
+
     fun isSkipRequireType(simpleName: String): Boolean {
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
