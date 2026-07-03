@@ -77,6 +77,13 @@ open class JsFileTranspiler(
      */
     internal val extensionFunctions: Map<String, String> by lazy { collectExtensionFunctions() }
 
+    /**
+     * True when [fqn] has a transpiled JS artifact in the program (its own module or a classpath
+     * jar bundling transpiled output) — such a class constructs normally; only index-unknown
+     * classpath data classes lower to object literals (see KtoxLoweringPass.EXTERNAL_DATA_LITERAL).
+     */
+    fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
+
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
         for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {

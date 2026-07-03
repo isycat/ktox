@@ -1970,16 +1970,20 @@ class LuaExpressionTranspiler(
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
 
-        // A classpath-only data class never exists in the emitted program (`X:new` would crash) —
-        // core classified the construction with per-argument keys, so it renders as a table literal.
-        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { keys ->
-            val values =
-                e.valueArguments.mapNotNull { arg ->
-                    arg.getArgumentExpression()?.let { transpileExpression(it, context) }
-                }
-            return keys
-                .zip(values)
-                .joinToString(", ", "{ ", " }") { (key, value) -> "$key = $value" }
+        // A classpath data class with NO transpiled Lua artifact (types-jar value shape) never
+        // exists in the emitted program (`X:new` would crash) — core classified the construction
+        // with per-argument keys, so it renders as a table literal. A class the symbol index KNOWS
+        // (e.g. a sibling module's jar bundling its transpiled output) constructs normally below.
+        e.getUserData(KtoxLoweringPass.EXTERNAL_DATA_LITERAL)?.let { info ->
+            if (fileTranspiler?.hasTranspiledSymbol(info.fqn) != true) {
+                val values =
+                    e.valueArguments.mapNotNull { arg ->
+                        arg.getArgumentExpression()?.let { transpileExpression(it, context) }
+                    }
+                return info.keys
+                    .zip(values)
+                    .joinToString(", ", "{ ", " }") { (key, value) -> "$key = $value" }
+            }
         }
 
         // External engine "struct" types have no transpiled Lua class to `:new`,

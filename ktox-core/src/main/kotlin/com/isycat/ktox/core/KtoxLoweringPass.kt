@@ -152,13 +152,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
 
         /**
-         * CLASSIFICATION tag: a constructor call of a CLASSPATH-ONLY Kotlin data class (a typed value
-         * shape from a types jar, e.g. an engine-event payload) — no class definition ever reaches the
-         * emitted program, so `new X(...)` / `X:new(...)` would crash. Languages with dynamic object
-         * shapes render the call as a NATIVE LITERAL instead; the value is the argument list's literal
-         * key per argument, in argument order (named arguments already resolved to their param's key).
+         * CLASSIFICATION tag: a constructor call of a CLASSPATH Kotlin data class with no declaration
+         * in this source set (a typed value shape from a types jar, e.g. an engine-event payload).
+         * [ExternalDataLiteral.keys] holds the literal key per argument, in argument order (named
+         * arguments already resolved to their param's key). Whether the class reaches the emitted
+         * program is a LANGUAGE fact (each language's symbol index knows its transpiled artifacts):
+         * with no artifact, `new X(...)` / `X:new(...)` would crash, so dynamic-object languages
+         * render a native literal; with one (e.g. a `:shared` module jar bundling its transpiled
+         * output), ordinary construction stands.
          */
-        val EXTERNAL_DATA_LITERAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<List<String>> =
+        val EXTERNAL_DATA_LITERAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ExternalDataLiteral> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.externalDataLiteral")
 
         /** The Kotlin scope functions the lowering classifies. */
@@ -966,13 +969,14 @@ class KtoxLoweringPass(
         source: String,
     ) {
         if (source.isEmpty() || !source.first().isUpperCase()) return
-        // A class declared ANYWHERE in the source set IS emitted (e.g. a `:shared` module both on the
-        // compile classpath as a jar AND transpiled into the program) — ordinary construction wins.
+        // A class declared ANYWHERE in the source set IS emitted — ordinary construction wins.
         if (resolution.resolveSymbols(source).any { it is KtClassOrObject }) return
         val fqn = resolveFqn(source, call.containingKtFile) ?: return
         if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
         val cls = forName(fqn) ?: return
-        externalDataLiteralKeys(cls, call)?.let { call.putUserData(EXTERNAL_DATA_LITERAL, it) }
+        externalDataLiteralKeys(cls, call)?.let {
+            call.putUserData(EXTERNAL_DATA_LITERAL, ExternalDataLiteral(fqn, it))
+        }
     }
 
     /** Per-argument literal keys for [call] constructing data class [cls], or null when unmappable. */
@@ -1059,3 +1063,13 @@ class KtoxLoweringPass(
         calleeRef.replace(factory.createSimpleName(identifier))
     }
 }
+
+/**
+ * Payload of [KtoxLoweringPass.EXTERNAL_DATA_LITERAL]: the constructed class's [fqn] (for the
+ * language's own transpiled-artifact lookup) and the literal [keys], one per call argument in
+ * argument order.
+ */
+data class ExternalDataLiteral(
+    val fqn: String,
+    val keys: List<String>,
+)
