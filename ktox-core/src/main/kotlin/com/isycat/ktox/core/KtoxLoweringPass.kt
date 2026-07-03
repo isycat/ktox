@@ -429,9 +429,11 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Rewrites statement-position `recv.prop++` / `recv.prop--` (both accessors call-form) into
-     * `recv.SetProp(recv.GetProp() + 1)` / `- 1` — the shape the emission hook produced. Expression-
-     * position inc/dec (needs the pre/post value) stays on the hooks.
+     * Rewrites `recv.prop++` / `recv.prop--` on a property with at least one CALL-form accessor.
+     * Statement position: both-call synthesizes `recv.SetProp(recv.GetProp() + 1)` directly; a MIXED
+     * property (call + renamed field) re-expresses as `recv.prop OP= 1` for the compound matrix.
+     * Expression position (needs the pre/post value) pipes through a synthesized `let`, each side
+     * independently a call or a field. Pure-field properties keep the native shape (leaf rename).
      */
     private fun rewriteIncDec(
         unary: KtUnaryExpression,
@@ -450,9 +452,23 @@ class KtoxLoweringPass(
         val propName = selector.getReferencedName()
         val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
         val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
-        if (!setter.isFunctionCall || !getter.isFunctionCall) return null
+        // PURE-FIELD properties (both sides the same renamed/plain field) keep the native `++/--`
+        // shape — the read path's position-agnostic leaf rename covers them.
+        if (!setter.isFunctionCall && !getter.isFunctionCall) return null
         if (!isCleanIdentifier(setter.name) || !isCleanIdentifier(getter.name)) return null
-        if (isValueDiscarded(unary)) {
+        // MIXED property (one CALL side, one renamed-FIELD side) in STATEMENT position: re-express
+        // as `recv.prop OP= 1` and return it — the walker re-dispatches the replacement and the
+        // compound MATRIX owns the mixed shapes (evaluate-once receiver hoisting included).
+        if ((!setter.isFunctionCall || !getter.isFunctionCall) && isValueDiscarded(unary)) {
+            val skeleton = factory.createExpression("__ktox_l ${op}= 1") as KtBinaryExpression
+            val skeletonLhs = skeleton.left ?: return null
+            val lhsNode = lhs.node
+            unary.node.removeChild(lhsNode)
+            skeleton.node.replaceChild(skeletonLhs.node, lhsNode)
+            unary.parent.node.replaceChild(unary.node, skeleton.node)
+            return skeleton
+        }
+        if (setter.isFunctionCall && getter.isFunctionCall && isValueDiscarded(unary)) {
             // STATEMENT position: the value is discarded -> a plain get-op-set call. Complex
             // receivers hoist into a local first (evaluate-once; see hoistReceiver) when a block is
             // available to insert into; otherwise the hooks keep the shape.
@@ -485,11 +501,15 @@ class KtoxLoweringPass(
         // `this` receiver: it is mentioned twice (getter arg + setter call inside the lambda).
         if (receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
         val postfix = unary is org.jetbrains.kotlin.psi.KtPostfixExpression
+        // Each side is independently a CALL or a renamed FIELD (the mixed matrix, same as compounds).
+        val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
+        fun writeStmt(v: String) =
+            if (setter.isFunctionCall) "__ktox_r.${setter.name}($v)" else "__ktox_r.${setter.name} = $v"
         val text =
             if (postfix) {
-                "__ktox_g.${getter.name}().let { __ktox_old -> __ktox_r.${setter.name}(__ktox_old $op 1); __ktox_old }"
+                "$readPart.let { __ktox_old -> ${writeStmt("__ktox_old $op 1")}; __ktox_old }"
             } else {
-                "(__ktox_g.${getter.name}() $op 1).let { __ktox_new -> __ktox_r.${setter.name}(__ktox_new); __ktox_new }"
+                "($readPart $op 1).let { __ktox_new -> ${writeStmt("__ktox_new")}; __ktox_new }"
             }
         val skeleton = factory.createExpression(text) as KtDotQualifiedExpression
         // Getter side: the `let` receiver (postfix) or the parenthesized binary's left (prefix).
@@ -506,8 +526,16 @@ class KtoxLoweringPass(
         val letCall = skeleton.selectorExpression as? KtCallExpression ?: return null
         val lambda =
             letCall.lambdaArguments.firstOrNull()?.getLambdaExpression() ?: return null
+        val setterStmt = lambda.bodyExpression?.statements?.firstOrNull() ?: return null
         val setterQualified =
-            lambda.bodyExpression?.statements?.firstOrNull() as? KtDotQualifiedExpression ?: return null
+            (
+                if (setter.isFunctionCall) {
+                    setterStmt as? KtDotQualifiedExpression
+                } else {
+                    // Field-setter side: the statement is the assignment `__ktox_r.field = …`.
+                    (setterStmt as? KtBinaryExpression)?.left as? KtDotQualifiedExpression
+                }
+            ) ?: return null
         val receiverCopy = receiverExpr.copy()
         val receiverNode = receiverExpr.node
         lhs.node.removeChild(receiverNode)
@@ -788,6 +816,20 @@ class KtoxLoweringPass(
         // assignment LHS and keep the hooks there).
         if (!access.isFunctionCall && access.name != propName) {
             return rewriteFieldRename(e, selector, access.name, owner)
+        }
+        // MIXED property on a plain-`=` LHS (call GETTER + renamed-FIELD setter): the setter-call
+        // rewrite only handles call-form setters and the rename above keyed on the GETTER (a call),
+        // so the WRITE renames here, keyed on the SETTER resolution. Compounds and `++/--` never
+        // reach this shape — the matrix rewrites them before the walker descends to the LHS.
+        if (access.isFunctionCall) {
+            (e.parent as? KtBinaryExpression)?.let { bin ->
+                if (bin.left == e && bin.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ) {
+                    val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
+                    if (!setter.isFunctionCall && setter.name != propName) {
+                        return rewriteFieldRename(e, selector, setter.name, owner)
+                    }
+                }
+            }
         }
         // Write positions keep the emission hooks.
         (e.parent as? KtBinaryExpression)?.let { bin ->

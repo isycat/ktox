@@ -84,4 +84,55 @@ class LoweringRareShapeTest {
             "prefix ++ in value position must yield the NEW value:\n$lua",
         )
     }
+
+    @Test
+    fun `mixed properties handle plain writes and inc-dec through the same matrix`() {
+        val file =
+            File(tempDir, "Test.kt").apply {
+                writeText(
+                    """
+                    class Holder {
+                        @get:NativeName("GetMana")
+                        @NativeName("mana_field")
+                        var mixedA: Int = 0
+
+                        @set:NativeName("SetGold")
+                        @NativeName("gold_field")
+                        var mixedB: Int = 0
+                    }
+
+                    fun exercise(h: Holder): Int {
+                        h.mixedA = 9
+                        h.let { it.mixedA = 11 }
+                        h.mixedA++
+                        h.mixedB--
+                        val old = h.mixedA++
+                        return old
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(
+            lua.contains("h.mana_field = 9"),
+            "plain = write of a call-getter/field-setter property must rename the FIELD:\n$lua",
+        )
+        assertTrue(
+            lua.contains("it.mana_field = 11"),
+            "the same write through a scope-function `it` must rename too:\n$lua",
+        )
+        assertTrue(
+            lua.contains("h.mana_field = h:GetMana() + 1"),
+            "statement ++ on call-getter/field-setter must read the getter, write the field:\n$lua",
+        )
+        assertTrue(
+            lua.contains("h:SetGold(h.gold_field - 1)"),
+            "statement -- on field-getter/call-setter must read the field, call the setter:\n$lua",
+        )
+        assertTrue(
+            lua.contains("local old = ktox_let(h:GetMana(), function(__ktox_old)") &&
+                lua.contains("h.mana_field = __ktox_old + 1"),
+            "value-position ++ on a mixed property must run the let-shape with a field write:\n$lua",
+        )
+    }
 }
