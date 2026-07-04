@@ -184,6 +184,12 @@ class LuaExpressionTranspiler(
         // PSI walk uses the original Kotlin name to match the PSI tree, but the output
         // uses resolvedName (already @NativeName-resolved by core) so the emitted Lua
         // correctly refers to the native property name when an annotation is present.
+        // A companion-object member is emitted as `ClassName.member = …` (a static table
+        // field), so a bare reference inside a method must qualify with the CLASS name —
+        // `self.member` would read an instance field that does not exist (nil at runtime).
+        if (isBareCompanionMemberReference(expression, originalName)) {
+            return "${ownerClass?.name}.$resolvedName"
+        }
         if (isBareClassMemberReference(expression, originalName)) {
             return "$implicitReceiver.$resolvedName"
         }
@@ -306,6 +312,27 @@ class LuaExpressionTranspiler(
                     ?.filterIsInstance<KtProperty>()
                     ?.firstOrNull { !it.isLocal && it.name == name }
         if (memberDecl == null) return false
+        return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * Whether [name] is a member of [ownerClass]'s COMPANION object (not shadowed by a closer
+     * local). Companion members live on the class's own table (`ClassName.member`), not on
+     * instances — see the caller for the qualification difference.
+     */
+    private fun isBareCompanionMemberReference(
+        expression: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        val owner = ownerClass as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        val inCompanion =
+            owner.companionObjects.any { companion ->
+                companion.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.any { !it.isLocal && it.name == name } == true
+            }
+        if (!inCompanion) return false
         return !isShadowedByCloserLocal(expression, name)
     }
 
@@ -1864,6 +1891,15 @@ class LuaExpressionTranspiler(
             e.lambdaArguments.isEmpty()
         ) {
             return "ktox_math.${KotlinMetadata.SCALAR_MINMAX_FUNCTIONS[resolvedCallee]}($args)"
+        }
+
+        // Kotlin `repeat(n) { … }` — `repeat` is a Lua KEYWORD, so the generic bare-call
+        // emission was a load-time syntax error; route through the runtime helper (the arg
+        // list already renders `n, function(…) … end` correctly - only the callee was wrong).
+        if (calleeRef != null && resolvedCallee == "repeat" && e.isStdlibEligibleCall() &&
+            e.lambdaArguments.isNotEmpty()
+        ) {
+            return "ktox_repeat_n($args)"
         }
 
         // Kotlin stdlib function call (e.g. sqrt(x) from import kotlin.math.*).

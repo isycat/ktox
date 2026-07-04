@@ -225,6 +225,13 @@ end
 -- -------------------------------------------------------------------------
 
 -- forEach: calls fn(value) for each element.
+-- repeat(times) { it -> … }: Kotlin's top-level repeat - runs fn `times` times with the
+-- 0-based iteration index. (`repeat` itself is a Lua keyword, hence the helper name.)
+function ktox_repeat_n(times, fn)
+    for i = 0, times - 1 do
+        fn(i)
+    end
+end
 function ktox_forEach(t, fn)
     for i = 1, #t do fn(t[i]) end
 end

@@ -1633,6 +1633,12 @@ class JsExpressionTranspiler(
             return if (args.isEmpty()) "$receiver.$resolvedCallee()" else "$receiver.$resolvedCallee($args)"
         }
 
+        // Kotlin `repeat(n) { … }` — no such JS global exists, so the generic bare-call emission
+        // was a runtime ReferenceError; an inline IIFE loop keeps it self-contained (the arg list
+        // already renders `n, (it) => { … }` correctly - only the callee was wrong).
+        if (calleeName == "repeat" && e.isStdlibEligibleCall() && e.lambdaArguments.isNotEmpty()) {
+            return "((__n, __fn) => { for (let __i = 0; __i < __n; __i++) __fn(__i); })($args)"
+        }
         // Scalar minOf/maxOf(a, b, …) → Math.min/Math.max (both variadic). Auto-imported (no import to
         // key off), so mapped unconditionally for the top-level no-lambda form; the collection form
         // (`receiver.minOf { … }`) is a dot-qualified call handled elsewhere.
