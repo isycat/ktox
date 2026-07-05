@@ -140,6 +140,11 @@ class JsExpressionTranspiler(
         if (isBareOwnerMemberReference(expression, expression.getReferencedName())) {
             return "this.$resolvedName"
         }
+        // A bare reference to a COMPANION member is emitted as a `static` class field, so it must be
+        // qualified `ClassName.member` — a bare identifier would be a ReferenceError at runtime.
+        if (isBareCompanionMemberReference(expression, expression.getReferencedName())) {
+            return "${getOwnerClass()?.name}.$resolvedName"
+        }
         return resolvedName
     }
 
@@ -185,7 +190,41 @@ class JsExpressionTranspiler(
                 ?.valueParameters
                 ?.any { it.hasValOrVar() && it.name == name } == true
         if (!isBodyProperty && !isConstructorProperty) return false
-        // Walk up the PSI tree checking for closer bindings of [name].
+        return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * A bare reference to a property of the enclosing class's COMPANION object (e.g. a `const val`).
+     * The companion member is emitted as a `static` class field, so it must be qualified
+     * `ClassName.member` — a bare identifier is a ReferenceError at runtime. Not shadowed by a closer
+     * local binding.
+     */
+    private fun isBareCompanionMemberReference(
+        expression: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        val owner = getOwnerClass() as? KtClass ?: return false
+        val inCompanion =
+            owner.companionObjects.any { companion ->
+                companion.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.any { !it.isLocal && it.name == name } == true
+            }
+        if (!inCompanion) return false
+        return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * Whether a binding of [name] (local `val`/`var`, destructuring entry, function/lambda parameter,
+     * local function, loop variable, or catch parameter) appears between [expression] and the
+     * enclosing owner class — meaning the reference resolves to that closer local, not to a member.
+     */
+    private fun isShadowedByCloserLocal(
+        expression: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        val owner = getOwnerClass()
         var current: PsiElement? = expression.parent
         while (current != null && current !== owner) {
             when (current) {
@@ -197,32 +236,24 @@ class JsExpressionTranspiler(
                         if (stmt is KtProperty && stmt.name == name &&
                             !stmt.textRange.contains(expression.textOffset)
                         ) {
-                            return false
+                            return true
                         }
-                        if (stmt is KtNamedFunction && stmt.name == name) return false
-                        if (stmt is KtDestructuringDeclaration) {
-                            if (stmt.entries.any { it.name == name }) return false
-                        }
+                        if (stmt is KtNamedFunction && stmt.name == name) return true
+                        if (stmt is KtDestructuringDeclaration && stmt.entries.any { it.name == name }) return true
                     }
                 }
-                is KtNamedFunction -> {
-                    if (current.valueParameters.any { it.name == name }) return false
-                }
-                is KtFunctionLiteral -> {
-                    if (current.valueParameters.any { it.name == name }) return false
-                }
+                is KtNamedFunction -> if (current.valueParameters.any { it.name == name }) return true
+                is KtFunctionLiteral -> if (current.valueParameters.any { it.name == name }) return true
                 is KtForExpression -> {
                     val loop = current.loopParameter
-                    if (loop?.name == name) return false
-                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return false
+                    if (loop?.name == name) return true
+                    if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return true
                 }
-                is KtCatchClause -> {
-                    if (current.catchParameter?.name == name) return false
-                }
+                is KtCatchClause -> if (current.catchParameter?.name == name) return true
             }
             current = current.parent
         }
-        return true
+        return false
     }
 
 
