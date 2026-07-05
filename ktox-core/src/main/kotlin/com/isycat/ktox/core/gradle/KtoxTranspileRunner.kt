@@ -305,13 +305,23 @@ object KtoxTranspileRunner {
             }
 
             // Step 4 — Library descriptor generation.
-            // When treatAllAsLibrarySource is true (shared modules), every file that
-            // was actually transpiled (filteredFilesToProcess) becomes a library source
-            // automatically — no @KtoxLibrarySource annotations needed.
+            // When treatAllAsLibrarySource is true (shared modules), EVERY eligible source
+            // becomes a library source automatically — computed over the FULL source set, never
+            // this run's incremental subset: an incremental run touching one file used to
+            // regenerate the descriptor with ONLY that file, silently truncating the library
+            // (consumers then extract — and orphan-sweep — against the truncated listing).
             // Otherwise, fall back to the annotation-based scan.
             val autoTranspilePaths =
                 if (params.treatAllAsLibrarySource) {
-                    filteredFilesToProcess.map { file -> relativeOutputPath(file, params) }
+                    parsedFiles.keys
+                        .filter { file ->
+                            val ktFile = parsedFiles.getValue(file)
+                            (
+                                params.includePackages.isEmpty() ||
+                                    params.includePackages.any { ktFile.packageFqName.asString().startsWith(it) }
+                            ) &&
+                                !isExcludedByFileAnnotation(ktFile, params.excludeFileAnnotations)
+                        }.map { file -> relativeOutputPath(file, params) }
                 } else {
                     parsedFiles
                         .filterValues { ktFile ->
