@@ -561,14 +561,23 @@ class LuaFileTranspiler(
         context: TranspilerContext,
     ): String = buildParamDefaults(func.valueParameters, context)
 
-    /** [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor). */
+    /**
+     * [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor).
+     *
+     * [emitVarargLocals] gathers a vararg parameter's tail as `local items = {...}`, which is correct
+     * only where the emitted signature actually ends in `...` (a function body). A constructor's
+     * `ClassName:new(...)` signature lists the vararg by NAME instead, so the ctor path passes
+     * `false` — emitting the `{...}` there would overwrite the real param with an empty table.
+     */
     internal fun buildParamDefaults(
         params: List<KtParameter>,
         context: TranspilerContext,
+        emitVarargLocals: Boolean = true,
     ): String {
         val lines = mutableListOf<String>()
         for (param in params) {
             if (param.isVarArg) {
+                if (!emitVarargLocals) continue
                 val name = param.name ?: continue
                 lines.add("local $name = {...}")
             } else {

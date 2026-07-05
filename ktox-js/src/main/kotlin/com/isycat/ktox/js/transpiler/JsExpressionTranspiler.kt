@@ -1821,16 +1821,23 @@ class JsExpressionTranspiler(
     ): String {
         // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named
         // argument that skips defaulted parameters (`Foo(a, name = x)`) stays in its declared
-        // slot — interior nulls become `undefined`, which triggers the JS default value.
+        // slot — INTERIOR nulls become `undefined`, which triggers the JS default value.
         val reordered =
             KtArgumentReorderer
                 .reorderArgumentsWithPlaceholders(call, fileTranspiler)
                 .toMutableList()
         val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
-        // A trailing null may be the trailing lambda's own slot; drop it, then drop any
-        // remaining trailing placeholders (omitted trailing defaults need no argument at all).
-        if (trailingLambda != null && reordered.lastOrNull() == null) reordered.removeLastOrNull()
-        while (reordered.lastOrNull() == null && reordered.isNotEmpty()) reordered.removeLastOrNull()
+        if (trailingLambda != null) {
+            // The trailing lambda is always the LAST parameter, so its placeholder slot is the final
+            // null; drop exactly that one and re-append the lambda below. Crucially, do NOT keep
+            // trimming: an interior omitted-default slot before the lambda must survive as
+            // `undefined`, or the lambda would collapse into that slot (`foo(0) {}` with a defaulted
+            // middle param -> `foo(0, undefined, block)`, never `foo(0, block)`).
+            if (reordered.lastOrNull() == null) reordered.removeLastOrNull()
+        } else {
+            // No lambda: omitted TRAILING defaults need no argument at all (JS applies the default).
+            while (reordered.lastOrNull() == null && reordered.isNotEmpty()) reordered.removeLastOrNull()
+        }
         val allArgExprs =
             buildList {
                 for (expr in reordered) {
