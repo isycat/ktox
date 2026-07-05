@@ -294,6 +294,8 @@ class CppFileTranspiler(
                 } else {
                     mapType(rawType)
                 }
+            // Known limitation (docs/known-limitations.md): raw Kotlin default text — a non-C++-literal
+            // default, or one that references another parameter (`b: Int = a * 2`), is ill-formed C++.
             val default = param.defaultValue?.text?.let { " = $it" } ?: ""
             "$type $name$default"
         }

@@ -105,6 +105,8 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         val params =
             func.valueParameters.joinToString(", ") { param ->
                 val name = param.name ?: "_"
+                // Known limitation (docs/known-limitations.md): this is the raw Kotlin default text, so
+                // a non-JS-literal default (e.g. `listOf(1, 2)`) emits an undefined reference.
                 val default = param.defaultValue?.text?.let { " = $it" } ?: ""
                 "$name$default"
             }

@@ -64,6 +64,8 @@ object JsClassTranspiler : KtClassTranspiler {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
+                    // Known limitation (docs/known-limitations.md): raw Kotlin default text; a
+                    // non-JS-literal default emits an undefined reference.
                     val default = param.defaultValue?.text?.let { " = $it" } ?: ""
                     "$pName$default"
                 }
