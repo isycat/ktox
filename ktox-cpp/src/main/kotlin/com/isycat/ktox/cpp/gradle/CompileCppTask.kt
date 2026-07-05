@@ -103,19 +103,7 @@ abstract class CompileCppTask : DefaultTask() {
         }
     }
 
-    private fun findCompiler(): String? {
-        for (candidate in listOf("g++", "clang++")) {
-            try {
-                val probe =
-                    ProcessBuilder(candidate, "--version")
-                        .redirectErrorStream(true)
-                        .start()
-                probe.waitFor()
-                if (probe.exitValue() == 0) return candidate
-            } catch (_: Exception) {
-                // not available
-            }
-        }
-        return null
-    }
+    // Compiler discovery lives in CppOutputChecker (single source of truth, shared with
+    // checkCppOutput).
+    private fun findCompiler(): String? = com.isycat.ktox.cpp.CppOutputChecker.compiler
 }
