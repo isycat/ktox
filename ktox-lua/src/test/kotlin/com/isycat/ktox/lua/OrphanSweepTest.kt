@@ -69,6 +69,60 @@ class OrphanSweepTest {
     }
 
     @Test
+    fun `incremental treatAll runs keep the FULL library descriptor and every output`() {
+        // The truncation bug: an incremental run touching ONE file regenerated the shared-module
+        // descriptor with only that file — consumers then extracted (and orphan-swept!) against
+        // the truncated listing, deleting every other shared output from the deployed addon.
+        val root = Files.createTempDirectory("ktox-sweep-incremental").toFile()
+        try {
+            val srcDir = File(root, "src").apply { mkdirs() }
+            val outDir = File(root, "out").apply { mkdirs() }
+            val libResDir = File(root, "libres").apply { mkdirs() }
+            val a = File(srcDir, "A.kt").apply { writeText("fun a() = 1\n") }
+            val b = File(srcDir, "B.kt").apply { writeText("fun b() = 2\n") }
+            fun run(
+                incremental: Boolean,
+                changed: Set<File>,
+            ) = KtoxTranspileRunner.run(
+                KtoxTranspileRunner.Params(
+                    allSourceFiles = setOf(a, b),
+                    changedFiles = changed,
+                    removedFiles = emptySet(),
+                    incremental = incremental,
+                    classpath = emptySet(),
+                    sourceDirs = setOf(srcDir),
+                    outDir = outDir,
+                    libResDir = libResDir,
+                    rootNamespace = "",
+                    includePackages = emptyList(),
+                    copyKtoxLib = false,
+                    languageId = "lua",
+                    outputFileExtension = "lua",
+                    temporaryDir = File(root, "tmp").apply { mkdirs() },
+                    treatAllAsLibrarySource = true,
+                ),
+            ) { _, files ->
+                for (file in files) {
+                    File(outDir, file.nameWithoutExtension + ".lua").writeText("-- t\n")
+                }
+            }
+            run(incremental = false, changed = emptySet())
+            // Incremental: only A changed. The descriptor must STILL list both files, and B's
+            // output must survive the sweep.
+            run(incremental = true, changed = setOf(a))
+            assertTrue(File(outDir, "B.lua").exists(), "unchanged outputs must survive incremental runs")
+            val descriptor =
+                libResDir
+                    .walkTopDown()
+                    .firstOrNull { it.isFile && it.name.endsWith("-library.properties") }
+            assertTrue(descriptor != null, "descriptor must exist")
+            val text = descriptor.readText()
+            assertTrue("A.lua" in text && "B.lua" in text, "descriptor lists the FULL library: \n$text")
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+    @Test
     fun `watch session initial build prunes stale outputs the same way`() {
         val root = Files.createTempDirectory("ktox-sweep-session").toFile()
         try {
