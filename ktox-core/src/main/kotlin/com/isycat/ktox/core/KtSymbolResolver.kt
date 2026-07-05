@@ -145,6 +145,9 @@ object KtSymbolResolver {
         } catch (t: Throwable) {
             // Not a Kotlin class / unsupported metadata — fall through to java reflection.
         }
+        // Known limitation (docs/known-limitations.md): a non-Kotlin (plain Java) class has no
+        // @Metadata, so java reflection yields `arg0, arg1, …` (unless compiled with -parameters).
+        // Named arguments then match nothing and collapse positionally.
         return cls.constructors
             .firstOrNull()
             ?.parameters

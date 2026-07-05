@@ -568,6 +568,9 @@ class LuaFileTranspiler(
      * only where the emitted signature actually ends in `...` (a function body). A constructor's
      * `ClassName:new(...)` signature lists the vararg by NAME instead, so the ctor path passes
      * `false` — emitting the `{...}` there would overwrite the real param with an empty table.
+     *
+     * Known limitation (docs/known-limitations.md): a vararg CONSTRUCTOR param is thus still only
+     * bound to its first element (the trailing arguments are dropped) — take a `List`/array instead.
      */
     internal fun buildParamDefaults(
         params: List<KtParameter>,
