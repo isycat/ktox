@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
@@ -78,12 +79,12 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         }
 
-        // `in` operator: `x in collection` → `collection.includes(x)` or `collection.has(x)`
-        if (op == "in") {
-            return "$right.includes($left)"
-        }
-        if (op == "!in") {
-            return "!$right.includes($left)"
+        // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
+        // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
+        if (op == "in" || op == "!in") {
+            val method = if (e.right?.resolvesToSetType() == true) "has" else "includes"
+            val test = "$right.$method($left)"
+            return if (op == "!in") "!$test" else test
         }
 
         // Member property assignment: bare `name = rhs` inside a class body

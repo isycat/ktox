@@ -304,6 +304,9 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 // fail to resolve, e.g. an engine-typealias `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
                 // bitwise op without an explicit `: Int` hint.
                 integerConversionInitializerType(prop.initializer)?.let { return it }
+                // A `.toSet()` / `.toMutableSet()` initializer names its collection kind authoritatively —
+                // independent of whether the stdlib extension's return type resolves from the classpath.
+                setConversionInitializerType(prop.initializer)?.let { return it }
                 // The initializer's actual (classpath-resolved) return type must beat the constructor-name
                 // guess further down — otherwise `val x = foo()` is mistyped as a phantom type literally
                 // named `foo` (the callee), and every @NativeName member access on `x` silently degrades.
@@ -834,13 +837,64 @@ private fun extractCollectionElementType(typeText: String): String? {
     return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
 }
 
+/** Kotlin factory functions that produce a Set (as opposed to a List / Array / Map). */
+private val SET_FACTORY_NAMES =
+    setOf("setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf", "emptySet")
+
+/** `.toX()` conversions that produce a Set. */
+private val SET_CONVERSION_NAMES = setOf("toSet", "toMutableSet", "toHashSet", "toSortedSet")
+
+/** Type-name bases (the part before any `<...>`) that denote a Set. */
+private val SET_TYPE_BASES =
+    setOf("Set", "MutableSet", "HashSet", "LinkedHashSet", "SortedSet", "TreeSet")
+
+/**
+ * The Set kind produced by a `.toSet()` / `.toMutableSet()` / `.toHashSet()` / `.toSortedSet()` conversion
+ * initializer (e.g. `val s = xs.toSet()` → `"Set"`), or null for any other initializer. The conversion's
+ * result kind is fixed by the call itself, so no receiver-type resolution is needed.
+ */
+private fun setConversionInitializerType(initializer: KtExpression?): String? {
+    val call =
+        (stripNotNullAssertions(initializer) as? KtDotQualifiedExpression)
+            ?.selectorExpression as? KtCallExpression ?: return null
+    return when (call.sourceCalleeName()) {
+        "toSet", "toHashSet", "toSortedSet" -> "Set"
+        "toMutableSet" -> "MutableSet"
+        else -> null
+    }
+}
+
+/**
+ * Whether [this] expression is statically known to be a Kotlin **Set** (rather than a List / Array /
+ * Collection). Language backends use this to lower membership (`in` / `!in` / `.contains`) to a set lookup
+ * instead of a linear scan — e.g. JS emits `set.has(x)` in place of the nonexistent `set.includes(x)`.
+ *
+ * Detects three shapes: a direct set factory (`setOf(...)`, `hashSetOf(...)`, …), a `.toSet()`-style
+ * conversion (`xs.toSet()`), or a name reference whose resolved type is a Set (a `Set<T>`-typed local /
+ * parameter / property, or a local initialised from any of the above). Conservative: returns false when
+ * the type is unknown, so a non-Set — or unresolvable — receiver keeps the default list behaviour.
+ */
+fun KtExpression.resolvesToSetType(): Boolean {
+    when (val e = stripNotNullAssertions(this)) {
+        is KtCallExpression ->
+            if (e.calleeExpression?.text in SET_FACTORY_NAMES) return true
+        is KtDotQualifiedExpression ->
+            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in SET_CONVERSION_NAMES) return true
+        is KtNameReferenceExpression -> {
+            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
+            return type.substringBefore('<').trim() in SET_TYPE_BASES
+        }
+    }
+    return false
+}
+
 /** Maps a Kotlin collection-factory function name to the collection type it produces (else null). */
 private fun collectionConstructorType(name: String): String? =
     when (name) {
         "listOf", "arrayListOf", "emptyList" -> "List"
         "mutableListOf" -> "MutableList"
         "setOf", "emptySet" -> "Set"
-        "mutableSetOf" -> "MutableSet"
+        "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf" -> "MutableSet"
         "mapOf", "emptyMap" -> "Map"
         "mutableMapOf" -> "MutableMap"
         "arrayOf", "emptyArray" -> "Array"
