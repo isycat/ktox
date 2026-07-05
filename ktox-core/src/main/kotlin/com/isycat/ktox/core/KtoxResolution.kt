@@ -2,6 +2,7 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.*
 import java.lang.reflect.Method
+import kotlin.reflect.full.primaryConstructor
 import java.lang.reflect.Modifier
 import java.net.URLClassLoader
 import java.util.jar.JarFile
@@ -348,8 +349,26 @@ class KtoxResolution(
 
     private fun createKtClassMock(cls: Class<*>): KtClass {
         val psiFactory = KtPsiFactory(file.project)
-        val ctor = cls.constructors.maxByOrNull { it.parameterCount }
-        val params = ctor?.parameters?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" } ?: ""
+        // Kotlin metadata first: the declared parameter NAMES and default-presence. Java
+        // reflection only sees bytecode constructors — for a Kotlin class with default values
+        // the largest one is the synthetic defaults ctor (real params + bitmask +
+        // DefaultConstructorMarker, all named argN), which mis-slots every named argument.
+        val metadataParams =
+            runCatching {
+                cls.kotlin.primaryConstructor?.parameters
+                    ?.filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    ?.joinToString(", ") { p ->
+                        val name = p.name ?: "p"
+                        if (p.isOptional) "$name: Any? = null" else "$name: Any?"
+                    }
+            }.getOrNull()
+        val params =
+            metadataParams
+                ?: cls.constructors
+                    .maxByOrNull { it.parameterCount }
+                    ?.parameters
+                    ?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" }
+                ?: ""
         return psiFactory.createClass("class ${cls.simpleName}($params)").also {
             it.putUserData(CLASSPATH_ORIGIN, cls.name)
         }

@@ -123,6 +123,16 @@ object LuaClassTranspiler : KtClassTranspiler {
         val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
 
         writer.beginBlock("function $name:new($paramNames)")
+        // Kotlin default values: an omitted (nil) argument takes its declared default, exactly
+        // as in a transpiled function body — callers pass explicit nils for skipped slots.
+        val ctorDefaults =
+            (context as? LuaFileTranspiler.LuaTranspilerContext)
+                ?.fileTranspiler
+                ?.buildParamDefaults(ctorParams, context)
+                .orEmpty()
+        if (ctorDefaults.isNotEmpty()) {
+            for (line in ctorDefaults.lines()) writer.line(line)
+        }
         if (superClass != null) {
             val superArgs =
                 superTypes

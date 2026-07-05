@@ -5,6 +5,7 @@ import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
+import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isScopeFunctionCall
@@ -219,7 +220,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
-        val declaredParams = resolveDeclaredParameters(e)
+        // Names + default-presence for the callee's parameters — source symbols resolve via PSI,
+        // jar-classpath symbols via Kotlin metadata, so omitted defaulted slots keep their
+        // positions (as explicit nils) even for classes consumed from other modules.
+        val declaredParams = KtSymbolResolver.resolveParameterInfo(e, fileTranspiler!!)
         val reordered =
             KtArgumentReorderer
                 .reorderArgumentsWithPlaceholders(e, fileTranspiler!!)
@@ -236,7 +240,7 @@ class LuaExpressionTranspiler(
         }
 
         val argsWithDefaultPlaceholders =
-            if (declaredParams.isNullOrEmpty()) {
+            if (declaredParams.isEmpty()) {
                 reordered
             } else {
                 // Keep nil placeholders only for declared parameters that actually have defaults,
@@ -250,7 +254,7 @@ class LuaExpressionTranspiler(
                     // Preserve null placeholders only for parameters that declare defaults,
                     // so Lua receives an explicit nil and later positional arguments keep
                     // their correct slots.
-                    if (arg != null || declaredParams.getOrNull(i)?.hasDefaultValue() == true) {
+                    if (arg != null || declaredParams.getOrNull(i)?.hasDefault == true) {
                         result.add(arg)
                     }
                 }
@@ -264,29 +268,6 @@ class LuaExpressionTranspiler(
 
         return (argsWithDefaultPlaceholders + trailingLambdas)
             .joinToString(", ") { transpileExpression(it, context) }
-    }
-
-    private fun resolveDeclaredParameters(call: KtCallExpression): List<KtParameter>? {
-        val fileTranspiler = fileTranspiler ?: return null
-        val resolved =
-            when (val callee = call.calleeExpression) {
-                // The SOURCE callee (lowering stamp) — declared parameters live on the source symbol.
-                is KtNameReferenceExpression ->
-                    fileTranspiler.resolveSymbol(call.sourceCalleeName() ?: callee.getReferencedName())
-                is KtDotQualifiedExpression -> {
-                    val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
-                    fileTranspiler.resolveSymbol(callee.text) ?: name?.let { fileTranspiler.resolveSymbol(it) }
-                }
-
-                else -> null
-            }
-
-        return when (resolved) {
-            is KtNamedFunction -> resolved.valueParameters
-            is KtClass -> resolved.primaryConstructorParameters
-            is KtConstructor<*> -> resolved.valueParameters
-            else -> null
-        }
     }
 
     /**
