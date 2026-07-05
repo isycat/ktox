@@ -56,10 +56,19 @@ class KotlinToCppPlugin : Plugin<Project> {
 
         KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToCpp")
 
-        // TODO: when a runCppTests task is added, wire it into check and test
-        //   identically to how the Lua plugin wires runLuaTests:
-        //     project.tasks.matching { it.name == "check" }.configureEach { it.dependsOn("runCppTests") }
-        //     project.tasks.matching { it.name == "test" }.configureEach { it.dependsOn("runCppTests") }
+        project.tasks.register("checkCppOutput", com.isycat.ktox.cpp.gradle.CheckCppOutputTask::class.java) { task ->
+            task.cppDirectory.convention(extension.outputDirectory)
+            task.cppStandard.convention(extension.cppStandard)
+            task.dependsOn("transpileKotlinToCpp")
+            task.description = "Syntax-checks every emitted .hpp with -fsyntax-only (skips without g++/clang++)."
+            task.group = "verification"
+        }
+
+        // Emitted-output syntax check rides the check lifecycle (best-effort: skips without a
+        // compiler) - the same guarantee checkLuaOutput/checkJsOutput give the other targets.
+        project.tasks.matching { it.name == "check" }.configureEach { check ->
+            check.dependsOn("checkCppOutput")
+        }
 
         KtoxPluginSupport.wireFailOnKotlinErrors(project, extension.failOnKotlinErrors, "transpileKotlinToCpp")
 

@@ -62,6 +62,7 @@ The plugin adds several tasks to your Gradle project:
 | Task | Description | Group |
 | :--- | :--- | :--- |
 | `transpileKotlinToCpp` | Transpiles Kotlin sources to C++ headers. Wired into `assemble`. | `build` |
+| `checkCppOutput` | Syntax-checks every emitted `.hpp` with `-fsyntax-only` (skips when no `g++`/`clang++` is on the PATH). Wired into `check`. | `verification` |
 
 ## Runtime Support
 
