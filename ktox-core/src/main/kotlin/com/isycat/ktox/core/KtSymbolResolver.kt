@@ -6,6 +6,7 @@ import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.kotlinFunction
@@ -73,6 +74,33 @@ object KtSymbolResolver {
             is KtConstructor<*> -> resolved.valueParameters.map { ResolvedParamInfo(it.name, it.hasDefaultValue()) }
             null -> resolveViaClasspath(call, fileTranspiler)
             else -> emptyList()
+        }
+    }
+
+    /**
+     * The callee's PSI parameter list when the callee is a SOURCE symbol (null for classpath
+     * symbols) — for backends that need the actual default-value EXPRESSIONS, e.g. C++ call
+     * sites materializing skipped defaulted slots inline (C++ cannot skip middle arguments).
+     */
+    fun resolvePsiParameters(
+        call: KtCallExpression,
+        fileTranspiler: KtFileTranspiler,
+    ): List<KtParameter>? {
+        val resolved =
+            when (val callee = call.calleeExpression) {
+                is KtNameReferenceExpression ->
+                    fileTranspiler.resolveSymbol(call.sourceCalleeName() ?: callee.getReferencedName())
+                is KtDotQualifiedExpression -> {
+                    val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                    fileTranspiler.resolveSymbol(callee.text) ?: name?.let { fileTranspiler.resolveSymbol(it) }
+                }
+                else -> null
+            }
+        return when (resolved) {
+            is KtNamedFunction -> resolved.valueParameters
+            is KtClass -> resolved.primaryConstructorParameters
+            is KtConstructor<*> -> resolved.valueParameters
+            else -> null
         }
     }
 

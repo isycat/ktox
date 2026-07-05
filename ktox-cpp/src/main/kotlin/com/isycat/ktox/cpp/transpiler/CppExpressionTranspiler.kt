@@ -8,6 +8,7 @@ import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.KtArgumentReorderer
+import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
@@ -1753,11 +1754,38 @@ class CppExpressionTranspiler(
         e: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        val reordered = KtArgumentReorderer.reorderArguments(e, fileTranspiler)
+        // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named
+        // argument that skips defaulted parameters stays in its declared slot. C++ cannot
+        // skip middle arguments, so each skipped slot MATERIALIZES its declared default
+        // expression inline; trailing skipped slots are simply dropped.
+        val reordered =
+            KtArgumentReorderer
+                .reorderArgumentsWithPlaceholders(e, fileTranspiler)
+                .toMutableList()
         val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
-
-        return (reordered + trailingLambdas)
-            .joinToString(", ") { asExpression(it, context) }
+        // A trailing null may be a trailing lambda's own slot (passed outside the parens).
+        var placeholdersToTrim = trailingLambdas.size
+        while (placeholdersToTrim > 0) {
+            if (reordered.lastOrNull() != null) break
+            reordered.removeLastOrNull()
+            placeholdersToTrim--
+        }
+        while (reordered.lastOrNull() == null && reordered.isNotEmpty()) reordered.removeLastOrNull()
+        val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler)
+        val rendered =
+            reordered.mapIndexed { i, expr ->
+                when {
+                    expr != null -> asExpression(expr, context)
+                    // Interior skipped slot: inline the declared default (source symbols always
+                    // carry it; a param-referencing default is unsupported and fails the
+                    // syntax check). Classpath callees fall back to value-initialization.
+                    else ->
+                        psiParams?.getOrNull(i)?.defaultValue?.let { asExpression(it, context) }
+                            ?: "{}"
+                }
+            }
+        return (rendered + trailingLambdas.map { asExpression(it, context) })
+            .joinToString(", ")
     }
 
     private fun buildTypeArgString(e: KtCallExpression): String =
