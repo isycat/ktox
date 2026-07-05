@@ -6,6 +6,19 @@ import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import kotlin.reflect.KParameter
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.kotlinFunction
+
+/**
+ * A resolved callee parameter: its declared name and whether it declares a default value.
+ * Available for SOURCE symbols (PSI) and for CLASSPATH symbols (Kotlin reflection metadata —
+ * `@Metadata` keeps declared names and `isOptional`, which plain java reflection loses).
+ */
+data class ResolvedParamInfo(
+    val name: String?,
+    val hasDefault: Boolean,
+)
 
 /**
  * Utility to resolve parameter names from Kotlin calls using PSI and classpath reflection.
@@ -18,8 +31,19 @@ object KtSymbolResolver {
     fun resolveParameterNames(
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
-    ): List<String?> {
-        // Resolve the function/constructor to get parameter names.
+    ): List<String?> = resolveParameterInfo(call, fileTranspiler).map { it.name }
+
+    /**
+     * Resolves the full parameter list (names + default-value presence) for the function or
+     * constructor called by [call]. Source symbols resolve via PSI; classpath symbols resolve via
+     * Kotlin reflection so that named arguments and omitted defaulted slots lower correctly for
+     * classes consumed from jars (the only real ktox environment) — see [ResolvedParamInfo].
+     */
+    fun resolveParameterInfo(
+        call: KtCallExpression,
+        fileTranspiler: KtFileTranspiler,
+    ): List<ResolvedParamInfo> {
+        // Resolve the function/constructor to get its parameter list.
         val resolved =
             when (val callee = call.calleeExpression) {
                 is KtNameReferenceExpression -> {
@@ -29,12 +53,10 @@ object KtSymbolResolver {
 
                 is KtDotQualifiedExpression -> {
                     val name = (callee.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
-                    // Try to resolve the full expression (a qualified engine call)
+                    // Try to resolve the full expression (a qualified engine call), falling back to
+                    // the short name (a qualified name might be an import).
                     fileTranspiler.resolveSymbol(callee.text)
                         ?: name?.let { fileTranspiler.resolveSymbol(it) }
-                    // A qualified name might be an import.
-                    // resolveSymbol(callee.text) should have handled it if it's in allFiles.
-                    // If not, we try the short name.
                 }
 
                 else -> {
@@ -43,9 +65,12 @@ object KtSymbolResolver {
             }
 
         return when (resolved) {
-            is KtNamedFunction -> resolved.valueParameters.map { it.name }
-            is KtClass -> resolved.primaryConstructorParameters.map { it.name }
-            is KtConstructor<*> -> resolved.valueParameters.map { it.name }
+            is KtNamedFunction -> resolved.valueParameters.map { ResolvedParamInfo(it.name, it.hasDefaultValue()) }
+            is KtClass ->
+                resolved.primaryConstructorParameters.map {
+                    ResolvedParamInfo(it.name, it.hasDefaultValue())
+                }
+            is KtConstructor<*> -> resolved.valueParameters.map { ResolvedParamInfo(it.name, it.hasDefaultValue()) }
             null -> resolveViaClasspath(call, fileTranspiler)
             else -> emptyList()
         }
@@ -54,45 +79,55 @@ object KtSymbolResolver {
     private fun resolveViaClasspath(
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
-    ): List<String?> {
+    ): List<ResolvedParamInfo> {
         val calleeText = call.sourceCalleeName() ?: call.calleeExpression?.text ?: return emptyList()
         val fqn = fileTranspiler.resolveFqn(calleeText, fileTranspiler.file) ?: return emptyList()
+        val simpleName = fqn.substringAfterLast('.')
 
-        return try {
-            val cls = Class.forName(fqn)
-            // It's a class/constructor
-            val params =
-                cls.constructors
-                    .firstOrNull()
-                    ?.parameters
-                    ?.map { it.name }
-            if (params != null) {
-                params
-            } else {
-                // Try to find as a top-level function in a Kt file
-                val pkg = fqn.substringBeforeLast('.')
-                val simpleName = fqn.substringAfterLast('.')
-                val ktClsName = "$pkg.${simpleName.replaceFirstChar { it.titlecase() }}Kt"
-                val ktCls = Class.forName(ktClsName)
-                ktCls.methods
-                    .find { it.name == simpleName }
-                    ?.parameters
-                    ?.map { it.name } ?: emptyList()
-            }
-        } catch (_: Exception) {
-            // Try to find as a top-level function in a Kt file directly if Class.forName(fqn) failed
-            try {
-                val pkg = fqn.substringBeforeLast('.')
-                val simpleName = fqn.substringAfterLast('.')
-                val ktClsName = "$pkg.${simpleName.replaceFirstChar { it.uppercase() }}Kt"
-                val ktCls = Class.forName(ktClsName)
-                ktCls.methods
-                    .find { it.name == simpleName }
-                    ?.parameters
-                    ?.map { it.name } ?: emptyList()
-            } catch (_: Exception) {
-                emptyList()
-            }
+        // A class constructor (loaded through the project-classpath loader, not the plugin's own).
+        forName(fqn)?.let { cls ->
+            constructorParams(cls)?.let { return it }
         }
+
+        // A top-level function on its file facade (…Kt class).
+        val pkg = fqn.substringBeforeLast('.')
+        val facade = forName("$pkg.${simpleName.replaceFirstChar { it.uppercase() }}Kt") ?: return emptyList()
+        val method = facade.methods.find { it.name == simpleName } ?: return emptyList()
+        return functionParams(method)
+    }
+
+    /**
+     * The primary constructor's parameters via Kotlin metadata (declared names + `isOptional`),
+     * falling back to java reflection (synthetic `argN` names keep the reorderer's positional
+     * fallback working; defaults are unknowable there).
+     */
+    private fun constructorParams(cls: Class<*>): List<ResolvedParamInfo>? {
+        try {
+            cls.kotlin.primaryConstructor?.let { ctor ->
+                return ctor.parameters
+                    .filter { it.kind == KParameter.Kind.VALUE }
+                    .map { ResolvedParamInfo(it.name, it.isOptional) }
+            }
+        } catch (t: Throwable) {
+            // Not a Kotlin class / unsupported metadata — fall through to java reflection.
+        }
+        return cls.constructors
+            .firstOrNull()
+            ?.parameters
+            ?.map { ResolvedParamInfo(it.name, hasDefault = false) }
+    }
+
+    /** [constructorParams]' equivalent for a top-level function's facade method. */
+    private fun functionParams(method: java.lang.reflect.Method): List<ResolvedParamInfo> {
+        try {
+            method.kotlinFunction?.let { fn ->
+                return fn.parameters
+                    .filter { it.kind == KParameter.Kind.VALUE }
+                    .map { ResolvedParamInfo(it.name, it.isOptional) }
+            }
+        } catch (_: Throwable) {
+            // Not a Kotlin function / unsupported metadata — fall through to java reflection.
+        }
+        return method.parameters.map { ResolvedParamInfo(it.name, hasDefault = false) }
     }
 }

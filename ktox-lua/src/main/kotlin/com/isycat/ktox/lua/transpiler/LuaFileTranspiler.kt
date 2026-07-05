@@ -31,6 +31,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import kotlin.reflect.KClass
@@ -558,9 +559,15 @@ class LuaFileTranspiler(
     internal fun buildParamDefaults(
         func: KtNamedFunction,
         context: TranspilerContext,
+    ): String = buildParamDefaults(func.valueParameters, context)
+
+    /** [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor). */
+    internal fun buildParamDefaults(
+        params: List<KtParameter>,
+        context: TranspilerContext,
     ): String {
         val lines = mutableListOf<String>()
-        for (param in func.valueParameters) {
+        for (param in params) {
             if (param.isVarArg) {
                 val name = param.name ?: continue
                 lines.add("local $name = {...}")

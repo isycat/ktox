@@ -1819,12 +1819,22 @@ class JsExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
     ): String {
-        val reordered = KtArgumentReorderer.reorderArguments(call, fileTranspiler)
+        // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named
+        // argument that skips defaulted parameters (`Foo(a, name = x)`) stays in its declared
+        // slot — interior nulls become `undefined`, which triggers the JS default value.
+        val reordered =
+            KtArgumentReorderer
+                .reorderArgumentsWithPlaceholders(call, fileTranspiler)
+                .toMutableList()
         val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        // A trailing null may be the trailing lambda's own slot; drop it, then drop any
+        // remaining trailing placeholders (omitted trailing defaults need no argument at all).
+        if (trailingLambda != null && reordered.lastOrNull() == null) reordered.removeLastOrNull()
+        while (reordered.lastOrNull() == null && reordered.isNotEmpty()) reordered.removeLastOrNull()
         val allArgExprs =
             buildList {
                 for (expr in reordered) {
-                    add(expr?.let { asExpression(it, context) } ?: "")
+                    add(expr?.let { asExpression(it, context) } ?: "undefined")
                 }
                 if (trailingLambda != null) {
                     add(transpileLambda(trailingLambda, context))
