@@ -21,6 +21,7 @@ import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
@@ -1332,7 +1333,14 @@ class JsExpressionTranspiler(
             }
 
             "sorted" -> {
-                "[...$receiver].sort()"
+                // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
+                // [10,2,3]. Kotlin's sorted() is natural order — a `< / >` comparator gives that for numbers
+                // AND strings. Spread first: Kotlin's sortedX returns a copy; JS .sort() mutates in place.
+                "[...$receiver].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)"
+            }
+
+            "sortedDescending" -> {
+                "[...$receiver].sort((a, b) => a < b ? 1 : a > b ? -1 : 0)"
             }
 
             "sortedWith" -> {
@@ -1341,8 +1349,17 @@ class JsExpressionTranspiler(
             }
 
             "sortedBy" -> {
+                // Bind the selector ONCE per comparison and return 0 on equal keys, so the sort is stable —
+                // the old `($key)(a) < ($key)(b) ? -1 : 1` called the selector twice and never returned 0.
                 val key = funcExpr("it")
-                "[...$receiver].sort((a, b) => ($key)(a) < ($key)(b) ? -1 : 1)"
+                "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
+                    "return __ka < __kb ? -1 : __ka > __kb ? 1 : 0; })"
+            }
+
+            "sortedByDescending" -> {
+                val key = funcExpr("it")
+                "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
+                    "return __ka < __kb ? 1 : __ka > __kb ? -1 : 0; })"
             }
 
             "reversed" -> {
@@ -1378,7 +1395,9 @@ class JsExpressionTranspiler(
             }
 
             "contains" -> {
-                "$receiver.includes($args)"
+                // A Set uses `.has()`; a List/Array uses `.includes()` (JS Sets have no `.includes`).
+                val method = if (receiverExpr?.resolvesToSetType() == true) "has" else "includes"
+                "$receiver.$method($args)"
             }
 
             "indexOf" -> {
