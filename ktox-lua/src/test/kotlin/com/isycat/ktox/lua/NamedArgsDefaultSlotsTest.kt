@@ -5,6 +5,8 @@ import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -90,5 +92,86 @@ class NamedArgsDefaultSlotsTest {
             lua.contains("if name == nil then name = \"\" end"),
             "ctor must apply string defaults:\n$lua",
         )
+    }
+
+    @Test
+    fun `ctor default referencing a sibling param renders it as a bare local, not self`() {
+        // The default runs before `self` exists; `min` is the parameter here, not `self.min`.
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            class Rng(val min: Int, val max: Int = min + 10)
+            """.trimIndent(),
+        )
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(
+            lua.contains("if max == nil then max = min + 10 end"),
+            "sibling ctor param must be bare, not self.min:\n$lua",
+        )
+        assertFalse(lua.contains("max = self.min"), "must not read self before it exists:\n$lua")
+    }
+
+    @Test
+    fun `super-call arg forwarding a val or var param renders it bare`() {
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            open class Base(val a: Int)
+            class Sub(val a: Int) : Base(a)
+            """.trimIndent(),
+        )
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("Base:new(a)"), "super arg must forward the bare param:\n$lua")
+        assertFalse(lua.contains("Base:new(self.a)"), "must not read self before it exists:\n$lua")
+    }
+
+    @Test
+    fun `ctor default referencing a get-NativeName sibling param renders it bare, not a getter call`() {
+        // The param has a @get:NativeName getter, but inside the ctor default it is the bare parameter
+        // value — self does not exist yet to call the getter on.
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class C(@get:NativeName("GetId") val id: Int, val other: Int = id + 1)
+            """.trimIndent(),
+        )
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(lua.contains("if other == nil then other = id + 1 end"), "getter param must be bare:\n$lua")
+        assertFalse(lua.contains("self:GetId"), "must not call the getter before self exists:\n$lua")
+    }
+
+    @Test
+    fun `ctor default calling a member function fails loudly instead of self before self`() {
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            class C(val x: Int = compute()) {
+                fun compute(): Int = 42
+            }
+            """.trimIndent(),
+        )
+        assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+            transpiler.transpile(file, allSourceFiles = listOf(file))
+        }
+    }
+
+    @Test
+    fun `vararg constructor param keeps its value, not an empty table`() {
+        // A ctor lists the vararg by name in the signature, so the `local items = {...}` form (which
+        // needs a trailing `...`) must NOT be emitted — it would blank the real param.
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            class VP(val name: String = "x", vararg val items: Int)
+            """.trimIndent(),
+        )
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertFalse(
+            lua.contains("local items = {...}"),
+            "the vararg {...} form must not appear in a constructor:\n$lua",
+        )
+        assertTrue(lua.contains("if name == nil then name = \"x\" end"), "non-vararg defaults still apply:\n$lua")
     }
 }

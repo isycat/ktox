@@ -40,6 +40,7 @@ import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtExpression
@@ -1753,39 +1754,89 @@ class CppExpressionTranspiler(
     private fun buildArgList(
         e: KtCallExpression,
         context: TranspilerContext,
+        materializeAllDefaults: Boolean = false,
     ): String {
-        // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named
-        // argument that skips defaulted parameters stays in its declared slot. C++ cannot
-        // skip middle arguments, so each skipped slot MATERIALIZES its declared default
-        // expression inline; trailing skipped slots are simply dropped.
+        // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named argument
+        // that skips defaulted parameters stays in its declared slot. C++ applies no default at the
+        // CALL site, so every slot up to the last provided argument must be MATERIALIZED from its
+        // declared default. A function's TRAILING omitted defaults may be dropped (the emitted C++
+        // function signature carries `= default`), but a constructor's emitted C++ ctor has no
+        // defaults, so [materializeAllDefaults] fills its trailing slots too.
         val reordered =
             KtArgumentReorderer
                 .reorderArgumentsWithPlaceholders(e, fileTranspiler)
                 .toMutableList()
-        val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
-        // A trailing null may be a trailing lambda's own slot (passed outside the parens).
-        var placeholdersToTrim = trailingLambdas.size
-        while (placeholdersToTrim > 0) {
-            if (reordered.lastOrNull() != null) break
-            reordered.removeLastOrNull()
-            placeholdersToTrim--
-        }
-        while (reordered.lastOrNull() == null && reordered.isNotEmpty()) reordered.removeLastOrNull()
+        // The trailing lambda is always the LAST parameter; its placeholder is the final null and it
+        // is re-appended at the end, so its own slot is skipped in the loop below. Everything BEFORE
+        // it is interior and must be filled.
+        val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
         val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler)
-        val rendered =
-            reordered.mapIndexed { i, expr ->
-                when {
-                    expr != null -> asExpression(expr, context)
-                    // Interior skipped slot: inline the declared default (source symbols always
-                    // carry it; a param-referencing default is unsupported and fails the
-                    // syntax check). Classpath callees fall back to value-initialization.
-                    else ->
-                        psiParams?.getOrNull(i)?.defaultValue?.let { asExpression(it, context) }
-                            ?: "{}"
-                }
+        val lastProvided = maxOf(reordered.indexOfLast { it != null }, lambdaSlotIndex)
+        val rendered = mutableListOf<String>()
+        for (i in reordered.indices) {
+            if (i == lambdaSlotIndex) continue
+            val expr = reordered[i]
+            when {
+                expr != null -> rendered.add(asExpression(expr, context))
+                // Interior omitted default (something provided later), or any omitted ctor default:
+                // must be filled since C++ cannot skip it.
+                i < lastProvided || materializeAllDefaults ->
+                    rendered.add(materializeDefault(psiParams, i, context))
+                // Trailing omitted default of a FUNCTION: the emitted C++ signature supplies it.
+                else -> {}
             }
-        return (rendered + trailingLambdas.map { asExpression(it, context) })
-            .joinToString(", ")
+        }
+        if (trailingLambda != null) rendered.add(asExpression(trailingLambda, context))
+        return rendered.joinToString(", ")
+    }
+
+    /**
+     * The declared default for parameter [index] rendered as a C++ expression, or `{}` (value
+     * initialization) when the true default is unknowable — a classpath callee (its default is not
+     * in source; [KtSymbolResolver.resolvePsiParameters] returns null for it) or a param with no PSI
+     * default. A default that references ANOTHER parameter cannot be reproduced at the call site (the
+     * identifier is out of scope there), so materializing it is rejected loudly rather than emitting
+     * an undefined identifier.
+     *
+     * Limitation: `{}` value-initializes correctly for scalars (0), `std::string` (""),
+     * `std::optional` (nullopt), aggregates, and classes with a default constructor — the common
+     * defaulted-data-class shape. For the rare case of a classpath param typed as a class that has
+     * ONLY a user-declared non-default constructor, `{}` is ill-formed and surfaces as a C++ COMPILE
+     * error (never silently wrong output); pass that argument explicitly.
+     */
+    private fun materializeDefault(
+        psiParams: List<org.jetbrains.kotlin.psi.KtParameter>?,
+        index: Int,
+        context: TranspilerContext,
+    ): String {
+        val default = psiParams?.getOrNull(index)?.defaultValue ?: return "{}"
+        val paramNames = psiParams.mapNotNull { it.name }.toSet()
+        if (referencesBareName(default, paramNames)) {
+            throw KtoxUnsupportedException(
+                "ktox (C++): a parameter default that references another parameter cannot be " +
+                    "materialized at a call site that skips it (the parameter is out of scope there): " +
+                    "`${default.text}`. Pass the argument explicitly, or make the default self-contained.",
+            )
+        }
+        return asExpression(default, context)
+    }
+
+    /**
+     * True when [element] contains a BARE reference (not the selector of a `a.b` access) to any name
+     * in [names] — i.e. the expression reads one of the callee's other parameters.
+     */
+    private fun referencesBareName(
+        element: PsiElement,
+        names: Set<String>,
+    ): Boolean {
+        if (element is KtNameReferenceExpression &&
+            element.getReferencedName() in names &&
+            (element.parent as? KtDotQualifiedExpression)?.selectorExpression !== element
+        ) {
+            return true
+        }
+        return element.children.any { referencesBareName(it, names) }
     }
 
     private fun buildTypeArgString(e: KtCallExpression): String =
@@ -1800,7 +1851,9 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
-        val args = buildArgList(e, context)
+        // A generated C++ constructor carries no default parameter values (unlike a function), so
+        // every omitted defaulted slot — trailing included — must be materialized at the call site.
+        val args = buildArgList(e, context, materializeAllDefaults = true)
 
         // `Pair(a, b)` → `std::make_pair(a, b)`
         if (callee == "Pair") return "std::make_pair($args)"

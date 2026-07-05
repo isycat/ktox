@@ -84,6 +84,16 @@ class LuaExpressionTranspiler(
     private val allFiles: List<KtFile> = emptyList(),
     internal val fileTranspiler: LuaFileTranspiler? = null,
 ) : KtExpressionTranspiler {
+    /**
+     * Names of the enclosing constructor's parameters to treat as BARE LOCALS rather than `self.`
+     * members — set only while transpiling constructor default-value expressions and super-call
+     * arguments, which run BEFORE `self` exists. A `val`/`var` ctor param is both a member and a
+     * function parameter; at that point it is only the parameter, so `class C(val a, val b = a + 1)`
+     * must emit `b = a + 1`, not `b = self.a + 1` (self is still the class table there). Empty in
+     * every other context, where such references correctly resolve to `self.<member>`.
+     */
+    var constructorParamLocals: Set<String> = emptySet()
+
     // ── Core authority hooks ──────────────────────────────────────────────────
     // These let ktox-core's default transpileName implementation handle all
     // language-agnostic decisions (@ReplaceReferencesWithLiteral, @NativeName)
@@ -284,6 +294,9 @@ class LuaExpressionTranspiler(
         name: String,
     ): Boolean {
         if (ownerClass == null) return false
+        // A constructor parameter in scope (see [constructorParamLocals]) is the parameter here, not
+        // the eventual `self.<member>` — it must render bare.
+        if (name in constructorParamLocals) return false
         // Confirm `name` is a val/var property of ownerClass.
         val memberDecl: org.jetbrains.kotlin.psi.KtAnnotated? =
             ownerClass.primaryConstructorParameters
@@ -306,6 +319,8 @@ class LuaExpressionTranspiler(
         name: String,
     ): Boolean {
         val owner = ownerClass as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        // A ctor parameter (see [constructorParamLocals]) shadows a same-named companion member.
+        if (name in constructorParamLocals) return false
         val inCompanion =
             owner.companionObjects.any { companion ->
                 companion.body
@@ -626,7 +641,31 @@ class LuaExpressionTranspiler(
         expression: KtNameReferenceExpression,
         access: PropertyAccessInfo,
         context: TranspilerContext,
-    ): String = "self:${access.name}()"
+    ): String {
+        // In a constructor default / super-arg (see [constructorParamLocals]), a getter-backed ctor
+        // param is simply the bare parameter value — `self` does not exist yet to call the getter on.
+        if (expression.getReferencedName() in constructorParamLocals) return expression.getReferencedName()
+        rejectSelfBeforeSelf(expression)
+        return "self:${access.name}()"
+    }
+
+    /**
+     * A constructor default value / super-call argument runs BEFORE `self` exists, so it must not
+     * reference an instance member (a `@get:NativeName` getter that is not itself a bare ctor param,
+     * or a member-function call): the emitted `self:…` would run on the class table, not the instance,
+     * and crash at load. Bare sibling ctor params, companion members, and top-level/global references
+     * are all fine. Reject the rest LOUDLY rather than emit self-before-self Lua. No-op in every other
+     * context ([constructorParamLocals] is empty there).
+     */
+    private fun rejectSelfBeforeSelf(element: org.jetbrains.kotlin.psi.KtElement) {
+        if (constructorParamLocals.isEmpty()) return
+        throw KtoxUnsupportedException(
+            "ktox (Lua): a constructor default value or super-call argument cannot reference an " +
+                "instance member (`self` does not exist yet at that point): `${element.text}`. " +
+                "Reference only constructor parameters, companion/top-level values, or move the logic " +
+                "into an init block.",
+        )
+    }
 
     /**
      * Qualifies a bare reference to a member property INHERITED from a compiled supertype with the implicit
@@ -1957,9 +1996,15 @@ class LuaExpressionTranspiler(
             // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
             // callee may already carry the final native name.
             val sourceCallee = e.sourceCalleeName() ?: calleeName
-            ownerInheritedFunctionNativeName(sourceCallee)?.let { return "self:$it($args)" }
+            ownerInheritedFunctionNativeName(sourceCallee)?.let {
+                rejectSelfBeforeSelf(e)
+                return "self:$it($args)"
+            }
             // Declared in this class's own body: native name (if any) is already in resolvedCallee.
-            if (ownerDeclaresMemberFunction(sourceCallee)) return "self:$resolvedCallee($args)"
+            if (ownerDeclaresMemberFunction(sourceCallee)) {
+                rejectSelfBeforeSelf(e)
+                return "self:$resolvedCallee($args)"
+            }
         }
 
         return "$resolvedCallee($args)"

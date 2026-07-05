@@ -96,6 +96,12 @@ object KtSymbolResolver {
                 }
                 else -> null
             }
+        // A classpath MOCK (createKtClassMock / createKtFunctionMock) carries synthetic `= null`
+        // defaults that record default-PRESENCE only, never the real value. Callers that render the
+        // default literal (C++ inline materialization) must not see them — return null so they fall
+        // back to value-initialization. Default-presence for such callees comes from
+        // [resolveParameterInfo]'s ResolvedParamInfo.hasDefault (Kotlin metadata), not from here.
+        if (resolved?.getUserData(KtoxResolution.CLASSPATH_ORIGIN) != null) return null
         return when (resolved) {
             is KtNamedFunction -> resolved.valueParameters
             is KtClass -> resolved.primaryConstructorParameters

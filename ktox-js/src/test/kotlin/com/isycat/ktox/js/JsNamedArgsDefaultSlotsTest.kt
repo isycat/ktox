@@ -88,4 +88,23 @@ class JsNamedArgsDefaultSlotsTest {
             "trailing omitted defaults need no argument at all:\n$js",
         )
     }
+
+    @Test
+    fun `trailing lambda after an omitted interior default keeps the lambda in its own slot`() {
+        // foo(0) { } with a defaulted MIDDLE param must emit foo(0, undefined, () => ...),
+        // never foo(0, () => ...) — the lambda must not collapse into the defaulted slot.
+        val file = File(tempDir, "Test.kt")
+        file.writeText(
+            """
+            fun foo(a: Int, b: Int = 1, block: () -> Unit) { block() }
+
+            fun test() = foo(0) { }
+            """.trimIndent(),
+        )
+        val js = transpiler.transpile(file, allSourceFiles = listOf(file))
+        assertTrue(
+            js.contains("foo(0, undefined,"),
+            "the interior defaulted slot must survive as undefined so the lambda keeps its slot:\n$js",
+        )
+    }
 }

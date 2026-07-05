@@ -123,12 +123,26 @@ object LuaClassTranspiler : KtClassTranspiler {
         val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
 
         writer.beginBlock("function $name:new($paramNames)")
+        // Default-value expressions and super-call arguments run BEFORE `self` exists, so sibling
+        // ctor params must render as bare locals, not `self.<member>`. Use a context whose expression
+        // transpiler knows the ctor param names (see LuaExpressionTranspiler.constructorParamLocals).
+        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext
+        val ctorContext =
+            luaContext?.fileTranspiler?.let { ft ->
+                val ctorExpr =
+                    ft.makeExpression(cls).also {
+                        it.constructorParamLocals = ctorParams.mapNotNull { p -> p.name }.toSet()
+                    }
+                luaContext.makeInner(writer, ctorExpr) as LuaFileTranspiler.LuaTranspilerContext
+            } ?: context
         // Kotlin default values: an omitted (nil) argument takes its declared default, exactly
-        // as in a transpiled function body — callers pass explicit nils for skipped slots.
+        // as in a transpiled function body — callers pass explicit nils for skipped slots. A vararg
+        // ctor param stays a named parameter (emitVarargLocals = false; the `{...}` form needs a
+        // trailing `...` in the signature, which a ctor does not have).
         val ctorDefaults =
-            (context as? LuaFileTranspiler.LuaTranspilerContext)
+            luaContext
                 ?.fileTranspiler
-                ?.buildParamDefaults(ctorParams, context)
+                ?.buildParamDefaults(ctorParams, ctorContext, emitVarargLocals = false)
                 .orEmpty()
         if (ctorDefaults.isNotEmpty()) {
             for (line in ctorDefaults.lines()) writer.line(line)
@@ -140,7 +154,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     .firstOrNull()
                     ?.valueArgumentList
                     ?.arguments
-                    ?.joinToString(", ") { context.expression(it.getArgumentExpression()) }
+                    ?.joinToString(", ") { ctorContext.expression(it.getArgumentExpression()) }
                     ?: ""
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
