@@ -476,7 +476,10 @@ class JsExpressionTranspiler(
         val loopVar =
             when {
                 destructuring != null -> {
-                    val names = destructuring.entries.joinToString(", ") { it.name ?: "_" }
+                    val names =
+                        destructuring.entries
+                            .mapIndexed { i, entry -> jsParamName(entry.name, i) }
+                            .joinToString(", ")
                     "[$names]"
                 }
 
@@ -757,7 +760,7 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val name = fn.name ?: "_"
-        val params = fn.valueParameters.joinToString(", ") { it.name ?: "_" }
+        val params = fn.valueParameters.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
         val innerWriter = writer.createInnerWriter().also { it.indent() }
         val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
@@ -898,7 +901,7 @@ class JsExpressionTranspiler(
         val explicitParams = e.valueParameters
         val params =
             if (explicitParams.isNotEmpty()) {
-                explicitParams.joinToString(", ") { it.name ?: "_" }
+                explicitParams.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
             } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
                 "it"
             } else {
@@ -931,7 +934,7 @@ class JsExpressionTranspiler(
         e: KtNamedFunction,
         context: TranspilerContext,
     ): String {
-        val params = e.valueParameters.joinToString(", ") { it.name ?: "_" }
+        val params = e.valueParameters.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
         val innerWriter = writer.createInnerWriter().also { it.indent() }
         val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
@@ -1161,7 +1164,7 @@ class JsExpressionTranspiler(
             val params = trailingLambda.valueParameters
             val jsParams =
                 when {
-                    params.isNotEmpty() -> params.joinToString(", ") { it.name ?: "_" }
+                    params.isNotEmpty() -> params.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
                     paramOverride != null -> paramOverride
                     trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
                     else -> ""
@@ -1492,7 +1495,10 @@ class JsExpressionTranspiler(
             }
 
             "replace" -> {
-                "$receiver.replace($args)"
+                // Kotlin String.replace(old, new) replaces ALL occurrences; JS String.replace(str, str)
+                // replaces only the FIRST. split/join is the all-occurrences lowering — and unlike a
+                // RegExp-based global replace it needs no escaping of the search string.
+                "$receiver.split(${argAt(0, "\"\"")}).join(${argAt(1, "\"\"")})"
             }
 
             "split" -> {
