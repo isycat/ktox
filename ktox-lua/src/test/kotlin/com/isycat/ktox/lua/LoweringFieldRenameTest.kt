@@ -1,17 +1,21 @@
 package com.isycat.ktox.lua
 
+import com.isycat.ktox.core.KtoxUnsupportedException
 import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
  * Regressions for PLAIN-FIELD rename lowering (a bare `@NativeName` on a property): the rewrite is
- * position-agnostic (read, assignment LHS, compound LHS, statement ++/--) and handles DOTTED finals
- * (`@NativeName("style.clip")`) by structurally splicing the receiver under the parsed nested path.
+ * position-agnostic (read, assignment LHS, compound LHS, statement ++/--). A DOTTED final
+ * (`@NativeName("a.b")`) is a flattened alias that misrepresents the native API and is rejected
+ * LOUDLY — the types must model the intermediate object faithfully instead.
  */
 class LoweringFieldRenameTest {
     private lateinit var transpiler: KotlinToLuaTranspiler
@@ -82,23 +86,48 @@ class LoweringFieldRenameTest {
     }
 
     @Test
-    fun `a dotted @NativeName field splices the receiver under the nested path`() {
+    fun `a nested-object member chain needs no rename and emits verbatim`() {
+        // The FAITHFUL modeling of a nested native object: plain member access, nothing to rewrite.
         val lua =
             transpile(
                 """
+                class WidgetStyle {
+                    var clip: String = ""
+                }
+
                 class Widget {
-                    @NativeName("style.clip")
-                    var styleClip: String = ""
+                    val style: WidgetStyle = WidgetStyle()
                 }
 
                 fun sweep(w: Widget, v: String) {
-                    w.styleClip = v
-                    val cur = w.styleClip
+                    w.style.clip = v
+                    val cur = w.style.clip
                 }
                 """.trimIndent(),
             )
-        assertTrue(lua.contains("w.style.clip = v"), "dotted write must emit the nested path:\n$lua")
-        assertTrue(lua.contains("local cur = w.style.clip"), "dotted read must emit the nested path:\n$lua")
-        assertFalse(lua.contains("styleClip"), "the source property name must not survive:\n$lua")
+        assertTrue(lua.contains("w.style.clip = v"), "nested write must emit the plain chain:\n$lua")
+        assertTrue(lua.contains("local cur = w.style.clip"), "nested read must emit the plain chain:\n$lua")
+    }
+
+    @Test
+    fun `a dotted @NativeName field is rejected loudly, never spliced`() {
+        // A flattened alias for a nested native path misrepresents the API being typed.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    class Widget {
+                        @NativeName("style.clip")
+                        var styleClip: String = ""
+                    }
+
+                    fun sweep(w: Widget, v: String) {
+                        w.styleClip = v
+                    }
+                    """.trimIndent(),
+                )
+            }
+        assertContains(failure.message ?: "", "style.clip")
+        assertContains(failure.message ?: "", "faithfully")
     }
 }
