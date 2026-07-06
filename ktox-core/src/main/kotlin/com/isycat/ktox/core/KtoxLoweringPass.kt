@@ -875,11 +875,11 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Rewrites a renamed FIELD access (`p.styleClip` where the property carries a bare
-     * `@NativeName`): a clean final name is a selector-leaf rename; a DOTTED final
-     * (`@NativeName("style.clip")`) structurally replaces the whole access with the parsed nested
-     * path, the original receiver subtree MOVED underneath (stamps survive). Returns the structural
-     * replacement (the walker descends into it), or null for in-place renames.
+     * Rewrites a renamed FIELD access (a property carrying a bare `@NativeName`) as a selector-leaf
+     * rename, in place. A DOTTED final name is REJECTED loudly: a flattened alias for a nested native
+     * path (`@NativeName("style.clip")`) misrepresents the API being typed — the types must model the
+     * intermediate object faithfully (an object-typed property whose members carry the leaf names),
+     * and then plain member-access chains need no rewriting at all.
      */
     private fun rewriteFieldRename(
         e: KtQualifiedExpression,
@@ -894,29 +894,15 @@ class KtoxLoweringPass(
             selector.replace(factory.createSimpleName(final))
             return null
         }
-        if (final.none { it == '.' || it == '(' || it == ')' || it == '`' }) {
+        if (final.contains('.')) {
+            throw KtoxUnsupportedException.forDottedNativeName(e, final)
+        }
+        if (final.none { it == '(' || it == ')' || it == '`' }) {
             // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
             selector.replace(factory.createSimpleName("`$final`"))
             return null
         }
-        // DOTTED path: only for a plain dot access — a safe call's nil-guard shape can't be
-        // expressed by splicing (`a?.style.clip` guards the WRONG link), so it keeps the hooks.
-        if (e !is KtDotQualifiedExpression) return null
-        if (final.any { it == '(' || it == ')' || it == '`' }) return null
-        val parts = final.split('.')
-        if (parts.size < 2 || !parts.all { isCleanIdentifier(it) }) return null
-        val skeleton = factory.createExpression("__ktox_r.$final") as KtDotQualifiedExpression
-        var deepest: KtDotQualifiedExpression = skeleton
-        while (deepest.receiverExpression is KtDotQualifiedExpression) {
-            deepest = deepest.receiverExpression as KtDotQualifiedExpression
-        }
-        // MOVE the original receiver subtree into the placeholder slot (detach, then splice).
-        val receiverNode = e.receiverExpression.node
-        e.node.removeChild(receiverNode)
-        deepest.node.replaceChild(deepest.receiverExpression.node, receiverNode)
-        e.parent.node.replaceChild(e.node, skeleton.node)
-        typeFqn?.let { skeleton.putUserData(RETURN_TYPE_FQN, it) }
-        return skeleton
+        return null
     }
 
     /**
