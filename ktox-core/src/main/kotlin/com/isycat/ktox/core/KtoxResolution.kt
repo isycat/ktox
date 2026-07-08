@@ -1,0 +1,672 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.psi.*
+import java.lang.reflect.Method
+import kotlin.reflect.full.primaryConstructor
+import java.lang.reflect.Modifier
+import java.net.URLClassLoader
+import java.util.jar.JarFile
+import java.io.File as JFile
+
+/**
+ * The EMISSION-FREE resolution context for a source set: symbol lookup by simple name or FQN across
+ * [allFiles] plus the compile classpath, receiver-scoped member selection, and the import/package-naive
+ * FQN resolver the lookups use.
+ *
+ * This is the single home for source-symbol resolution — transpilers delegate here
+ * ([KtFileTranspiler.resolveSymbol]), and the PSI lowering pass (rewritten-PSI-as-IR) uses it directly
+ * with NO transpiler instance. Language modules never resolve: core resolves via this context and
+ * rewrites/pushes finished results.
+ *
+ * @param file The primary Kotlin file being transpiled (import context for FQN resolution).
+ * @param allFiles All Kotlin files in the current source set.
+ */
+class KtoxResolution(
+    val file: KtFile,
+    val allFiles: List<KtFile>,
+) {
+    companion object {
+        /**
+         * Stamped on classpath-derived MOCK declarations (created from reflected Method/Class
+         * objects) with the declaring class's FQN. Lets the lowering distinguish a real source claim
+         * from the Kotlin stdlib's own compiled declaration — a `kotlin.*` mock must never disqualify
+         * the stdlib lowering that IS its implementation.
+         */
+        val CLASSPATH_ORIGIN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathOrigin")
+    }
+
+    /**
+     * Import/package-naive FQN resolution: an explicit import ending in `.shortName` wins, else the
+     * file's package prefixes it. (The classpath-aware variant lives in AnnotationUtil.resolveFqn; this
+     * one intentionally keeps the historic symbol-lookup semantics.)
+     */
+    fun resolveFqn(
+        shortName: String,
+        file: KtFile,
+    ): String? {
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            if (fqn.endsWith(".$shortName") || fqn == shortName) {
+                return fqn
+            }
+        }
+        val pkg = file.packageFqName.asString()
+        return if (pkg.isNotEmpty()) "$pkg.$shortName" else shortName
+    }
+
+    /**
+     * The source symbol named [name] to use for a member access `receiver.name`, where [receiverFqn] is
+     * the receiver's type. Matching purely by NAME can return a same-named member of an UNRELATED type —
+     * the pick is therefore RECEIVER-SCOPED:
+     * - the member whose enclosing class IS the receiver's type wins;
+     * - else a top-level declaration (valid for any receiver);
+     * - else, when the receiver is a resolvable CLASSPATH type, null — so `@NativeName` resolves on the
+     *   receiver's classpath type BY FQN, never borrowing an unrelated source symbol;
+     * - else (receiver type unresolvable, e.g. a val's FQN) the historic first match.
+     */
+    fun resolveSymbolForReceiver(
+        name: String,
+        receiverFqn: String?,
+    ): KtNamedDeclaration? {
+        val symbols = resolveSymbols(name)
+        if (symbols.isEmpty()) return resolveSymbol(name)
+        if (receiverFqn == null) return symbols.first()
+        val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
+        symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
+        symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
+        if (forNameOrPropertyType(receiverFqn) != null) return null
+        return symbols.first()
+    }
+
+    /**
+     * Per-instance cache for [resolveSymbol] results.
+     *
+     * The allFiles PSI tree and the compile classpath are both fixed for the lifetime of a
+     * single [KtFileTranspiler] instance, so the result for any given name is stable.
+     * Memoizing eliminates repeated PSI traversals and — critically — eliminates repeated
+     * JAR enumeration for symbols that appear more than once in the same source file
+     * (e.g. a commonly-called function or a frequently-referenced class name).
+     *
+     * Uses [java.util.Optional] as the map value so that a successful `null` result
+     * (symbol not found) can be distinguished from an absent entry.
+     */
+    private val resolveSymbolCache = HashMap<String, java.util.Optional<KtNamedDeclaration>>()
+
+    /**
+     * in the current compilation unit.
+     *
+     * Resolution is two-pass:
+     * 1. **Short-name pass** — any top-level declaration, class member, or primary constructor
+     *    parameter whose simple name equals [name].
+     * 2. **FQN pass** — any declaration whose fully-qualified name (package + simple name)
+     *    equals [name], enabling callers to pass FQNs for precise disambiguation.
+     *
+     * This is a pure PSI lookup; it does not consult the classpath.  For symbols that
+     * originate from compiled dependencies, callers should fall back to classpath reflection
+     * after this returns `null`.
+     *
+     * Lives in `KtFileTranspiler` (not in each language-module expression transpiler) so
+     * that every language module — Lua, C++, Luau, JS, etc. — shares a single canonical
+     * implementation and no duplicate traversal code exists in language modules.
+     *
+     * Results are memoized in [resolveSymbolCache] so that repeated lookups for the same
+     * name (common for frequently-called functions or widely-referenced class names) incur
+     * the PSI traversal and classpath JAR scan cost only once per transpiler instance.
+     */
+    fun resolveSymbol(name: String): KtNamedDeclaration? {
+        val cached = resolveSymbolCache[name]
+        if (cached != null) return cached.orElse(null)
+        val result = resolveSymbolUncached(name)
+        resolveSymbolCache[name] = java.util.Optional.ofNullable(result)
+        return result
+    }
+
+    /**
+     * Every declaration across the source set ([allFiles]) with the given simple [name] — top-level, class
+     * members, and primary-constructor `val`/`var` parameters. Used to pick the right OVERLOAD of a
+     * source-defined `@NativeName` function by argument types, and to let a receiver-aware caller choose the
+     * member that actually belongs to the receiver type (e.g. a plain data-class field vs. an unrelated
+     * `@NativeName` accessor of the same name on a different type). [resolveSymbol] returns only the first;
+     * this returns every match.
+     */
+    fun resolveSymbols(name: String): List<KtNamedDeclaration> =
+        allFiles.flatMap { f ->
+            val out = mutableListOf<KtNamedDeclaration>()
+            for (decl in f.declarations) {
+                if (decl is KtNamedDeclaration && decl.name == name) out += decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is KtNamedDeclaration && member.name == name) out += member
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) out += param
+                    }
+                }
+            }
+            out
+        }
+
+    private fun resolveSymbolUncached(name: String): KtNamedDeclaration? {
+        // First pass: exact short-name match in all files (top-level or class members)
+        for (f in allFiles) {
+            for (decl in f.declarations) {
+                if (decl is KtNamedDeclaration && decl.name == name) return decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        if (member is KtNamedDeclaration && member.name == name) return member
+                        // Also scan one level deeper for companion object / nested object members.
+                        // This ensures bare names like `::isCute` resolve when `isCute` is defined
+                        // inside a companion object in the same source file (even without an explicit
+                        // import).
+                        if (member is KtClassOrObject) {
+                            for (innerMember in member.declarations) {
+                                if (innerMember is KtNamedDeclaration && innerMember.name == name) {
+                                    return innerMember
+                                }
+                            }
+                        }
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        if (param.name == name) return param
+                    }
+                }
+            }
+        }
+        // Second pass: FQN match
+        for (f in allFiles) {
+            val pkg = f.packageFqName.asString()
+            for (decl in f.declarations) {
+                val declName = (decl as? KtNamedDeclaration)?.name ?: continue
+                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
+                if (fqn == name) return decl
+                if (decl is KtClassOrObject) {
+                    for (member in decl.declarations) {
+                        val memberName = (member as? KtNamedDeclaration)?.name ?: continue
+                        val memberFqn = "$fqn.$memberName"
+                        if (memberFqn == name) return member
+                    }
+                    for (param in decl.primaryConstructorParameters) {
+                        val paramName = param.name ?: continue
+                        val paramFqn = "$fqn.$paramName"
+                        if (paramFqn == name) return param
+                    }
+                }
+            }
+        }
+
+        // Third pass: Classpath fallback
+        // If 'name' is already an FQN (contains a dot), use it; otherwise resolve via imports
+        val fqn = if (name.contains('.')) name else resolveFqn(name, file)
+        if (fqn != null) {
+            val cls = forName(fqn)
+            if (cls != null) {
+                return createKtClassMock(cls)
+            }
+            // Maybe it's a top-level function in a Kt-file class
+            val lastDot = fqn.lastIndexOf('.')
+            if (lastDot != -1) {
+                val pkg = fqn.substring(0, lastDot)
+                val simpleName = fqn.substring(lastDot + 1)
+
+                // 1. Try Top-Level Function (ApiKt.foo)
+                // Also check every *Kt class in the package because we don't know the file name
+                val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+                val urlClassLoader = cl as? URLClassLoader
+                val ktClasses: List<String> =
+                    if (urlClassLoader != null) {
+                        classpathClassesForPackage(urlClassLoader, pkg)
+                            .filter { it.endsWith("Kt") }
+                    } else {
+                        // Fallback: scan java.class.path entries directly (non-URLClassLoader daemon).
+                        val urls =
+                            System
+                                .getProperty("java.class.path")
+                                ?.split(JFile.pathSeparator)
+                                ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                                ?: emptyList()
+                        urls.flatMap { url ->
+                            val root =
+                                runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
+                            val pkgSlash = pkg.replace('.', '/') + "/"
+                            if (root.isFile) {
+                                runCatching {
+                                    JarFile(root).use { jar ->
+                                        jar
+                                            .entries()
+                                            .toList()
+                                            .filter {
+                                                it.name.startsWith(
+                                                    pkgSlash,
+                                                ) && it.name.endsWith("Kt.class") &&
+                                                    !it.name.removePrefix(pkgSlash).contains('/')
+                                            }.map {
+                                                if (pkg.isEmpty()) {
+                                                    it.name.removeSuffix(
+                                                        ".class",
+                                                    )
+                                                } else {
+                                                    "$pkg.${it.name.removePrefix(
+                                                        pkgSlash,
+                                                    ).removeSuffix(".class")}"
+                                                }
+                                            }
+                                    }
+                                }.getOrDefault(emptyList())
+                            } else if (root.isDirectory) {
+                                val pkgDir = JFile(root, pkg.replace('.', '/'))
+                                pkgDir
+                                    .listFiles { _, fileName -> fileName.endsWith("Kt.class") }
+                                    ?.map { f ->
+                                        if (pkg.isEmpty()) {
+                                            f.name.removeSuffix(
+                                                ".class",
+                                            )
+                                        } else {
+                                            "$pkg.${f.name.removeSuffix(".class")}"
+                                        }
+                                    }
+                                    ?: emptyList()
+                            } else {
+                                emptyList()
+                            }
+                        }
+                    }
+
+                for (fullKtClassName in ktClasses) {
+                    val ktFileClass = forName(fullKtClassName) ?: continue
+                    val method =
+                        ktFileClass.methods.find {
+                            it.name == simpleName &&
+                                Modifier.isStatic(it.modifiers)
+                        }
+                    if (method != null) {
+                        return createKtFunctionMock(method)
+                    }
+                }
+
+                // 2. Try Class Member (MyClass.foo)
+                val className = fqn.substring(0, lastDot)
+                val memberName = fqn.substring(lastDot + 1)
+                val ownerCls = forName(className)
+                if (ownerCls != null) {
+                    val method = ownerCls.methods.find { it.name == memberName }
+                    if (method != null) {
+                        return createKtFunctionMock(method)
+                    }
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun createKtFunctionMock(method: Method): KtNamedFunction {
+        val psiFactory = KtPsiFactory(file.project)
+
+        // Try to get real parameter names via kotlin-reflect if available.
+        // We use reflection to call kotlinFunction to avoid hard dependency issues if not present at runtime,
+        // though we added it to implementation.
+        val kFunction =
+            runCatching {
+                val reflectJvm = Class.forName("kotlin.reflect.jvm.ReflectJvmMapping")
+                val getKotlinFunction = reflectJvm.getMethod("getKotlinFunction", Method::class.java)
+                getKotlinFunction.invoke(null, method) as? kotlin.reflect.KFunction<*>
+            }.getOrNull()
+
+        val params =
+            if (kFunction != null) {
+                kFunction.parameters
+                    .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    .joinToString(", ") { p ->
+                        val name = p.name ?: "arg"
+                        "$name: Any?"
+                    }
+            } else {
+                method.parameters.joinToString(", ") { p ->
+                    val name = p.name
+                    "$name: Any?"
+                }
+            }
+
+        // Transfer @NativeName if present
+        val nativeNameAnnotation = method.annotations.find { it.annotationClass.simpleName == "NativeName" }
+        val annotationPrefix =
+            if (nativeNameAnnotation != null) {
+                val valueMethod =
+                    nativeNameAnnotation.annotationClass.java.methods
+                        .find { it.name == "value" }
+                val value = valueMethod?.invoke(nativeNameAnnotation) as? String
+                if (value != null) "@NativeName(\"$value\") " else ""
+            } else {
+                ""
+            }
+
+        val function = psiFactory.createFunction("${annotationPrefix}fun ${method.name}($params) {}")
+        function.putUserData(CLASSPATH_ORIGIN, method.declaringClass.name)
+        return function
+    }
+
+    private fun createKtClassMock(cls: Class<*>): KtClass {
+        val psiFactory = KtPsiFactory(file.project)
+        // Kotlin metadata first: the declared parameter NAMES and default-presence. Java
+        // reflection only sees bytecode constructors — for a Kotlin class with default values
+        // the largest one is the synthetic defaults ctor (real params + bitmask +
+        // DefaultConstructorMarker, all named argN), which mis-slots every named argument.
+        val metadataParams =
+            runCatching {
+                cls.kotlin.primaryConstructor?.parameters
+                    ?.filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    ?.joinToString(", ") { p ->
+                        val name = p.name ?: "p"
+                        if (p.isOptional) "$name: Any? = null" else "$name: Any?"
+                    }
+            }.getOrNull()
+        val params =
+            metadataParams
+                ?: cls.constructors
+                    .maxByOrNull { it.parameterCount }
+                    ?.parameters
+                    ?.joinToString(", ") { p -> "${p.name ?: "p"}: Any?" }
+                ?: ""
+        return psiFactory.createClass("class ${cls.simpleName}($params)").also {
+            it.putUserData(CLASSPATH_ORIGIN, cls.name)
+        }
+    }
+
+    /**
+     * Resolves the fully-qualified name (FQN) of the receiver of an expression,
+     * consulting:
+     * 1. Chained qualified access: recursively resolves `a.b` by getting the FQN of `a`
+     *    and looking up the return type of property `b`'s getter via classpath reflection.
+     *    Handles both `.` and `?.` chains of arbitrary depth.
+     * 2. Local-scope type of the receiver (e.g. function-parameter type annotation).
+     * 3. This expression (current class name).
+     * 4. Guessing from the receiver name if it's a class/object name.
+     */
+    fun getReceiverFqn(
+        receiver: KtExpression?,
+        ownerClass: KtClassOrObject?,
+    ): String? {
+        // A lowered accessor call carries its RESOLVED type — the source property name that inference
+        // would have keyed on no longer exists in the tree.
+        receiver?.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
+        if (receiver == null) return null
+
+        // Strip !! (not-null assertion) — it does not change the receiver type.
+        if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {
+            return getReceiverFqn(receiver.baseExpression, ownerClass)
+        }
+
+        // Handle chained qualified access: `a.b` or `a?.b` — resolve FQN of `a`, then look
+        // up the return type of `b`'s property getter on that type. This enables resolving
+        // NativeName on the *next* level, e.g. `it.assignedHero.isAlive` where we need the
+        // FQN of `assignedHero`'s return type to look up `isAlive`'s NativeName.
+        // Recurses through chains of arbitrary length.
+        if (receiver is KtDotQualifiedExpression || receiver is KtSafeQualifiedExpression) {
+            val qualExpr = receiver as org.jetbrains.kotlin.psi.KtQualifiedExpression
+            val innerFqn = getReceiverFqn(qualExpr.receiverExpression, ownerClass) ?: return null
+            val selector = qualExpr.selectorExpression
+            // Property access: look up getter or direct method with that name.
+            if (selector is KtNameReferenceExpression) {
+                val propName = selector.getReferencedName()
+                val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
+                return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
+                    ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
+                    // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
+                    // getter, so the method lookups above miss it — fall back to the field's type.
+                    ?: resolveFieldTypeFromClasspath(innerFqn, propName)
+            }
+            // Method call: resolve the return type of the called method on the inner type.
+            if (selector is KtCallExpression) {
+                val funcName =
+                    (selector.calleeExpression as? KtNameReferenceExpression)
+                        ?.getReferencedName() ?: return null
+                return resolveMethodReturnTypeFromClasspath(innerFqn, funcName)
+            }
+            return null
+        }
+
+        // Bare (receiver-less) function-call result as receiver: `foo().member` — resolve the top-level
+        // function's return type so @NativeName members still resolve on the result. (A qualified call
+        // `a.b().member` is a KtDotQualifiedExpression and is handled above; this is the no-receiver case.)
+        if (receiver is KtCallExpression) {
+            val funcName =
+                receiver.sourceCalleeName()
+                    ?: return null
+            // (file is always available in this context)
+            return resolveTopLevelFunctionReturnType(file, funcName)
+        }
+
+        val receiverType =
+            (receiver as? KtNameReferenceExpression)?.let {
+                receiver.resolveLocalVariableType(it.getReferencedName())
+            } ?: (receiver as? KtThisExpression)?.let {
+                ownerClass?.name
+            } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
+                // A bare reference to a TOP-LEVEL property (possibly in ANOTHER file): its declared/
+                // inferred type (e.g. `val ROSTER = listOf(…)` → List) — checked BEFORE the class-name
+                // guess so cross-file list vals get list treatment (Lua's 0→1 index conversion).
+                resolveSymbols(ref.getReferencedName())
+                    .filterIsInstance<KtProperty>()
+                    .firstOrNull { it.isTopLevel && it.receiverTypeReference == null }
+                    ?.let { resolveTypeFromProperty(it) }
+            } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
+
+        if (receiverType == null) return null
+
+        // Strip trailing `?` — nullable types share the same import as non-nullable.
+        val normalizedType = receiverType.trimEnd('?')
+
+        // If the type is already a fully-qualified name (contains '.') — e.g. returned by
+        // resolveMethodReturnTypeFromClasspath — use it directly without prepending the file package.
+        if (normalizedType.contains('.')) return normalizedType
+
+        val f = file
+        val imports = f.importDirectives
+        val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
+        return imported?.importedFqName?.asString()
+            ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
+    }
+
+    /**
+     * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
+     */
+    fun resolveCallNativeName(
+        funcName: String,
+        receiverExpr: KtExpression?,
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>?,
+        ownerClass: KtClassOrObject?,
+    ): String? {
+        val receiverType =
+            (receiverExpr as? KtNameReferenceExpression)?.let {
+                receiverExpr.resolveLocalVariableType(it.getReferencedName())
+            } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
+        val receiverFqn =
+            if (receiverType != null) {
+                // Strip trailing `?` — nullable types (e.g. `Panel?`) share the same import
+                // as their non-nullable counterpart (`Panel`).
+                val normalizedType = receiverType.trimEnd('?')
+                // The type may already be a fully-qualified name (e.g. from call-result type inference,
+                // which returns FQNs). Only resolve a SIMPLE name via imports/package — prepending the
+                // file's package to an already-qualified name would mangle it (`pkg.a.b.C`).
+                if (normalizedType.contains('.')) {
+                    normalizedType
+                } else {
+                    file.let { f ->
+                        val imports = f.importDirectives
+                        val imported =
+                            imports.find {
+                                it.importedFqName?.shortName()?.asString() ==
+                                    normalizedType
+                            }
+                        imported?.importedFqName?.asString()
+                            ?: if (f.packageFqName.asString().isNotEmpty()) {
+                                "${f.packageFqName.asString()}.$normalizedType"
+                            } else {
+                                normalizedType
+                            }
+                    } ?: normalizedType
+                }
+            } else {
+                getReceiverFqn(receiverExpr, ownerClass)
+            }
+        // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
+        // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
+        // back to a name lookup only when there is no receiver (a top-level / same-object call).
+        val rawResolved = resolveSymbolForReceiver(funcName, receiverFqn)
+        // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
+        // when several methods share the name); null when the caller didn't supply the arguments.
+        val argTypeFqns = args?.let { argumentTypeFqns(it, ownerClass) }
+        // Overload resolution across a source/imported function and a same-named classpath member: if the
+        // resolved source symbol is a function whose parameter types do NOT match the call's arguments
+        // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
+        // classpath member. This lets a library extension overload (taking a KClass) and
+        // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
+        val resolved =
+            if (rawResolved is KtNamedFunction && argTypeFqns != null) {
+                // Source overload resolution: among ALL same-named source functions, pick the one whose
+                // parameter types match the call's arguments (the source analog of the classpath overload
+                // matcher) — e.g. `@NativeName("AddByName") fun add(String)` vs `@NativeName("AddByCount")
+                // fun add(Int)` called `add(5)` resolves to AddByCount. With a single resolution, fall back
+                // to dropping it on a known mismatch so it can resolve to a classpath member instead (#4).
+                val overloads = resolveSymbols(funcName).filterIsInstance<KtNamedFunction>()
+                if (overloads.size > 1) {
+                    overloads.firstOrNull { sourceFunctionParamsMatch(it, argTypeFqns) }
+                        ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, argTypeFqns) }
+                        ?: rawResolved
+                } else if (sourceFunctionHasKnownArgMismatch(rawResolved, argTypeFqns)) {
+                    null
+                } else {
+                    rawResolved
+                }
+            } else {
+                rawResolved
+            }
+        // Prefer an IMPORTED classpath extension overload (e.g. a library `fun Unit.addBehavior(
+        // …, KClass<out ModifierLua>, …)`) when no member of the receiver matches the call's args — the
+        // classpath analog of the source-extension overload resolution above (#4 covered only source). Safe
+        // to try unconditionally: it returns null unless a member mismatches AND an extension positively
+        // matches, so it never hijacks a normal member call.
+        if (resolved == null && argTypeFqns != null && receiverFqn != null) {
+            file.let { f ->
+                resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
+            }
+        }
+        return resolveNativeName(resolved, funcName, receiverFqn, null, file, argTypeFqns)
+    }
+
+    /**
+     * True when [fn]'s parameters POSITIVELY match the call's [argTypeFqns]: same arity, no known mismatch,
+     * and at least one argument's type simple-name equals its parameter's — so overload selection picks the
+     * specific matching overload rather than merely a non-conflicting one.
+     */
+    private fun sourceFunctionParamsMatch(
+        fn: KtNamedFunction,
+        argTypeFqns: List<String?>,
+    ): Boolean {
+        val params = fn.valueParameters
+        if (params.size != argTypeFqns.size) return false
+        if (sourceFunctionHasKnownArgMismatch(fn, argTypeFqns)) return false
+        return params.indices.any { i ->
+            val argSimple = argTypeFqns[i]?.substringAfterLast('.')?.trimEnd('?') ?: return@any false
+            val paramSimple =
+                params[i]
+                    .typeReference
+                    ?.text
+                    ?.substringBefore(
+                        "<",
+                    )?.substringAfterLast('.')
+                    ?.trim()
+                    ?.trimEnd('?')
+                    ?: return@any false
+            paramSimple == argSimple
+        }
+    }
+
+    /**
+     * True when [fn]'s value parameters and the call's [argTypeFqns] are the same arity but at least one
+     * argument has a KNOWN reference type whose simple name differs from the parameter's declared type
+     * simple name — i.e. this overload can't accept the call. Scalar/numeric/unknown args never flag a
+     * mismatch (their literal types are ambiguous), mirroring the classpath overload matcher.
+     */
+    private fun sourceFunctionHasKnownArgMismatch(
+        fn: KtNamedFunction,
+        argTypeFqns: List<String?>,
+    ): Boolean {
+        val params = fn.valueParameters
+        if (params.size != argTypeFqns.size) return false
+        for (i in params.indices) {
+            val argFqn = argTypeFqns[i] ?: continue
+            val argSimple = argFqn.substringAfterLast('.').trimEnd('?')
+            val paramSimple =
+                params[i]
+                    .typeReference
+                    ?.text
+                    ?.substringBefore("<")
+                    ?.substringAfterLast('.')
+                    ?.trim()
+                    ?.trimEnd('?')
+                    ?: continue
+            // Only NUMERIC-vs-NUMERIC is ambiguous (an Int literal may widen to Float/Long/Double/…); skip
+            // those. A scalar arg against a non-numeric param (e.g. Int vs String) IS a real mismatch.
+            if (isNumericSimpleName(argSimple) && isNumericSimpleName(paramSimple)) continue
+            if (!paramSimple.equals(argSimple, ignoreCase = false)) return true
+        }
+        return false
+    }
+
+    /**
+     * Best-effort resolution of each call argument's Kotlin type FQN, for overload selection. A `null`
+     * entry means the type couldn't be determined (treated as a wildcard during matching). Literals are
+     * mapped directly; everything else defers to [getReceiverFqn] (locals, members, call results, etc.).
+     */
+    fun argumentTypeFqns(
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>,
+        ownerClass: KtClassOrObject?,
+    ): List<String?> =
+        args.map { arg ->
+            when (val e = arg.getArgumentExpression()) {
+                null -> null
+                is KtStringTemplateExpression -> "kotlin.String"
+                is KtClassLiteralExpression -> "kotlin.reflect.KClass"
+                is KtConstantExpression -> constantTypeFqn(e)
+                else -> getReceiverFqn(e, ownerClass)
+            }
+        }
+
+    /**
+     * Fully resolves how `receiver.propName` is accessed — the RECEIVER-SCOPED native name and whether the
+     * access is a function call — in ONE core call, so a language module never re-orchestrates the pieces
+     * (getReceiverFqn → resolveSourceSymbolForReceiver → resolvePropertyAccess). @NativeName resolution is
+     * owned by core and is identical for every target; the language only FORMATS the returned name/kind in
+     * its own syntax (`recv:Name()` / `recv.Name` / `recv->Name()`). ALWAYS call this rather than the
+     * pieces — re-orchestrating per language is how targets diverge and reintroduce cross-type borrows.
+     */
+    fun resolveMemberPropertyAccess(
+        receiverExpr: KtExpression?,
+        propName: String,
+        isSetter: Boolean,
+        ownerClass: KtClassOrObject?,
+    ): PropertyAccessInfo {
+        val receiverFqn = getReceiverFqn(receiverExpr, ownerClass)
+        val resolved = resolveSymbolForReceiver(propName, receiverFqn)
+        return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, file)
+    }
+
+    private fun isNumericSimpleName(simple: String): Boolean =
+        simple in setOf("Int", "Long", "Short", "Byte", "Double", "Float", "Number")
+
+    private fun constantTypeFqn(e: KtConstantExpression): String? {
+        val t = e.text
+        return when {
+            t == "true" || t == "false" -> "kotlin.Boolean"
+            t == "null" -> null
+            t.startsWith("'") -> "kotlin.Char"
+            t.endsWith("L") || t.endsWith("l") -> "kotlin.Long"
+            t.endsWith("f") || t.endsWith("F") -> "kotlin.Float"
+            t.contains('.') || t.contains('e') || t.contains('E') -> "kotlin.Double"
+            else -> "kotlin.Int"
+        }
+    }
+}

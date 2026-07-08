@@ -51,6 +51,11 @@ kotlinToLua {
     // Package prefixes that should NOT generate require() calls (e.g. game APIs).
     skipRequirePackages = setOf("com.example.game.api.", "native.")
 
+    // File-level marker annotations that EXCLUDE a file from transpilation.
+    // A file whose header carries any of these (e.g. `@file:KvSource`) is treated as
+    // build-time DATA consumed by other tooling, not code - no .lua is generated for it.
+    excludeFileAnnotations = setOf("KvSource")
+
     // Copies `ktox-lib.lua` runtime to the output directory. Defaults to true.
     copyKtoxLib = true
 
@@ -77,6 +82,7 @@ The plugin adds several tasks to your Gradle project:
 | `transpileKotlinToLua` | Transpiles Kotlin sources to Lua. Wired into `assemble`. | `build` |
 | `runLua` | Runs the Lua entry point (set by `luaEntryPoint`). | `build` |
 | `runLuaTests` | Executes Lua tests in `luaTestDirectory`. Wired into `check`. | `verification` |
+| `checkLuaOutput` | Compile-checks every emitted `.lua` file (load only) with the bundled LuaJ. Wired into `check`. | `verification` |
 
 ### runLua
 This task depends on `transpileKotlinToLua`. It uses the bundled LuaJ interpreter to execute your code. Ensure you have set `luaEntryPoint` in the configuration.

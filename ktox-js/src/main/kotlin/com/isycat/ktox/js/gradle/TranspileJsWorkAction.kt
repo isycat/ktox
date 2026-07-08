@@ -30,7 +30,7 @@ import java.io.File
  * This action delegates the common steps (JAR extraction, `@KtoxLibrarySource`
  * handling, descriptor generation) to [KtoxTranspileRunner.run] and supplies a
  * JS-specific lambda that drives [KotlinToJsTranspiler].  The [useV8Target]
- * flag switches between standard ES-module output and V8/Panorama output.
+ * flag switches between standard ES-module output and V8 inline-script output.
  */
 abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
     private val logger = Logging.getLogger(TranspileJsWorkAction::class.java)
@@ -86,11 +86,14 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                                 symbolIndex,
                                 allParsedList,
                             )
+                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                        val outFile = File(outDir, jsRelative)
                         if (result.content.isNotBlank()) {
-                            val jsRelative = relativePath.removeSuffix(".kt") + ".js"
-                            val outFile = File(outDir, jsRelative)
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
+                        } else if (outFile.exists()) {
+                            // The source now emits nothing - its previous output is stale.
+                            outFile.delete()
                         }
                     } catch (e: KtoxUnsupportedException) {
                         throw e

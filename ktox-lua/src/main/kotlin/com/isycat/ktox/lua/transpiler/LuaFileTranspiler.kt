@@ -16,10 +16,11 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -30,6 +31,7 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 import kotlin.reflect.KClass
@@ -73,7 +75,7 @@ class LuaFileTranspiler(
     /**
      * Target Lua language version, selecting how integer bitwise operators are emitted.
      * Read by [LuaBinaryExpressionTranspiler] (via the expression transpiler's `fileTranspiler`).
-     * Defaults to [LuaVersion.LUA_5_1] (LuaJIT/Dota-safe `bit` library form).
+     * Defaults to [LuaVersion.LUA_5_1] (LuaJIT-safe `bit` library form).
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
 ) : KtFileTranspiler(file, allFiles, failOnUnsupported) {
@@ -413,7 +415,7 @@ class LuaFileTranspiler(
             if (import.isAllUnder) continue
             // Symbol-index entries are library sources that have real output files.
             // They must always emit a require(), even if their FQN falls inside a
-            // skip-package prefix (e.g. a ktox-dota-lib function in com.isycat.ktox.*).
+            // skip-package prefix (e.g. a library function under a skipped package).
             // A member import (`import SomeObject.member`) is not itself indexed, so fall back to
             // its containing class/object's file — requiring `SomeObject`, not the bogus path
             // `SomeObject/member`.
@@ -439,7 +441,11 @@ class LuaFileTranspiler(
         // re-entry, so any incidental over-require is a harmless no-op.
         val referencedNames =
             PsiTreeUtil.collectElementsOfType(file, KtNameReferenceExpression::class.java)
-                .mapTo(mutableSetOf()) { it.getReferencedName() }
+                .mapTo(mutableSetOf()) { ref ->
+                    // A lowered callee holds the FINAL name in the tree; requires are keyed by SOURCE
+                    // names — read the lowering stamp off the enclosing call when present.
+                    (ref.parent as? KtCallExpression)?.sourceCalleeName() ?: ref.getReferencedName()
+                }
         for ((fqn, indexedPath) in symbolIndex) {
             if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
             if (fqn.substringBeforeLast('.', "") != filePackage) continue
@@ -452,11 +458,18 @@ class LuaFileTranspiler(
 
     /**
      * True if [simpleName] resolves (via this file's imports) to a type in a skip-require package — an
-     * external Dota type with no transpiled Lua output (e.g. `com.isycat.dota.types.lua.ApplyDamageOptions`).
+     * external engine type with no transpiled Lua output (a compiled classpath binding).
      * A constructor call to such a "struct" type must lower to a plain Lua table, not a `:new` call (there
      * is no Lua class to call). Library-source types (in the symbol index) DO have output, so they return
      * false.
      */
+    /**
+     * True when [fqn] has a transpiled Lua artifact in the program (its own module or a classpath
+     * jar bundling transpiled output) — such a class constructs normally; only index-unknown
+     * classpath data classes lower to table literals (see KtoxLoweringPass.EXTERNAL_DATA_LITERAL).
+     */
+    fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
+
     fun isSkipRequireType(simpleName: String): Boolean {
         for (import in file.importDirectives) {
             if (import.isAllUnder) continue
@@ -546,10 +559,28 @@ class LuaFileTranspiler(
     internal fun buildParamDefaults(
         func: KtNamedFunction,
         context: TranspilerContext,
+    ): String = buildParamDefaults(func.valueParameters, context)
+
+    /**
+     * [buildParamDefaults] over an explicit parameter list (e.g. a class's primary constructor).
+     *
+     * [emitVarargLocals] gathers a vararg parameter's tail as `local items = {...}`, which is correct
+     * only where the emitted signature actually ends in `...` (a function body). A constructor's
+     * `ClassName:new(...)` signature lists the vararg by NAME instead, so the ctor path passes
+     * `false` — emitting the `{...}` there would overwrite the real param with an empty table.
+     *
+     * Known limitation (docs/known-limitations.md): a vararg CONSTRUCTOR param is thus still only
+     * bound to its first element (the trailing arguments are dropped) — take a `List`/array instead.
+     */
+    internal fun buildParamDefaults(
+        params: List<KtParameter>,
+        context: TranspilerContext,
+        emitVarargLocals: Boolean = true,
     ): String {
         val lines = mutableListOf<String>()
-        for (param in func.valueParameters) {
+        for (param in params) {
             if (param.isVarArg) {
+                if (!emitVarargLocals) continue
                 val name = param.name ?: continue
                 lines.add("local $name = {...}")
             } else {
@@ -623,7 +654,7 @@ class LuaFileTranspiler(
             val receiverText = func.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
             val kotlinName = func.name ?: continue
-            val luaName = func.nativeName() ?: kotlinName
+            val luaName = func.declaredNativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
 
@@ -650,7 +681,7 @@ class LuaFileTranspiler(
             val receiverText = prop.receiverTypeReference?.text ?: continue
             val prefix = luaExtensionPrefix(receiverText) ?: continue
             val kotlinName = prop.name ?: continue
-            val luaName = prop.nativeName() ?: kotlinName
+            val luaName = prop.declaredNativeName() ?: kotlinName
             result[kotlinName] = "${prefix}_$luaName"
         }
 
@@ -678,7 +709,7 @@ class LuaFileTranspiler(
                 luaExtensionPrefix(receiverText) == null
             }.mapNotNull { prop ->
                 val kotlinName = prop.name ?: return@mapNotNull null
-                val luaName = prop.nativeName() ?: kotlinName
+                val luaName = prop.declaredNativeName() ?: kotlinName
                 kotlinName to luaName
             }.toMap()
 

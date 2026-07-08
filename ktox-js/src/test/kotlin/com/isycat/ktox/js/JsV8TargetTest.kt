@@ -10,13 +10,13 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Tests for the V8/Panorama-specific output target.
+ * Tests for the V8-specific output target.
  *
- * Panorama JS files are loaded as inline scripts — no `import`/`require` statements are emitted.
- * Global Dota/Panorama bindings are provided by the V8 engine at runtime and referenced via
+ * V8-embedded JS files are loaded as inline scripts — no `import`/`require` statements are emitted.
+ * Global engine bindings are provided by the embedding at runtime and referenced via
  * `@NativeName` or `@ReplaceReferencesWithLiteral` on the Kotlin side.
  */
-class JsV8PanoramaTest {
+class JsV8TargetTest {
     private lateinit var tempDir: File
 
     @Before
@@ -24,7 +24,7 @@ class JsV8PanoramaTest {
         tempDir = Files.createTempDirectory("ktox-js-v8-test").toFile()
     }
 
-    private val DOTA_SKIPS = setOf("com.isycat.dota.panorama.")
+    private val ENGINE_SKIPS = setOf("com.example.engine.")
 
     @After
     fun tearDown() {
@@ -33,7 +33,7 @@ class JsV8PanoramaTest {
 
     private fun transpileSource(
         source: String,
-        skipPackages: Set<String> = DOTA_SKIPS,
+        skipPackages: Set<String> = ENGINE_SKIPS,
         envConfig: JsEnvConfig = JsEnvConfig(),
     ): String {
         val file = File(tempDir, "Test.kt").apply { writeText(source) }
@@ -42,10 +42,10 @@ class JsV8PanoramaTest {
     }
 
     @Test
-    fun `v8 target emits no import statements for dota packages`() {
+    fun `v8 target emits no import statements for engine packages`() {
         val js = transpileSource(
             """
-            import com.isycat.dota.panorama.Panel
+            import com.example.engine.Panel
             
             fun onActivate() {
                 val panel = Panel()
@@ -57,10 +57,10 @@ class JsV8PanoramaTest {
     }
 
     @Test
-    fun `v8 target emits no import for panorama packages`() {
+    fun `v8 target emits no import for nested engine packages`() {
         val js = transpileSource(
             """
-            import com.isycat.dota.panorama.ui.Panel
+            import com.example.engine.ui.Panel
             
             fun setup() {}
             """.trimIndent(),
@@ -201,15 +201,7 @@ class JsV8PanoramaTest {
         assertFalse(js.contains("s != null"), "Modern config must not emit ternary for safe calls")
     }
 
-    // ── ktox_panorama companion lib detection ─────────────────────────────
-
-    @Test
-    fun `detectStdlibLibs does not include ktox_panorama`() {
-        // ktox_panorama is Panorama-specific and must NOT be included for non-panorama builds.
-        // It is added exclusively by KtoxPanoramaPlugin via additionalCompanionLibs.
-        val libs = KotlinToJsTranspiler.detectStdlibLibs(emptyList())
-        assertFalse("ktox_panorama" in libs, "ktox_panorama must NOT be in detectStdlibLibs — added by ktox-panorama only")
-    }
+    // ── companion lib detection ────────────────────────────────────────────
 
     @Test
     fun `detectStdlibLibs returns empty set for plain source without sequences`() {
@@ -253,12 +245,5 @@ class JsV8PanoramaTest {
             assertFalse("ktox_panorama" in libs, "ktox_panorama must not be added by detectStdlibLibs")
             assertTrue("ktox_sequence" in libs, "ktox_sequence must be included when asSequence() is used")
         }
-    }
-
-    @Test
-    fun `ktox_panorama resource exists on classpath`() {
-        val stream = KotlinToJsTranspiler::class.java.classLoader.getResourceAsStream("ktox_panorama.js")
-        assertTrue(stream != null, "ktox_panorama.js resource must exist on the classpath")
-        stream.close()
     }
 }

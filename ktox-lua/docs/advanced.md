@@ -291,43 +291,75 @@ end
 
 ### Annotations & Interop
 
-ktox-lua includes several annotations to support specific environments like Dota 2.
+ktox annotations map idiomatic Kotlin declarations onto an existing native API — typically declared
+once in a types library and consumed as a jar, so application code stays pure Kotlin.
 
 #### `@NativeName`
 
-Preserves the original name in the transpiled Lua.
+Maps a declaration to its native name. Where the annotation sits decides the emitted SHAPE:
 
-**Kotlin:**
+**Function rename** — calls emit the native name:
+
 ```kotlin
-@NativeName("GetHealth")
-fun getHp(): Int = 100
+@NativeName("FindUnitsInRadius")
+fun findUnitsInRadius(origin: Vector, radius: Float): List<BaseNPC> = externalSource()
 ```
 
-**Lua:**
-```lua
-function GetHealth()
-    return 100
-end
-```
+**Accessor property** (`@get:` / `@set:`) — reads and writes become native METHOD CALLS:
 
-#### `@Dota2Class`
-
-Marks a class as an engine-bound class using the `class({})` idiom.
-
-**Kotlin:**
 ```kotlin
-@Dota2Class
-class CModifier_MyCustomModifier {
-    fun OnCreated() { println("Created") }
+class BaseNPC {
+    @get:NativeName("GetHealth")
+    @set:NativeName("SetHealth")
+    var health: Int = 0
 }
 ```
 
-**Lua:**
 ```lua
-CModifier_MyCustomModifier = class({})
-function CModifier_MyCustomModifier:OnCreated()
-    print("Created")
-end
+local hp = unit:GetHealth()
+unit:SetHealth(hp + 50)
+unit:SetHealth(unit:GetHealth() + 50)  -- compound assignment reads then writes
+```
+
+**Bare property rename** — a plain `@NativeName` on a property is a FIELD rename (reads and
+writes stay field accesses); a dotted name (`@NativeName("style.clip")`) renames onto a nested
+path. Mixing is fine — each side resolves independently (`@get:NativeName("GetMana")` +
+`@NativeName("mana_field")` reads via the call, writes the field).
+
+Resolution is receiver-type-aware: the annotation is looked up on the RECEIVER's type (source or
+compiled jar, following supertypes), so two types can map the same Kotlin name to different native
+names, and a plain `data class` field never borrows an unrelated type's accessor. Enum classes and
+entries rename the same way.
+
+#### External data classes
+
+Constructing a `data class` that exists ONLY in a types jar (no transpiled output — e.g. an engine
+event payload) emits a plain table, because there is no Lua class to instantiate:
+
+```kotlin
+send(LinkPayload(link = "item_blink", nav = true, shop = 1))
+```
+
+```lua
+send({ link = "item_blink", nav = true, shop = 1 })
+```
+
+Data classes that ARE part of the program (your own modules, shared modules) construct normally.
+
+#### Value classes
+
+A `@JvmInline value class` is an identity at runtime — construction and `.value` reads vanish:
+
+```kotlin
+@JvmInline value class PlayerID(val value: Int)
+
+val id = PlayerID(3)
+val raw = id.value
+```
+
+```lua
+local id = 3
+local raw = id
 ```
 
 #### `@ReplaceReferencesWithLiteral`

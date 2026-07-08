@@ -16,17 +16,17 @@ import kotlin.reflect.KClass
  *
  * Example — single annotation that dispatches to different transpilers for classes vs objects:
  * ```kotlin
- * @KtTranspilerOverride<KtClass>(transpilerClass = PanoramaClassTranspiler::class, target = AnnotationTarget.CLASS)
- * @KtTranspilerOverride<KtObjectDeclaration>(transpilerClass = PanoramaObjectTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtClass>(transpilerClass = MyClassTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtObjectDeclaration>(transpilerClass = MyObjectTranspiler::class, target = AnnotationTarget.CLASS)
  * @Target(AnnotationTarget.CLASS)
- * annotation class PanoramaView
+ * annotation class MyView
  * ```
  *
  * Example — single transpiler that handles both via [KtClassOrObjectTranspiler]:
  * ```kotlin
- * @KtTranspilerOverride<KtClassOrObject>(transpilerClass = PanoramaViewTranspiler::class, target = AnnotationTarget.CLASS)
+ * @KtTranspilerOverride<KtClassOrObject>(transpilerClass = MyViewTranspiler::class, target = AnnotationTarget.CLASS)
  * @Target(AnnotationTarget.CLASS)
- * annotation class PanoramaView
+ * annotation class MyView
  * ```
  *
  * @param transpilerClass the transpiler implementation to use when the annotated annotation is

@@ -68,6 +68,23 @@ class KtoxUnsupportedException(
         }
 
         /**
+         * A dotted `@NativeName` path on a property (`@NativeName("style.clip")`): a flattened alias for
+         * a nested native path misrepresents the API being typed — a Kotlin property maps to ONE native
+         * member. Rejected LOUDLY so the type gets fixed at its source: model the intermediate native
+         * object faithfully (an object-typed property whose own members carry the leaf names).
+         */
+        fun forDottedNativeName(
+            element: KtElement,
+            nativeName: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Dotted @NativeName(\"$nativeName\") is not supported: a property maps to ONE native " +
+                    "member. Represent the native API faithfully — an object-typed property whose members " +
+                    "carry the leaf names (panel.style.clip, not a flattened styleClip alias). " +
+                    "At: ${locationOf(element)}",
+            )
+
+        /**
          * Constructs a [KtoxUnsupportedException] from a PSI element, including its
          * type name, source snippet, and a clickable file+line+column location.
          */

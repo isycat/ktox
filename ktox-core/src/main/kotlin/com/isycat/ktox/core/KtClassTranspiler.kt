@@ -149,7 +149,7 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
      *
      * Language modules override this to emit the appropriate target-language statement.
      * The default no-op implementation is safe for transpilers that do not emit constructors
-     * (e.g. [Dota2ClassTranspiler]).
+     * (e.g. an engine-class transpiler registered via `@KtTranspilerOverride`).
      */
     fun transpileConstructorParamInit(
         param: KtParameter,

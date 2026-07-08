@@ -2,7 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -178,7 +178,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val isStatic = element.parent?.parent is KtObjectDeclaration
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
-        val nativePropName = element.nativeName()
+        val nativePropName = element.declaredNativeName()
         val backingFieldRef = "self.${nativePropName ?: kotlinName}"
         val getter = element.getter
 
@@ -224,7 +224,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val isStatic = element.parent?.parent is KtObjectDeclaration
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
-        val nativePropName = element.nativeName()
+        val nativePropName = element.declaredNativeName()
         val backingFieldRef = "self.${nativePropName ?: kotlinName}"
         val setter = element.setter
 
@@ -303,7 +303,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // Note: @get:NativeName is resolved by core (KtPropertyTranspiler.transpile) and handled
         // via transpileNativeGetter before this method is called. This method handles all remaining
         // getter cases: explicit getter bodies (when @get:NativeName is absent) and abstract/interface stubs.
-        val nativePropName = prop.nativeName()
+        val nativePropName = prop.declaredNativeName()
         val getter = prop.getter
         val backingFieldRef = "self.${nativePropName ?: kotlinName}"
 

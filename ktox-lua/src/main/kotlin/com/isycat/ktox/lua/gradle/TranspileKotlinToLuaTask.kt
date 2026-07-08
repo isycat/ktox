@@ -65,6 +65,13 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
     abstract val emitLuaLsAnnotations: Property<Boolean>
 
     /**
+     * SIMPLE names of file-level annotations whose files are excluded from transpilation
+     * (build-time data files; see `kotlinToLua { excludeFileAnnotations }`).
+     */
+    @get:Input
+    abstract val excludeFileAnnotations: SetProperty<String>
+
+    /**
      * Target Lua language version, selecting how integer bitwise operators are emitted
      * ([LuaVersion.LUA_5_1] `bit` library form by default, [LuaVersion.LUA_5_3] native operators).
      */
@@ -98,6 +105,8 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.skipRequirePackages.set(skipRequirePackages)
             p.writeMappingsYaml.set(writeMappingsYaml)
             p.emitLuaLsAnnotations.set(emitLuaLsAnnotations)
+            p.excludeFileAnnotations.set(excludeFileAnnotations)
+            p.preserveOutputs.set(preserveOutputs)
             p.luaVersion.set(luaVersion)
         }
     }

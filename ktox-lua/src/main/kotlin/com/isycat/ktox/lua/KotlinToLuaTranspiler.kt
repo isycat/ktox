@@ -25,7 +25,7 @@ class KotlinToLuaTranspiler(
     val failOnUnsupported: Boolean = true,
     /**
      * Target Lua language version. Selects how integer bitwise operators are emitted:
-     * [LuaVersion.LUA_5_1] (the default) uses the `bit` library (LuaJIT/Dota-safe), while
+     * [LuaVersion.LUA_5_1] (the default) uses the `bit` library (LuaJIT-safe), while
      * [LuaVersion.LUA_5_3] uses native `&`/`|`/`~`/`<<`/`>>` operators. See [LuaVersion].
      */
     val luaVersion: LuaVersion = LuaVersion.LUA_5_1,
@@ -179,7 +179,13 @@ class KotlinToLuaTranspiler(
         for (file in sourceFiles) {
             try {
                 val ktFile = parseFile(file)
-                libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
+                libs.addAll(
+                    // Constructing a file transpiler runs the PSI lowering, which resolves against the
+                    // compile classpath — the thread-local loader must be set here like everywhere else.
+                    withTranspilerClassLoader(classpathClassLoader) {
+                        LuaFileTranspiler(ktFile).requiredStdlibLibs()
+                    },
+                )
             } catch (_: Exception) {
                 // Ignore parse failures; they'll be reported during transpilation.
             }
@@ -202,6 +208,9 @@ class KotlinToLuaTranspiler(
             val libs = mutableSetOf<String>()
             for (ktFile in parsedFiles) {
                 try {
+                    // NOTE: constructed without a transpiler classloader (static context) — the PSI
+                    // lowering inside construction resolves only source symbols here; classpath lookups
+                    // miss into their own loader-scoped cache and the real transpile re-lowers properly.
                     libs.addAll(LuaFileTranspiler(ktFile).requiredStdlibLibs())
                 } catch (_: Exception) {
                     // Ignore parse failures; they'll be reported during transpilation.
@@ -212,11 +221,15 @@ class KotlinToLuaTranspiler(
 
         /**
          * The base names of every ktox runtime lib shipped as a `<name>.lua` resource.
-         * Used by [detectDeployedRuntimeLibs] to recognise which `ktox_require(...)` targets
-         * in deployed output refer to a runtime lib (as opposed to a project require path).
+         * Whether a `ktox_require(...)` target refers to a deployable RUNTIME LIB rather than a
+         * project require path: a bare `ktox_*` name whose `.lua` exists as a classpath resource.
+         * Resource-existence is the source of truth, so any plugin on the worker classpath can
+         * ship its own `ktox_*.lua` runtime lib without this module knowing its name.
          */
-        val RUNTIME_LIBS: Set<String> =
-            setOf("ktox_math", "ktox_random", "ktox_uuid", "ktox_time", "ktox_datetime", "ktox_sequence")
+        fun isRuntimeLib(target: String): Boolean =
+            target.startsWith("ktox_") &&
+                !target.contains('/') &&
+                KotlinToLuaTranspiler::class.java.classLoader.getResource("$target.lua") != null
 
         private val KTOX_REQUIRE_REGEX = Regex("""ktox_require\(\s*["']([^"']+)["']\s*\)""")
 
@@ -237,7 +250,7 @@ class KotlinToLuaTranspiler(
                     try {
                         for (match in KTOX_REQUIRE_REGEX.findAll(file.readText())) {
                             val target = match.groupValues[1]
-                            if (target in RUNTIME_LIBS) found.add(target)
+                            if (isRuntimeLib(target)) found.add(target)
                         }
                     } catch (_: Exception) {
                         // Unreadable output file: skip; transpilation already surfaces real errors.
@@ -247,17 +260,17 @@ class KotlinToLuaTranspiler(
         }
 
         /**
-         * Scans the fully-assembled [vscriptsDir] for `ktox_require("ktox_*")` references and
-         * copies any referenced runtime lib (`ktox_*.lua`) into [vscriptsDir] that is not already
+         * Scans the fully-assembled output [targetDir] for `ktox_require("ktox_*")` references and
+         * copies any referenced runtime lib (`ktox_*.lua`) into [targetDir] that is not already
          * present.  Unlike the per-module runner step, this operates on the *combined* output of
          * every module, so it catches runtime libs required only by a consumed module (e.g. a
          * `:shared` `AddonInfo.lua` that uses `sequenceOf`).  Intended to be called once after the
          * final addon assembly.  Returns the set of libs deployed.
          */
-        fun deployRequiredRuntimeLibs(vscriptsDir: File): Set<String> {
+        fun deployRequiredRuntimeLibs(targetDir: File): Set<String> {
             val deployed = mutableSetOf<String>()
-            for (lib in detectDeployedRuntimeLibs(vscriptsDir)) {
-                val target = File(vscriptsDir, "$lib.lua")
+            for (lib in detectDeployedRuntimeLibs(targetDir)) {
+                val target = File(targetDir, "$lib.lua")
                 if (target.exists()) continue
                 KotlinToLuaTranspiler::class.java.classLoader
                     .getResourceAsStream("$lib.lua")

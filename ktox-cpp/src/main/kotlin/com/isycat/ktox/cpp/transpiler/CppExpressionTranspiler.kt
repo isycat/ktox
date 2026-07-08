@@ -1,22 +1,26 @@
 package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.AsImplicitReturn
+import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.KtArgumentReorderer
+import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
-import com.isycat.ktox.core.resolveTopLevelPropertyNativeNameByShortName
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -36,6 +40,7 @@ import org.jetbrains.kotlin.psi.KtConstantExpression
 import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtExpression
@@ -93,9 +98,7 @@ class CppExpressionTranspiler(
      * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
      * symbol-lookup implementation shared by all language modules.
      */
-    override fun resolveSourceSymbol(name: String): KtNamedDeclaration? = fileTranspiler.resolveSymbol(name)
-
-    override fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = fileTranspiler.resolveSymbols(name)
+    override fun resolution(): KtoxResolution = fileTranspiler.resolution
 
     // -------------------------------------------------------------------------
     // Core overrides: transpile() and asExpression() use our own C++ dispatch
@@ -112,6 +115,10 @@ class CppExpressionTranspiler(
             transpileBlock(element, context)
             return
         }
+
+        // `lhs ?: <jump>` in statement position: the jump is a statement and cannot sit inside
+        // value_or(...) - lower to an optional guard (same hook the base dispatch consults).
+        if (tryTranspileJumpElvisStatement(element, context)) return
 
         // Statement-only constructs: write directly to the writer (Unit-returning methods).
         when (element) {
@@ -248,6 +255,19 @@ class CppExpressionTranspiler(
         val name = property.name ?: return
         val typeRef = property.typeReference?.text
         val init = property.initializer
+        // `val y = x ?: return` (elvis with a return/throw/break/continue RHS): the RHS is a
+        // statement, not a value, so `x.value_or(<jump>)` is invalid C++ - evaluate once into a
+        // temp, guard, then unwrap.
+        init?.asElvisWithJump()?.let { (lhs, jump) ->
+            val tmp = "__ktox_opt_$name"
+            writer.line("auto $tmp = ${asExpression(lhs, context)};")
+            writer.beginBlock("if (!$tmp.has_value())")
+            transpile(jump, context)
+            writer.endBlock()
+            val keyword = if (property.isVar) "" else "const "
+            writer.line("${keyword}auto $name = $tmp.value();")
+            return
+        }
         // A `var` or `val` initialized with a bare string literal deduces as `const char*` under
         // `auto`, which prevents later std::string assignments.  Use the explicit `std::string`
         // type whenever the initializer is a string template (including plain string literals).
@@ -263,6 +283,21 @@ class CppExpressionTranspiler(
         } else {
             writer.line("$keyword$cppType $name;")
         }
+    }
+
+    /**
+     * Lowers statement-position `lhs ?: <jump>` to an optional guard - the jump is a statement
+     * and cannot sit inside `value_or(...)`.
+     */
+    override fun tryTranspileJumpElvisStatement(
+        element: KtExpression,
+        context: TranspilerContext,
+    ): Boolean {
+        val (lhs, jump) = element.asElvisWithJump() ?: return false
+        writer.beginBlock("if (!(${asExpression(lhs, context)}).has_value())")
+        transpile(jump, context)
+        writer.endBlock()
+        return true
     }
 
     override fun transpileDestructuringDeclaration(
@@ -804,7 +839,6 @@ class CppExpressionTranspiler(
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiverExpr = e.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
@@ -838,7 +872,7 @@ class CppExpressionTranspiler(
                 }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr)
                     return inner.replaceFirst("$receiver.", "$receiver::instance().")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
@@ -850,7 +884,7 @@ class CppExpressionTranspiler(
                         "$receiver::$funcName($cppArgs)"
                     }
                 }
-                transpileDotCall(receiver, funcName, selector, context, receiverExpr, resolvedCallName)
+                transpileDotCall(receiver, funcName, selector, context, receiverExpr)
             }
 
             is KtNameReferenceExpression -> {
@@ -877,7 +911,7 @@ class CppExpressionTranspiler(
                     }
 
                     else -> {
-                        transpileDotProperty(receiver, propName, sep, e.receiverExpression)
+                        transpileDotProperty(receiver, propName, sep, e.receiverExpression, e.isStdlibEligibleMember())
                     }
                 }
             }
@@ -898,7 +932,6 @@ class CppExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
-        resolvedCallName: String? = null,
     ): String {
         val regularArgs =
             call.valueArguments
@@ -966,6 +999,30 @@ class CppExpressionTranspiler(
             regularArgs.joinToString(", ") {
                 it.getArgumentExpression()?.let { arg -> asExpression(arg, context) } ?: ""
             }
+
+        // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
+        // classified this call as NOT stdlib-eligible (a user symbol claims the name).
+        fun plainDotCall(): String {
+            // The FINAL callee name, already resolved by CORE against the receiver's type and passed
+            // in (null only when this emitter is reached without core resolution — then funcName IS
+            // the final name).
+            val nativeName = funcName
+            val combinedArgs =
+                if (args.isEmpty()) {
+                    if (trailingLambda != null) lambdaStr() else ""
+                } else {
+                    if (trailingLambda != null) "$args, ${lambdaStr()}" else args
+                }
+            return "$receiver.$nativeName($combinedArgs)"
+        }
+        if (!call.isStdlibEligibleCall()) return plainDotCall()
+
+        // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
+        // x.coerceAtLeast(lo) -> std::max(x, lo), x.coerceIn(lo, hi) -> std::clamp(x, lo, hi).
+        if (funcName in KotlinMetadata.COERCE_FUNCTIONS && trailingLambda == null) {
+            val op = KotlinMetadata.COERCE_FUNCTIONS.getValue(funcName)
+            return "std::$op($receiver, $args)"
+        }
 
         return when (funcName) {
             // ---- Scope functions ----
@@ -1457,19 +1514,7 @@ class CppExpressionTranspiler(
                 "ktox::reversed($receiver)"
             }
 
-            else -> {
-                // The FINAL callee name, already resolved by CORE against the receiver's type and passed
-                // in (null only when this emitter is reached without core resolution — then funcName IS
-                // the final name).
-                val nativeName = resolvedCallName ?: funcName
-                val combinedArgs =
-                    if (args.isEmpty()) {
-                        if (trailingLambda != null) lambdaStr() else ""
-                    } else {
-                        if (trailingLambda != null) "$args, ${lambdaStr()}" else args
-                    }
-                "$receiver.$nativeName($combinedArgs)"
-            }
+            else -> plainDotCall()
         }
     }
 
@@ -1482,10 +1527,14 @@ class CppExpressionTranspiler(
         propName: String,
         sep: String = ".",
         receiverExpr: KtExpression? = null,
+        stdlibEligible: Boolean = true,
     ): String {
         // NOTE: @NativeName accessors/renames, enum constants, value-class identity and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
-        // the result through the emit hooks. Only C++-specific stdlib lowerings + the plain default remain.
+        // the result through the emit hooks. Only C++-specific stdlib lowerings + the plain default remain,
+        // gated on core's STDLIB_ELIGIBLE classification (a user member sharing a stdlib-ish name must
+        // stay a plain member access).
+        if (!stdlibEligible) return "$receiver$sep$propName"
         return when (propName) {
             "length", "size" -> {
                 "$receiver$sep" + (if (sep == "->") "size()" else "size()")
@@ -1554,7 +1603,6 @@ class CppExpressionTranspiler(
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
-        resolvedCallName: String?,
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
@@ -1563,13 +1611,13 @@ class CppExpressionTranspiler(
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
-                val innerResult = transpileDotCall("__it", funcName, selector, context, resolvedCallName = resolvedCallName)
+                val innerResult = transpileDotCall("__it", funcName, selector, context)
                 "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
-                val innerResult = transpileDotProperty("__it", propName, ".")
+                val innerResult = transpileDotProperty("__it", propName, ".", stdlibEligible = e.isStdlibEligibleMember())
                 "ktox::safe_get($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
@@ -1608,13 +1656,12 @@ class CppExpressionTranspiler(
     override fun transpileFunctionCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
         val args = buildArgList(e, context)
 
         // Standalone `run { ... }` → `ktox::run([&]() { return ...; })`
-        if (callee == "run") {
+        if (e.isScopeFunctionCall("run")) {
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
@@ -1629,7 +1676,7 @@ class CppExpressionTranspiler(
         }
 
         // `with(obj) { ... }` → `ktox::with(obj, [&](auto& self) { return ...; })`
-        if (callee == "with") {
+        if (e.isScopeFunctionCall("with")) {
             val objArg =
                 e.valueArguments
                     .firstOrNull {
@@ -1649,7 +1696,7 @@ class CppExpressionTranspiler(
         }
 
         // `repeat(n) { ... }` → `ktox::repeat(n, [&](int32_t __i) { ... })`
-        if (callee == "repeat") {
+        if (callee == "repeat" && e.isStdlibEligibleCall()) {
             val regularArgs = buildCallArgList(e, context)
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
@@ -1663,7 +1710,18 @@ class CppExpressionTranspiler(
             }
         }
 
-        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee)) {
+        // Scalar minOf/maxOf(a, b, ...) -> std::min/std::max (3+ args take the initializer-list
+        // form). Auto-imported (no import to key off), so mapped for the top-level no-lambda form;
+        // the collection form (`receiver.minOf { ... }`) is a dot-qualified call handled elsewhere.
+        if (callee in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS &&
+            e.isStdlibEligibleCall() &&
+            e.lambdaArguments.isEmpty()
+        ) {
+            val op = KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.getValue(callee!!)
+            return if (e.valueArguments.size > 2) "std::$op({$args})" else "std::$op($args)"
+        }
+
+        if (KotlinMetadata.LIST_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             if (typeArgs.isNotEmpty()) return "std::vector<$typeArgs>{$args}"
             // If no explicit type args, check if all args are string templates to avoid
@@ -1680,7 +1738,7 @@ class CppExpressionTranspiler(
                 }
             return "std::vector$inferredType{$args}"
         }
-        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee)) {
+        if (KotlinMetadata.MAP_CONSTRUCTORS.contains(callee) && e.isStdlibEligibleCall()) {
             val typeArgs = buildTypeArgString(e)
             return "std::unordered_map${if (typeArgs.isNotEmpty()) "<$typeArgs>" else ""}{$args}"
         }
@@ -1690,18 +1748,95 @@ class CppExpressionTranspiler(
         // The FINAL callee name (its @NativeName when one applies, overload-aware), already resolved by
         // CORE and passed in — never resolved here. Null strictly means the callee is not a simple name
         // (then its raw text is the callee).
-        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
+        return "$callee$typeArgsPart($args)"
     }
 
     private fun buildArgList(
         e: KtCallExpression,
         context: TranspilerContext,
+        materializeAllDefaults: Boolean = false,
     ): String {
-        val reordered = KtArgumentReorderer.reorderArguments(e, fileTranspiler)
-        val trailingLambdas = e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
+        // Placeholder-aware reordering keeps omitted parameter slots as nulls, so a named argument
+        // that skips defaulted parameters stays in its declared slot. C++ applies no default at the
+        // CALL site, so every slot up to the last provided argument must be MATERIALIZED from its
+        // declared default. A function's TRAILING omitted defaults may be dropped (the emitted C++
+        // function signature carries `= default`), but a constructor's emitted C++ ctor has no
+        // defaults, so [materializeAllDefaults] fills its trailing slots too.
+        val reordered =
+            KtArgumentReorderer
+                .reorderArgumentsWithPlaceholders(e, fileTranspiler)
+                .toMutableList()
+        // The trailing lambda is always the LAST parameter; its placeholder is the final null and it
+        // is re-appended at the end, so its own slot is skipped in the loop below. Everything BEFORE
+        // it is interior and must be filled.
+        val trailingLambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        val lambdaSlotIndex = if (trailingLambda != null) reordered.lastIndex else -1
+        val psiParams = KtSymbolResolver.resolvePsiParameters(e, fileTranspiler)
+        val lastProvided = maxOf(reordered.indexOfLast { it != null }, lambdaSlotIndex)
+        val rendered = mutableListOf<String>()
+        for (i in reordered.indices) {
+            if (i == lambdaSlotIndex) continue
+            val expr = reordered[i]
+            when {
+                expr != null -> rendered.add(asExpression(expr, context))
+                // Interior omitted default (something provided later), or any omitted ctor default:
+                // must be filled since C++ cannot skip it.
+                i < lastProvided || materializeAllDefaults ->
+                    rendered.add(materializeDefault(psiParams, i, context))
+                // Trailing omitted default of a FUNCTION: the emitted C++ signature supplies it.
+                else -> {}
+            }
+        }
+        if (trailingLambda != null) rendered.add(asExpression(trailingLambda, context))
+        return rendered.joinToString(", ")
+    }
 
-        return (reordered + trailingLambdas)
-            .joinToString(", ") { asExpression(it, context) }
+    /**
+     * The declared default for parameter [index] rendered as a C++ expression, or `{}` (value
+     * initialization) when the true default is unknowable — a classpath callee (its default is not
+     * in source; [KtSymbolResolver.resolvePsiParameters] returns null for it) or a param with no PSI
+     * default. A default that references ANOTHER parameter cannot be reproduced at the call site (the
+     * identifier is out of scope there), so materializing it is rejected loudly rather than emitting
+     * an undefined identifier.
+     *
+     * Limitation: `{}` value-initializes correctly for scalars (0), `std::string` (""),
+     * `std::optional` (nullopt), aggregates, and classes with a default constructor — the common
+     * defaulted-data-class shape. For the rare case of a classpath param typed as a class that has
+     * ONLY a user-declared non-default constructor, `{}` is ill-formed and surfaces as a C++ COMPILE
+     * error (never silently wrong output); pass that argument explicitly.
+     */
+    private fun materializeDefault(
+        psiParams: List<org.jetbrains.kotlin.psi.KtParameter>?,
+        index: Int,
+        context: TranspilerContext,
+    ): String {
+        val default = psiParams?.getOrNull(index)?.defaultValue ?: return "{}"
+        val paramNames = psiParams.mapNotNull { it.name }.toSet()
+        if (referencesBareName(default, paramNames)) {
+            throw KtoxUnsupportedException(
+                "ktox (C++): a parameter default that references another parameter cannot be " +
+                    "materialized at a call site that skips it (the parameter is out of scope there): " +
+                    "`${default.text}`. Pass the argument explicitly, or make the default self-contained.",
+            )
+        }
+        return asExpression(default, context)
+    }
+
+    /**
+     * True when [element] contains a BARE reference (not the selector of a `a.b` access) to any name
+     * in [names] — i.e. the expression reads one of the callee's other parameters.
+     */
+    private fun referencesBareName(
+        element: PsiElement,
+        names: Set<String>,
+    ): Boolean {
+        if (element is KtNameReferenceExpression &&
+            element.getReferencedName() in names &&
+            (element.parent as? KtDotQualifiedExpression)?.selectorExpression !== element
+        ) {
+            return true
+        }
+        return element.children.any { referencesBareName(it, names) }
     }
 
     private fun buildTypeArgString(e: KtCallExpression): String =
@@ -1714,10 +1849,11 @@ class CppExpressionTranspiler(
     override fun transpileConstructorCall(
         e: KtCallExpression,
         context: TranspilerContext,
-        resolvedCalleeName: String?,
     ): String {
         val callee = e.calleeExpression?.text ?: return ""
-        val args = buildArgList(e, context)
+        // A generated C++ constructor carries no default parameter values (unlike a function), so
+        // every omitted defaulted slot — trailing included — must be materialized at the call site.
+        val args = buildArgList(e, context, materializeAllDefaults = true)
 
         // `Pair(a, b)` → `std::make_pair(a, b)`
         if (callee == "Pair") return "std::make_pair($args)"
@@ -1734,7 +1870,7 @@ class CppExpressionTranspiler(
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
-        return "${resolvedCalleeName ?: callee}$typeArgsPart($args)"
+        return "$callee$typeArgsPart($args)"
     }
 
     override fun transpilePrefix(

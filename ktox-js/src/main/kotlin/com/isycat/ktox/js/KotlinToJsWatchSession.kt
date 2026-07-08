@@ -1,6 +1,7 @@
 package com.isycat.ktox.js
 
 import com.isycat.ktox.core.KtoxLibrarySources
+import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.withTranspilerClassLoader
 import com.isycat.ktox.js.targets.v8.V8JsFileTranspiler
@@ -10,16 +11,16 @@ import org.jetbrains.kotlin.psi.KtFile
 import java.io.File
 
 /**
- * Long-lived watch session for the `dev` live build — JavaScript / Panorama side.
+ * Long-lived watch session for the `dev` live build — JavaScript side.
  *
  * Mirrors [com.isycat.ktox.lua.KotlinToLuaWatchSession] for the JS/V8 target.
  * Maintains an in-memory [KtFile] cache so that **only the changed file is ever
  * re-parsed**; all other PSI trees are reused verbatim.  The symbol index is
  * rebuilt entirely from the cache (zero disk I/O for unchanged files).
  *
- * @param useV8 When `true` (the default for Panorama) the session uses
+ * @param useV8 When `true` (the default for inline-script targets) the session uses
  *   [V8JsFileTranspiler]; when `false` it uses the ESModule [JsFileTranspiler].
- * @param copyKtoxLib When `true` (the default for Panorama), companion runtime
+ * @param copyKtoxLib When `true` (the default for inline-script targets), companion runtime
  *   libraries detected by [KotlinToJsTranspiler.detectStdlibLibs] are copied into
  *   [outDir] during [initialBuild].  Set to `false` for shared/library modules that
  *   do not need the runtime helpers deployed alongside their output.
@@ -32,6 +33,12 @@ class KotlinToJsWatchSession(
     private val outDir: File,
     private val useV8: Boolean = true,
     private val copyKtoxLib: Boolean = true,
+    /** Extra companion libs to always deploy (same as the task's additionalCompanionLibs). */
+    private val additionalCompanionLibs: Set<String> = emptySet(),
+    /** Same exclusion the full build applies (files carrying these markers are build-time data). */
+    private val excludeFileAnnotations: Set<String> = emptySet(),
+    /** Output-relative paths the ORPHAN SWEEP must never delete (other tooling's generated files). */
+    private val preserveOutputs: Set<String> = emptySet(),
     private val logger: Logger? = null,
     private val detailedPerformanceLogging: Boolean = true,
 ) : AutoCloseable {
@@ -43,8 +50,11 @@ class KotlinToJsWatchSession(
      * (TranspileJsWorkAction: `projectSymbolIndex + librarySymbolIndex`). Without it the dev watcher
      * omits the import and the symbol is undefined at runtime. Read once; the classpath is fixed.
      */
+    /** Compile classpath, retained to extract @KtoxLibrarySource `.js` bundled in dependency JARs. */
+    private val classpathFiles: List<File> = classpath.toList()
+
     private val librarySymbolIndex: Map<String, String> =
-        KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.JS, classpath.toList())
+        KtoxLibrarySources.readLibrarySymbolIndex(LanguageType.JS, classpathFiles)
 
     /**
      * Parse cache: absolute path → (original [File], parsed [KtFile]).
@@ -73,13 +83,38 @@ class KotlinToJsWatchSession(
 
         symbolIndex = buildIndexFromCache()
 
+        // Runner step 0/0.5 — the runtime lib itself plus companion libs the sources need.
+        val runtimeLibNames = mutableSetOf<String>()
         if (copyKtoxLib) {
-            for (lib in KotlinToJsTranspiler.detectStdlibLibs(fileCache.values.map { it.second })) {
+            copyResource("ktox-lib.js")
+            val neededLibs =
+                KotlinToJsTranspiler.detectStdlibLibs(fileCache.values.map { it.second }) +
+                    additionalCompanionLibs
+            for (lib in neededLibs) {
+                runtimeLibNames += lib
                 copyResource("$lib.js")
             }
         }
 
+        // Runner step 1 — extract target-language library sources bundled in dependency JARs
+        // (the lua session always did this; the js session silently didn't — dev-parity hole).
+        val extractedLibraryPaths =
+            KtoxLibrarySources.copyFromJars(LanguageType.JS, classpathFiles, outDir, overwrite = true)
+
         for (f in allFiles) transpileFile(f)
+
+        // Runner step 5 — orphan sweep (the accuracy guarantee, identical to the full build).
+        val keep = mutableSetOf<String>()
+        if (copyKtoxLib) keep += "ktox-lib.js"
+        keep += runtimeLibNames.map { "$it.js" }
+        keep += extractedLibraryPaths
+        keep += preserveOutputs
+        for (f in allFiles) {
+            val ktFile = fileCache[f.absolutePath]?.second ?: continue
+            if (KtoxTranspileRunner.isExcludedByFileAnnotation(ktFile, excludeFileAnnotations)) continue
+            keep += resolveRelativePath(f).removeSuffix(".kt") + ".js"
+        }
+        KtoxTranspileRunner.sweepStaleOutputs(outDir, "js", keep)
     }
 
     /**
@@ -101,7 +136,7 @@ class KotlinToJsWatchSession(
         symbolIndex = buildIndexFromCache()
         val outFile = outputFileFor(file)
         if (outFile.exists() && !outFile.delete()) {
-            logger?.warn("[ktox dev] Panorama: could not delete stale output ${outFile.absolutePath}")
+            logger?.warn("[ktox dev] JS: could not delete stale output ${outFile.absolutePath}")
         }
     }
 
@@ -133,6 +168,8 @@ class KotlinToJsWatchSession(
             val relativePath = resolveRelativePath(file)
             val allParsedFiles = fileCache.values.map { it.second }
             val ktFile = fileCache[file.absolutePath]?.second ?: return
+            // Same exclusion the full build applies (files carrying these markers are build-time data).
+            if (KtoxTranspileRunner.isExcludedByFileAnnotation(ktFile, excludeFileAnnotations)) return
 
             val result =
                 withTranspilerClassLoader(transpiler.classpathClassLoader) {
@@ -155,13 +192,16 @@ class KotlinToJsWatchSession(
                     }
                 }
 
+            val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
             if (result.content.isNotBlank()) {
-                val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(result.content)
+            } else if (outFile.exists()) {
+                // The source now emits nothing - its previous output is stale.
+                outFile.delete()
             }
         } catch (e: Exception) {
-            logger?.warn("[ktox dev] Panorama: failed to transpile ${file.name}: ${e.message}")
+            logger?.warn("[ktox dev] JS: failed to transpile ${file.name}: ${e.message}")
         }
     }
 

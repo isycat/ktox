@@ -97,15 +97,7 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 filesToProcess.forEach { sourceFile ->
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        // A `@file:KvSource` file declares KeyValues DATA (lists of KvSpec), not runtime
-                        // code — the ktox-dota generator reads it from the compiled classes. It must NOT
-                        // be transpiled to Lua (its spec constructors have no Lua representation).
-                        if (ktFile.fileAnnotationList
-                                ?.annotationEntries
-                                ?.any { it.shortName?.asString() == "KvSource" } == true
-                        ) {
-                            return@forEach
-                        }
+                        // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
                         val relativePath =
                             KtoxTranspileTask.resolveRelativePath(
                                 sourceFile,
@@ -127,12 +119,15 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                                 allParsedList,
                                 effectiveEmitAnnotations,
                             )
+                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+                        val outFile = File(outDir, luaRelative)
                         if (result.content.isNotBlank()) {
-                            val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
-                            val outFile = File(outDir, luaRelative)
                             outFile.parentFile?.mkdirs()
                             outFile.writeText(result.content)
                             allMappings[luaRelative] = relativePath to result.mapping
+                        } else if (outFile.exists()) {
+                            // The source now emits nothing - its previous output is stale.
+                            outFile.delete()
                         }
                     } catch (e: KtoxUnsupportedException) {
                         throw e
