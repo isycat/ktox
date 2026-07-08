@@ -9,7 +9,7 @@ import org.gradle.api.provider.SetProperty
 
 /**
  * Gradle plugin that adds Kotlin-to-JavaScript transpilation targeting the V8 engine
- * used by Dota 2's Panorama UI system.
+ * used by inline-script UI embeddings.
  *
  * Apply this plugin to a Kotlin project to automatically generate inline JavaScript output
  * from Kotlin source files.  Unlike the base [com.isycat.ktox.js.KotlinToJsPlugin], the V8
@@ -36,13 +36,25 @@ class V8JsPlugin : Plugin<Project> {
             task.printFunctionName.convention("process.stdout.write")
             task.useOptionalChaining.convention(false)
             task.additionalCompanionLibs.convention(emptySet())
-            task.description = "Transpiles Kotlin source files to V8/Panorama JavaScript."
+            task.description = "Transpiles Kotlin source files to V8 JavaScript."
             task.group = "build"
             KtoxPluginSupport.wireWorkerClasspath(project, task, V8JsPlugin::class.java)
         }
 
+        project.tasks.register("checkJsOutput", com.isycat.ktox.js.gradle.CheckJsOutputTask::class.java) { task ->
+            task.jsDirectory.convention(extension.outputDirectory)
+            task.dependsOn("transpileKotlinToV8Js")
+            task.description = "Syntax-checks every emitted .js file with node --check (skips without node)."
+            task.group = "verification"
+        }
+
         project.tasks.matching { it.name == "assemble" }.configureEach { assemble ->
             assemble.dependsOn("transpileKotlinToV8Js")
+        }
+
+        // Emitted-output syntax check rides the check lifecycle (best-effort: skips without node).
+        project.tasks.matching { it.name == "check" }.configureEach { check ->
+            check.dependsOn("checkJsOutput")
         }
 
         KtoxPluginSupport.wireKtoxLibraryResources(project, "transpileKotlinToV8Js")

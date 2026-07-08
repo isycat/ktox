@@ -159,6 +159,13 @@ function ktox_safe_call(obj, fn)
     if obj ~= nil then fn(obj) end
 end
 
+-- Null-safe call for EXPRESSION use: returns fn() when obj is not nil, else nil.
+-- Unlike the `obj ~= nil and call or nil` idiom this preserves a `false` result.
+function ktox_safe_result(obj, fn)
+    if obj ~= nil then return fn() end
+    return nil
+end
+
 -- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.
 -- This avoids the `a and a or b` pitfall where `false` is treated as nil.
 function ktox_elvis(a, b)
@@ -218,6 +225,13 @@ end
 -- -------------------------------------------------------------------------
 
 -- forEach: calls fn(value) for each element.
+-- repeat(times) { it -> … }: Kotlin's top-level repeat - runs fn `times` times with the
+-- 0-based iteration index. (`repeat` itself is a Lua keyword, hence the helper name.)
+function ktox_repeat_n(times, fn)
+    for i = 0, times - 1 do
+        fn(i)
+    end
+end
 function ktox_forEach(t, fn)
     for i = 1, #t do fn(t[i]) end
 end
@@ -2102,19 +2116,4 @@ function ktox_format(fmt, ...)
     return string.format(fmt, ...)
 end
 
--- -------------------------------------------------------------------------
--- Dota 2 @Dota2Class auto-registration
--- -------------------------------------------------------------------------
-
--- ktox_link_modifier: registers a @Dota2Class Lua modifier with the engine. A hand-written Dota
--- modifier must call LinkLuaModifier(name, scriptPath, motionType); the transpiler emits this helper
--- instead so the script path is derived at load time from the calling chunk's own source
--- (debug.getinfo), stripped to the path relative to scripts/vscripts. That keeps the transpiler free of
--- any knowledge of the on-disk output layout. `motionType` is a LUA_MODIFIER_MOTION_* constant.
-function ktox_link_modifier(name, motionType)
-    local info = debug.getinfo(2, "S")
-    local source = (info and info.source) or ""
-    local fileName = string.gsub(source, ".*scripts[\\/]vscripts[\\/]", "")
-    LinkLuaModifier(name, fileName, motionType)
-end
 

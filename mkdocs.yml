@@ -45,3 +45,4 @@ extra_javascript:
 
 nav:
   - Home: index.md
+  - Known limitations: known-limitations.md

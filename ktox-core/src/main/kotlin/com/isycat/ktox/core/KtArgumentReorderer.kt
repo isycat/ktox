@@ -100,7 +100,11 @@ object KtArgumentReorderer {
                     }
                 }
             } else {
-                // Positional argument
+                // Positional argument.
+                // Known limitation (docs/known-limitations.md): a `vararg` followed by another
+                // parameter (reachable only by naming it) misplaces positional vararg elements here —
+                // the element is written into the trailing parameter's slot, then overwritten by the
+                // named argument, silently dropping it.
                 if (i < rearranged.size) {
                     rearranged[i] = expr
                 } else {

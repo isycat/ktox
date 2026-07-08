@@ -2,7 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -40,12 +40,12 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             val isInObject = objectParent != null && !objectParent.isCompanion()
             val isInCompanion = objectParent?.isCompanion() == true
             if (isInObject && element.initializer != null) {
-                val name = element.nativeName() ?: element.name ?: return
+                val name = element.declaredNativeName() ?: element.name ?: return
                 writer.line("$name: ${expr.asExpression(element.initializer!!, context)},")
                 return
             }
             if (isInCompanion && element.initializer != null) {
-                val name = element.nativeName() ?: element.name ?: return
+                val name = element.declaredNativeName() ?: element.name ?: return
                 writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
@@ -53,7 +53,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
         }
 
         // Top-level property
-        val name = element.nativeName() ?: element.name ?: return
+        val name = element.declaredNativeName() ?: element.name ?: return
         val keyword = if (element.isVar) "let" else "const"
 
         // `by lazy { }` → getter function pattern

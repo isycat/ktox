@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -154,8 +155,10 @@ fun KtCallExpression.isConstructorCall(): Boolean {
     if (isKnownConstructorCall()) return true
 
     // 1. Try to resolve the symbol to be certain.
-    val callee = calleeExpression as? KtNameReferenceExpression ?: return false
-    val name = callee.getReferencedName()
+    if (calleeExpression !is KtNameReferenceExpression) return false
+    // The SOURCE callee name (lowering stamp): a renamed native like `Nessage` must not trip the
+    // uppercase heuristic — constructor-ness is a property of the SOURCE symbol.
+    val name = sourceCalleeName() ?: return false
 
     // We need the file transpiler context to resolve symbols properly.
     // If it's not available (e.g. from tests or simple PSI usage), we fall back to naming.
@@ -189,9 +192,9 @@ private val knownConstructorCache = java.util.concurrent.ConcurrentHashMap<Strin
  * authoritative source we can consult.)
  */
 fun KtCallExpression.isKnownConstructorCall(): Boolean {
-    val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+    val name = sourceCalleeName() ?: return false
     val fqn = resolveFqn(name, containingKtFile) ?: return false
-    return knownConstructorCache.getOrPut(fqn) {
+    return knownConstructorCache.getOrPut(loaderScopedKey(fqn)) {
         val cls = forName(fqn) ?: return@getOrPut false
         !cls.isInterface &&
             !cls.isAnnotation &&
@@ -220,7 +223,7 @@ fun KtCallExpression.isKnownConstructorCall(): Boolean {
 val KtExpression?.isListConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
-        val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val name = sourceCalleeName()
         return name in KotlinMetadata.LIST_CONSTRUCTORS
     }
 
@@ -231,7 +234,7 @@ val KtExpression?.isListConstructor: Boolean
 val KtExpression?.isMapConstructor: Boolean
     get() {
         if (this !is KtCallExpression) return false
-        val name = (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val name = sourceCalleeName()
         return name in KotlinMetadata.MAP_CONSTRUCTORS
     }
 
@@ -298,9 +301,12 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 }
                 // A `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` initializer names its own integer
                 // type authoritatively, regardless of the receiver's type (which the classpath step below may
-                // fail to resolve, e.g. a panorama `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
+                // fail to resolve, e.g. an engine-typealias `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
                 // bitwise op without an explicit `: Int` hint.
                 integerConversionInitializerType(prop.initializer)?.let { return it }
+                // A `.toSet()` / `.toMutableSet()` initializer names its collection kind authoritatively —
+                // independent of whether the stdlib extension's return type resolves from the classpath.
+                setConversionInitializerType(prop.initializer)?.let { return it }
                 // The initializer's actual (classpath-resolved) return type must beat the constructor-name
                 // guess further down — otherwise `val x = foo()` is mistyped as a phantom type literally
                 // named `foo` (the callee), and every @NativeName member access on `x` silently degrades.
@@ -340,12 +346,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
             // parameters (Kotlin's implicit `it`) OR when the single explicit parameter is
             // named `it` but has no type annotation (e.g. `{ it -> it.prop }`).
             val isImplicitIt = varName == "it" && current.valueParameters.isEmpty()
-            val isExplicitItNoType =
-                varName == "it" &&
-                    current.valueParameters.size == 1 &&
-                    current.valueParameters[0].name == "it" &&
+            // ANY sole untyped named param binds the same value the implicit `it` would
+            // (`unit.takeIf { u -> !u.isNull }` types `u` as the receiver) - the inference is
+            // positional, not keyed on the name `it`.
+            val isSoleUntypedParam =
+                current.valueParameters.size == 1 &&
+                    current.valueParameters[0].name == varName &&
                     current.valueParameters[0].typeReference == null
-            if (isImplicitIt || isExplicitItNoType) {
+            if (isImplicitIt || isSoleUntypedParam) {
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
             }
@@ -435,13 +443,22 @@ private fun inferDotQualifiedExpressionType(
     dotExpr: KtDotQualifiedExpression,
     context: KtExpression,
 ): String? {
+    // A lowered accessor call carries its RESOLVED type (stamped at lowering).
+    dotExpr.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
     // A terminal op that returns a single ELEMENT (`firstOrNull`, `find`, `getOrNull`, …) yields the
     // chain's element type — `val a = (0 until n).mapNotNull { … }.firstOrNull { … }` types `a` as the
     // mapped element, so its @NativeName members resolve at later use sites.
     (dotExpr.selectorExpression as? KtCallExpression)?.let { sel ->
-        val op = (sel.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val op = sel.sourceCalleeName()
         if (op in ELEMENT_RETURNING_OPS) {
             inferReceiverElementType(dotExpr.receiverExpression, context)?.let { return it }
+        }
+        // Fixed-return stdlib ops name their own result type (`split` → List, `trim` → String).
+        // Only for calls the lowering classified as STDLIB (a user member sharing the name is not);
+        // checked BEFORE classpath member resolution so Java's `String.split` member (String[])
+        // can't shadow the Kotlin extension's List.
+        if (op != null && sel.isStdlibEligibleCall()) {
+            KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[op]?.let { return it }
         }
     }
     val receiverFqn = resolveReceiverFqnForType(dotExpr.receiverExpression, context) ?: return null
@@ -452,7 +469,7 @@ private fun inferDotQualifiedExpressionType(
     return when (val selector = dotExpr.selectorExpression) {
         is KtCallExpression -> {
             val funcName =
-                (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                selector.sourceCalleeName()
                     ?: return null
             resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
         }
@@ -507,8 +524,9 @@ private fun inferExpressionType(
         is KtNameReferenceExpression -> context.resolveLocalVariableType(e.getReferencedName())
         is KtDotQualifiedExpression -> inferDotQualifiedExpressionType(e, context)
         is KtCallExpression -> {
-            val fn = (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
-            resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
+            val fn = e.sourceCalleeName() ?: return null
+            sourceFunctionDeclaredReturnType(e, fn)
+                ?: resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
                 // A constructor call `Foo(...)` (uppercase convention) names its own type.
                 ?: fn.takeIf { it.firstOrNull()?.isUpperCase() == true }?.cleanType()
         }
@@ -521,6 +539,33 @@ private fun inferExpressionType(
 
         else -> null
     }
+}
+
+/**
+ * The DECLARED return type of a SOURCE function a bare call [call] to [fn] resolves to: the
+ * enclosing classes/objects walked inside-out (a member call), then the file's top level. Only an
+ * EXPLICIT return type counts - expression-bodied inference is out of scope here.
+ */
+private fun sourceFunctionDeclaredReturnType(
+    call: KtCallExpression,
+    fn: String,
+): String? {
+    var scope: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call.parent
+    while (scope != null) {
+        if (scope is KtClassOrObject) {
+            scope.declarations
+                .filterIsInstance<KtNamedFunction>()
+                .firstOrNull { it.name == fn && it.typeReference != null }
+                ?.let { return it.typeReference!!.text.cleanType() }
+        }
+        scope = scope.parent
+    }
+    return call.containingKtFile.declarations
+        .filterIsInstance<KtNamedFunction>()
+        .firstOrNull { it.name == fn && it.typeReference != null }
+        ?.typeReference
+        ?.text
+        ?.cleanType()
 }
 
 /** Terminal collection operators that return a single ELEMENT (its type = the chain's element type). */
@@ -555,7 +600,7 @@ private fun inferReceiverElementType(
 ): String? {
     if (receiver is KtDotQualifiedExpression) {
         val call = receiver.selectorExpression as? KtCallExpression
-        val opName = (call?.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+        val opName = call?.sourceCalleeName()
         if (call != null && opName in ELEMENT_MAPPING_OPS) {
             val lambda =
                 call.lambdaArguments.firstOrNull()?.getLambdaExpression()
@@ -572,9 +617,15 @@ private fun inferReceiverElementType(
     findElementTypeInChain(receiver)?.let { return it }
     inferElementTypeFromCallReceiver(receiver, context)?.let { return it }
     if (receiver is KtNameReferenceExpression) {
-        findDeclaringProperty(receiver, receiver.getReferencedName())
-            ?.let { collectionPropertyElementType(it) }
-            ?.let { return it }
+        findDeclaringProperty(receiver, receiver.getReferencedName())?.let { prop ->
+            collectionPropertyElementType(prop)?.let { return it }
+            // A local bound to a collection CHAIN (`val kit = (0 until n).mapNotNull { … }.filter
+            // { … }`): the element type flows through the initializer chain exactly as it would for
+            // a directly-chained receiver — `kit.firstOrNull { it.… }` types `it` the same either way.
+            (stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression)
+                ?.let { inferReceiverElementType(it, context) }
+                ?.let { return it }
+        }
     }
     return null
 }
@@ -599,7 +650,7 @@ private fun inferTypeFromCallInitializer(
         }
     val call = init as? KtCallExpression ?: return null
     val funcName =
-        (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        call.sourceCalleeName() ?: return null
     return resolveTopLevelFunctionReturnType(context.containingKtFile, funcName)
 }
 
@@ -627,8 +678,8 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
             }
     }
 
-    // Fallback: check if it's an imported top-level property (e.g. `panorama` imported as
-    // `import com.isycat.dota.panorama.panorama`).  Resolving its getter's return type
+    // Fallback: check if it's an imported top-level property (a global engine object
+    // imported by name).  Resolving its getter's return type
     // gives us the receiver type needed for @NativeName extension lookups.
     if (arrayExpr is KtNameReferenceExpression) {
         val propName = arrayExpr.getReferencedName()
@@ -654,7 +705,19 @@ fun KtArrayAccessExpression.resolveArrayReceiverType(ownerClass: KtClassOrObject
  * The traversal recurses through the receiver chain and therefore handles chains of
  * arbitrary length.
  */
+/** Reentrancy guard: receiver inference can route back into the SAME literal (a cycle, not progress). */
+private val implicitItInProgress = ThreadLocal.withInitial { HashSet<KtFunctionLiteral>() }
+
 private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
+    if (!implicitItInProgress.get().add(literal)) return null
+    try {
+        return inferImplicitItTypeInner(literal)
+    } finally {
+        implicitItInProgress.get().remove(literal)
+    }
+}
+
+private fun inferImplicitItTypeInner(literal: KtFunctionLiteral): String? {
     val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
     val callExpr: KtCallExpression =
         when (val p = lambdaExpr.parent) {
@@ -662,11 +725,19 @@ private fun inferImplicitItType(literal: KtFunctionLiteral): String? {
             is KtValueArgumentList -> p.parent as? KtCallExpression
             else -> (lambdaExpr.parent?.parent as? KtValueArgumentList)?.parent as? KtCallExpression
         } ?: return null
-    val dotExpr = callExpr.parent as? KtDotQualifiedExpression ?: return null
+    // Works for `.` AND `?.` chains alike (`minByOrNull { … }?.let { it.… }`).
+    val qualExpr = callExpr.parent as? KtQualifiedExpression ?: return null
+    val opName = (callExpr.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+    // A SCOPE FUNCTION binds `it` to the RECEIVER VALUE itself (`x?.let { it }`), not an element
+    // of it - a chain like `list.minByOrNull { … }?.let { it }` types `it` as the picked ELEMENT
+    // because the receiver IS the terminal-op result.
+    if (opName == "let" || opName == "also" || opName == "takeIf" || opName == "takeUnless") {
+        return inferExpressionType(qualExpr.receiverExpression, literal)
+    }
     // The unified chain resolver: mapping ops (.map/.mapNotNull → lambda-body type), element-preserving
     // ops (.filter/.sorted… → recurse), a `.map { it as T }` cast, a receiver function's List<T> return,
     // or a collection variable's element type. Handles `(0 until n).mapNotNull { x.get(it) }.firstOrNull {}`.
-    return inferReceiverElementType(dotExpr.receiverExpression, literal)
+    return inferReceiverElementType(qualExpr.receiverExpression, literal)
 }
 
 /**
@@ -715,7 +786,7 @@ private fun inferElementTypeFromCallReceiver(
     val funcName =
         when (receiver) {
             is KtCallExpression -> {
-                (receiver.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                receiver.sourceCalleeName()
             }
 
             is KtDotQualifiedExpression -> {
@@ -766,13 +837,64 @@ private fun extractCollectionElementType(typeText: String): String? {
     return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
 }
 
+/** Kotlin factory functions that produce a Set (as opposed to a List / Array / Map). */
+private val SET_FACTORY_NAMES =
+    setOf("setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf", "emptySet")
+
+/** `.toX()` conversions that produce a Set. */
+private val SET_CONVERSION_NAMES = setOf("toSet", "toMutableSet", "toHashSet", "toSortedSet")
+
+/** Type-name bases (the part before any `<...>`) that denote a Set. */
+private val SET_TYPE_BASES =
+    setOf("Set", "MutableSet", "HashSet", "LinkedHashSet", "SortedSet", "TreeSet")
+
+/**
+ * The Set kind produced by a `.toSet()` / `.toMutableSet()` / `.toHashSet()` / `.toSortedSet()` conversion
+ * initializer (e.g. `val s = xs.toSet()` → `"Set"`), or null for any other initializer. The conversion's
+ * result kind is fixed by the call itself, so no receiver-type resolution is needed.
+ */
+private fun setConversionInitializerType(initializer: KtExpression?): String? {
+    val call =
+        (stripNotNullAssertions(initializer) as? KtDotQualifiedExpression)
+            ?.selectorExpression as? KtCallExpression ?: return null
+    return when (call.sourceCalleeName()) {
+        "toSet", "toHashSet", "toSortedSet" -> "Set"
+        "toMutableSet" -> "MutableSet"
+        else -> null
+    }
+}
+
+/**
+ * Whether [this] expression is statically known to be a Kotlin **Set** (rather than a List / Array /
+ * Collection). Language backends use this to lower membership (`in` / `!in` / `.contains`) to a set lookup
+ * instead of a linear scan — e.g. JS emits `set.has(x)` in place of the nonexistent `set.includes(x)`.
+ *
+ * Detects three shapes: a direct set factory (`setOf(...)`, `hashSetOf(...)`, …), a `.toSet()`-style
+ * conversion (`xs.toSet()`), or a name reference whose resolved type is a Set (a `Set<T>`-typed local /
+ * parameter / property, or a local initialised from any of the above). Conservative: returns false when
+ * the type is unknown, so a non-Set — or unresolvable — receiver keeps the default list behaviour.
+ */
+fun KtExpression.resolvesToSetType(): Boolean {
+    when (val e = stripNotNullAssertions(this)) {
+        is KtCallExpression ->
+            if (e.calleeExpression?.text in SET_FACTORY_NAMES) return true
+        is KtDotQualifiedExpression ->
+            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in SET_CONVERSION_NAMES) return true
+        is KtNameReferenceExpression -> {
+            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
+            return type.substringBefore('<').trim() in SET_TYPE_BASES
+        }
+    }
+    return false
+}
+
 /** Maps a Kotlin collection-factory function name to the collection type it produces (else null). */
 private fun collectionConstructorType(name: String): String? =
     when (name) {
         "listOf", "arrayListOf", "emptyList" -> "List"
         "mutableListOf" -> "MutableList"
         "setOf", "emptySet" -> "Set"
-        "mutableSetOf" -> "MutableSet"
+        "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf" -> "MutableSet"
         "mapOf", "emptyMap" -> "Map"
         "mutableMapOf" -> "MutableMap"
         "arrayOf", "emptyArray" -> "Array"
@@ -824,16 +946,16 @@ private fun findDeclaringProperty(
 private fun collectionPropertyElementType(prop: KtProperty): String? {
     prop.typeReference?.text?.let { extractCollectionElementType(it)?.let { et -> return et } }
     val init = stripNotNullAssertions(prop.initializer) as? KtCallExpression ?: return null
-    val callee = (init.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+    val callee = init.sourceCalleeName() ?: return null
     if (collectionConstructorType(callee) == null) return null
     // Explicit factory type argument wins: `listOf<Spec>()`.
     init.typeArguments.firstOrNull()?.text?.cleanType()?.let { return it }
     // Otherwise infer from the first element's constructor/factory name: `listOf(Spec("a"))` → "Spec".
     val firstArg = init.valueArguments.firstOrNull()?.getArgumentExpression() as? KtCallExpression ?: return null
-    return (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()?.cleanType()
+    return firstArg.sourceCalleeName()?.cleanType()
 }
 
-private fun resolveTypeFromProperty(prop: KtProperty): String? {
+internal fun resolveTypeFromProperty(prop: KtProperty): String? {
     val typeRef = prop.typeReference
     if (typeRef != null) return typeRef.text.cleanType()
     // Strip !! (not-null assertion) before inspecting the initializer kind.
@@ -873,7 +995,7 @@ private fun integerConversionInitializerType(initializer: KtExpression?): String
     val call =
         (stripNotNullAssertions(initializer) as? KtDotQualifiedExpression)
             ?.selectorExpression as? KtCallExpression ?: return null
-    return when ((call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()) {
+    return when (call.sourceCalleeName()) {
         "toInt" -> "Int"
         "toLong" -> "Long"
         "toShort" -> "Short"
@@ -959,7 +1081,7 @@ private fun inferTypeFromElvisArrayAccess(
 
     // 2. Try extension `get` — scan each package that is imported under the name "get".
     //    Kotlin extension functions are compiled as static methods in a file-level class
-    //    (e.g. PanoramaPanelKt) with the receiver as the first parameter.
+    //    (a file-facade class) with the receiver as the first parameter.
     for (import in file.importDirectives) {
         if (import.isAllUnder) continue
         val shortName = import.importedFqName?.shortName()?.asString() ?: continue
@@ -1041,7 +1163,7 @@ val KtCallExpression.isFirstArgRegex: Boolean
     get() {
         val firstArg = valueArguments.firstOrNull()?.getArgumentExpression()
         if (firstArg is KtCallExpression) {
-            val name = (firstArg.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val name = firstArg.sourceCalleeName()
             return name == "Regex"
         }
         return false
@@ -1137,4 +1259,105 @@ fun KtExpression.isShadowedByLocalBinding(name: String): Boolean {
         current = current.parent
     }
     return false
+}
+
+/**
+ * The callee's SOURCE name for resolution/type-inference. After [KtoxLoweringPass] renames the tree to
+ * final target names, classpath/JVM lookups must still key on the SOURCE name — the lowering stamps it
+ * as userData. CORE-internal; language modules never see source names.
+ */
+fun KtCallExpression.sourceCalleeName(): String? =
+    getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
+        ?: (calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+
+/**
+ * True when this call IS the stdlib scope function [name] — classified by the lowering pass (a
+ * user-defined same-named function is NOT). For unlowered trees falls back to the historic name check.
+ * Language modules use THIS, never raw callee-name equality.
+ */
+fun KtCallExpression.isScopeFunctionCall(name: String): Boolean {
+    getUserData(KtoxLoweringPass.SCOPE_FUNCTION)?.let { return it == name }
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
+    return (calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == name
+}
+
+/**
+ * True when the languages may apply their NAME-BASED stdlib lowerings to this member access (`size` →
+ * length/`#`, Pair indices, …): the lowering classified it as claimed by NO user or native member. On an
+ * unlowered tree falls back to eligible (the historic behavior). Language modules use THIS to gate their
+ * stdlib property branches — never a bare name match.
+ */
+fun KtQualifiedExpression.isStdlibEligibleMember(): Boolean {
+    if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
+    return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
+}
+
+/**
+ * True when the languages may apply their NAME-BASED stdlib CALL lowerings to this call
+ * (`list.add(x)` → helper, `s.split(…)` → helper, inlined scope functions, …): the lowering
+ * classified the callee name as claimed by NO user symbol for the receiver. On an unlowered tree
+ * falls back to eligible (the historic behavior). Language modules use THIS to gate their stdlib
+ * call branches — never a bare name match.
+ */
+fun KtCallExpression.isStdlibEligibleCall(): Boolean {
+    if (getUserData(KtoxLoweringPass.STDLIB_ELIGIBLE) == true) return true
+    return containingKtFile.getUserData(KtoxLoweringPass.LOWERED) != true
+}
+
+/**
+ * The SOURCE name of a NAMED-INFIX call's operation (`a heals b`), stamped by the lowering when it
+ * renames the operation reference to the final native name. Null when unlowered or un-renamed —
+ * the tree name IS the source name then.
+ */
+fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
+
+/**
+ * The native class name an extension function's emitted method must land on, resolved by the
+ * lowering from the receiver type's classpath `@NativeName` (`fun Unit.heal()` → `CEngineUnit`).
+ * Null when the receiver is a plain Kotlin type (or the tree is unlowered) — the source receiver
+ * name is correct then.
+ */
+fun KtNamedFunction.declaredReceiverNativeType(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_NATIVE)
+
+/**
+ * The FINAL native name of a token-operator's synthesized method (`+=` → a `@NativeName`d
+ * `plusAssign`), stamped by the lowering. Null when un-renamed — the source operator method name is
+ * correct then. Language modules use THIS; the token form has no tree identifier to read.
+ */
+fun KtBinaryExpression.operatorNativeName(): String? = getUserData(KtoxLoweringPass.OPERATOR_NATIVE)
+
+/**
+ * True when this bare call's callee is a LOCAL VARIABLE holding a value (invoke emission), classified
+ * by the lowering. On an unlowered tree falls back to the pure-PSI local check (the historic behavior
+ * minus the source-symbol conjunct — unlowered trees never emit real output).
+ */
+fun KtCallExpression.isLocalInvokeCall(): Boolean {
+    if (getUserData(KtoxLoweringPass.LOCAL_INVOKE) == true) return true
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) return false
+    return (calleeExpression as? KtNameReferenceExpression)?.let { ref ->
+        ref.isLocalVariableName(ref.getReferencedName())
+    } == true
+}
+
+/**
+ * True when this safe call's result type is KNOWN Boolean (classified at lowering) — the emitter
+ * must use a false-preserving nil-guard shape (lua's `and … or nil` idiom degrades false to nil).
+ */
+fun KtCallExpression.isBooleanResultCall(): Boolean = getUserData(KtoxLoweringPass.BOOLEAN_RESULT) == true
+
+/**
+ * A declaration's own effective native name (the trimmed `@NativeName` value for [useSiteTarget]),
+ * stamped once by the lowering. Language declaration emitters use THIS - they never read the
+ * annotation API. Unlowered trees fall back to the annotation read (core-owned).
+ */
+fun KtNamedDeclaration.declaredNativeName(useSiteTarget: String? = null): String? {
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
+        return when (useSiteTarget) {
+            null -> getUserData(KtoxLoweringPass.DECLARED_NATIVE)
+            "get" -> getUserData(KtoxLoweringPass.DECLARED_GET_NATIVE)
+            "set" -> getUserData(KtoxLoweringPass.DECLARED_SET_NATIVE)
+            else -> nativeName(useSiteTarget)
+        }
+    }
+    return nativeName(useSiteTarget)
 }

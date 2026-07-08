@@ -8,9 +8,11 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.operatorNativeName
+import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -175,7 +177,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // Core utility: bare member property assignment (e.g. `name = "Potato"` in init
                     // block where `name` is a non-local member property of the owning class).
                     e.asMemberPropertyAssignment(expressionTranspiler.getOwnerClass())?.let { memberProp ->
-                        val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
+                        val nativePropName = memberProp.declaredNativeName() ?: memberProp.name ?: left
                         return expressionTranspiler.transpileMemberPropertyAssignment(
                             nativePropName,
                             right,
@@ -189,7 +191,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val methodName =
                         KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                             ?: KotlinInfix.PLUS_ASSIGN
-                    resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                    resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
                     val rhs = e.right
                     return when {
@@ -214,7 +216,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.MINUSEQ, KtTokens.MULTEQ, KtTokens.DIVEQ, KtTokens.PERCEQ -> {
                     val methodName = KotlinMetadata.COMPOUND_ASSIGN_MAP[e.operationReference.text]
                     if (methodName != null) {
-                        resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                        resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                             ?.let { return it }
                     }
                     return when (e.operationToken) {
@@ -236,7 +238,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.RANGE, KtTokens.RANGE_UNTIL -> {
                     val methodName =
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
-                    resolveCompoundAssignOverload(methodName, left, right, e.left, context)
+                    resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
                     return if (methodName ==
                         KotlinInfix.RANGE_TO
@@ -254,7 +256,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
                     val methodName =
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.CONTAINS
-                    val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context)
+                    val overload = resolveCompoundAssignOverload(methodName, right, left, e.right, context, e)
                     if (overload != null) {
                         return if (e.operationToken == KtTokens.NOT_IN) "not $overload" else overload
                     }
@@ -370,20 +372,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                                         null
                                     }
                                 }
+                            // The tree already carries the FINAL name (the lowering renames named
+                            // infix callees); language-collected maps key on the SOURCE name (stamped).
+                            val sourceOp = e.sourceCalleeName() ?: opText
                             if (varType != null &&
-                                opText in (operatorOverloadClasses[varType] ?: emptySet())
+                                sourceOp in (operatorOverloadClasses[varType] ?: emptySet())
                             ) {
                                 // Infix member method dispatch: a:method(b)
-                                val nativeName =
-                                    expressionTranspiler.resolveCallNativeName(opText, e.left) ?: opText
-                                "$left:$nativeName($right)"
+                                "$left:$opText($right)"
                             } else {
                                 // Top-level infix function (possibly mapped to a Lua name)
                                 // or unknown: fallback to free function call.
-                                val nativeName =
-                                    expressionTranspiler.resolveCallNativeName(opText, null)
-                                        ?: primitiveExtensionFunctions[opText]
-                                        ?: opText
+                                val nativeName = primitiveExtensionFunctions[sourceOp] ?: opText
                                 "$nativeName($left, $right)"
                             }
                         }
@@ -397,7 +397,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
      * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator
      * (e.g. `a & b`) for [LuaVersion.LUA_5_3], or the LuaJIT/LuaBitOp `bit` library function
      * (e.g. `bit.band(a, b)`) for [LuaVersion.LUA_5_1] — the latter being the only form that
-     * loads under a 5.1 runtime such as Dota 2.
+     * loads under an embedded 5.1 runtime.
      */
     private fun bitwise(
         left: String,
@@ -434,6 +434,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         right: String,
         lhs: KtExpression?,
         context: TranspilerContext,
+        bin: KtBinaryExpression? = null,
     ): String? {
         val operatorOverloadClasses =
             (
@@ -454,8 +455,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (varType == null) return null
         val ops = operatorOverloadClasses[varType] ?: emptySet()
         if (methodName !in ops) return null
-        val expressionTranspiler = context.expressionTranspiler
-        val nativeName = expressionTranspiler.resolveCallNativeName(methodName, lhs) ?: methodName
+        // The FINAL method name travels as a lowering stamp (token operators have no tree
+        // identifier); un-renamed operators use the source method name.
+        val nativeName = bin?.operatorNativeName() ?: methodName
         return "$left:$nativeName($right)"
     }
 

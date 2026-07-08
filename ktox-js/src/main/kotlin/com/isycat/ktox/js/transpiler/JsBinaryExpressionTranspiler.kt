@@ -3,7 +3,8 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
@@ -60,8 +61,8 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
         // Elvis operator: `a ?: b`.
         // On ES2020 targets emit nullish coalescing (`a ?? b`); `a ?: throw X` wraps the throw
-        // (a statement, not an expression) in an IIFE. On older V8 targets (e.g. Dota 2
-        // Panorama, useOptionalChaining = false) `??` is unsupported, so emit an ES2017-safe
+        // (a statement, not an expression) in an IIFE. On older V8 targets
+        // (useOptionalChaining = false) `??` is unsupported, so emit an ES2017-safe
         // IIFE that evaluates the left side once and falls back via a `== null` check.
         if (e.operationToken == KtTokens.ELVIS) {
             if (expr.useOptionalChaining) {
@@ -78,17 +79,17 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         }
 
-        // `in` operator: `x in collection` → `collection.includes(x)` or `collection.has(x)`
-        if (op == "in") {
-            return "$right.includes($left)"
-        }
-        if (op == "!in") {
-            return "!$right.includes($left)"
+        // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
+        // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
+        if (op == "in" || op == "!in") {
+            val method = if (e.right?.resolvesToSetType() == true) "has" else "includes"
+            val test = "$right.$method($left)"
+            return if (op == "!in") "!$test" else test
         }
 
         // Member property assignment: bare `name = rhs` inside a class body
         e.asMemberPropertyAssignment(expr.getOwnerClass())?.let { memberProp ->
-            val nativePropName = memberProp.nativeName() ?: memberProp.name ?: left
+            val nativePropName = memberProp.declaredNativeName() ?: memberProp.name ?: left
             return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
         }
 

@@ -336,7 +336,7 @@ end
 
 -- These 32-bit Int bit-ops are implemented with ARITHMETIC (mod / floor-div / mul by powers of two),
 -- NOT Lua 5.3 bitwise operators (`&`, `>>`, `<<`, `|`). The operators are a *parse* error under Lua
--- 5.1 / LuaJIT (which Dota uses), which would break loading this whole module. Arithmetic parses on
+-- 5.1 / LuaJIT (common embedded runtimes), which would break loading this whole module. Arithmetic parses on
 -- every Lua version and is exact for 32-bit values (every power of two up to 2^32 is exact in a
 -- double). `n % 0x100000000` reduces to the unsigned 32-bit range (Lua's floored `%` maps negatives
 -- to their unsigned representation).

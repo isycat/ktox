@@ -2,9 +2,8 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
-import com.isycat.ktox.core.resolveFqn
-import com.isycat.ktox.core.resolveNativeNameFromClasspath
+import com.isycat.ktox.core.declaredReceiverNativeType
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -28,7 +27,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
         val writer = context.writer
         val expressionTranspiler = context.expressionTranspiler
         val owner = expressionTranspiler.getOwnerClass()
-        val ownerName = owner?.nativeName() ?: owner?.name
+        val ownerName = owner?.declaredNativeName() ?: owner?.name
 
         // Handle special top-level functions (if no owner class)
         if (owner == null) {
@@ -143,14 +142,13 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 }
             } else {
                 // Class receiver: emit as `function ClassName:name(...)` (colon style). Use the receiver
-                // type's @NativeName (e.g. CDOTA_BaseNPC) so the method lands on the engine class table
+                // type's @NativeName so the method lands on the engine class table
                 // that instances actually use — calls emit `inst:name(...)` and resolve via that metatable.
                 // Falls back to the source name for plain Kotlin classes (no @NativeName).
                 val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
-                val baseType =
-                    resolveFqn(baseTypeRaw, element.containingKtFile)
-                        ?.let { fqn -> resolveNativeNameFromClasspath(fqn) }
-                        ?: baseTypeRaw
+                // Resolved ONCE by the lowering (DECLARED_RECEIVER_NATIVE stamp); the source name is
+                // correct for plain Kotlin receivers.
+                val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")

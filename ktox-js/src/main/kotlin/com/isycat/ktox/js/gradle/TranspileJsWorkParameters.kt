@@ -20,27 +20,27 @@ interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
     val skipImportPackages: SetProperty<String>
 
     /**
-     * When `true`, the V8/Panorama target transpiler is used (no module imports).
+     * When `true`, the V8 inline-script target transpiler is used (no module imports).
      * Defaults to `false` (standard ES-module output).
      */
     val useV8Target: Property<Boolean>
 
     /**
      * JS function name emitted for Kotlin's `println(...)`.
-     * Defaults to `console.log`.  Set to `$.Msg` by the `ktox-panorama` plugin.
+     * Defaults to `console.log`; consumer plugins override it for their environment.
      */
     val printlnFunctionName: Property<String>
 
     /**
      * JS function name emitted for Kotlin's `print(...)`.
-     * Defaults to `process.stdout.write`.  Set to `$.Msg` by the `ktox-panorama` plugin.
+     * Defaults to `process.stdout.write`; consumer plugins override it for their environment.
      */
     val printFunctionName: Property<String>
 
     /**
      * When `true`, emit ES2020+ `?.` optional-chaining syntax for safe calls.
      * When `false` (the default), emit ternary expressions for pre-ES2020 compatibility.
-     * Panorama's V8 does not support optional chaining; `ktox-panorama` keeps this `false`.
+     * Older embedded V8s do not support optional chaining; such consumers keep this `false`.
      */
     val useOptionalChaining: Property<Boolean>
 
@@ -48,9 +48,9 @@ interface TranspileJsWorkParameters : KtoxTranspileWorkParameters {
      * Extra companion library base names (without extension) to always copy into the
      * output directory when [copyKtoxLib] is `true`, regardless of source content.
      *
-     * Used by `ktox-panorama` to ensure `ktox_panorama` is deployed alongside every
-     * Panorama build.  Plain `ktox-js` / `ktox-js-v8` projects leave this empty so
-     * that no Panorama-specific code is shipped to non-Panorama targets.
+     * Consumer plugins add their environment's companion runtime libs here so they deploy
+     * alongside every build.  Plain `ktox-js` / `ktox-js-v8` projects leave this empty so
+     * that no environment-specific code is shipped.
      */
     val additionalCompanionLibs: SetProperty<String>
 }

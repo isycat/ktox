@@ -1,0 +1,1061 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.psi.KtQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSuperExpression
+import org.jetbrains.kotlin.psi.KtThisExpression
+import org.jetbrains.kotlin.psi.KtUnaryExpression
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
+import kotlin.reflect.full.memberProperties
+import kotlin.reflect.full.primaryConstructor
+import kotlin.reflect.jvm.javaField
+
+/**
+ * The PSI LOWERING pass — rewritten-PSI-as-IR. Core resolves `@NativeName` (via [KtoxResolution],
+ * emission-free) and REWRITES the tree before any language module sees it, so the source name no longer
+ * exists downstream: a language module cannot get the wrong name because it isn't there. Language modules
+ * render; they never resolve ("a language module should never know something by two names").
+ *
+ * Increment 2 (current): DOT/SAFE-CALL CALLEE renames — `recv.func(args)` whose callee resolves to an
+ * explicit `@NativeName` (receiver-scoped, overload-aware) gets its callee identifier physically replaced
+ * with the final name. Only USE sites are rewritten, never declarations (declarations keep their
+ * annotations for other files' resolution).
+ *
+ * Hostile names: a final name that isn't a plain identifier is emitted as a BACKTICK-quoted identifier
+ * (`` `$foo` `` — `getReferencedName()` strips the ticks). Dotted (`ktox_math.min`) and call-form
+ * (`"GetFoo()"`) names cannot be identifier leaves at all — they are left to the structural-rewrite
+ * increment and continue to flow through core's resolved-name pass-through in the meantime.
+ *
+ * Still ahead (see the design mandate): accessor→call structure rewrite, bare-call/constructor renames,
+ * enum/value-class/identity classification tags, stdlib/scope-function tags.
+ */
+class KtoxLoweringPass(
+    private val resolution: KtoxResolution,
+) {
+    companion object {
+        /**
+         * The callee's SOURCE name, stamped on a [KtCallExpression] when the lowering renames its callee
+         * to the final target name. CORE-INTERNAL resolution metadata: classpath/JVM type inference must
+         * keep keying on the source name (the JVM method is `getHero`, not `GetHero`). Language modules
+         * never read this — they see only the final name in the tree.
+         */
+        val SOURCE_CALLEE_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.source.calleeName")
+
+        /**
+         * The RESOLVED type FQN of a rewritten accessor expression (`recv.GetHealth()`), stamped at
+         * lowering time because the source property name — the key type inference would have used — no
+         * longer exists in the tree. Checked FIRST by receiver-type / initializer-type inference.
+         */
+        val RETURN_TYPE_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.returnTypeFqn")
+
+        /**
+         * CLASSIFICATION tag: this qualified expression is an ENUM-CONSTANT access. Core resolves both
+         * native names ONCE at lowering; emission formats per language convention (bare vs
+         * class-qualified) without re-resolving. first = enum class native name (null when none),
+         * second = entry native name.
+         */
+        val ENUM_ENTRY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Pair<String?, String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.enumEntry")
+
+        /**
+         * CLASSIFICATION tag: this qualified expression is the IDENTITY of its receiver (value-class
+         * underlying read, bare-global-enum `.value`). Emission emits just the receiver.
+         */
+        val IDENTITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.identity")
+
+        /**
+         * CLASSIFICATION tag: this call is a Kotlin stdlib SCOPE FUNCTION (let/also/apply/run/takeIf/
+         * takeUnless/with), classified at lowering: the name matches AND no user symbol shadows it for
+         * this receiver. Languages check the tag (via [isScopeFunctionCall]) instead of raw name
+         * equality — a user-defined `fun let(...)` no longer gets hijacked by name.
+         */
+        val SCOPE_FUNCTION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.scopeFunction")
+
+        /**
+         * Stamped on an EXTENSION-FUNCTION declaration whose receiver type carries a `@NativeName`:
+         * the native class name the emitted method must land on (`fun Unit.heal()` →
+         * `CEngineUnit`). Resolved ONCE at lowering; languages render the stamp, never resolve.
+         */
+        val DECLARED_RECEIVER_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")
+
+        /**
+         * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
+         * value or an `operator invoke` receiver), not a declared function — `val p = Panel(); p("x")`.
+         * Languages route it through their invoke emission instead of a plain function call.
+         */
+        val LOCAL_INVOKE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.localInvoke")
+
+        /**
+         * CLASSIFICATION tag: this SAFE call's result type is Boolean — `x?.isAlive()`. Lua's
+         * `recv ~= nil and call or nil` idiom degrades a `false` result to `nil`; a tagged call
+         * routes through the false-preserving `ktox_safe_result` helper instead. Only stamped when
+         * the type is KNOWN Boolean, so the common (non-Boolean) case keeps the cheap idiom.
+         */
+        val BOOLEAN_RESULT: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.booleanResult")
+
+        /**
+         * Stamped on a TOKEN-operator binary (`a += b`, `x in xs`, `a..b`) whose synthesized operator
+         * method (`plusAssign`, `contains`, `rangeTo`, …) carries a `@NativeName` on the receiver's
+         * type: the FINAL method name. The token form has no identifier in the tree to rename, so the
+         * name travels as a stamp; languages render it, never resolve.
+         */
+        val OPERATOR_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.operatorNative")
+
+        /**
+         * A declaration's OWN effective native name (its trimmed `@NativeName` value), resolved
+         * once by the lowering. Declaration emitters read these via [declaredNativeName] instead of
+         * touching the annotation API - language modules never see `@NativeName`.
+         */
+        val DECLARED_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredNative")
+
+        /** The `@get:NativeName` value of a property declaration (see [DECLARED_NATIVE]). */
+        val DECLARED_GET_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredGetNative")
+
+        /** The `@set:NativeName` value of a property declaration (see [DECLARED_NATIVE]). */
+        val DECLARED_SET_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredSetNative")
+        /** Stamped on the FILE when the lowering has processed it (distinguishes classified-absent from unlowered). */
+        val LOWERED: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
+
+        /**
+         * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
+         * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
+         * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
+         * a plain member access instead of a stdlib guess (fixes the `val size` shadow-hijack class).
+         */
+        val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
+
+        /**
+         * CLASSIFICATION tag: a constructor call of a CLASSPATH Kotlin data class with no declaration
+         * in this source set (a typed value shape from a types jar, e.g. an engine-event payload).
+         * [ExternalDataLiteral.keys] holds the literal key per argument, in argument order (named
+         * arguments already resolved to their param's key). Whether the class reaches the emitted
+         * program is a LANGUAGE fact (each language's symbol index knows its transpiled artifacts):
+         * with no artifact, `new X(...)` / `X:new(...)` would crash, so dynamic-object languages
+         * render a native literal; with one (e.g. a `:shared` module jar bundling its transpiled
+         * output), ordinary construction stands.
+         */
+        val EXTERNAL_DATA_LITERAL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ExternalDataLiteral> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.externalDataLiteral")
+
+        /** The Kotlin scope functions the lowering classifies. */
+        private val SCOPE_FUNCTIONS =
+            setOf("let", "also", "apply", "run", "takeIf", "takeUnless", "with")
+
+        /**
+         * Names the language modules dispatch on for NAME-BASED stdlib CALL lowerings (collection/map/
+         * string helpers, scope functions, Pair `to`, `toString`, math int extensions, …). The lowering
+         * classifies selector calls with these names as [STDLIB_ELIGIBLE] when NO user symbol claims
+         * them for the receiver; the language stdlib branches are gated on the tag (via
+         * [isStdlibEligibleCall]) so a user member merely sharing a stdlib name is never hijacked.
+         */
+        private val STDLIB_CALL_NAMES: Set<String> =
+            SCOPE_FUNCTIONS +
+                KotlinMetadata.ITERABLE_FUNCTIONS +
+                KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS +
+                KotlinMetadata.MAP_FUNCTIONS +
+                KotlinMetadata.STRING_FUNCTIONS +
+                KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
+                setOf(
+                    "to", "toString", "get", "set", "size", "length", "put",
+                    "keys", "values", "entries", "contains", "zip", "matches",
+                    "absoluteValue", "coerceIn", "coerceAtMost", "coerceAtLeast",
+                    "println", "print",
+                )
+
+        /**
+         * Names the language modules dispatch on for NAME-BASED stdlib BARE-call lowerings
+         * (collection/map/sequence constructors, scalar min/max, kotlin.math, println/print, bare
+         * scope functions). Classified separately from [STDLIB_CALL_NAMES] because bare calls have
+         * different claim rules — a top-level user function CAN be a bare-call target.
+         */
+        private val STDLIB_BARE_NAMES: Set<String> =
+            SCOPE_FUNCTIONS +
+                KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.keys +
+                KotlinMetadata.KOTLIN_MATH_FUNCTIONS +
+                KotlinMetadata.LIST_CONSTRUCTORS +
+                KotlinMetadata.SEQUENCE_CONSTRUCTORS +
+                KotlinMetadata.MAP_CONSTRUCTORS +
+                setOf("listOfNotNull", "println", "print", "repeat")
+
+        /** Compound-assignment tokens mapped to their binary operator. */
+        private val COMPOUND_OPS =
+            mapOf(
+                org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ to "+",
+                org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ to "-",
+                org.jetbrains.kotlin.lexer.KtTokens.MULTEQ to "*",
+                org.jetbrains.kotlin.lexer.KtTokens.DIVEQ to "/",
+                org.jetbrains.kotlin.lexer.KtTokens.PERCEQ to "%",
+            )
+
+        /** Assignment/compound-assignment tokens — a qualified LHS keeps the emission write hooks. */
+        private val ASSIGNMENT_TOKENS =
+            org.jetbrains.kotlin.com.intellij.psi.tree.TokenSet.create(
+                org.jetbrains.kotlin.lexer.KtTokens.EQ,
+                org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.MULTEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.DIVEQ,
+                org.jetbrains.kotlin.lexer.KtTokens.PERCEQ,
+            )
+    }
+
+    private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
+
+    /** Monotonic suffix for synthesized hoist locals (unique per lowering pass / file). */
+    private var hoistCounter = 0
+
+    /**
+     * Hoists a COMPLEX receiver into a synthesized local (`val __ktox_recvN = <receiver>`) inserted
+     * before [statement] in its enclosing block, replacing the receiver in place with a reference to
+     * the local. Rewrites that must mention the receiver twice (compound writes, inc/dec) keep
+     * Kotlin's evaluate-ONCE receiver semantics this way. Returns the replacement name reference, or
+     * null when [statement] is not directly inside a block (nothing to insert into).
+     */
+    private fun hoistReceiver(
+        statement: KtExpression,
+        receiverExpr: KtExpression,
+        owner: KtClassOrObject?,
+    ): KtExpression? {
+        val block = statement.parent as? org.jetbrains.kotlin.psi.KtBlockExpression ?: return null
+        val name = "__ktox_recv${hoistCounter++}"
+        val property = factory.createProperty("val $name = __ktox_e")
+        val init = property.initializer ?: return null
+        val nameRef = factory.createExpression(name)
+        val receiverNode = receiverExpr.node
+        receiverExpr.parent.node.replaceChild(receiverNode, nameRef.node)
+        init.parent.node.replaceChild(init.node, receiverNode)
+        block.node.addChild(property.node, statement.node)
+        block.node.addChild(factory.createNewLine().node, statement.node)
+        // The walker's child snapshot was taken before this insertion — lower the hoisted
+        // subtree explicitly (the moved receiver may itself need rewriting).
+        var effective: PsiElement = property
+        var previous: PsiElement? = null
+        while (previous !== effective) {
+            previous = effective
+            effective = dispatchNode(effective, owner)
+        }
+        lowerChildren(effective, owner)
+        return nameRef
+    }
+
+    fun lower(file: KtFile) {
+        lowerChildren(file, owner = null)
+        file.putUserData(LOWERED, true)
+    }
+
+    /**
+     * Walks the tree maintaining the OWNER-CLASS context (needed for `this`/implicit-receiver typing —
+     * mirrors the emission-time context rules: a companion object's members belong to the OUTER class).
+     */
+    private fun lowerChildren(
+        node: PsiElement,
+        owner: KtClassOrObject?,
+    ) {
+        for (child in node.children.toList()) {
+            // Imports and the package directive are resolution INPUTS, never rewrite targets — their
+            // qualified chains must stay pristine (rewriting inside an import corrupts importedFqName).
+            if (child is org.jetbrains.kotlin.psi.KtImportList ||
+                child is org.jetbrains.kotlin.psi.KtPackageDirective
+            ) {
+                continue
+            }
+            val childOwner =
+                when {
+                    child is KtObjectDeclaration && child.isCompanion() -> owner
+                    child is KtClassOrObject -> child
+                    else -> owner
+                }
+            // A rewrite's REPLACEMENT re-enters the dispatch until a fixpoint: a synthesized subtree's
+            // ROOT needs the same rewriting/classification as an original node (e.g. the `let` a
+            // value-position ++ expands to must receive its scope-function/stdlib stamps).
+            var effective: PsiElement = child
+            var previous: PsiElement? = null
+            while (previous !== effective) {
+                previous = effective
+                effective = dispatchNode(effective, childOwner)
+            }
+            lowerChildren(effective, childOwner)
+        }
+    }
+
+    /**
+     * Runs every node-level rewrite/classification applicable to [node], returning the replacement
+     * when a rewrite swapped the node out (the caller re-dispatches it) or [node] itself.
+     */
+    private fun dispatchNode(
+        node: PsiElement,
+        owner: KtClassOrObject?,
+    ): PsiElement {
+        var effective: PsiElement = node
+        if (node is KtQualifiedExpression) {
+            rewriteSelectorCallee(node, owner)
+            rewriteReadAccessor(node, owner)?.let { effective = it }
+        }
+        if (node is KtBinaryExpression) {
+            val replaced = rewriteSetterAssignment(node, owner)
+            if (replaced != null) {
+                effective = replaced
+            } else {
+                rewriteInfixCallee(node, owner)
+                classifyOperatorOverload(node, owner)
+            }
+        }
+        if (node is KtCallExpression) rewriteBareCallee(node, owner)
+        if (node is KtNamedFunction) stampExtensionReceiver(node)
+        if (node is KtNamedDeclaration) stampDeclaredNatives(node)
+        if (node is KtUnaryExpression) {
+            rewriteIncDec(node, owner)?.let { effective = it }
+        }
+        return effective
+    }
+
+    /**
+     * Rewrites a plain `recv.prop = rhs` (or safe `recv?.prop = rhs`) whose setter is a function call
+     * into the Kotlin call `recv.SetProp(rhs)` / `recv?.SetProp(rhs)` (each language renders its own
+     * call + nil-guard syntax). The original receiver and rhs subtrees are MOVED into the new call —
+     * never rebuilt from text or copied — so their lowering rewrites and userData stamps survive.
+     * Returns the replacement node (the walker descends into it), or null when not rewritten (compound
+     * assignments on a SAFE receiver, mixed accessor forms and cpp's generated-setter routing stay on
+     * the emission hooks for now).
+     */
+    private fun rewriteSetterAssignment(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        val compoundOp = COMPOUND_OPS[bin.operationToken]
+        if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
+        val lhs = bin.left as? KtQualifiedExpression ?: return null
+        val safe = lhs is KtSafeQualifiedExpression
+        val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
+        val receiverExpr = lhs.receiverExpression
+        if (receiverExpr is KtSuperExpression) return null
+        val rhs = bin.right ?: return null
+        val propName = selector.getReferencedName()
+        val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
+        if (!isCleanIdentifier(setter.name)) return null
+        if (compoundOp == null) {
+            if (!setter.isFunctionCall) return null // plain/renamed field writes are leaf renames
+            // Plain `recv.prop = rhs` -> `recv.SetProp(rhs)` (safe form keeps its `?.`).
+            val op = if (safe) "?." else "."
+            val skeleton =
+                factory.createExpression("__ktox_r$op${setter.name}(__ktox_v)") as KtQualifiedExpression
+            val skeletonCall = skeleton.selectorExpression as KtCallExpression
+            val skeletonArg = skeletonCall.valueArguments.single().getArgumentExpression() ?: return null
+            // MOVE the original subtrees (detach, then splice) — stamps/userData must survive.
+            val receiverNode = receiverExpr.node
+            val rhsNode = rhs.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            bin.node.removeChild(rhsNode)
+            skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+            skeletonArg.parent.node.replaceChild(skeletonArg.node, rhsNode)
+            bin.parent.node.replaceChild(bin.node, skeleton.node)
+            return skeleton
+        }
+        // Compound `recv.prop OP= rhs` — the accessor MATRIX decides the synthesized shape (each
+        // side independently a CALL or a renamed FIELD):
+        //   call+call:   recv.SetProp(recv.GetProp() OP rhs)
+        //   field+call:  recv.SetProp(recv.field OP rhs)      (read the field, write the setter)
+        //   call+field:  recv.field = recv.GetProp() OP rhs   (read the getter, write the field)
+        // (field+field is a plain compound after the leaf rename — nothing to synthesize.) The
+        // receiver is duplicated: MOVE into the write position, fresh PSI copy into the read
+        // position (children lower during descent into the replacement). A SAFE receiver is
+        // supported for the call-setter shapes when it is a simple name / `this` — the duplicate
+        // mention only evaluates when the safe call fires, so `hn?.hp += 5` becomes
+        // `hn?.SetHp(hn.GetHp() + 5)` with intact nil semantics.
+        val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        if (!isCleanIdentifier(getter.name)) return null
+        if (!getter.isFunctionCall && !setter.isFunctionCall) return null
+        if (safe && !setter.isFunctionCall) return null
+        // The receiver is mentioned twice below; Kotlin evaluates it ONCE. Complex receivers are
+        // hoisted into a synthesized local first (`val __ktox_recvN = foo()`), so both mentions read
+        // the local. A complex receiver outside a block (braceless control body) stays on the hooks.
+        val effectiveReceiver =
+            if (receiverExpr is KtNameReferenceExpression || receiverExpr is KtThisExpression) {
+                receiverExpr
+            } else {
+                hoistReceiver(bin, receiverExpr, owner) ?: return null
+            }
+        val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
+        val writeOp = if (safe) "?." else "."
+        val receiverCopy = effectiveReceiver.copy()
+        val receiverNode = effectiveReceiver.node
+        val rhsNode = rhs.node
+        if (setter.isFunctionCall) {
+            val skeleton =
+                factory.createExpression(
+                    "__ktox_r$writeOp${setter.name}($readPart $compoundOp __ktox_v)",
+                ) as KtQualifiedExpression
+            val skeletonCall = skeleton.selectorExpression as KtCallExpression
+            val argBinary =
+                skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
+                    ?: return null
+            val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+            val vPlaceholder = argBinary.right ?: return null
+            receiverNode.treeParent.removeChild(receiverNode)
+            bin.node.removeChild(rhsNode)
+            skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+            getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+            argBinary.node.replaceChild(vPlaceholder.node, rhsNode)
+            bin.parent.node.replaceChild(bin.node, skeleton.node)
+            return skeleton
+        }
+        // call+field: a synthesized plain assignment `recv.field = recv.GetProp() OP rhs`.
+        val skeleton =
+            factory.createExpression(
+                "__ktox_r.${setter.name} = $readPart $compoundOp __ktox_v",
+            ) as KtBinaryExpression
+        val writeLhs = skeleton.left as? KtDotQualifiedExpression ?: return null
+        val rhsBinary = skeleton.right as? KtBinaryExpression ?: return null
+        val getterQualified = rhsBinary.left as? KtDotQualifiedExpression ?: return null
+        val vPlaceholder = rhsBinary.right ?: return null
+        receiverNode.treeParent.removeChild(receiverNode)
+        bin.node.removeChild(rhsNode)
+        writeLhs.node.replaceChild(writeLhs.receiverExpression.node, receiverNode)
+        getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+        rhsBinary.node.replaceChild(vPlaceholder.node, rhsNode)
+        bin.parent.node.replaceChild(bin.node, skeleton.node)
+        return skeleton
+    }
+
+    /**
+     * Rewrites `recv.prop++` / `recv.prop--` on a property with at least one CALL-form accessor.
+     * Statement position: both-call synthesizes `recv.SetProp(recv.GetProp() + 1)` directly; a MIXED
+     * property (call + renamed field) re-expresses as `recv.prop OP= 1` for the compound matrix.
+     * Expression position (needs the pre/post value) pipes through a synthesized `let`, each side
+     * independently a call or a field. Pure-field properties keep the native shape (leaf rename).
+     */
+    private fun rewriteIncDec(
+        unary: KtUnaryExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        val op =
+            when (unary.operationReference.text) {
+                "++" -> "+"
+                "--" -> "-"
+                else -> return null
+            }
+        val lhs = unary.baseExpression as? KtDotQualifiedExpression ?: return null
+        val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
+        val receiverExpr = lhs.receiverExpression
+        if (receiverExpr is KtSuperExpression) return null
+        val propName = selector.getReferencedName()
+        val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
+        val getter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        // PURE-FIELD properties (both sides the same renamed/plain field) keep the native `++/--`
+        // shape — the read path's position-agnostic leaf rename covers them.
+        if (!setter.isFunctionCall && !getter.isFunctionCall) return null
+        if (!isCleanIdentifier(setter.name) || !isCleanIdentifier(getter.name)) return null
+        // MIXED property (one CALL side, one renamed-FIELD side) in STATEMENT position: re-express
+        // as `recv.prop OP= 1` and return it — the walker re-dispatches the replacement and the
+        // compound MATRIX owns the mixed shapes (evaluate-once receiver hoisting included).
+        if ((!setter.isFunctionCall || !getter.isFunctionCall) && isValueDiscarded(unary)) {
+            val skeleton = factory.createExpression("__ktox_l ${op}= 1") as KtBinaryExpression
+            val skeletonLhs = skeleton.left ?: return null
+            val lhsNode = lhs.node
+            unary.node.removeChild(lhsNode)
+            skeleton.node.replaceChild(skeletonLhs.node, lhsNode)
+            unary.parent.node.replaceChild(unary.node, skeleton.node)
+            return skeleton
+        }
+        if (setter.isFunctionCall && getter.isFunctionCall && isValueDiscarded(unary)) {
+            // STATEMENT position: the value is discarded -> a plain get-op-set call. Complex
+            // receivers hoist into a local first (evaluate-once; see hoistReceiver) when a block is
+            // available to insert into; otherwise the hooks keep the shape.
+            val effectiveReceiver =
+                if (receiverExpr is KtNameReferenceExpression || receiverExpr is KtThisExpression) {
+                    receiverExpr
+                } else {
+                    hoistReceiver(unary, receiverExpr, owner) ?: return null
+                }
+            val skeleton =
+                factory.createExpression(
+                    "__ktox_r.${setter.name}(__ktox_g.${getter.name}() $op 1)",
+                ) as KtDotQualifiedExpression
+            val skeletonCall = skeleton.selectorExpression as KtCallExpression
+            val argBinary =
+                skeletonCall.valueArguments.single().getArgumentExpression() as? KtBinaryExpression
+                    ?: return null
+            val getterQualified = argBinary.left as? KtDotQualifiedExpression ?: return null
+            val receiverCopy = effectiveReceiver.copy()
+            val receiverNode = effectiveReceiver.node
+            receiverNode.treeParent.removeChild(receiverNode)
+            skeleton.node.replaceChild(skeleton.receiverExpression.node, receiverNode)
+            getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverCopy.node)
+            unary.parent.node.replaceChild(unary.node, skeleton.node)
+            return skeleton
+        }
+        // EXPRESSION position: the value matters (post yields the OLD value, pre the NEW), so the
+        // rewrite pipes it through a synthesized stdlib `let` -- the setter's return value is NOT the
+        // property value (the retired hook read it and produced nil). Restricted to a simple-name /
+        // `this` receiver: it is mentioned twice (getter arg + setter call inside the lambda).
+        if (receiverExpr !is KtNameReferenceExpression && receiverExpr !is KtThisExpression) return null
+        val postfix = unary is org.jetbrains.kotlin.psi.KtPostfixExpression
+        // Each side is independently a CALL or a renamed FIELD (the mixed matrix, same as compounds).
+        val readPart = if (getter.isFunctionCall) "__ktox_g.${getter.name}()" else "__ktox_g.${getter.name}"
+        fun writeStmt(v: String) =
+            if (setter.isFunctionCall) "__ktox_r.${setter.name}($v)" else "__ktox_r.${setter.name} = $v"
+        val text =
+            if (postfix) {
+                "$readPart.let { __ktox_old -> ${writeStmt("__ktox_old $op 1")}; __ktox_old }"
+            } else {
+                "($readPart $op 1).let { __ktox_new -> ${writeStmt("__ktox_new")}; __ktox_new }"
+            }
+        val skeleton = factory.createExpression(text) as KtDotQualifiedExpression
+        // Getter side: the `let` receiver (postfix) or the parenthesized binary's left (prefix).
+        val getterQualified =
+            if (postfix) {
+                skeleton.receiverExpression as? KtDotQualifiedExpression ?: return null
+            } else {
+                val paren =
+                    skeleton.receiverExpression as? org.jetbrains.kotlin.psi.KtParenthesizedExpression
+                        ?: return null
+                (paren.expression as? KtBinaryExpression)?.left as? KtDotQualifiedExpression ?: return null
+            }
+        // Setter side: the first statement of the lambda body.
+        val letCall = skeleton.selectorExpression as? KtCallExpression ?: return null
+        val lambda =
+            letCall.lambdaArguments.firstOrNull()?.getLambdaExpression() ?: return null
+        val setterStmt = lambda.bodyExpression?.statements?.firstOrNull() ?: return null
+        val setterQualified =
+            (
+                if (setter.isFunctionCall) {
+                    setterStmt as? KtDotQualifiedExpression
+                } else {
+                    // Field-setter side: the statement is the assignment `__ktox_r.field = …`.
+                    (setterStmt as? KtBinaryExpression)?.left as? KtDotQualifiedExpression
+                }
+            ) ?: return null
+        val receiverCopy = receiverExpr.copy()
+        val receiverNode = receiverExpr.node
+        lhs.node.removeChild(receiverNode)
+        getterQualified.node.replaceChild(getterQualified.receiverExpression.node, receiverNode)
+        setterQualified.node.replaceChild(setterQualified.receiverExpression.node, receiverCopy.node)
+        unary.parent.node.replaceChild(unary.node, skeleton.node)
+        return skeleton
+    }
+
+    /**
+     * Whether [e]'s VALUE provably cannot be observed (statement position): a non-last block
+     * statement, a block-bodied function's or a loop body's last statement, a braceless loop body,
+     * or an if-branch whose `if` is itself value-discarded. A LAMBDA's last statement is NOT
+     * discarded (it may be the lambda's implicit result), so those get the value-preserving form.
+     */
+    private fun isValueDiscarded(e: KtExpression): Boolean {
+        var cur: PsiElement = e
+        while (true) {
+            when (val parent = cur.parent ?: return false) {
+                is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                    if (parent.statements.lastOrNull() !== cur) return true
+                    cur = parent
+                }
+                is org.jetbrains.kotlin.psi.KtContainerNodeForControlStructureBody -> {
+                    when (val structure = parent.parent) {
+                        is org.jetbrains.kotlin.psi.KtWhileExpression,
+                        is org.jetbrains.kotlin.psi.KtDoWhileExpression,
+                        is org.jetbrains.kotlin.psi.KtForExpression,
+                        -> return true
+                        is org.jetbrains.kotlin.psi.KtIfExpression ->
+                            // An `if` WITHOUT an `else` is Unit-typed - its branch values are
+                            // ALWAYS discarded, regardless of where the `if` itself stands.
+                            if (structure.`else` == null) return true else cur = structure
+                        else -> return false
+                    }
+                }
+                is org.jetbrains.kotlin.psi.KtFunctionLiteral -> return false
+                is KtNamedFunction -> return parent.bodyBlockExpression === cur
+                is org.jetbrains.kotlin.psi.KtWhileExpression,
+                is org.jetbrains.kotlin.psi.KtDoWhileExpression,
+                is org.jetbrains.kotlin.psi.KtForExpression,
+                -> return true
+                else -> return false
+            }
+        }
+    }
+
+    /**
+     * Classifies a stdlib SCOPE-FUNCTION call: the name matches and NO user symbol (source, receiver-
+     * scoped) shadows it. The stdlib scope functions never carry a @NativeName, so a resolvable symbol
+     * for the name means a user override — not a scope function.
+     */
+    private fun classifyScopeFunction(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        if (source !in SCOPE_FUNCTIONS) return
+        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        call.putUserData(SCOPE_FUNCTION, source)
+    }
+
+    /**
+     * Classifies a SAFE call whose result type is KNOWN Boolean (`x?.isAlive()`, `s?.startsWith(p)`)
+     * — via the stdlib fixed-return table or classpath return-type resolution. Emitters use the tag
+     * to pick a false-preserving nil-guard shape.
+     */
+    private fun classifyBooleanResult(
+        e: KtQualifiedExpression,
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ) {
+        val fixed = KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[source]
+        val resultType =
+            if (fixed != null && resolution.resolveSymbolForReceiver(source, null) == null) {
+                fixed
+            } else {
+                resolution.getReceiverFqn(e, owner)
+            }
+        val simple = resultType?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+        if (simple == "Boolean" || simple == "boolean") call.putUserData(BOOLEAN_RESULT, true)
+    }
+
+    /**
+     * Classifies a stdlib-NAMED selector call that resolution could not attribute to any user or
+     * native symbol: the language modules may apply their name-based stdlib call lowerings
+     * (`list.add(x)` → `ktox_add(list, x)`, `s.split(…)` → helper, scope functions, …).
+     */
+    private fun classifyStdlibSelectorCall(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        if (source !in STDLIB_CALL_NAMES) return
+        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+        if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Stamps a declaration's own native names (trimmed `@NativeName` values, incl. the `get`/`set`
+     * accessor targets) so declaration emitters render stamps and never touch the annotation API.
+     */
+    private fun stampDeclaredNatives(decl: KtNamedDeclaration) {
+        decl.nativeName()?.let { decl.putUserData(DECLARED_NATIVE, it) }
+        if (decl is KtProperty) {
+            decl.nativeName("get")?.let { decl.putUserData(DECLARED_GET_NATIVE, it) }
+            decl.nativeName("set")?.let { decl.putUserData(DECLARED_SET_NATIVE, it) }
+        }
+    }
+
+    /**
+     * Stamps an extension-function declaration with its receiver type's native class name (resolved
+     * from the classpath `@NativeName`) so declaration emitters render the stamp instead of resolving.
+     */
+    private fun stampExtensionReceiver(fn: KtNamedFunction) {
+        val receiverText = fn.receiverTypeReference?.text ?: return
+        val raw = receiverText.substringBefore("<").substringBefore("?").trim()
+        val fqn = resolveFqn(raw, fn.containingKtFile) ?: return
+        val native = resolveNativeNameFromClasspath(fqn) ?: return
+        if (native != raw) fn.putUserData(DECLARED_RECEIVER_NATIVE, native)
+    }
+
+    /**
+     * Resolves the `@NativeName` of a TOKEN-operator's synthesized method (`a += b` → `plusAssign` on
+     * `a`'s type; `x in xs` → `contains` on `xs`'s type) and stamps the binary — the token form has no
+     * tree identifier to rename. Only stamped when a rename EXISTS; the source method name is the
+     * language default otherwise.
+     */
+    private fun classifyOperatorOverload(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val opRef = bin.operationReference
+        if (opRef.operationSignTokenType == null) return // named infix — handled by rewriteInfixCallee
+        val text = opRef.text
+        val (methodName, receiverExpr) =
+            when {
+                text in KotlinMetadata.COMPOUND_ASSIGN_MAP ->
+                    KotlinMetadata.COMPOUND_ASSIGN_MAP.getValue(text) to bin.left
+                text == "in" || text == "!in" ->
+                    KotlinInfix.CONTAINS to bin.right
+                text == ".." || text == "..<" ->
+                    KotlinMetadata.BINARY_OPERATOR_MAP.getValue(text) to bin.left
+                else -> return
+            }
+        if (receiverExpr == null) return
+        val final =
+            resolution.resolveCallNativeName(methodName, receiverExpr, emptyList(), owner) ?: return
+        if (final == methodName || !isCleanIdentifier(final)) return
+        bin.putUserData(OPERATOR_NATIVE, final)
+    }
+
+    /**
+     * Rewrites a NAMED-INFIX call's operation reference (`hero heals target` where `heals` carries a
+     * `@NativeName`) to the final native name, stamping the source name for inference — the infix form
+     * has the same one-name contract as `hero.heals(target)`. Operator-TOKEN forms (`a + b` lowering
+     * to an `operator fun plus` overload) have NO identifier in the tree and stay on the emission hooks.
+     */
+    private fun rewriteInfixCallee(
+        e: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val opRef = e.operationReference
+        if (opRef.operationSignTokenType != null) return // real operator token, not a named infix
+        val source = opRef.getReferencedName()
+        val final = resolution.resolveCallNativeName(source, e.left, emptyList(), owner) ?: return
+        if (final == source) return
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        if (!isCleanIdentifier(final)) return
+        e.putUserData(SOURCE_CALLEE_NAME, source)
+        opRef.getReferencedNameElement().replace(factory.createIdentifier(final))
+    }
+
+    /**
+     * Classifies a stdlib-NAMED bare call (`listOf(…)`, `max(a, b)`, `println(…)`) that resolution
+     * could not attribute to any user or native symbol. Unlike qualified access, a bare call CAN
+     * target a top-level user function — ANY resolvable source symbol claims the name, as does a
+     * local variable holding a function value. Both disqualify the stdlib lowering.
+     */
+    private fun classifyStdlibBareCall(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        if (source !in STDLIB_BARE_NAMES) return
+        val claim = resolution.resolveSymbolForReceiver(source, null)
+        // A kotlin.* classpath MOCK (e.g. `import kotlin.math.truncate` resolving to the compiled
+        // stdlib declaration) is not a disqualifying claim — the stdlib lowering IS that function.
+        val stdlibOwnDeclaration =
+            claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
+        if (claim != null && !stdlibOwnDeclaration) return
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression
+        if (calleeRef != null && calleeRef.isLocalVariableName(source)) return
+        call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Classifies a bare call whose callee is a LOCAL VARIABLE (`val p = Panel(); p("x")`) — an invoke
+     * of the value it holds, not a declared function. A resolvable source function claims the name.
+     */
+    private fun classifyLocalInvoke(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        if (resolution.resolveSymbolForReceiver(source, null) != null) return
+        if (!calleeRef.isLocalVariableName(source)) return
+        call.putUserData(LOCAL_INVOKE, true)
+    }
+
+    /**
+     * Whether [symbol] can be the target of a QUALIFIED `receiver.name` access. Kotlin only resolves
+     * a qualified access to a MEMBER or an EXTENSION — a top-level non-extension declaration merely
+     * sharing the name never claims it (it would shadow-suppress a legitimate stdlib lowering).
+     */
+    private fun claimsQualifiedAccess(symbol: KtNamedDeclaration?): Boolean =
+        when (symbol) {
+            null -> false
+            is KtNamedFunction -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            is KtProperty -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            // A `val`/`var` constructor parameter IS a member property; a plain parameter is only a
+            // constructor-scope name (e.g. `class E(message: String) : RuntimeException(message)` — the
+            // qualified `e.message` still reads the INHERITED member, not the parameter).
+            is KtParameter -> symbol.hasValOrVar()
+            else -> true
+        }
+
+    private fun isCleanIdentifier(name: String): Boolean =
+        name.isNotEmpty() &&
+            name.first().let { it.isLetter() || it == '_' } &&
+            name.all { it.isLetterOrDigit() || it == '_' }
+
+    /**
+     * Rewrites a plain-dot property READ whose accessor is a function call (`recv.health` →
+     * `recv.GetHealth()` in the KOTLIN tree; each language then renders its own call syntax). The
+     * property's resolved TYPE is stamped as [RETURN_TYPE_FQN] on the qualified node BEFORE the rewrite,
+     * so type inference never needs the (destroyed) source property name.
+     *
+     * Safe-call reads (`a?.prop` → `a?.GetProp()`) are rewritten too — for instance receivers lua's
+     * safe-call emission uses the same precise `receiver and receiver:GetX()` guard the property hook
+     * used. Deliberately SKIPPED (kept on the emission hooks): assignment/compound-assign LHS and
+     * `++`/`--` operands (write paths), `super` receivers, enum-constant accesses, value-class /
+     * bare-global-enum `.value` identities, and hostile (dotted/call-form) accessor names.
+     */
+    private fun rewriteReadAccessor(
+        e: KtQualifiedExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
+        val propName = selector.getReferencedName()
+        val receiverExpr = e.receiverExpression
+        if (receiverExpr is KtSuperExpression) return null
+        // Identity / constant accesses: CLASSIFY here (once) — emission reads the tag and formats.
+        // Ordered FIRST: an enum-entry read must never be treated as a field rename below.
+        val receiverFqn = resolution.getReceiverFqn(receiverExpr, owner)
+        if (receiverFqn != null) {
+            resolveEnumEntryNativeName(receiverFqn, propName)?.let { entryNative ->
+                e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
+                return null
+            }
+            if (valueClassUnderlyingProperty(receiverFqn) == propName) {
+                e.putUserData(IDENTITY, true)
+                return null
+            }
+            if (propName == "value" && isBareGlobalEnum(receiverFqn)) {
+                e.putUserData(IDENTITY, true)
+                return null
+            }
+        }
+        val access = resolution.resolveMemberPropertyAccess(receiverExpr, propName, false, owner)
+        // PLAIN-FIELD RENAME (a bare `@NativeName` on a property): position-AGNOSTIC — a read, an
+        // assignment LHS, a compound LHS and statement `++/--` all use the same renamed field, so it
+        // rewrites BEFORE the write-position guard (unlike accessor CALLS, which can't stand on an
+        // assignment LHS and keep the hooks there).
+        if (!access.isFunctionCall && access.name != propName) {
+            return rewriteFieldRename(e, selector, access.name, owner)
+        }
+        // MIXED property on a plain-`=` LHS (call GETTER + renamed-FIELD setter): the setter-call
+        // rewrite only handles call-form setters and the rename above keyed on the GETTER (a call),
+        // so the WRITE renames here, keyed on the SETTER resolution. Compounds and `++/--` never
+        // reach this shape — the matrix rewrites them before the walker descends to the LHS.
+        if (access.isFunctionCall) {
+            (e.parent as? KtBinaryExpression)?.let { bin ->
+                if (bin.left == e && bin.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ) {
+                    val setter = resolution.resolveMemberPropertyAccess(receiverExpr, propName, true, owner)
+                    if (!setter.isFunctionCall && setter.name != propName) {
+                        return rewriteFieldRename(e, selector, setter.name, owner)
+                    }
+                }
+            }
+        }
+        // Write positions keep the emission hooks.
+        (e.parent as? KtBinaryExpression)?.let { bin ->
+            if (bin.left == e && bin.operationToken in ASSIGNMENT_TOKENS) return null
+        }
+        (e.parent as? KtUnaryExpression)?.let { un ->
+            val op = un.operationReference.text
+            if (op == "++" || op == "--") return null
+        }
+        if (!access.isFunctionCall) {
+            // Plain, un-renamed member with NO user symbol claiming the name → the languages' stdlib
+            // property lowerings may apply. (A rename or a user member disqualifies.)
+            if (!claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))) {
+                e.putUserData(STDLIB_ELIGIBLE, true)
+            }
+            return null
+        }
+        val name = access.name
+        if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
+        // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
+        resolution.getReceiverFqn(e, owner)?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+        // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
+        // rejects swapping a name reference for a call expression in some tree shapes.
+        val newCall = factory.createExpression("$name()")
+        e.node.replaceChild(selector.node, newCall.node)
+        return null
+    }
+
+    /**
+     * Rewrites a renamed FIELD access (a property carrying a bare `@NativeName`) as a selector-leaf
+     * rename, in place. A DOTTED final name is REJECTED loudly: a flattened alias for a nested native
+     * path (`@NativeName("style.clip")`) misrepresents the API being typed — the types must model the
+     * intermediate object faithfully (an object-typed property whose members carry the leaf names),
+     * and then plain member-access chains need no rewriting at all.
+     */
+    private fun rewriteFieldRename(
+        e: KtQualifiedExpression,
+        selector: KtNameReferenceExpression,
+        final: String,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        // Resolve the property's type NOW (the source name won't exist after the rewrite).
+        val typeFqn = resolution.getReceiverFqn(e, owner)
+        typeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+        if (isCleanIdentifier(final)) {
+            selector.replace(factory.createSimpleName(final))
+            return null
+        }
+        if (final.contains('.')) {
+            throw KtoxUnsupportedException.forDottedNativeName(e, final)
+        }
+        if (final.none { it == '(' || it == ')' || it == '`' }) {
+            // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
+            selector.replace(factory.createSimpleName("`$final`"))
+            return null
+        }
+        return null
+    }
+
+    /**
+     * Renames a BARE call's callee (`func(args)` — no receiver) to its core-resolved final name.
+     * Constructor calls of `@NativeName`-annotated classes rename too; emission decisions keyed on the
+     * SOURCE name (constructor detection, value-class unwrapping, class-transpiler overrides, require
+     * collection, named-arg parameter lookup) read the [SOURCE_CALLEE_NAME] stamp.
+     */
+    private fun rewriteBareCallee(
+        call: KtCallExpression,
+        owner: KtClassOrObject?,
+    ) {
+        if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        val source = calleeRef.getReferencedName()
+        classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
+        classifyExternalDataConstruction(call, source)
+        val final =
+            resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
+        if (final == null) {
+            classifyStdlibBareCall(call, source)
+            classifyLocalInvoke(call, source)
+            return
+        }
+        if (final == source) return
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        val identifier =
+            if (final.first().let { it.isLetter() || it == '_' } &&
+                final.all { it.isLetterOrDigit() || it == '_' }
+            ) {
+                final
+            } else {
+                "`$final`"
+            }
+        calleeRef.replace(factory.createSimpleName(identifier))
+    }
+
+    /**
+     * Classifies a constructor call of a CLASSPATH-ONLY Kotlin DATA class (see
+     * [EXTERNAL_DATA_LITERAL]): the emitted program never contains the class, so dynamic-object
+     * languages must render the construction as a native literal. The literal key for each argument
+     * is the parameter's `@NativeName` (parameter / property / getter / backing field) when present,
+     * else the parameter name; named arguments map to their parameter's key. Bails silently (no
+     * stamp — ordinary constructor emission) for stdlib/JDK types, source-defined classes (never on
+     * the classpath), non-data classes, and argument lists it can't map.
+     */
+    private fun classifyExternalDataConstruction(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        if (source.isEmpty() || !source.first().isUpperCase()) return
+        // A class declared ANYWHERE in the source set IS emitted — ordinary construction wins.
+        if (resolution.resolveSymbols(source).any { it is KtClassOrObject }) return
+        val fqn = resolveFqn(source, call.containingKtFile) ?: return
+        if (fqn.startsWith("kotlin.") || fqn.startsWith("java.")) return
+        val cls = forName(fqn) ?: return
+        externalDataLiteralKeys(cls, call)?.let {
+            call.putUserData(EXTERNAL_DATA_LITERAL, ExternalDataLiteral(fqn, it))
+        }
+    }
+
+    /** Per-argument literal keys for [call] constructing data class [cls], or null when unmappable. */
+    private fun externalDataLiteralKeys(
+        cls: Class<*>,
+        call: KtCallExpression,
+    ): List<String>? =
+        runCatching {
+            val kclass = cls.kotlin
+            if (!kclass.isData) return@runCatching null
+            val params =
+                kclass.primaryConstructor
+                    ?.parameters
+                    ?.filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
+                    ?: return@runCatching null
+            val keyByParam =
+                params.associate { p ->
+                    val name = p.name ?: return@runCatching null
+                    name to (nativeLiteralKey(kclass, p, name) ?: name)
+                }
+            val positional = params.map { keyByParam.getValue(it.name!!) }
+            call.valueArguments.mapIndexed { i, arg ->
+                val named =
+                    arg
+                        .getArgumentName()
+                        ?.asName
+                        ?.asString()
+                (if (named != null) keyByParam[named] else positional.getOrNull(i))
+                    ?: return@runCatching null
+            }
+        }.getOrNull()
+
+    /** The `@NativeName` value on a data-class parameter / its property / getter / field, if any. */
+    private fun nativeLiteralKey(
+        kclass: kotlin.reflect.KClass<*>,
+        param: kotlin.reflect.KParameter,
+        name: String,
+    ): String? {
+        val property = kclass.memberProperties.find { it.name == name }
+        val annotations =
+            param.annotations +
+                (property?.annotations ?: emptyList()) +
+                (property?.getter?.annotations ?: emptyList()) +
+                (property?.javaField?.annotations?.toList() ?: emptyList())
+        return annotations.firstNotNullOfOrNull { ann ->
+            if (ann.annotationClass.simpleName != "NativeName") return@firstNotNullOfOrNull null
+            runCatching {
+                ann.annotationClass.java.methods
+                    .find { it.name == "value" }
+                    ?.invoke(ann) as? String
+            }.getOrNull()
+        }
+    }
+
+    /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
+    private fun rewriteSelectorCallee(
+        e: KtQualifiedExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val call = e.selectorExpression as? KtCallExpression ?: return
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+        val source = calleeRef.getReferencedName()
+        classifyScopeFunction(call, source, e.receiverExpression, owner)
+        if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
+        val final =
+            resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
+        if (final == null) {
+            classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
+            return
+        }
+        if (final == source) return
+        // Dotted / call-form names can't be identifier leaves — structural increment handles them.
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        val identifier =
+            if (final.first().let { it.isLetter() || it == '_' } &&
+                final.all { it.isLetterOrDigit() || it == '_' }
+            ) {
+                final
+            } else {
+                // Backtick-quoted identifier for hostile-but-legal names (e.g. `$`-names).
+                "`$final`"
+            }
+        calleeRef.replace(factory.createSimpleName(identifier))
+    }
+}
+
+/**
+ * Payload of [KtoxLoweringPass.EXTERNAL_DATA_LITERAL]: the constructed class's [fqn] (for the
+ * language's own transpiled-artifact lookup) and the literal [keys], one per call argument in
+ * argument order.
+ */
+data class ExternalDataLiteral(
+    val fqn: String,
+    val keys: List<String>,
+)

@@ -2,7 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtClass
@@ -77,7 +77,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             //                        emit with that name directly.  NONE extensions are suppressed above;
             //                        NORMAL extensions reach this point and emit with the native name.
             val jsName =
-                if (receiverTypeRef != null && element.nativeName() == null) {
+                if (receiverTypeRef != null && element.declaredNativeName() == null) {
                     JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
                 } else {
                     name
@@ -105,6 +105,8 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         val params =
             func.valueParameters.joinToString(", ") { param ->
                 val name = param.name ?: "_"
+                // Known limitation (docs/known-limitations.md): this is the raw Kotlin default text, so
+                // a non-JS-literal default (e.g. `listOf(1, 2)`) emits an undefined reference.
                 val default = param.defaultValue?.text?.let { " = $it" } ?: ""
                 "$name$default"
             }

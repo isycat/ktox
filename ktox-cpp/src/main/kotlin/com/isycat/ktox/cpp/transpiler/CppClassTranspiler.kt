@@ -4,7 +4,7 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.nativeName
+import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -180,7 +180,7 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
             val fieldInitList =
                 plainFieldParams.joinToString(", ") {
-                    val pName = it.nativeName() ?: it.name ?: "_"
+                    val pName = it.declaredNativeName() ?: it.name ?: "_"
                     "$pName(${it.name ?: "_"})"
                 }
             val superInit =
@@ -540,7 +540,7 @@ object CppClassTranspiler : KtClassTranspiler {
             if (decl is KtNamedFunction) {
                 val returnType = ctx.fileTranspiler.buildReturnType(decl)
                 val params = ctx.fileTranspiler.buildParamList(decl)
-                val funcName = decl.nativeName() ?: decl.name ?: "unknown"
+                val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
                 writer.line("virtual $returnType $funcName($params) = 0;")
             }
         }
@@ -558,7 +558,7 @@ object CppClassTranspiler : KtClassTranspiler {
         writer.beginBlock("enum class $name")
         val entries = enum.body?.enumEntries ?: emptyList()
         entries.forEachIndexed { i, entry ->
-            val entryName = entry.nativeName() ?: entry.name
+            val entryName = entry.declaredNativeName() ?: entry.name
             val comma = if (i < entries.lastIndex) "," else ""
             writer.line("$entryName$comma")
         }
