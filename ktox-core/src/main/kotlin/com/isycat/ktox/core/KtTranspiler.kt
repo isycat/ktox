@@ -200,6 +200,10 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
         if (element.isDefinitionSuppressed()) return
+        // Bindings (`external fun`, `externalSource()` bodies) never emit — an unannotated
+        // extern used to emit an empty stub that clobbered the real global (KTOX-ISSUES #42).
+        // An explicit TranspileBehavior.NORMAL is the user's request to emit anyway.
+        if (element.isExternalBinding() && !element.hasExplicitNormalBehavior()) return
         // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so
         // consult the overridden supertype declaration (following source-defined intermediate bases) so it
         // still emits the engine name (OnSpellStart).

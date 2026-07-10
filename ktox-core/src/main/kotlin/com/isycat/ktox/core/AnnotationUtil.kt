@@ -641,25 +641,39 @@ fun org.jetbrains.kotlin.psi.KtProperty.resolveInheritedAccessorNativeName(
  *   `"set"` matches property accessor targets.
  */
 fun KtAnnotated.isDefinitionSuppressed(useSiteTarget: String? = null): Boolean {
-    val entries = annotationEntries
+    if (annotationEntries.none { entry ->
+            val shortName = entry.shortName?.asString()
+            if (shortName != NATIVE_NAME) return@none false
+            val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
+            if (useSiteTarget == null) actual == null else actual == useSiteTarget
+        }
+    ) {
+        return false
+    }
+    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition,
+    // unless the element carries a real implementation of its own.
+    if (hasExplicitNormalBehavior(useSiteTarget)) return false
+    return !providesOwnImplementation()
+}
 
+/**
+ * Whether a matching `@NativeName` on this element explicitly sets
+ * `transpileBehavior = TranspileBehavior.NORMAL` — the user's explicit request to EMIT the
+ * definition, which overrides every suppression rule (including the external-binding one).
+ */
+fun KtAnnotated.hasExplicitNormalBehavior(useSiteTarget: String? = null): Boolean {
     val entry =
-        entries.firstOrNull { entry ->
+        annotationEntries.firstOrNull { entry ->
             val shortName = entry.shortName?.asString()
             if (shortName != NATIVE_NAME) return@firstOrNull false
             val actual = entry.useSiteTarget?.getAnnotationUseSiteTarget()?.renderName
             if (useSiteTarget == null) actual == null else actual == useSiteTarget
         } ?: return false
-
     // Try named argument "transpileBehavior" first, then positional argument at index 1.
     val behaviorArg =
         entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == "transpileBehavior" }
             ?: entry.valueArguments.getOrNull(1)?.takeIf { it.getArgumentName() == null }
-    val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.')
-    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition,
-    // unless the element carries a real implementation of its own.
-    if (behaviorText == "NORMAL") return false
-    return !providesOwnImplementation()
+    return behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.') == "NORMAL"
 }
 
 /**
@@ -692,6 +706,16 @@ private fun KtAnnotated.providesOwnImplementation(): Boolean =
 /** Whether this expression is the `externalSource()` binding idiom. */
 private fun org.jetbrains.kotlin.psi.KtExpression?.isExternalSourceCall(): Boolean =
     (this as? org.jetbrains.kotlin.psi.KtCallExpression)?.calleeExpression?.text == "externalSource"
+
+/**
+ * A function BOUND to an externally-provided implementation — `external fun` or an
+ * `externalSource()` body — regardless of annotations. Such declarations must never emit a
+ * definition: an unannotated `external fun rawget(...)` used to emit an EMPTY stub that
+ * clobbered the Lua builtin for the whole VM (pocket2 KTOX-ISSUES #42).
+ */
+fun org.jetbrains.kotlin.psi.KtNamedFunction.isExternalBinding(): Boolean =
+    hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) ||
+        bodyExpression.isExternalSourceCall()
 
 /**
  * Read the `@NativeName` value from a reflected JVM element, returning `null`
