@@ -110,6 +110,40 @@ private val existsOnClasspathCache: ConcurrentHashMap<String, Boolean> = Concurr
 private val isValueClassByFqnCache: ConcurrentHashMap<String, Boolean> = ConcurrentHashMap()
 
 /**
+ * Full-result cache for [classpathClassesForPackage], keyed by classloader identity + package.
+ *
+ * Even with the per-JAR index, every uncached call still walks ALL classpath URLs doing a
+ * `toURI()` + `isFile` stat per URL. Symbol resolution probes packages millions of times on a
+ * large project, so those stat syscalls (especially on Windows) dominated transpile time.
+ */
+private val classesForPackageCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
+
+/**
+ * Per-FQN cache for [findTopLevelPropertyGetter] (and thus [resolveTopLevelPropertyClass]).
+ *
+ * An uncached lookup does `Class.forName` + a `methods` scan over EVERY class in the package —
+ * huge for generated API packages — once per property REFERENCE. Misses (the common case: the
+ * name simply isn't a top-level property) are cached as [Optional.empty].
+ */
+private val topLevelPropertyGetterCache:
+    ConcurrentHashMap<String, java.util.Optional<java.lang.reflect.Method>> = ConcurrentHashMap()
+
+/**
+ * Per-FQN cache for [resolveTopLevelPropertyNativeName] — same package-wide reflection scan
+ * shape as [topLevelPropertyGetterCache], called per reference from name resolution.
+ */
+private val topLevelPropertyNativeNameCache:
+    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+
+/**
+ * Cache for [resolveTopLevelFunctionReturnType], keyed by the candidate-package list + function
+ * name (the packages fully determine the answer; files with identical imports share entries).
+ * Uncached, every bare call site scanned every `*Kt` facade class in every star-imported package.
+ */
+private val topLevelFunctionReturnTypeCache:
+    ConcurrentHashMap<String, java.util.Optional<String>> = ConcurrentHashMap()
+
+/**
  * Thread-local [ClassLoader] used by [resolveNativeNameFromClasspath],
  * [resolveMethodReturnTypeFromClasspath], and related helpers to load classes
  * from the project's compile classpath.
@@ -207,6 +241,14 @@ fun resolveTopLevelPropertyClass(fqn: String): Class<*>? =
  * matching getter is found, or when the getter has no `@NativeName`.
  */
 fun resolveTopLevelPropertyNativeName(fqn: String): String? {
+    val key = loaderScopedKey(fqn)
+    topLevelPropertyNativeNameCache[key]?.let { return it.orElse(null) }
+    val result = resolveTopLevelPropertyNativeNameUncached(fqn)
+    topLevelPropertyNativeNameCache[key] = java.util.Optional.ofNullable(result)
+    return result
+}
+
+private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
     val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
@@ -263,6 +305,14 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
  * Returns the [java.lang.reflect.Method] if found, `null` otherwise.
  */
 private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
+    val key = loaderScopedKey(fqn)
+    topLevelPropertyGetterCache[key]?.let { return it.orElse(null) }
+    val result = findTopLevelPropertyGetterUncached(fqn)
+    topLevelPropertyGetterCache[key] = java.util.Optional.ofNullable(result)
+    return result
+}
+
+private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.Method? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
     val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
@@ -290,13 +340,21 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
  * Returns the list of top-level (non-inner, non-anonymous) class FQNs in [pkg]
  * across all JARs and directories on [cl]'s URL list.
  *
- * Results are cached in [jarPackageContentsCache] keyed by
- * `"<absolute path>#<pkg/slash/>"` so each (JAR, package) pair is only enumerated
- * once per Gradle daemon lifetime.  This prevents the N×M JAR-open explosion that
- * occurred when both [findTopLevelPropertyGetter] and [resolveTopLevelPropertyNativeName]
- * iterated every URL on every call.
+ * The full result is memoized per (classloader, package) in [classesForPackageCache] so repeat
+ * probes never touch the filesystem; first-time misses fill via [jarPackageIndexCache] (one
+ * `entries()` pass per JAR ever) and [jarPackageContentsCache] (per directory entry). All three
+ * live for the Gradle daemon lifetime — safe because a changed classpath means a new classloader.
  */
 internal fun classpathClassesForPackage(
+    cl: URLClassLoader,
+    pkg: String,
+): List<String> =
+    // Key on the PASSED loader (not transpilerClassLoader) — callers may hand in a derived loader.
+    classesForPackageCache.getOrPut("${System.identityHashCode(cl)}:$pkg") {
+        classpathClassesForPackageUncached(cl, pkg)
+    }
+
+private fun classpathClassesForPackageUncached(
     cl: URLClassLoader,
     pkg: String,
 ): List<String> {
@@ -1483,26 +1541,34 @@ fun resolveTopLevelFunctionReturnType(
             add("")
         }.distinct()
 
-    for (pkg in candidatePackages) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
-            // Top-level functions live only on `<File>Kt` facade classes.
-            if (!className.endsWith("Kt")) continue
-            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-            val hasFn =
-                runCatching {
-                    candidate.methods.any { m ->
-                        java.lang.reflect.Modifier
-                            .isStatic(m.modifiers) &&
-                            // Match the exact name OR a value-class-param-mangled name (`foo-A9Ka7jM`).
-                            (m.name == functionName || m.name.startsWith("$functionName-"))
+    val key = loaderScopedKey("${candidatePackages.joinToString(";")}#$functionName")
+    topLevelFunctionReturnTypeCache[key]?.let { return it.orElse(null) }
+
+    val result =
+        run {
+            for (pkg in candidatePackages) {
+                for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+                    // Top-level functions live only on `<File>Kt` facade classes.
+                    if (!className.endsWith("Kt")) continue
+                    val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+                    val hasFn =
+                        runCatching {
+                            candidate.methods.any { m ->
+                                java.lang.reflect.Modifier
+                                    .isStatic(m.modifiers) &&
+                                    // Match the exact name OR a value-class-param-mangled name (`foo-A9Ka7jM`).
+                                    (m.name == functionName || m.name.startsWith("$functionName-"))
+                            }
+                        }.getOrDefault(false)
+                    if (hasFn) {
+                        resolveMethodReturnTypeFromClasspath(className, functionName)?.let { return@run it }
                     }
-                }.getOrDefault(false)
-            if (hasFn) {
-                resolveMethodReturnTypeFromClasspath(className, functionName)?.let { return it }
+                }
             }
+            null
         }
-    }
-    return null
+    topLevelFunctionReturnTypeCache[key] = java.util.Optional.ofNullable(result)
+    return result
 }
 
 /**
