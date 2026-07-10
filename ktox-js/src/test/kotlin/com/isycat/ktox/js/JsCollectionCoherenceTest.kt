@@ -58,6 +58,27 @@ class JsCollectionCoherenceTest {
     }
 
     @Test
+    fun `mapOf pair arguments render as entry arrays, never verbatim to`() {
+        // pocket2 KTOX-ISSUES #25: the infix `to` survived into the JS (SyntaxError).
+        val js =
+            transpileSource(
+                """
+                class Config {
+                    val units = mutableMapOf(
+                        "0" to 1,
+                        "1" to 2,
+                    )
+                }
+                """,
+            )
+        assertTrue(
+            js.contains("new Map([[\"0\", 1], [\"1\", 2]])"),
+            "mapOf pairs must render as [k, v] entry arrays:\n$js",
+        )
+        assertTrue(!js.contains(" to "), "no verbatim `to` in JS output:\n$js")
+    }
+
+    @Test
     fun `entries elements carry key and value for property reads`() {
         val js =
             transpileSource(

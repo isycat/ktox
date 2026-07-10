@@ -1673,8 +1673,21 @@ class JsExpressionTranspiler(
                 }
 
                 // mapOf/mutableMapOf/emptyMap → JS Map
-                calleeName in KotlinMetadata.MAP_CONSTRUCTORS ->
-                    return if (args.isEmpty()) "new Map()" else "new Map([$args])"
+                calleeName in KotlinMetadata.MAP_CONSTRUCTORS -> {
+                    // Each `k to v` pair argument renders as a [k, v] entry array — the infix
+                    // `to` otherwise survives VERBATIM into the JS (a SyntaxError; pocket2
+                    // KTOX-ISSUES #25).
+                    val entries =
+                        e.valueArguments.joinToString(", ") { arg ->
+                            val argExpr = arg.getArgumentExpression()
+                            if (argExpr is KtBinaryExpression && argExpr.operationReference.text == "to") {
+                                "[${asExpression(argExpr.left, context)}, ${asExpression(argExpr.right, context)}]"
+                            } else {
+                                argExpr?.let { asExpression(it, context) } ?: "undefined"
+                            }
+                        }
+                    return if (entries.isEmpty()) "new Map()" else "new Map([$entries])"
+                }
 
                 // sequenceOf → KtoxSequence.of([])
                 calleeName == "sequenceOf" -> return "KtoxSequence.of([$args])"
