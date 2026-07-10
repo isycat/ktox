@@ -1217,15 +1217,25 @@ class JsExpressionTranspiler(
             // The FINAL callee name, already resolved by CORE and passed in (null only when this
             // emitter is reached without core resolution — then funcName IS the final name).
             val nativeName = funcName
-            // A non-stdlib method may take a trailing lambda as its final argument
-            // (e.g. `GameEvents.subscribe(name) { event -> … }`). Append it; dropping it
-            // would silently strip the callback.
+            // Render EVERY parenthesized argument IN PLACE — a lambda literal in the middle of
+            // the list must survive (KTOX-ISSUES #41: `regularArgs` filtered ALL lambdas out and
+            // only the trailing one was re-appended, so mid-list callbacks silently vanished and
+            // every later argument misbound). A trailing-syntax lambda block still comes last.
+            val positional =
+                call.valueArguments.joinToString(", ") { arg ->
+                    val argExpr = arg.getArgumentExpression()
+                    if (argExpr is KtLambdaExpression) {
+                        transpileLambda(argExpr, context)
+                    } else {
+                        argExpr?.let { asExpression(it, context) } ?: "undefined"
+                    }
+                }
             val callArgs =
-                if (trailingLambda != null) {
+                if (call.lambdaArguments.isNotEmpty()) {
                     val lambda = lambdaStr(implicitReturn = true)
-                    if (args.isEmpty()) lambda else "$args, $lambda"
+                    if (positional.isEmpty()) lambda else "$positional, $lambda"
                 } else {
-                    args
+                    positional
                 }
             return if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
         }
