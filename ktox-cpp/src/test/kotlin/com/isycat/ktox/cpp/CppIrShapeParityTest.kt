@@ -106,7 +106,9 @@ class CppIrShapeParityTest {
                     """.trimIndent(),
             )
         assertTrue(cpp.contains("__ktox_recv"), "complex receiver must hoist:\n$cpp")
-        val occurrences = cpp.split("Find()").size - 1
+        // Count CALLS only — the bodied @NativeName member also (correctly) emits its
+        // definition, which must not count as an evaluation.
+        val occurrences = cpp.split("= Registry::instance().Find()").size - 1
         assertTrue(occurrences == 1, "receiver evaluates ONCE (found $occurrences):\n$cpp")
     }
 

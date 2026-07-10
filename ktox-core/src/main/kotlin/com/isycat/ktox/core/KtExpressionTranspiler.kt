@@ -1320,10 +1320,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // Core: Kotlin value/inline classes and typealiases are transparent wrappers
         // whose single-arg "constructor" call is replaced by the unwrapped argument.
         // e.g. `PlayerID(1)` → `1`  (PlayerID is a value class wrapping Int)
+        // Source declarations decide first — a source class is REAL unless it is a value
+        // class / fun interface — and only symbols absent from source fall to the classpath.
         if (callee != null && e.valueArguments.size == 1) {
             val file = e.containingFile as? org.jetbrains.kotlin.psi.KtFile
-            if (file != null && isValueClassOrTypealias(callee, file)) {
-                return asExpression(e.valueArguments[0].getArgumentExpression(), context)
+            if (file != null) {
+                val unwrap =
+                    resolution()?.transparentWrapperVerdict(callee, file)
+                        ?: isValueClassOrTypealias(callee, file)
+                if (unwrap) {
+                    return asExpression(e.valueArguments[0].getArgumentExpression(), context)
+                }
             }
         }
 

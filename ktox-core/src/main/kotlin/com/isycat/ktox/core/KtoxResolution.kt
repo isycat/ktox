@@ -80,6 +80,95 @@ class KtoxResolution(
     }
 
     /**
+     * Source-side verdict for whether a 1-arg "constructor" call of [callee] is a TRANSPARENT
+     * WRAPPER whose call must be replaced by its bare argument: a `value class`, a typealias
+     * that (transitively) targets one, or a `fun interface` SAM construction.
+     *
+     * Returns `true` → unwrap; `false` → [callee] is a REAL source class (never unwrap);
+     * `null` → [callee] is not a source class-like symbol, so the classpath decides.
+     *
+     * This verdict is authoritative over classpath inspection: project classes are usually NOT
+     * loadable by the transpiler's classloader, and inferring "typealias" from a failed load
+     * silently unwrapped real constructor calls (`PocketBoard(p)` → `p`).
+     */
+    fun transparentWrapperVerdict(
+        callee: String,
+        callFile: KtFile,
+    ): Boolean? =
+        when (val decl = sourceClassLike(callee, callFile)) {
+            null -> null
+            is KtTypeAlias -> typeAliasTargetIsTransparent(decl, depth = 0)
+            is KtClass ->
+                decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) ||
+                    (decl.isInterface() && decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.FUN_KEYWORD))
+            else -> false
+        }
+
+    /**
+     * The source class/object/typealias that a simple name refers to in [callFile]'s scope:
+     * explicit import first (a classpath import — absent from the source index — returns null),
+     * then the file's own package, then star imports.
+     */
+    private fun sourceClassLike(
+        name: String,
+        callFile: KtFile,
+    ): KtNamedDeclaration? {
+        val imported =
+            callFile.importDirectives
+                .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == name }
+                ?.importedFqName
+                ?.asString()
+        val candidate =
+            if (imported != null) {
+                symbolIndex.firstByFqn(imported)
+            } else {
+                val pkg = callFile.packageFqName.asString()
+                symbolIndex.firstByFqn(if (pkg.isEmpty()) name else "$pkg.$name")
+                    ?: callFile.importDirectives
+                        .filter { it.isAllUnder }
+                        .firstNotNullOfOrNull { imp ->
+                            imp.importedFqName?.asString()?.let { symbolIndex.firstByFqn("$it.$name") }
+                        }
+            }
+        return candidate?.takeIf { it is KtClassOrObject || it is KtTypeAlias }
+    }
+
+    /**
+     * Whether [alias]'s target type is a transparent wrapper: a (source or classpath) value class,
+     * a `fun interface`/SAM interface, a function type, or — transitively — another such alias.
+     * Unknown targets are NOT transparent (strict: never unwrap on missing evidence).
+     */
+    private fun typeAliasTargetIsTransparent(
+        alias: KtTypeAlias,
+        depth: Int,
+    ): Boolean {
+        if (depth > 8) return false
+        val targetText = alias.getTypeReference()?.text ?: return false
+        if (targetText.contains("->")) return true
+        val targetName =
+            targetText
+                .substringBefore('<')
+                .trim()
+                .removeSuffix("?")
+        val short = targetName.substringAfterLast('.')
+        when (val sourceTarget = sourceClassLike(short, alias.containingKtFile)) {
+            is KtTypeAlias -> return typeAliasTargetIsTransparent(sourceTarget, depth + 1)
+            is KtClass ->
+                return sourceTarget.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) ||
+                    (
+                        sourceTarget.isInterface() &&
+                            sourceTarget.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.FUN_KEYWORD)
+                    )
+            is KtClassOrObject -> return false
+            else -> {}
+        }
+        val fqn = if (targetName.contains('.')) targetName else resolveFqn(short, alias.containingKtFile) ?: return false
+        val cls = forNameOrPropertyType(fqn) ?: return false
+        return cls.isInterface ||
+            cls.methods.any { it.name == "constructor-impl" && Modifier.isStatic(it.modifiers) }
+    }
+
+    /**
      * Per-instance cache for [resolveSymbol] results.
      *
      * The allFiles PSI tree and the compile classpath are both fixed for the lifetime of a

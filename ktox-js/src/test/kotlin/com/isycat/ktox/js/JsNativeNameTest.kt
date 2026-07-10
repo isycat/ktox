@@ -80,7 +80,32 @@ class JsNativeNameTest {
     }
 
     @Test
-    fun `NativeName NONE suppresses function declaration`() {
+    fun `NativeName suppresses implementation-less binding declarations only`() {
+        // A binding to an existing native symbol has NO implementation of its own:
+        // `external fun` or an `externalSource()` body. Those stay suppressed.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.externalSource
+
+            @NativeName("nativeGetHealth")
+            external fun getHealth(): Int
+
+            @NativeName("nativeGetMana")
+            fun getMana(): Int = externalSource()
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("function nativeGetHealth"), "external fun binding must be suppressed")
+        assertFalse(js.contains("function getHealth"), "external fun binding must be suppressed")
+        assertFalse(js.contains("function nativeGetMana"), "externalSource() binding must be suppressed")
+        assertFalse(js.contains("function getMana"), "externalSource() binding must be suppressed")
+    }
+
+    @Test
+    fun `NativeName on a function with a REAL body emits the definition under the native name`() {
+        // pocket2 KTOX-ISSUES #38: a bodied non-extension @NativeName function is a DEFINITION
+        // to rename, not an extern binding — suppressing it emitted empty files whose call
+        // sites referenced a nil global.
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -91,9 +116,15 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // NONE (default): definition must NOT be emitted.
-        assertFalse(js.contains("function nativeGetHealth"), "NONE: native function definition must be suppressed")
-        assertFalse(js.contains("function getHealth"), "NONE: Kotlin function definition must be suppressed")
+        assertContains(
+            js,
+            """
+            function nativeGetHealth() {
+                return 100;
+            }
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("function getHealth"), "the Kotlin name must not appear in the definition")
     }
 
     @Test
@@ -162,14 +193,16 @@ class JsNativeNameTest {
 
     @Test
     fun `NativeName NONE suppresses definition and NORMAL emits definition with native name`() {
-        // End-to-end example: NONE suppresses definition, NORMAL emits it, both rename call sites.
+        // End-to-end example: an externalSource() BINDING suppresses its definition, NORMAL
+        // emits it; both rename call sites.
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
             import com.isycat.ktox.annotations.TranspileBehavior
+            import com.isycat.ktox.annotations.externalSource
 
             @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE)
-            fun dollar(): String = "hello"
+            fun dollar(): String = externalSource()
 
             @NativeName("d2", TranspileBehavior.NORMAL)
             fun dollarTwo(): String = "!"

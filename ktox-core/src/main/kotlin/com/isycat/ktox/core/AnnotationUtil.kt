@@ -609,13 +609,17 @@ fun org.jetbrains.kotlin.psi.KtProperty.resolveInheritedAccessorNativeName(
  * Returns `true` when the definition of this `@NativeName`-annotated element should be
  * suppressed (i.e., not emitted by the transpiler).
  *
- * A definition is suppressed when `@NativeName` is present and `transpileBehavior` is
- * `NONE` (the default) — meaning the native symbol is assumed to already exist in the
- * target runtime environment.
+ * A definition is suppressed when `@NativeName` is present, `transpileBehavior` is `NONE`
+ * (the default), AND the element does not provide its own implementation — the native
+ * symbol is assumed to already exist in the target runtime environment.
  *
  * Returns `false` when:
  * - no `@NativeName` annotation is present, or
- * - `transpileBehavior` is explicitly set to `NORMAL` (definition should be emitted).
+ * - `transpileBehavior` is explicitly set to `NORMAL` (definition should be emitted), or
+ * - the element is a non-extension function/property with a REAL implementation (see
+ *   [providesOwnImplementation]) — `@NativeName` on it means "define and reference under
+ *   the native name"; suppressing it silently emitted EMPTY files with nil-global call
+ *   sites (pocket2 KTOX-ISSUES #38).
  *
  * @param useSiteTarget `null` matches un-targeted or function-level; `"get"` /
  *   `"set"` matches property accessor targets.
@@ -636,9 +640,42 @@ fun KtAnnotated.isDefinitionSuppressed(useSiteTarget: String? = null): Boolean {
         entry.valueArguments.find { it.getArgumentName()?.asName?.asString() == "transpileBehavior" }
             ?: entry.valueArguments.getOrNull(1)?.takeIf { it.getArgumentName() == null }
     val behaviorText = behaviorArg?.getArgumentExpression()?.text?.substringAfterLast('.')
-    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition.
-    return behaviorText != "NORMAL"
+    // NORMAL = emit definition. NONE (explicit or default/missing) = suppress definition,
+    // unless the element carries a real implementation of its own.
+    if (behaviorText == "NORMAL") return false
+    return !providesOwnImplementation()
 }
+
+/**
+ * Whether this element is a definition of its own rather than a binding to an existing native
+ * symbol: a NON-EXTENSION function or property with a real body/initializer.
+ *
+ * EXTENSION callables are excluded on purpose: their `@NativeName` retargets call sites to a
+ * native member of the receiver (e.g. dota-lib's `@NativeName("FindChild") operator fun
+ * Panel?.get`), the Kotlin body being only the JVM-side mirror — the definition must stay
+ * suppressed. `external` declarations and `externalSource()` bodies are bindings by definition.
+ * Classes/objects keep the historic binding semantics.
+ */
+private fun KtAnnotated.providesOwnImplementation(): Boolean =
+    when (this) {
+        is org.jetbrains.kotlin.psi.KtNamedFunction ->
+            receiverTypeReference == null &&
+                hasBody() &&
+                !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) &&
+                !bodyExpression.isExternalSourceCall()
+        is org.jetbrains.kotlin.psi.KtProperty ->
+            receiverTypeReference == null &&
+                !hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) &&
+                (
+                    (initializer != null && !initializer.isExternalSourceCall()) ||
+                        (getter?.bodyExpression != null && !getter?.bodyExpression.isExternalSourceCall())
+                )
+        else -> false
+    }
+
+/** Whether this expression is the `externalSource()` binding idiom. */
+private fun org.jetbrains.kotlin.psi.KtExpression?.isExternalSourceCall(): Boolean =
+    (this as? org.jetbrains.kotlin.psi.KtCallExpression)?.calleeExpression?.text == "externalSource"
 
 /**
  * Read the `@NativeName` value from a reflected JVM element, returning `null`
@@ -1166,16 +1203,16 @@ fun resolveTopLevelPropertyNativeNameByShortName(
 }
 
 /**
- * Returns `true` when [callee] is an explicitly imported name in [file] that
- * resolves to either a **Kotlin value/inline class** (has a static `constructor-impl`
- * method in its bytecode) or a **Kotlin typealias** (has no JVM class representation
- * at all).
+ * Returns `true` when [callee] resolves on the CLASSPATH to a transparent wrapper whose 1-arg
+ * "constructor" call `Foo(arg)` must be replaced by the bare argument: a **Kotlin value/inline
+ * class** (static `constructor-impl` in its bytecode), or a **typealias** — positively identified
+ * via Kotlin `@Metadata` (see [expandTypeAlias]) — whose target is itself a value class or a
+ * SAM-constructible interface.
  *
- * Both cases are transparent wrappers: the "constructor" call `Foo(arg)` should be
- * replaced by the unwrapped first argument `arg` in the target language.
- *
- * Returns `false` when [transpilerClassLoader] is not set, [callee] is not an
- * explicit import, or the class is a real instantiable class.
+ * Strictly positive evidence only: a name whose class simply FAILS TO LOAD is `false`. Project
+ * classes are usually not loadable by the transpiler's classloader, and the old
+ * imported-and-unloadable ⟹ "typealias" inference silently unwrapped their real constructor
+ * calls. Source-defined wrappers are decided FIRST by [KtoxResolution.transparentWrapperVerdict].
  */
 fun isValueClassOrTypealias(
     callee: String,
@@ -1184,31 +1221,24 @@ fun isValueClassOrTypealias(
     if (transpilerClassLoader.get() == null) return false
     val fqn = resolveFqn(callee, file) ?: return false
     // Cache keyed by fqn: the class structure is determined by the classpath, which
-    // doesn't change during a dev session. The `isExplicitlyImported` check below
-    // depends on the file, but for a given fqn the answer is the same across files.
+    // doesn't change during a dev session.
     isValueClassByFqnCache[loaderScopedKey(fqn)]?.let { return it }
     val result =
         try {
             val cls = forName(fqn)
             if (cls != null) {
-                cls.methods.any { m ->
-                    m.name == "constructor-impl" &&
-                        java.lang.reflect.Modifier
-                            .isStatic(m.modifiers)
-                }
+                cls.hasValueClassConstructorImpl()
             } else {
-                // Class not found on the classpath.  Only treat it as a typealias when the callee
-                // was explicitly imported — this prevents source-defined classes (Counter, Animal,
-                // RuntimeException, etc.) from being mistakenly unwrapped to their single argument.
-                val isExplicitlyImported =
-                    file.importDirectives.any { importDirective ->
-                        !importDirective.isAllUnder &&
-                            importDirective.importedFqName?.shortName()?.asString() == callee
-                    }
-                if (!isExplicitlyImported) {
+                val aliasTarget = expandTypeAlias(fqn)
+                if (aliasTarget == null) {
                     false
                 } else {
-                    forNameOrPropertyType(fqn) == null
+                    // A metadata-confirmed typealias. Its target decides: value class or SAM-usable
+                    // interface → transparent; a real class → a REAL constructor call, no unwrap.
+                    // An unloadable target (primitive/function type) can only have compiled as a
+                    // call-through, so it is transparent too.
+                    val targetCls = forName(aliasTarget)
+                    targetCls == null || targetCls.isInterface || targetCls.hasValueClassConstructorImpl()
                 }
             }
         } catch (_: Throwable) {
@@ -1217,6 +1247,11 @@ fun isValueClassOrTypealias(
     isValueClassByFqnCache[loaderScopedKey(fqn)] = result
     return result
 }
+
+private fun Class<*>.hasValueClassConstructorImpl(): Boolean =
+    methods.any { m ->
+        m.name == "constructor-impl" && java.lang.reflect.Modifier.isStatic(m.modifiers)
+    }
 
 /** Cache for [valueClassUnderlyingProperty], keyed by FQN. */
 private val valueClassUnderlyingPropertyCache: ConcurrentHashMap<String, Optional<String>> =
