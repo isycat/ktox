@@ -825,7 +825,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         receiver: org.jetbrains.kotlin.psi.KtExpression?,
         funcName: String,
     ): Boolean {
-        if (funcName !in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS) return true
+        val ambiguous =
+            funcName in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
+                funcName == "get" || funcName == "put"
+        if (!ambiguous) return true
         // Resolve the receiver's TYPE, not getReceiverFqn — for a bare name receiver getReceiverFqn
         // falls back to the variable NAME when the type is unknown, which would misread an inferred-type
         // collection (`val xs = mutableListOf<…>()`, a class property, …) as a user type and emit
@@ -835,13 +838,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 is org.jetbrains.kotlin.psi.KtNameReferenceExpression ->
                     receiver.resolveLocalVariableType(receiver.getReferencedName())
                 else -> getReceiverFqn(receiver)
-            } ?: return true
+            }
         val simple =
             typeName
-                .substringAfterLast('.')
-                .substringBefore('<')
-                .trimEnd('?')
-                .trim()
+                ?.substringAfterLast('.')
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim()
+        // `get` is the most collision-prone name of all (user classes, panel operators, …): route it
+        // ONLY when the receiver POSITIVELY resolves to a map type. `put` is map-specific enough to
+        // share the mutators' unresolved-defaults-to-helper rule below.
+        if (funcName == "get") return simple != null && simple in MAP_RECEIVER_TYPE_NAMES
+        if (simple == null) return true
+        if (funcName == "put") {
+            return simple in MAP_RECEIVER_TYPE_NAMES
+        }
         // A collection type name, OR a collection-factory function name: resolveTypeFromProperty reports
         // a `val xs = mutableListOf<…>()` property's "type" as the callee `mutableListOf`, so treat the
         // collection constructors as collections too. A real non-collection type name (a user class) is
@@ -1655,6 +1666,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 KtTokens.DIVEQ,
                 KtTokens.PERCEQ,
             )
+
+        /** Type/factory names that positively identify a MAP receiver for `get`/`put` routing. */
+        private val MAP_RECEIVER_TYPE_NAMES: Set<String> =
+            KotlinMetadata.MAP_TYPE_NAMES + KotlinMetadata.MAP_CONSTRUCTORS
     }
 
     /**

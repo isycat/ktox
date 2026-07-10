@@ -452,6 +452,10 @@ class KtoxResolution(
             // Property access: look up getter or direct method with that name.
             if (selector is KtNameReferenceExpression) {
                 val propName = selector.getReferencedName()
+                // SOURCE class member first: `h.flags` where the inner type is a source class —
+                // the classpath reflection below cannot see source declarations, which left
+                // property-chain receivers untyped (and e.g. `flags?.get(k)` unrouted).
+                sourceMemberPropertyType(innerFqn, propName)?.let { return it }
                 val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
                 return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
                     ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
@@ -509,6 +513,35 @@ class KtoxResolution(
         val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
         return imported?.importedFqName?.asString()
             ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
+    }
+
+    /**
+     * The declared (or factory-inferred) type of member property [propName] on the SOURCE class
+     * named by [ownerFqn] — body properties and primary-constructor `val`/`var` parameters alike.
+     * Returns null when [ownerFqn] is not a source class or has no such member.
+     */
+    private fun sourceMemberPropertyType(
+        ownerFqn: String,
+        propName: String,
+    ): String? {
+        val normalized = ownerFqn.trimEnd('?').substringBefore('<')
+        val owner =
+            (
+                symbolIndex.firstByFqn(normalized)
+                    ?: resolveSymbols(normalized.substringAfterLast('.'))
+                        .filterIsInstance<KtClassOrObject>()
+                        .firstOrNull()
+            ) as? KtClassOrObject ?: return null
+        owner.declarations
+            .filterIsInstance<KtProperty>()
+            .firstOrNull { it.name == propName }
+            ?.let { return resolveTypeFromProperty(it) }
+        return (owner as? KtClass)
+            ?.primaryConstructor
+            ?.valueParameters
+            ?.firstOrNull { it.hasValOrVar() && it.name == propName }
+            ?.typeReference
+            ?.text
     }
 
     /**

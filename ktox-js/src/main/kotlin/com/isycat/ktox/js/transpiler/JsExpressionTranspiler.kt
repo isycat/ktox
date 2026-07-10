@@ -1469,7 +1469,10 @@ class JsExpressionTranspiler(
             }
 
             "entries" -> {
-                "Array.from($receiver.entries())"
+                // Pair arrays WITH key/value attached: destructuring consumers keep `[k, v]`,
+                // and Kotlin `Map.Entry.key`/`.value` property reads (emitted verbatim) resolve
+                // instead of being undefined.
+                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
             }
 
             // String operations
@@ -1598,15 +1601,41 @@ class JsExpressionTranspiler(
         // gated on core's STDLIB_ELIGIBLE classification.
         if (!stdlibEligible) return "$receiver.$propName"
         return when (propName) {
-            "size" -> "$receiver.length"
+            // JS Maps/Sets expose `.size`; arrays and strings expose `.length`.
+            "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
             "length" -> "$receiver.length"
             "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
             "lastIndex" -> "$receiver.length - 1"
             "first" -> "$receiver[0]"
             "second" -> "$receiver[1]"
             "third" -> "$receiver[2]"
+            // Map view properties: a RAW `.keys`/`.values`/`.entries` read on a JS Map is the
+            // built-in METHOD reference (pocket2 KTOX-ISSUES #44c/#47) — call it and materialize.
+            "keys" -> "Array.from($receiver.keys())"
+            "values" -> "Array.from($receiver.values())"
+            "entries" ->
+                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
             else -> "$receiver.$propName"
         }
+    }
+
+    /** Whether [receiverExpr]'s type positively resolves to a Kotlin Map or Set (JS `.size` containers). */
+    private fun receiverIsMapOrSet(receiverExpr: KtExpression?): Boolean {
+        if (receiverExpr?.resolvesToSetType() == true) return true
+        val typeName =
+            when (receiverExpr) {
+                null -> return false
+                is KtNameReferenceExpression ->
+                    receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                else -> getReceiverFqn(receiverExpr)
+            } ?: return false
+        val simple =
+            typeName
+                .substringAfterLast('.')
+                .substringBefore('<')
+                .trimEnd('?')
+                .trim()
+        return simple in KotlinMetadata.MAP_TYPE_NAMES || simple in KotlinMetadata.MAP_CONSTRUCTORS
     }
 
     override fun transpileFunctionCall(
@@ -1769,6 +1798,24 @@ class JsExpressionTranspiler(
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 ?: asExpression(e.calleeExpression ?: return "", context)
+
+        // Kotlin stdlib collection CLASS constructors: no such JS globals — `new HashSet()` is a
+        // ReferenceError. Zero args (or a single Int-literal capacity hint) → empty native
+        // container; a single collection/map argument → the native copy constructor.
+        val collectionKind = KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[rawCallee]
+        if (collectionKind != null && e.isStdlibEligibleCall()) {
+            val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
+            val copyArg =
+                singleArg
+                    ?.takeIf { it !is org.jetbrains.kotlin.psi.KtConstantExpression }
+                    ?.let { asExpression(it, context) }
+            return when (collectionKind) {
+                "mutableSetOf" -> if (copyArg != null) "new Set($copyArg)" else "new Set()"
+                "mutableMapOf" -> if (copyArg != null) "new Map($copyArg)" else "new Map()"
+                else -> if (copyArg != null) "Array.from($copyArg)" else "[]"
+            }
+        }
+
         // Kotlin stdlib exception/throwable types map to the JS built-in Error (JS has no
         // `Exception`/`IllegalStateException`/… globals, so `new Exception(...)` would throw
         // a ReferenceError before it could even be thrown).

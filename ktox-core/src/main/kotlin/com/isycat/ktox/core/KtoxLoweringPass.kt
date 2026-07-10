@@ -202,6 +202,7 @@ class KtoxLoweringPass(
                 KotlinMetadata.LIST_CONSTRUCTORS +
                 KotlinMetadata.SEQUENCE_CONSTRUCTORS +
                 KotlinMetadata.MAP_CONSTRUCTORS +
+                KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS.keys +
                 setOf("listOfNotNull", "println", "print", "repeat")
 
         /** Compound-assignment tokens mapped to their binary operator. */

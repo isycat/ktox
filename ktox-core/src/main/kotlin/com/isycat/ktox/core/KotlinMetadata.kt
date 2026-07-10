@@ -372,6 +372,20 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin SET factory functions. A subset of [LIST_CONSTRUCTORS] for gating purposes, but
+     * languages must check this set FIRST and build through a set-semantics factory: a plain
+     * array literal silently loses Set dedupe (`setOf("a", "b", "a")` must have 2 elements).
+     */
+    val SET_CONSTRUCTORS: Set<String> =
+        setOf(
+            "setOf",
+            "mutableSetOf",
+            "hashSetOf",
+            "linkedSetOf",
+            "emptySet",
+        )
+
+    /**
      * Kotlin collection / array constructor functions.
      *
      * Examples: `listOf(...)`, `mutableListOf(...)`, `arrayOf(...)`.
@@ -382,11 +396,29 @@ object KotlinMetadata {
             "mutableListOf",
             "setOf",
             "mutableSetOf",
+            "hashSetOf",
+            "linkedSetOf",
             "arrayOf",
             "arrayListOf",
             "emptyList",
             "emptySet",
             "emptyArray",
+        )
+
+    /**
+     * Kotlin stdlib collection CLASS constructors (`HashSet()`, `ArrayList(other)`, …), mapped to
+     * the factory-function family whose emission they must share. Without this, `HashSet<T>()`
+     * emits a constructor call on a class that exists in no target (`HashSet:new()` — nil crash).
+     * An Int-literal single argument is a capacity hint (ignored — targets have no capacity);
+     * any other single argument is the copy constructor.
+     */
+    val COLLECTION_CLASS_CONSTRUCTORS: Map<String, String> =
+        mapOf(
+            "ArrayList" to "mutableListOf",
+            "HashSet" to "mutableSetOf",
+            "LinkedHashSet" to "mutableSetOf",
+            "HashMap" to "mutableMapOf",
+            "LinkedHashMap" to "mutableMapOf",
         )
 
     /**
@@ -419,6 +451,12 @@ object KotlinMetadata {
             "emptyMap",
         )
 
+    /** Simple type names that positively identify a MAP receiver (plus [MAP_CONSTRUCTORS] as
+     * factory-inferred "types" — resolveTypeFromProperty reports `val m = mutableMapOf()` as the
+     * callee name). */
+    val MAP_TYPE_NAMES: Set<String> =
+        setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")
+
     /**
      * Kotlin map extension functions.
      *
@@ -428,6 +466,7 @@ object KotlinMetadata {
         setOf(
             "containsKey",
             "containsValue",
+            "get",
             "getOrDefault",
             "getOrElse",
             "mapValues",
@@ -439,6 +478,7 @@ object KotlinMetadata {
             "isNotEmpty",
             "isNullOrEmpty",
             "getOrPut",
+            "put",
             "putAll",
         )
 

@@ -570,14 +570,15 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `setOf emits Lua table literal`() {
+    fun `setOf emits the dedupe set factory`() {
+        // A plain table literal silently loses Set semantics (`setOf("a","b","a")` must have 2
+        // elements) — set factories build through ktox_setOf (pocket2 KTOX-ISSUES #31).
         val lua = transpileSource(
             """
             fun test(): Set<String> = setOf("a", "b")
             """.trimIndent()
         )
-        assertContains(lua, """{"a", "b"}""")
-        assertFalse(lua.contains("setOf("), "setOf must not appear in Lua output")
+        assertContains(lua, """ktox_setOf("a", "b")""")
     }
 
     @Test

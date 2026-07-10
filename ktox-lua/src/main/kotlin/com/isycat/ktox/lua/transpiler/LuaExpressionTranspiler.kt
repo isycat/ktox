@@ -957,8 +957,11 @@ class LuaExpressionTranspiler(
         // Destructuring loop: for ((k, v) in map) → for k, v in pairs(map) do
         if (destr != null) {
             val params = destr.entries.joinToString(", ") { it.name ?: "_" }
+            // `for ((k, v) in map.entries)` iterates the MAP: pairs() over the ktox_entries
+            // record array would bind k to array indices and v to records.
+            val range = entriesReceiverBase(expression.loopRange) ?: expression.loopRange
             writer.beginBlock(
-                "for $params in pairs(${transpileExpression(expression.loopRange, context)}) do",
+                "for $params in pairs(${transpileExpression(range, context)}) do",
             )
             expression.body?.let { transpile(it, context) }
             if (expression.body.bodyContainsContinue()) writer.line("::continue::")
@@ -1550,10 +1553,17 @@ class LuaExpressionTranspiler(
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    val effectiveName =
-                        MAP_ENTRY_ROUTING[funcName]
-                            ?.takeIf { selector.hasDestructuringLambdaArg == true }
-                            ?: funcName
+                    val entryRouted = MAP_ENTRY_ROUTING[funcName]?.takeIf { selector.hasDestructuringLambdaArg == true }
+                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
+                    // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
+                    // trailing `.entries` (whose record array they cannot iterate).
+                    val effectiveReceiver =
+                        if (entryRouted != null) {
+                            entriesReceiverBase(e.receiverExpression)
+                                ?.let { transpileExpression(it, context) } ?: receiver
+                        } else {
+                            receiver
+                        }
                     // When the receiver is a KtoxSequence (the chain passed through
                     // asSequence()), emit a method call on the sequence object directly
                     // instead of a standalone ktox_XXX wrapper.  This keeps the output
@@ -1566,7 +1576,7 @@ class LuaExpressionTranspiler(
                         val args = transpileArgs(selector, context)
                         return if (args.isEmpty()) "$receiver:$effectiveName()" else "$receiver:$effectiveName($args)"
                     }
-                    return ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
+                    return ktoxCall(effectiveName, effectiveReceiver, transpileArgs(selector, context))
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
                 // Resolved-backed: populated from USER source extension functions (plus kotlin.math
@@ -1716,11 +1726,18 @@ class LuaExpressionTranspiler(
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    val effectiveName =
-                        MAP_ENTRY_ROUTING[funcName]
-                            ?.takeIf { selector.hasDestructuringLambdaArg }
-                            ?: funcName
-                    val call = ktoxCall(effectiveName, receiver, transpileArgs(selector, context))
+                    val entryRouted = MAP_ENTRY_ROUTING[funcName]?.takeIf { selector.hasDestructuringLambdaArg }
+                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
+                    // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
+                    // trailing `.entries` (whose record array they cannot iterate).
+                    val effectiveReceiver =
+                        if (entryRouted != null) {
+                            entriesReceiverBase(e.receiverExpression)
+                                ?.let { transpileExpression(it, context) } ?: receiver
+                        } else {
+                            receiver
+                        }
+                    val call = ktoxCall(effectiveName, effectiveReceiver, transpileArgs(selector, context))
                     if (selector.isBooleanResultCall()) {
                         // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
                         return "ktox_safe_result($receiver, function() return $call end)"
@@ -1928,6 +1945,15 @@ class LuaExpressionTranspiler(
             return if (args.isEmpty()) "$stdlibLua()" else "$stdlibLua($args)"
         }
 
+        // Kotlin SET factories → dedupe factory (checked before LIST_CONSTRUCTORS, which also
+        // contains them): a plain array literal silently loses Set semantics — `setOf("a","b","a")`
+        // must have 2 elements.
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.SET_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
+            return if (args.isEmpty()) "{}" else "ktox_setOf($args)"
+        }
+
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
@@ -2092,6 +2118,26 @@ class LuaExpressionTranspiler(
         // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.
         if (callee == "Random" && stdlibReceiverMappings["Random"] == "ktox_random") {
             return "ktox_random_new($args)"
+        }
+
+        // Kotlin stdlib collection CLASS constructors: HashSet()/ArrayList()/HashMap() have no
+        // transpiled Lua class, so the default `HashSet:new()` is a nil crash. Zero arguments
+        // (or a single Int-literal capacity hint) → empty table; a single collection/map
+        // argument → the matching copy helper.
+        val collectionKind = KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[callee]
+        if (collectionKind != null && e.isStdlibEligibleCall()) {
+            val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
+            if (e.valueArguments.isEmpty() || singleArg is KtConstantExpression) return "{}"
+            if (singleArg != null) {
+                val rendered = transpileExpression(singleArg, context)
+                return when (collectionKind) {
+                    "mutableSetOf" -> "ktox_toSet($rendered)"
+                    "mutableMapOf" -> "ktox_toMap($rendered)"
+                    else -> "ktox_toMutableList($rendered)"
+                }
+            }
+            // Multi-arg forms (capacity + load factor) carry no lua-representable state.
+            return "{}"
         }
 
         // kotlinx.datetime constructors: LocalDate(y,m,d), LocalDateTime(y,m,d,h,mi,s,ns),

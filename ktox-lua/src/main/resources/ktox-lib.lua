@@ -256,6 +256,31 @@ function ktox_add(t, a, b)
     return true
 end
 
+-- addUnique: Kotlin MutableSet.add — appends only when absent (Set semantics on the
+-- insertion-ordered array representation). Returns true when the element was added.
+function ktox_addUnique(t, value)
+    for i = 1, #t do
+        if t[i] == value then return false end
+    end
+    table.insert(t, value)
+    return true
+end
+
+-- setOf/mutableSetOf: builds an insertion-ordered array WITHOUT duplicates (Set semantics).
+function ktox_setOf(...)
+    local r, n = {}, 0
+    local input = {...}
+    for i = 1, #input do
+        local v = input[i]
+        local seen = false
+        for j = 1, n do
+            if r[j] == v then seen = true; break end
+        end
+        if not seen then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
 -- addAll: appends every element of `other` to `t`. Returns true.
 function ktox_addAll(t, other)
     for i = 1, #other do table.insert(t, other[i]) end
@@ -1621,6 +1646,18 @@ end
 -- -------------------------------------------------------------------------
 
 -- containsKey: true if the map has a non-nil value for key.
+-- get: Kotlin Map.get — plain key lookup (maps use raw keys; never a method call).
+function ktox_get(m, key)
+    return m[key]
+end
+
+-- put: Kotlin MutableMap.put — writes the key, returning the PREVIOUS value (Kotlin contract).
+function ktox_put(m, key, value)
+    local old = m[key]
+    m[key] = value
+    return old
+end
+
 function ktox_containsKey(m, key)
     return m[key] ~= nil
 end
@@ -1700,10 +1737,11 @@ function ktox_values(m)
     return r
 end
 
--- entries: returns an array of {key, value} pairs.
+-- entries: returns an array of {key = k, value = v} records — matching the transpiler's
+-- emission of Kotlin `Map.Entry.key` / `.value` property reads on the elements.
 function ktox_entries(m)
     local r, n = {}, 0
-    for k, v in pairs(m) do n = n + 1; r[n] = {k, v} end
+    for k, v in pairs(m) do n = n + 1; r[n] = {key = k, value = v} end
     return r
 end
 

@@ -6,6 +6,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -67,6 +68,27 @@ fun ktoxCall(
     receiver: String,
     args: String,
 ): String = if (args.isEmpty()) "ktox_$name($receiver)" else "ktox_$name($receiver, $args)"
+
+/**
+ * When [receiverExpr] is a `<map>.entries` property read, returns the map expression — consumers
+ * that iterate (k, v) directly (destructuring for-loops, the mapXXX k,v-callback helpers) must
+ * receive the MAP itself: feeding them the ktox_entries record ARRAY iterates indices/records
+ * instead of keys/values, silently corrupting both loop variables.
+ */
+fun entriesReceiverBase(receiverExpr: KtExpression?): KtExpression? =
+    (receiverExpr as? KtDotQualifiedExpression)
+        ?.takeIf { (it.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() == "entries" }
+        ?.receiverExpression
+
+/**
+ * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
+ * must not append duplicates, but the plain array-backed `ktox_add` would. All other names (and
+ * unresolvable receivers, which keep list behaviour) pass through unchanged.
+ */
+fun setAwareHelperName(
+    funcName: String,
+    receiver: org.jetbrains.kotlin.psi.KtExpression?,
+): String = if (funcName == "add" && receiver?.resolvesToSetType() == true) "addUnique" else funcName
 
 /** True when [name] should be routed through a `ktox_<name>` helper. */
 fun isKtoxLibFunction(name: String): Boolean =
