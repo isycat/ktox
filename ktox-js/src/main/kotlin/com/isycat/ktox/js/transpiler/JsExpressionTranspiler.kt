@@ -281,6 +281,21 @@ class JsExpressionTranspiler(
             return
         }
 
+        // A bare `run { … }` STATEMENT is just a scoped block: `{ … }` (let/const stay scoped).
+        // The old emission called a nonexistent `run` global — a ReferenceError at runtime
+        // (KTOX-ISSUES #50).
+        if (element is KtCallExpression && element.isScopeFunctionCall("run") &&
+            element.valueArguments.size == element.lambdaArguments.size
+        ) {
+            val lambda = element.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambda != null) {
+                writer.beginBlock("")
+                lambda.bodyExpression?.let { transpileBlock(it, context) }
+                writer.endBlock()
+                return
+            }
+        }
+
         when (element) {
             is KtProperty -> {
                 transpileLocalProperty(element, context)
@@ -1656,6 +1671,16 @@ class JsExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
+
+        // Bare `run { … }` as an EXPRESSION → arrow IIFE yielding the body's value. The old
+        // emission called a nonexistent `run` global (KTOX-ISSUES #50); the statement form is
+        // handled as a plain block in transpile().
+        if (e.isScopeFunctionCall("run") && e.valueArguments.size == e.lambdaArguments.size) {
+            val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambda != null) {
+                return "(${transpileLambda(lambda, context)})()"
+            }
+        }
 
         // Map Kotlin collection/sequence constructors to native JS equivalents using
         // the canonical KotlinMetadata sets to avoid scattered magic strings. Gated on core's

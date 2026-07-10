@@ -201,7 +201,7 @@ class TranspilerClassTest {
         )
         assertContains(
             lua, """
-            local Color = {}
+            Color = {}
 
             Color.RED = "RED"
             Color.GREEN = "GREEN"
@@ -223,7 +223,7 @@ class TranspilerClassTest {
         )
         assertContains(
             lua, """
-            local DamageFlag = {}
+            DamageFlag = {}
 
             DamageFlag.IGNORES_MAGIC_ARMOR = "DOTA_DAMAGE_FLAG_IGNORES_MAGIC_ARMOR"
         """.trimIndent().trim()
@@ -251,7 +251,7 @@ class TranspilerClassTest {
         )
         assertContains(
             lua, """
-            local SteamUniverse = {}
+            SteamUniverse = {}
 
             SteamUniverse.INVALID = 0
             SteamUniverse.INTERNAL = 3

@@ -35,12 +35,20 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // Kotlin's `==` is structural equality → JS `===`
         // Kotlin's `!=` → `!==`
         // Kotlin's `===` (referential) → JS `===`
+        // EXCEPT null comparisons: Kotlin has no `undefined`, and panorama engine APIs return
+        // it constantly — a STRICT `=== null` silently passed `undefined` through every null
+        // guard (KTOX-ISSUES #51). Loose `== null` matches null AND undefined, which is
+        // exactly what a Kotlin null-check must mean here.
+        val nullComparison =
+            e.left?.text == "null" || e.right?.text == "null"
         val jsOp =
-            when (op) {
-                "==" -> "==="
-                "!=" -> "!=="
-                "===" -> "==="
-                "!==" -> "!=="
+            when {
+                nullComparison && op == "==" -> "=="
+                nullComparison && op == "!=" -> "!="
+                op == "==" -> "==="
+                op == "!=" -> "!=="
+                op == "===" -> "==="
+                op == "!==" -> "!=="
                 else -> op
             }
 

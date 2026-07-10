@@ -736,7 +736,8 @@ fun org.jetbrains.kotlin.psi.KtClassOrObject.findEmittedClassNameCollision(
         .filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>()
         .firstOrNull { other ->
             !(other.containingKtFile.name == selfFile && other.textOffset == selfOffset) &&
-                !(other is org.jetbrains.kotlin.psi.KtClass && (other.isInterface() || other.isEnum())) &&
+                // Interfaces don't emit globals; enums DO (they're global tables like classes).
+                !(other is org.jetbrains.kotlin.psi.KtClass && other.isInterface()) &&
                 !(other is org.jetbrains.kotlin.psi.KtObjectDeclaration && other.isCompanion()) &&
                 other.replaceReferencesWithLiteral() == null &&
                 !other.isDefinitionSuppressed() &&

@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -148,14 +149,31 @@ object LuaClassTranspiler : KtClassTranspiler {
             for (line in ctorDefaults.lines()) writer.line(line)
         }
         if (superClass != null) {
-            val superArgs =
+            val rawArgs =
                 superTypes
                     .filterIsInstance<KtSuperTypeCallEntry>()
                     .firstOrNull()
                     ?.valueArgumentList
                     ?.arguments
-                    ?.joinToString(", ") { ctorContext.expression(it.getArgumentExpression()) }
-                    ?: ""
+                    .orEmpty()
+            // Named/partial arguments must land in the SUPER ctor's declared slots — the old
+            // source-order join silently misbound them (KTOX-ISSUES #14). Interior omitted
+            // defaults become nil (the super ctor applies its own defaults); trailing ones trim.
+            val superParamNames =
+                (
+                    context.expressionTranspiler.resolveSourceSymbol(superClass)
+                        as? KtClass
+                )?.primaryConstructor?.valueParameters?.map { it.name }.orEmpty()
+            val ordered =
+                if (superParamNames.isNotEmpty() && rawArgs.isNotEmpty()) {
+                    KtArgumentReorderer.reorderValueArguments(rawArgs, superParamNames)
+                } else {
+                    rawArgs.map { it.getArgumentExpression() }
+                }
+            val superArgs =
+                ordered
+                    .dropLastWhile { it == null }
+                    .joinToString(", ") { expr -> expr?.let { ctorContext.expression(it) } ?: "nil" }
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
         } else {
@@ -438,7 +456,10 @@ object LuaClassTranspiler : KtClassTranspiler {
             }
         }
 
-        writer.line("local $name = {}")
+        // A GLOBAL, like classes/objects: the old `local` table made every cross-file
+        // reference (which requires the file, then reads the global) silently nil
+        // (KTOX-ISSUES #29).
+        writer.line("$name = {}")
         writer.line()
 
         enum.body?.enumEntries?.forEach { entry ->

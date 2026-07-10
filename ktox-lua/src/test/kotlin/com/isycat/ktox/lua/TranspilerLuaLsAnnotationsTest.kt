@@ -164,7 +164,7 @@ class TranspilerLuaLsAnnotationsTest {
         assertContains(
             lua, """
             ---@alias Color "RED" | "GREEN" | "BLUE"
-            local Color = {}
+            Color = {}
         """.trimIndent().trim()
         )
     }
@@ -183,7 +183,7 @@ class TranspilerLuaLsAnnotationsTest {
         assertContains(
             lua, """
             ---@alias Flag "FLAG_IGNORES_FOO"
-            local Flag = {}
+            Flag = {}
         """.trimIndent().trim()
         )
     }
@@ -201,7 +201,7 @@ class TranspilerLuaLsAnnotationsTest {
         assertContains(
             lua, """
             ---@alias ErrorCode 0 | 404
-            local ErrorCode = {}
+            ErrorCode = {}
         """.trimIndent().trim()
         )
     }
