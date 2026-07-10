@@ -414,11 +414,11 @@ class TranspilerNativeNameExternalTest {
 
             local function main()
                 Msg("Hello from Kotlin Dota 2 Lua!")
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     CustomUI:DynamicHudCreate(1, "", "", "")
                 end)
                 if not __ok then
-                    local e = __err
+                    local e = ktox_exception_wrap(__r)
                     println("Failed to create dynamic HUD. Expected! bs params")
                 end
                 local hero = HeroList:GetHero(0)

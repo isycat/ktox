@@ -1077,55 +1077,157 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles a `try` statement.
-     * Example: `try { ... } catch (e: Exception) { ... }` -> `local __ok, __err = pcall(function() ... end)`
+     *
+     * The body runs inside a pcall CLOSURE; on success `__r` carries a marker table when a
+     * DIRECT `return` fired inside the body (see [transpileReturn]) — the epilogue re-raises
+     * it as a real return of the enclosing function (KTOX-ISSUES #17). Catch clauses
+     * TYPE-MATCH the error via `ktox_exception_matches` — a specific-typed catch that does
+     * not match re-raises after finally, and multiple clauses run FIRST-MATCH-ONLY
+     * (KTOX-ISSUES #15).
      */
     override fun transpileTry(
         expression: KtTryExpression,
         context: TranspilerContext,
     ) {
-        val hasCatch = expression.catchClauses.isNotEmpty()
+        val catches = expression.catchClauses
+        val hasCatch = catches.isNotEmpty()
         val hasFinally = expression.finallyBlock != null
+        val propagatesReturn = expression.bodyPropagatesReturn()
+        // A try nested inside ANOTHER try's body re-raises INTO that outer pcall closure —
+        // the propagated return must stay wrapped for the outer epilogue.
+        val selfInsideOuterTry = expression.nearestPcallTryBlock() != null
 
-        // Wrap the try-body in pcall so that Lua errors are catchable.
-        writer.beginBlock("local __ok, __err = pcall(function()")
+        writer.beginBlock("local __ok, __r = pcall(function()")
         val innerWriter = writer.createInnerWriter()
         val innerTranspiler = makeInner(innerWriter)
         innerTranspiler.transpile(expression.tryBlock, context)
         writer.raw(innerWriter.toString())
         writer.endBlock("end)")
 
+        val lastIsCatchAll = hasCatch && isCatchAllType(catchTypeName(catches.last()))
+        val needsUnhandledFlag = hasCatch && !lastIsCatchAll
+        if (needsUnhandledFlag) writer.line("local __handled = true")
+
         if (hasCatch) {
             writer.beginBlock("if not __ok then")
-            if (expression.catchClauses.size == 1) {
-                val catch = expression.catchClauses[0]
-                val param = catch.catchParameter?.name ?: "_"
-                writer.line("local $param = __err")
+            if (catches.size == 1 && lastIsCatchAll) {
+                val catch = catches[0]
+                writer.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
                 catch.catchBody?.let { transpile(it, context) }
             } else {
-                // Multiple catch clauses – emit each with a comment; Lua has no typed
-                // exceptions so all branches see the same __err value.
-                for (catch in expression.catchClauses) {
-                    val param = catch.catchParameter?.name ?: "_"
-                    val typeName = catch.catchParameter?.typeReference?.text ?: "Exception"
-                    writer.line("-- catch ($typeName)")
-                    writer.line("local $param = __err")
+                catches.forEachIndexed { i, catch ->
+                    val typeName = catchTypeName(catch)
+                    val trailingCatchAll = isCatchAllType(typeName) && i == catches.size - 1
+                    if (i == 0) {
+                        writer.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
+                    } else {
+                        writer.dedent()
+                        writer.line(
+                            if (trailingCatchAll) "else" else "elseif ktox_exception_matches(__r, \"$typeName\") then",
+                        )
+                        writer.indent()
+                    }
+                    writer.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
                     catch.catchBody?.let { transpile(it, context) }
                 }
+                if (needsUnhandledFlag) {
+                    writer.dedent()
+                    writer.line("else")
+                    writer.indent()
+                    writer.line("__handled = false")
+                }
+                writer.endBlock()
             }
             writer.endBlock()
         }
 
-        // finally block always runs.
+        // finally block always runs — BEFORE any re-raise or propagated return leaves.
         expression.finallyBlock?.let {
             transpile(it.finalExpression, context)
         }
 
-        // If there is a finally but no catch, re-throw the original error after cleanup.
+        // Uncaught (no catch) or unmatched (no clause matched) errors re-raise after cleanup.
         if (hasFinally && !hasCatch) {
             writer.beginBlock("if not __ok then")
-            writer.line("error(__err, 0)")
+            writer.line("error(__r, 0)")
             writer.endBlock()
         }
+        if (needsUnhandledFlag) {
+            writer.beginBlock("if not __ok and not __handled then")
+            writer.line("error(__r, 0)")
+            writer.endBlock()
+        }
+
+        // Return propagation (#17): a direct return in the body produced a marker table.
+        if (propagatesReturn) {
+            writer.beginBlock("if __ok and __r ~= nil then")
+            writer.line(if (selfInsideOuterTry) "return {__r[1]}" else "return __r[1]")
+            writer.endBlock()
+        }
+    }
+
+    /** Simple name of a catch clause's declared exception type. */
+    private fun catchTypeName(catch: org.jetbrains.kotlin.psi.KtCatchClause): String =
+        catch.catchParameter
+            ?.typeReference
+            ?.text
+            ?.substringBefore('<')
+            ?.substringAfterLast('.')
+            ?.trimEnd('?')
+            ?.trim() ?: "Exception"
+
+    /** `Exception`/`Throwable` catch every lua error (typed and plain-string alike). */
+    private fun isCatchAllType(typeName: String): Boolean =
+        typeName == "Exception" || typeName == "Throwable"
+
+    /**
+     * Expression-position try/catch (`val x = try { … } catch (…) { -1 }`): a pcall IIFE that
+     * yields the try body's last expression, or the FIRST MATCHING catch clause's value, and
+     * re-raises unmatched errors (KTOX-ISSUES #18 — this shape previously failed loudly).
+     */
+    override fun transpileTryAsExpression(
+        e: KtTryExpression,
+        context: TranspilerContext,
+    ): String {
+        val body = LuaWriter()
+        val inner = makeInner(body)
+
+        body.beginBlock("local __ok, __r = pcall(function()")
+        emitStatementsWithTailReturn(inner, body, e.tryBlock, context, wrapTail = true)
+        body.endBlock("end)")
+        body.beginBlock("if __ok then")
+        body.line("return __r[1]")
+        body.endBlock()
+        for (catch in e.catchClauses) {
+            val typeName = catchTypeName(catch)
+            body.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
+            body.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
+            catch.catchBody?.let { catchBody ->
+                emitStatementsWithTailReturn(inner, body, catchBody, context, wrapTail = false)
+            }
+            body.endBlock()
+        }
+        body.line("error(__r, 0)")
+        return "(function()\n${body.toString().trimEnd()}\nend)()"
+    }
+
+    /** Emits a block's statements, turning the LAST one into the closure's return value. */
+    private fun emitStatementsWithTailReturn(
+        inner: LuaExpressionTranspiler,
+        target: LuaWriter,
+        block: KtExpression,
+        context: TranspilerContext,
+        wrapTail: Boolean,
+    ) {
+        val statements = (block as? KtBlockExpression)?.statements ?: listOf(block)
+        statements.dropLast(1).forEach { inner.transpile(it, context) }
+        val last = statements.lastOrNull()
+        if (last == null) {
+            target.line(if (wrapTail) "return {}" else "return nil")
+            return
+        }
+        val value = inner.asExpression(last, context)
+        target.line(if (wrapTail) "return {$value}" else "return $value")
     }
 
     /**
@@ -1303,6 +1405,12 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val value = e.returnedExpression
+        // A return DIRECTLY inside a try body executes inside the pcall CLOSURE — wrap the
+        // value in a marker table; transpileTry re-raises it as a REAL return of the enclosing
+        // function (KTOX-ISSUES #17: the bare return silently returned from the closure only).
+        if (e.nearestPcallTryBlock() != null) {
+            return if (value == null) "return {}" else "return {${transpileExpression(value, context)}}"
+        }
         return if (value == null) {
             "return"
         } else {
@@ -1312,12 +1420,30 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles a throw expression.
-     * Example: `throw Error()` -> `error(Error())`
+     * A Kotlin STDLIB exception constructor has no Lua class to `:new` — it lowers to a typed
+     * error VALUE (`error(ktox_exception("IllegalStateException", msg, {supertypes}))`) that
+     * catch clauses type-match. User exception classes throw their transpiled instances.
      */
     override fun transpileThrow(
         e: KtThrowExpression,
         context: TranspilerContext,
-    ): String = "error(${transpileExpression(e.thrownExpression!!, context)})"
+    ): String {
+        val thrown = e.thrownExpression!!
+        if (thrown is KtCallExpression) {
+            val callee = (thrown.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val supertypes = callee?.let { KotlinMetadata.EXCEPTION_SUPERTYPES[it] }
+            if (callee != null && supertypes != null) {
+                val message =
+                    thrown.valueArguments
+                        .firstOrNull()
+                        ?.getArgumentExpression()
+                        ?.let { transpileExpression(it, context) } ?: "nil"
+                val supersTable = supertypes.joinToString(", ") { "$it = true" }
+                return "error(ktox_exception(\"$callee\", $message, {$supersTable}))"
+            }
+        }
+        return "error(${transpileExpression(thrown, context)})"
+    }
 
     /**
      * Transpiles a binary expression with type RHS (e.g., `as`, `as?`).

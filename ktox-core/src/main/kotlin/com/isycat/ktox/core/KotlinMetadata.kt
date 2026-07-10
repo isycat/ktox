@@ -451,6 +451,33 @@ object KotlinMetadata {
             "emptyMap",
         )
 
+    /**
+     * The Kotlin stdlib exception hierarchy (each type → its supertype chain). Dynamic targets
+     * have no runtime classes for these, so a `throw IllegalStateException(msg)` lowers to a
+     * typed error VALUE carrying this chain, and catch clauses type-match against it.
+     */
+    val EXCEPTION_SUPERTYPES: Map<String, List<String>> = run {
+        val runtime = listOf("RuntimeException", "Exception", "Throwable")
+        mapOf(
+            "Throwable" to emptyList(),
+            "Exception" to listOf("Throwable"),
+            "Error" to listOf("Throwable"),
+            "RuntimeException" to listOf("Exception", "Throwable"),
+            "IllegalStateException" to runtime,
+            "IllegalArgumentException" to runtime,
+            "IndexOutOfBoundsException" to runtime,
+            "NullPointerException" to runtime,
+            "UnsupportedOperationException" to runtime,
+            "ArithmeticException" to runtime,
+            "ClassCastException" to runtime,
+            "ConcurrentModificationException" to runtime,
+            "NoSuchElementException" to runtime,
+            "NumberFormatException" to listOf("IllegalArgumentException") + runtime,
+            "ArrayIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
+            "StringIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
+        )
+    }
+
     /** Simple type names that positively identify a MAP receiver (plus [MAP_CONSTRUCTORS] as
      * factory-inferred "types" — resolveTypeFromProperty reports `val m = mutableMapOf()` as the
      * callee name). */

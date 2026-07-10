@@ -23,6 +23,48 @@ _G.ktox_lib_loaded = true
 
 -- ktox_require: deduplicated require. Calls require() at most once per path.
 local _ktox_required = {}
+-- -------------------------------------------------------------------------
+-- Kotlin exception model
+-- -------------------------------------------------------------------------
+-- `throw IllegalStateException(msg)` lowers to error(ktox_exception(...)): a typed error VALUE
+-- carrying the type name, its supertype chain, and the message. Catch clauses type-match via
+-- ktox_exception_matches; catch parameters normalize via ktox_exception_wrap so `e.message`
+-- works for plain-string lua errors too.
+
+local _ktox_exception_mt = {
+    __tostring = function(e)
+        return (e.__ktox_exception or "Exception") .. ": " .. tostring(e.message)
+    end,
+}
+
+function ktox_exception(typeName, message, supertypes)
+    return setmetatable(
+        {__ktox_exception = typeName, __supertypes = supertypes or {}, message = message},
+        _ktox_exception_mt
+    )
+end
+
+-- Whether a caught error matches a Kotlin catch clause's declared type. Exception/Throwable are
+-- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
+-- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
+function ktox_exception_matches(err, typeName)
+    if typeName == "Exception" or typeName == "Throwable" then return true end
+    if type(err) ~= "table" then return false end
+    if err.__ktox_exception ~= nil then
+        return err.__ktox_exception == typeName or err.__supertypes[typeName] == true
+    end
+    local cls = _G[typeName]
+    if cls ~= nil then return ktox_isinstance(err, cls) end
+    return false
+end
+
+-- Normalizes a caught error for the catch parameter: table errors pass through; plain-string
+-- lua errors gain a .message (and tostring) so Kotlin `e.message` reads work.
+function ktox_exception_wrap(err)
+    if type(err) == "table" then return err end
+    return ktox_exception("Exception", tostring(err), {Throwable = true})
+end
+
 -- Tracks module load state: "loading" while the module body runs, true when done. A require
 -- RE-ENTERING a module that is still loading is a CYCLE: the second entry used to silently
 -- return nil, so include-time consumers saw half-defined globals (a `class Sub : Base` with a

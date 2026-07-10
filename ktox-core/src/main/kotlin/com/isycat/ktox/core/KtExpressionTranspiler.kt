@@ -224,7 +224,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtForExpression -> inlineOrOther { transpileFor(e, context) }
             is KtBreakExpression -> inlineOrOther { transpileBreak(e, context) }
             is KtContinueExpression -> inlineOrOther { transpileContinue(e, context) }
-            is KtTryExpression -> inlineOrOther { transpileTry(e, context) }
+            is KtTryExpression ->
+                if (inline.value) {
+                    inlineOrOther { transpileTry(e, context) }
+                } else {
+                    // Expression position (`val x = try { … } catch (…) { … }`): languages
+                    // without a native expression form implement the hook (lua: pcall IIFE).
+                    transpileTryAsExpression(e, context) ?: transpileOther(e, context)
+                }
             // An anonymous function (`fun(a, b) { … }`, no name) used as an expression is a function
             // VALUE — emit it as one (language-specific). A named local function keeps the default path.
             is KtNamedFunction ->
@@ -310,6 +317,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         expression: KtContinueExpression,
         context: TranspilerContext,
     )
+
+    /**
+     * Expression-position try/catch (`val x = try { … } catch (…) { … }`). Languages with no
+     * native expression form implement this hook (lua wraps a pcall IIFE); the default `null`
+     * falls through to [transpileOther] (unsupported).
+     */
+    fun transpileTryAsExpression(
+        e: KtTryExpression,
+        context: TranspilerContext,
+    ): String? = null
 
     /**
      * Transpiles a `try` statement.

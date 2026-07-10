@@ -90,6 +90,43 @@ fun setAwareHelperName(
     receiver: org.jetbrains.kotlin.psi.KtExpression?,
 ): String = if (funcName == "add" && receiver?.resolvesToSetType() == true) "addUnique" else funcName
 
+/**
+ * The NEAREST enclosing try-body block this element sits in — crossing no function/lambda
+ * boundary — or null. In Lua the try body runs inside a pcall CLOSURE, so `return`s lexically
+ * inside it need the wrap/re-raise protocol (KTOX-ISSUES #17).
+ */
+fun org.jetbrains.kotlin.com.intellij.psi.PsiElement.nearestPcallTryBlock(): KtBlockExpression? {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (current != null) {
+        when {
+            current is KtNamedFunction || current is KtLambdaExpression -> return null
+            current is KtBlockExpression && (current.parent as? KtTryExpression)?.tryBlock === current ->
+                return current
+        }
+        current = current.parent
+    }
+    return null
+}
+
+/**
+ * Whether any `return` lexically inside [KtTryExpression.tryBlock] (crossing no function/lambda
+ * boundary) will execute inside this try's pcall closure — i.e. the emission needs the
+ * return-propagation epilogue.
+ */
+fun KtTryExpression.bodyPropagatesReturn(): Boolean {
+    val block = tryBlock
+    return org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+        .findChildrenOfType(block, KtReturnExpression::class.java)
+        .any { ret ->
+            var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = ret.parent
+            while (cur != null && cur !== block) {
+                if (cur is KtNamedFunction || cur is KtLambdaExpression) return@any false
+                cur = cur.parent
+            }
+            cur === block
+        }
+}
+
 /** True when [name] should be routed through a `ktox_<name>` helper. */
 fun isKtoxLibFunction(name: String): Boolean =
     name in KotlinMetadata.SCOPE_FUNCTIONS ||
