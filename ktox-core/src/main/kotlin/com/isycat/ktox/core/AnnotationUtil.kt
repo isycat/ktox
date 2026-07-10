@@ -53,6 +53,13 @@ private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeyS
 private val jarPackageContentsCache: ConcurrentHashMap<String, List<String>> = ConcurrentHashMap()
 
 /**
+ * jar path → (package-slash prefix → simple class names): the WHOLE jar indexed in one entries()
+ * pass, so any number of distinct package probes against it are map lookups. See
+ * [classpathClassesForPackage].
+ */
+private val jarPackageIndexCache: ConcurrentHashMap<String, Map<String, List<String>>> = ConcurrentHashMap()
+
+/**
  * Global cache for [resolveNativeNameFromClasspath] results.
  *
  * The (className, memberName, useSiteTarget) → nativeName mapping is entirely
@@ -297,37 +304,45 @@ internal fun classpathClassesForPackage(
     val result = mutableListOf<String>()
     for (url in cl.urLs) {
         val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-        val cacheKey = "${file.absolutePath}#$pkgSlash"
         val names =
-            jarPackageContentsCache.getOrPut(cacheKey) {
-                if (file.isFile) {
-                    runCatching {
-                        JarFile(file).use { jar ->
-                            jar
-                                .entries()
-                                .toList()
-                                .filter { entry ->
-                                    entry.name.startsWith(pkgSlash) &&
-                                        entry.name.endsWith(".class") &&
-                                        !entry.name.removePrefix(pkgSlash).contains('/') &&
-                                        !entry.name.contains('$')
-                                }.map { entry ->
-                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+            if (file.isFile) {
+                // ONE entries() pass per JAR ever, indexed by package. Symbol resolution probes
+                // hundreds of DISTINCT candidate packages, and the previous per-(jar, package) cache
+                // re-read the jar's whole entry list on every NEW package — jar scanning was ~20% of
+                // large-project transpile time.
+                val jarIndex =
+                    jarPackageIndexCache.getOrPut(file.absolutePath) {
+                        runCatching {
+                            JarFile(file).use { jar ->
+                                val byPkg = HashMap<String, MutableList<String>>()
+                                for (entry in jar.entries()) {
+                                    val n = entry.name
+                                    if (!n.endsWith(".class") || n.contains('$')) continue
+                                    val slash = n.lastIndexOf('/')
+                                    val entryPkg = if (slash >= 0) n.substring(0, slash + 1) else ""
+                                    byPkg.getOrPut(entryPkg) { mutableListOf() }.add(
+                                        n.substring(slash + 1).removeSuffix(".class"),
+                                    )
                                 }
-                        }
-                    }.getOrDefault(emptyList())
-                } else if (file.isDirectory) {
-                    val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
-                    pkgDir
-                        .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                        ?.map { f ->
-                            val simpleName = f.name.removeSuffix(".class")
-                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                        }
-                        ?: emptyList()
-                } else {
-                    emptyList()
+                                byPkg
+                            }
+                        }.getOrDefault(emptyMap())
+                    }
+                jarIndex[pkgSlash]?.map { if (pkg.isEmpty()) it else "$pkg.$it" } ?: emptyList()
+            } else {
+                jarPackageContentsCache.getOrPut("${file.absolutePath}#$pkgSlash") {
+                    if (file.isDirectory) {
+                        val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
+                        pkgDir
+                            .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                            ?.map { f ->
+                                val simpleName = f.name.removeSuffix(".class")
+                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                            }
+                            ?: emptyList()
+                    } else {
+                        emptyList()
+                    }
                 }
             }
         result.addAll(names)

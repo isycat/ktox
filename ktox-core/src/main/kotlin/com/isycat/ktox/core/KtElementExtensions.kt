@@ -69,10 +69,32 @@ fun KtExpression.asElvisWithJump(): Pair<KtExpression, KtExpression>? {
     return if (rhs.isJumpExpression()) lhs to rhs else null
 }
 
+/**
+ * Per-file line-start offsets for [kotlinLine]. It runs for every emitted statement (source maps,
+ * error locations), and recomputing by COPYING the file prefix and counting newlines was O(file size)
+ * time and garbage per call — one of the transpiler's hottest paths on large projects. Weak keys: an
+ * entry dies with its PSI file.
+ */
+private val lineStartsCache =
+    java.util.Collections.synchronizedMap(
+        java.util.WeakHashMap<org.jetbrains.kotlin.com.intellij.psi.PsiFile, IntArray>(),
+    )
+
 fun KtElement.kotlinLine(): Int {
-    val text = containingFile.text ?: return 1
+    val file = containingFile ?: return 1
+    val text = file.text ?: return 1
+    val starts =
+        lineStartsCache.getOrPut(file) {
+            val list = ArrayList<Int>()
+            list.add(0)
+            for (i in text.indices) if (text[i] == '\n') list.add(i + 1)
+            list.toIntArray()
+        }
     val offset = textOffset.coerceIn(0, text.length)
-    return text.substring(0, offset).count { it == '\n' } + 1
+    val idx = java.util.Arrays.binarySearch(starts, offset)
+    // Exact hit: the element starts a line (1-based index). Miss: the insertion point counts the
+    // line starts at or before the offset — which IS the 1-based line number.
+    return if (idx >= 0) idx + 1 else -idx - 1
 }
 
 /**

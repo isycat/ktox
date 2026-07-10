@@ -130,70 +130,23 @@ class KtoxResolution(
      * `@NativeName` accessor of the same name on a different type). [resolveSymbol] returns only the first;
      * this returns every match.
      */
-    fun resolveSymbols(name: String): List<KtNamedDeclaration> =
-        allFiles.flatMap { f ->
-            val out = mutableListOf<KtNamedDeclaration>()
-            for (decl in f.declarations) {
-                if (decl is KtNamedDeclaration && decl.name == name) out += decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        if (member is KtNamedDeclaration && member.name == name) out += member
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        if (param.name == name) out += param
-                    }
-                }
-            }
-            out
-        }
+    fun resolveSymbols(name: String): List<KtNamedDeclaration> = symbolIndex.declarationsNamed(name)
+
+    /**
+     * The project-wide symbol index, built ONCE per transpile run and shared by every per-file
+     * [KtoxResolution] (see [KtoxSymbolIndex.forFiles]'s identity cache). Both [resolveSymbols] and
+     * the PSI passes of [resolveSymbolUncached] used to re-walk every file's declarations on every
+     * call — the transpiler's hottest path by a wide margin on multi-hundred-file projects.
+     */
+    private val symbolIndex by lazy { KtoxSymbolIndex.forFiles(allFiles) }
 
     private fun resolveSymbolUncached(name: String): KtNamedDeclaration? {
-        // First pass: exact short-name match in all files (top-level or class members)
-        for (f in allFiles) {
-            for (decl in f.declarations) {
-                if (decl is KtNamedDeclaration && decl.name == name) return decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        if (member is KtNamedDeclaration && member.name == name) return member
-                        // Also scan one level deeper for companion object / nested object members.
-                        // This ensures bare names like `::isCute` resolve when `isCute` is defined
-                        // inside a companion object in the same source file (even without an explicit
-                        // import).
-                        if (member is KtClassOrObject) {
-                            for (innerMember in member.declarations) {
-                                if (innerMember is KtNamedDeclaration && innerMember.name == name) {
-                                    return innerMember
-                                }
-                            }
-                        }
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        if (param.name == name) return param
-                    }
-                }
-            }
-        }
-        // Second pass: FQN match
-        for (f in allFiles) {
-            val pkg = f.packageFqName.asString()
-            for (decl in f.declarations) {
-                val declName = (decl as? KtNamedDeclaration)?.name ?: continue
-                val fqn = if (pkg.isEmpty()) declName else "$pkg.$declName"
-                if (fqn == name) return decl
-                if (decl is KtClassOrObject) {
-                    for (member in decl.declarations) {
-                        val memberName = (member as? KtNamedDeclaration)?.name ?: continue
-                        val memberFqn = "$fqn.$memberName"
-                        if (memberFqn == name) return member
-                    }
-                    for (param in decl.primaryConstructorParameters) {
-                        val paramName = param.name ?: continue
-                        val paramFqn = "$fqn.$paramName"
-                        if (paramFqn == name) return param
-                    }
-                }
-            }
-        }
+        // First pass: exact short-name match in all files (top-level, class members, one level of
+        // nested/companion members, primary-ctor params) — an O(1) lookup in the shared project index,
+        // which performs the identical traversal once per run.
+        symbolIndex.firstNamedDeep(name)?.let { return it }
+        // Second pass: FQN match (also indexed).
+        symbolIndex.firstByFqn(name)?.let { return it }
 
         // Third pass: Classpath fallback
         // If 'name' is already an FQN (contains a dot), use it; otherwise resolve via imports
