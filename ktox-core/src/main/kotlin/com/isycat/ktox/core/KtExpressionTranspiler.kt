@@ -400,6 +400,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // Core: @NativeName resolution via PSI symbol lookup across all source files.
         val resolved = resolveSourceSymbol(name)
 
+        // A bare NAME REFERENCE resolving to a ZERO-ARG @NativeName'd CLASSPATH function is a
+        // property-getter read: valid Kotlin cannot bare-reference a function (that needs `::`),
+        // and boolean `isX` properties compile to a getter SHARING the property name, so the
+        // classpath pass mocks them as functions. Reading the property must CALL the native
+        // getter — the bare token is the engine FUNCTION value, always truthy
+        // (`if (isServer)` → `if IsServer then`; pocket2 KTOX-ISSUES #6).
+        if (resolved is org.jetbrains.kotlin.psi.KtNamedFunction &&
+            resolved.getUserData(KtoxResolution.CLASSPATH_ORIGIN) != null &&
+            resolved.valueParameters.isEmpty()
+        ) {
+            resolved.nativeName()?.let { nn ->
+                return transpileResolvedName(expression, if (nn.contains('(')) nn else "$nn()", context)
+            }
+        }
+
         // Core: classpath fallback for @ReplaceReferencesWithLiteral on compiled top-level
         // properties (i.e. the symbol lives in a compiled dependency, not the current source set).
         if (resolved == null) {

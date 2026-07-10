@@ -251,9 +251,9 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
 private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
-    val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
-    // Kotlin synthetic method that holds property-level annotations (no use-site target)
-    val annotationsMethodName = "$getterName\$annotations"
+    val getterNames = topLevelGetterNameCandidates(shortName)
+    // Kotlin synthetic methods that hold property-level annotations (no use-site target)
+    val annotationsMethodNames = getterNames.map { "$it\$annotations" }
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
     val urlClassLoader = cl as? URLClassLoader ?: return null
@@ -265,7 +265,7 @@ private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
         val realGetter =
             runCatching {
                 candidate.methods.firstOrNull { m ->
-                    m.name == getterName &&
+                    m.name in getterNames &&
                         java.lang.reflect.Modifier
                             .isStatic(m.modifiers) &&
                         m.parameterCount == 0
@@ -285,7 +285,7 @@ private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
             val annotationsMethod =
                 runCatching {
                     candidate.declaredMethods.firstOrNull { m ->
-                        m.name == annotationsMethodName &&
+                        m.name in annotationsMethodNames &&
                             java.lang.reflect.Modifier
                                 .isStatic(m.modifiers)
                     }
@@ -315,7 +315,7 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
 private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.Method? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
-    val getterName = "get${shortName.replaceFirstChar { it.uppercaseChar() }}"
+    val getterNames = topLevelGetterNameCandidates(shortName)
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
     val urlClassLoader = cl as? URLClassLoader ?: return null
@@ -325,7 +325,7 @@ private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.M
         val getter =
             runCatching {
                 candidate.methods.firstOrNull { m ->
-                    m.name == getterName &&
+                    m.name in getterNames &&
                         java.lang.reflect.Modifier
                             .isStatic(m.modifiers) &&
                         m.parameterCount == 0
@@ -334,6 +334,22 @@ private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.M
         return getter
     }
     return null
+}
+
+/**
+ * JVM getter-name candidates for top-level property [shortName]: `getX`, plus the boolean
+ * convention — a property named `isX` KEEPS `isX` as its getter name (never `getIsX`), so
+ * `@get:NativeName`d boolean globals like `isServer` were unfindable via `get…` alone.
+ */
+private fun topLevelGetterNameCandidates(shortName: String): List<String> {
+    val cap = shortName.replaceFirstChar { it.uppercaseChar() }
+    val isName =
+        if (shortName.startsWith("is") && shortName.length > 2 && shortName[2].isUpperCase()) {
+            shortName
+        } else {
+            "is$cap"
+        }
+    return listOf("get$cap", isName)
 }
 
 /**
