@@ -318,7 +318,21 @@ class LuaFileTranspiler(
         emitRequires()
         logger?.invoke("      emitRequires     = ${System.currentTimeMillis() - t}ms")
 
-        for (declaration in file.declarations) {
+        // Kotlin scopes every top-level function for every property initializer, but Lua files
+        // RUN top-to-bottom — `val X = buildX()` declared above `fun buildX()` called a nil
+        // global at require time (KTOX-ISSUES #21). When any property precedes a function,
+        // hoist ALL named functions above the rest (side-effect-free definitions, stable sort);
+        // files without that shape keep exact source order.
+        val declarations = file.declarations
+        val firstPropIdx = declarations.indexOfFirst { it is KtProperty }
+        val lastFunIdx = declarations.indexOfLast { it is KtNamedFunction }
+        val orderedDeclarations =
+            if (firstPropIdx in 0 until lastFunIdx) {
+                declarations.sortedBy { if (it is KtNamedFunction) 0 else 1 }
+            } else {
+                declarations
+            }
+        for (declaration in orderedDeclarations) {
             val name = (declaration as? KtNamedDeclaration)?.name ?: declaration::class.simpleName ?: "?"
             t = System.currentTimeMillis()
             transpileElement(declaration)
