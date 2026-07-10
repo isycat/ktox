@@ -770,9 +770,42 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         ) {
             return null
         }
+        // SOURCE supertypes first: a subclass calling a SOURCE base's method bare must qualify
+        // with the implicit receiver just like a classpath-inherited one — it emitted a bare
+        // (nil) global before (pocket2 KTOX-ISSUES #36).
+        sourceInheritedFunctionNativeName(owner, name, depth = 0)?.let { return it }
         for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
             val method = cls.methods.firstOrNull { it.name == name || it.name.startsWith("$name-") }
             if (method != null) return method.nativeName() ?: name
+        }
+        return null
+    }
+
+    /**
+     * Walks SOURCE-defined supertypes of [owner] looking for a member function named [name],
+     * returning its effective native name; null when no source supertype declares it.
+     */
+    private fun sourceInheritedFunctionNativeName(
+        owner: org.jetbrains.kotlin.psi.KtClassOrObject,
+        name: String,
+        depth: Int,
+    ): String? {
+        if (depth > 8) return null
+        for (entry in owner.superTypeListEntries) {
+            val typeName =
+                entry.typeReference
+                    ?.typeElement
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?: continue
+            val superDecl = resolveSourceSymbol(typeName) as? org.jetbrains.kotlin.psi.KtClassOrObject ?: continue
+            superDecl.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.firstOrNull { it.name == name }
+                ?.let { return it.nativeName() ?: name }
+            sourceInheritedFunctionNativeName(superDecl, name, depth + 1)?.let { return it }
         }
         return null
     }
