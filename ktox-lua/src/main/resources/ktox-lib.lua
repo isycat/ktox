@@ -23,10 +23,30 @@ _G.ktox_lib_loaded = true
 
 -- ktox_require: deduplicated require. Calls require() at most once per path.
 local _ktox_required = {}
+-- Tracks module load state: "loading" while the module body runs, true when done. A require
+-- RE-ENTERING a module that is still loading is a CYCLE: the second entry used to silently
+-- return nil, so include-time consumers saw half-defined globals (a `class Sub : Base` with a
+-- nil Base, config vals iterating missing data) — fail loudly with the chain instead
+-- (KTOX-ISSUES #30). Break cycles by resolving one direction at CALL time, not load time.
+local _ktox_require_stack = {}
 function ktox_require(path)
-    if _ktox_required[path] then return end
+    local state = _ktox_required[path]
+    if state == true then return end
+    if state == "loading" then
+        error("ktox_require: CIRCULAR require of '" .. path .. "' (chain: "
+            .. table.concat(_ktox_require_stack, " -> ") .. " -> " .. path
+            .. "). The second entry would see a half-loaded module; break the cycle by"
+            .. " resolving one direction at call time instead of load time.", 2)
+    end
+    _ktox_required[path] = "loading"
+    table.insert(_ktox_require_stack, path)
+    local ok, err = pcall(require, path)
+    table.remove(_ktox_require_stack)
+    if not ok then
+        _ktox_required[path] = nil
+        error(err, 0)
+    end
     _ktox_required[path] = true
-    return require(path)
 end
 
 -- -------------------------------------------------------------------------

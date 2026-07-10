@@ -1002,7 +1002,23 @@ internal fun resolveTypeFromProperty(prop: KtProperty): String? {
         val elvisLhs = stripNotNullAssertions(init.left)
         if (elvisLhs is KtCallExpression) {
             val callee = elvisLhs.calleeExpression as? KtNameReferenceExpression
-            if (callee != null) return callee.getReferencedName().cleanType()
+            if (callee != null) {
+                val name = callee.getReferencedName()
+                collectionConstructorType(name)?.let { return it }
+                return name.cleanType()
+            }
+        }
+        // `val fx = xs ?: listOf()` — a collection-factory FALLBACK types the elvis result
+        // just as well as the left side would; without it the local stayed untyped and e.g.
+        // `fx[0]` skipped the 0→1 index conversion (pocket2 KTOX-ISSUES #32).
+        val elvisRhs = stripNotNullAssertions(init.right)
+        if (elvisRhs is KtCallExpression) {
+            val callee = elvisRhs.calleeExpression as? KtNameReferenceExpression
+            if (callee != null) collectionConstructorType(callee.getReferencedName())?.let { return it }
+        }
+        // Or a plain left-side NAME whose declared type is resolvable (`xs: List<String>?`).
+        if (elvisLhs is KtNameReferenceExpression) {
+            elvisLhs.resolveLocalVariableType(elvisLhs.getReferencedName())?.let { return it.trimEnd('?') }
         }
     }
     return null
