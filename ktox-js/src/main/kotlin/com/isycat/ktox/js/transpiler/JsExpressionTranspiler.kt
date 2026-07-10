@@ -150,6 +150,17 @@ class JsExpressionTranspiler(
     }
 
     /**
+     * A bare `name = rhs` member-property assignment (init blocks and other class-body contexts)
+     * must write the instance field: `this.name = rhs`. The core default is unqualified, which in
+     * JS silently writes a GLOBAL and leaves the field untouched.
+     */
+    override fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "this.$nativePropName = $rhs"
+
+    /**
      * `@ReplaceReferencesWithLiteral` substitutes a reference with a literal **string** value
      * (e.g. an event-key constant). In JS that must be emitted as a quoted string
      * literal, not a bare identifier — `Subscribe("wd_state", …)`, not `Subscribe(wd_state, …)`.

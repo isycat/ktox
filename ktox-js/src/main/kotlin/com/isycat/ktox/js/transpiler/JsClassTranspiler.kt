@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -58,9 +59,21 @@ object JsClassTranspiler : KtClassTranspiler {
 
         // Constructor
         val ctorParams = cls.primaryConstructorParameters
-        val initBlocks = cls.body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
+        val bodyDeclarations = cls.body?.declarations ?: emptyList()
+        val initBlocks = bodyDeclarations.filterIsInstance<KtAnonymousInitializer>()
+        val initializedProps =
+            bodyDeclarations.filterIsInstance<KtProperty>().filter {
+                // Accessor-BOUND properties (@get:/@set:NativeName → native accessors, no backing
+                // field) cannot honor a field initializer; only plain properties initialize here.
+                it.initializer != null &&
+                    it.replaceReferencesWithLiteral() == null &&
+                    it.declaredNativeName("get") == null &&
+                    it.declaredNativeName("set") == null
+            }
 
-        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
+        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty() ||
+            initializedProps.isNotEmpty()
+        ) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
@@ -77,9 +90,23 @@ object JsClassTranspiler : KtClassTranspiler {
 
             transpileConstructorParamInits(cls, context)
 
-            for (initBlock in initBlocks) {
-                val blockBody = initBlock.body as? KtBlockExpression ?: continue
-                expr.transpileBlock(blockBody, context)
+            // Kotlin runs body property initializers and init blocks INTERLEAVED in declaration
+            // order — walk the body once. Dropping the property initializers here left every
+            // body-declared field `undefined` (pocket2 KTOX-ISSUES #46).
+            for (decl in bodyDeclarations) {
+                when (decl) {
+                    is KtProperty -> {
+                        if (decl !in initializedProps) continue
+                        val pName = decl.declaredNativeName() ?: decl.name ?: continue
+                        val init = decl.initializer ?: continue
+                        writer.line("this.$pName = ${expr.asExpression(init, context)};")
+                    }
+
+                    is KtAnonymousInitializer -> {
+                        val blockBody = decl.body as? KtBlockExpression ?: continue
+                        expr.transpileBlock(blockBody, context)
+                    }
+                }
             }
 
             writer.endBlock()
