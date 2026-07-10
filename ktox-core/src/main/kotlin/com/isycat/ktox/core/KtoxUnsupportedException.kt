@@ -103,6 +103,24 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * Two classes/objects would emit the SAME flat global name — nested/private scoping is
+         * not represented in the dynamic targets, so the second silently clobbers the first at
+         * require time. pocket2 KTOX-ISSUES #12.
+         */
+        fun forCollidingClassNames(
+            element: KtElement,
+            emittedName: String,
+            other: KtElement,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Class `$emittedName` is declared more than once in the source set — classes emit " +
+                    "FLAT globals (nested/private scoping is erased), so the second definition " +
+                    "silently clobbers the first at require time. Give every class a unique name.\n" +
+                    "  At   : ${locationOf(element)}\n" +
+                    "  Also : ${locationOf(other)}",
+            )
+
+        /**
          * Constructs a [KtoxUnsupportedException] from a PSI element, including its
          * type name, source snippet, and a clickable file+line+column location.
          */

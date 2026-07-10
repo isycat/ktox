@@ -718,6 +718,33 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.isExternalBinding(): Boolean =
         bodyExpression.isExternalSourceCall()
 
 /**
+ * Another SOURCE class/object anywhere in the source set that would emit the same flat global
+ * name as this one (pocket2 KTOX-ISSUES #12) — the second definition silently clobbers the
+ * first at require time. Interfaces and enums don't emit globals; companions inline into
+ * their owners; suppressed/binding declarations don't emit.
+ */
+fun org.jetbrains.kotlin.psi.KtClassOrObject.findEmittedClassNameCollision(
+    emittedName: String,
+    resolveAll: (String) -> List<org.jetbrains.kotlin.psi.KtNamedDeclaration>,
+): org.jetbrains.kotlin.psi.KtClassOrObject? {
+    val simpleName = name ?: return null
+    // The element under transpile is a LOWERED COPY of the indexed tree — identity can't
+    // detect "the same declaration". Same file + same offset does.
+    val selfFile = containingKtFile.name
+    val selfOffset = textOffset
+    return resolveAll(simpleName)
+        .filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>()
+        .firstOrNull { other ->
+            !(other.containingKtFile.name == selfFile && other.textOffset == selfOffset) &&
+                !(other is org.jetbrains.kotlin.psi.KtClass && (other.isInterface() || other.isEnum())) &&
+                !(other is org.jetbrains.kotlin.psi.KtObjectDeclaration && other.isCompanion()) &&
+                other.replaceReferencesWithLiteral() == null &&
+                !other.isDefinitionSuppressed() &&
+                (other.nativeName() ?: other.name) == emittedName
+        }
+}
+
+/**
  * The sibling declaration (same file top level / same class body) that would EMIT the same
  * name as this function's [emittedName] — a load-time silent overwrite in dynamic targets
  * (pocket2 KTOX-ISSUES #9). Null when this function is a LOCAL function (its own lexical
