@@ -9,6 +9,9 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 
 object CppFunctionTranspiler : KtFunctionTranspiler {
+    // C++ has real overloading — same-named definitions in one scope are legal.
+    override fun supportsOverloadedDefinitions(): Boolean = true
+
     override fun transpileNamedFunction(
         element: KtNamedFunction,
         name: String,

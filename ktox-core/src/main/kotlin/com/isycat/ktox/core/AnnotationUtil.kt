@@ -718,6 +718,36 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.isExternalBinding(): Boolean =
         bodyExpression.isExternalSourceCall()
 
 /**
+ * The sibling declaration (same file top level / same class body) that would EMIT the same
+ * name as this function's [emittedName] — a load-time silent overwrite in dynamic targets
+ * (pocket2 KTOX-ISSUES #9). Null when this function is a LOCAL function (its own lexical
+ * scope), or no emitting sibling shares the name.
+ */
+fun org.jetbrains.kotlin.psi.KtNamedFunction.findEmittedNameCollision(
+    emittedName: String,
+): org.jetbrains.kotlin.psi.KtNamedFunction? {
+    val siblings =
+        when (val container = parent) {
+            is org.jetbrains.kotlin.psi.KtFile -> container.declarations
+            is org.jetbrains.kotlin.psi.KtClassBody -> container.declarations
+            else -> return null // Local function — its own lexical scope; no global slot.
+        }
+    return siblings
+        .filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
+        .firstOrNull { other ->
+            other !== this &&
+                other.hasBody() &&
+                !other.isExternalBinding() &&
+                other.replaceReferencesWithLiteral() == null &&
+                !other.isDefinitionSuppressed() &&
+                // Same RECEIVER scope: an extension `fun Foo.reset()` and a plain `fun reset()`
+                // emit into different scopes.
+                (other.receiverTypeReference?.text == receiverTypeReference?.text) &&
+                (other.declaredNativeName() ?: other.name) == emittedName
+        }
+}
+
+/**
  * Read the `@NativeName` value from a reflected JVM element, returning `null`
  * when the annotation is absent.
  */

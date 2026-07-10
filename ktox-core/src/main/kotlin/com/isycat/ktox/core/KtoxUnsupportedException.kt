@@ -85,6 +85,24 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * Two bodied declarations would emit the SAME name into one scope — the second would
+         * silently overwrite the first at load time (and a delegating overload would become a
+         * self-recursive call). pocket2 KTOX-ISSUES #9.
+         */
+        fun forCollidingOverloads(
+            element: KtElement,
+            emittedName: String,
+            other: KtElement,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Overloads of `$emittedName` would emit COLLIDING definitions in one scope — the " +
+                    "second silently overwrites the first at load time. Use default parameters, " +
+                    "distinct names, or distinct @NativeName values.\n" +
+                    "  At   : ${locationOf(element)}\n" +
+                    "  Also : ${locationOf(other)}",
+            )
+
+        /**
          * Constructs a [KtoxUnsupportedException] from a PSI element, including its
          * type name, source snippet, and a clickable file+line+column location.
          */

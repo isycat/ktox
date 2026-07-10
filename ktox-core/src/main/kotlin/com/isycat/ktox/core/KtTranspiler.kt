@@ -204,6 +204,18 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         // extern used to emit an empty stub that clobbered the real global (KTOX-ISSUES #42).
         // An explicit TranspileBehavior.NORMAL is the user's request to emit anyway.
         if (element.isExternalBinding() && !element.hasExplicitNormalBehavior()) return
+        // Dynamic targets have ONE slot per name and scope: two bodied overloads silently
+        // overwrite each other at load time — reject loudly (KTOX-ISSUES #9). Languages with
+        // real overloading (C++) opt out via supportsOverloadedDefinitions.
+        if (!supportsOverloadedDefinitions() && element.hasBody()) {
+            element.findEmittedNameCollision(element.declaredNativeName() ?: element.name ?: "")?.let { other ->
+                throw KtoxUnsupportedException.forCollidingOverloads(
+                    element,
+                    element.declaredNativeName() ?: element.name ?: "?",
+                    other,
+                )
+            }
+        }
         // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so
         // consult the overridden supertype declaration (following source-defined intermediate bases) so it
         // still emits the engine name (OnSpellStart).
@@ -214,6 +226,13 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
                 ?: "unknown"
         transpileNamedFunction(element, name, context)
     }
+
+    /**
+     * Whether the target language supports multiple definitions sharing one name in one scope
+     * (real overloading). `false` for dynamic targets (Lua/JS — one slot per name, silent
+     * overwrite); C++ overrides to `true`.
+     */
+    fun supportsOverloadedDefinitions(): Boolean = false
 
     /**
      * Transpile a named function to the target language.
