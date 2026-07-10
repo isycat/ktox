@@ -718,6 +718,32 @@ class LuaExpressionTranspiler(
             getTranspilerWriter().sourceLineHint = element.kotlinLine()
             if (transpileSafeDotAsStatement(element, context)) return
         }
+        // A bare `run { … }` STATEMENT is just a scoped block — emit `do … end`, not an IIFE:
+        // two ADJACENT IIFE statements are Lua 5.1's "ambiguous syntax (function call x new
+        // statement)" load error (KTOX-ISSUES #33).
+        if (element is KtCallExpression && element.isScopeFunctionCall("run") &&
+            element.valueArguments.size == element.lambdaArguments.size
+        ) {
+            val lambda = element.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambda != null) {
+                getTranspilerWriter().sourceLineHint = element.kotlinLine()
+                writer.beginBlock("do")
+                lambda.bodyExpression?.let { transpile(it, context) }
+                writer.endBlock()
+                return
+            }
+        }
+        // kotlin.contracts.contract { … } is a COMPILE-TIME declaration — the old emission
+        // called a nil `contract` global at runtime (KTOX-ISSUES #39). Emit nothing.
+        if (element is KtCallExpression &&
+            (element.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "contract" &&
+            element.lambdaArguments.isNotEmpty() &&
+            element.containingKtFile.importDirectives.any {
+                it.importedFqName?.asString() == "kotlin.contracts.contract"
+            }
+        ) {
+            return
+        }
         super<KtExpressionTranspiler>.transpile(element, context)
     }
 
@@ -1405,10 +1431,37 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val value = e.returnedExpression
+        val wrapForTry = e.nearestPcallTryBlock() != null
+        fun render(payload: String): String = if (wrapForTry) "return {$payload}" else "return $payload"
+
+        // Inc/dec in RETURN position is an assignment in lua — `return x = x + 1` is a syntax
+        // error (KTOX-ISSUES #22). Hoist the mutation into statements; postfix returns the OLD
+        // value, prefix the new one.
+        if (value is KtUnaryExpression) {
+            val op =
+                when (value.operationReference.text) {
+                    "++" -> "+"
+                    "--" -> "-"
+                    else -> null
+                }
+            val base = value.baseExpression
+            if (op != null && base is KtNameReferenceExpression) {
+                val name = transpileExpression(base, context)
+                return if (value is KtPostfixExpression) {
+                    writer.line("local __ktox_old = $name")
+                    writer.line("$name = $name $op 1")
+                    render("__ktox_old")
+                } else {
+                    writer.line("$name = $name $op 1")
+                    render(name)
+                }
+            }
+        }
+
         // A return DIRECTLY inside a try body executes inside the pcall CLOSURE — wrap the
         // value in a marker table; transpileTry re-raises it as a REAL return of the enclosing
         // function (KTOX-ISSUES #17: the bare return silently returned from the closure only).
-        if (e.nearestPcallTryBlock() != null) {
+        if (wrapForTry) {
             return if (value == null) "return {}" else "return {${transpileExpression(value, context)}}"
         }
         return if (value == null) {
@@ -1772,7 +1825,7 @@ class LuaExpressionTranspiler(
                     }
 
                     else -> {
-                        "$receiver.$propName"
+                        luaMemberRef(receiver, propName)
                     }
                 }
             }
@@ -1910,7 +1963,7 @@ class LuaExpressionTranspiler(
                 // Identity, enum-constant, @NativeName accessor and rename cases never reach this fallback —
                 // CORE resolves them (transpileResolvedMemberRead) and pushes through the emit hooks. Only
                 // the plain guarded field read remains.
-                "$receiver and $receiver.${selector.getReferencedName()}"
+                "$receiver and ${luaMemberRef(receiver, selector.getReferencedName())}"
             }
 
             else -> {
@@ -1930,9 +1983,9 @@ class LuaExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         return if (qualified is KtSafeQualifiedExpression) {
-            "$receiver and $receiver.$name"
+            "$receiver and ${luaMemberRef(receiver, name)}"
         } else {
-            "$receiver.$name"
+            luaMemberRef(receiver, name)
         }
     }
 
@@ -2586,14 +2639,20 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.leftHandSide, context)
-        val typeName = e.typeReference?.text ?: "?"
+        val rawTypeName = e.typeReference?.text ?: "?"
+        // Generic arguments never survive into lua — `x is List<*>` emitted `List<*>` VERBATIM
+        // (a syntax error; KTOX-ISSUES #23). Strip them; stdlib containers are plain tables.
+        val typeName = rawTypeName.substringBefore('<').trimEnd('?').trim()
         val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
         val check =
-            if (luaType != null) {
-                "type($operand) == \"$luaType\""
-            } else {
+            when {
+                luaType != null -> "type($operand) == \"$luaType\""
+                typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES ->
+                    // Lists/maps/sets/arrays are all plain tables at runtime — the most a
+                    // faithful lua check can say.
+                    "type($operand) == \"table\""
                 // User-defined type: use metatable chain check from ktox-lib.lua
-                "ktox_isinstance($operand, $typeName)"
+                else -> "ktox_isinstance($operand, $typeName)"
             }
         return if (e.isNegated) "not ($check)" else check
     }

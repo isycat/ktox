@@ -324,7 +324,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // don't emit the static field because the native getter reads from it directly.
         if (isStatic && !needsGetter && nativeGetName == null && prop.initializer != null) {
             writer.line(
-                "$className.$kotlinName = ${expressionTranspiler.asExpression(prop.initializer!!, ctx)}",
+                "${luaMemberRef(className, kotlinName)} = " +
+                    expressionTranspiler.asExpression(prop.initializer!!, ctx),
             )
             writer.line()
             // Fall through to check for an explicit var setter below.

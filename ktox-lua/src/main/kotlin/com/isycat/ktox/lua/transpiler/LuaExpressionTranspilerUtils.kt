@@ -127,6 +127,20 @@ fun KtTryExpression.bodyPropagatesReturn(): Boolean {
         }
 }
 
+/** A clean lua identifier: letters/digits/underscore, not starting with a digit. */
+fun String.isCleanLuaIdentifierName(): Boolean =
+    isNotEmpty() && (first().isLetter() || first() == '_') && all { it.isLetterOrDigit() || it == '_' }
+
+/**
+ * Renders `owner.member`, bracket-quoting member names that are not clean lua identifiers —
+ * a backtick Kotlin name like `` `5` `` emitted `Object.5`, a lua syntax error
+ * (KTOX-ISSUES #13).
+ */
+fun luaMemberRef(
+    owner: String,
+    member: String,
+): String = if (member.isCleanLuaIdentifierName()) "$owner.$member" else "$owner[\"$member\"]"
+
 /** True when [name] should be routed through a `ktox_<name>` helper. */
 fun isKtoxLibFunction(name: String): Boolean =
     name in KotlinMetadata.SCOPE_FUNCTIONS ||
