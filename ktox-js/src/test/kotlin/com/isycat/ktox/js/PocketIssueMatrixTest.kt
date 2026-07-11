@@ -211,4 +211,24 @@ class PocketIssueMatrixTest {
         val defs = Regex("""listen\s*\(""").findAll(js.substringAfter("class").substringBefore("new ")).count()
         assertTrue(defs != 2 || js.contains("listen_"), "#9: colliding overload definitions:\n$js")
     }
+    @Test
+    fun `issue 49 - source wire-class property on an unattributable receiver stays a plain field`() {
+        val js = transpileSource(
+            """
+            data class PlayerScore(var wins: Int, var streak: Int)
+
+            class Board(val score: PlayerScore)
+
+            fun f(anything: Any?): Int {
+                @Suppress("UNCHECKED_CAST")
+                val p = anything as Board
+                return p.score.streak
+            }
+            """.trimIndent(),
+        )
+        assertFalse(
+            js.contains("GetStreak"),
+            "#49: plain source property converted to an engine accessor:\n$js",
+        )
+    }
 }

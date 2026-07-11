@@ -2252,6 +2252,24 @@ fun resolvePropertyAccess(
         }
     }
 
+    // A SOURCE-declared plain property (no annotations, no accessor bodies) resolved for an
+    // UNATTRIBUTABLE receiver is a plain field — it must not borrow a same-named classpath
+    // engine accessor by bare-name fallback (pocket2 KTOX-ISSUES #49: `score.streak` on the
+    // shared PlayerScore wire class converted to `GetStreak` reads AND writes because the
+    // panorama classpath declares a GetStreak; the object's real key stayed `streak`).
+    val sourcePlainField =
+        resolved != null && receiverFqn == null && resolved.nativeName() == null &&
+            when (resolved) {
+                is org.jetbrains.kotlin.psi.KtProperty ->
+                    resolved.getter == null && resolved.setter == null &&
+                        resolved.receiverTypeReference == null
+                is org.jetbrains.kotlin.psi.KtParameter -> resolved.hasValOrVar()
+                else -> false
+            }
+    if (sourcePlainField) {
+        return PropertyAccessInfo(name, false)
+    }
+
     val nativeName = resolveNativeName(resolved, name, receiverFqn, target, file)
 
     if (nativeName != null) {
