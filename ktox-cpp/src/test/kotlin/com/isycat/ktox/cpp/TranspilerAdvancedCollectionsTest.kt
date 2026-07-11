@@ -332,7 +332,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             std::vector<int32_t> withIndices(std::vector<std::string> items) {
-                return ktox::mapIndexed(items, [&](auto index, auto _) {
+                return ktox::mapIndexed(items, [&](auto index, auto __1) {
                 return index * 2;
             });
             """.trimIndent(),
@@ -352,7 +352,7 @@ class TranspilerAdvancedCollectionsTest {
             cpp,
             """
             std::vector<int32_t> evenIndexed(std::vector<int32_t> items) {
-                return ktox::filterIndexed(items, [&](auto index, auto _) {
+                return ktox::filterIndexed(items, [&](auto index, auto __1) {
                 return index % 2 == 0;
             });
             """.trimIndent(),

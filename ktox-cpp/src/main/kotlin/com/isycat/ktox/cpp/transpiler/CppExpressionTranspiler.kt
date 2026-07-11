@@ -357,7 +357,11 @@ class CppExpressionTranspiler(
         val loopVar =
             when {
                 destructuring != null -> {
-                    val names = destructuring.entries.joinToString(", ") { it.name ?: "_" }
+                    // Structured bindings reject duplicate identifiers, exactly like params.
+                    val names =
+                        destructuring.entries
+                            .mapIndexed { i, entry -> cppParamName(entry.name, i) }
+                            .joinToString(", ")
                     "[$names]"
                 }
 
@@ -783,10 +787,11 @@ class CppExpressionTranspiler(
         val explicitParams = e.valueParameters
         val params =
             if (explicitParams.isNotEmpty()) {
-                explicitParams.joinToString(", ") { param ->
-                    val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                    "$pType ${param.name ?: "_"}"
-                }
+                explicitParams
+                    .mapIndexed { i, param ->
+                        val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                        "$pType ${cppParamName(param.name, i)}"
+                    }.joinToString(", ")
             } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
                 // Implicit `it` single-parameter lambda
                 "auto& it"
@@ -810,10 +815,11 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val params =
-            e.valueParameters.joinToString(", ") { param ->
-                val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                "$pType ${param.name ?: "_"}"
-            }
+            e.valueParameters
+                .mapIndexed { i, param ->
+                    val pType = param.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                    "$pType ${cppParamName(param.name, i)}"
+                }.joinToString(", ")
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
@@ -954,10 +960,11 @@ class CppExpressionTranspiler(
             val cppParams =
                 when {
                     params.isNotEmpty() -> {
-                        params.joinToString(", ") { p ->
-                            val t = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
-                            "$t ${p.name ?: "_"}"
-                        }
+                        params
+                            .mapIndexed { i, p ->
+                                val t = p.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                                "$t ${cppParamName(p.name, i)}"
+                            }.joinToString(", ")
                     }
 
                     paramOverride != null -> {
