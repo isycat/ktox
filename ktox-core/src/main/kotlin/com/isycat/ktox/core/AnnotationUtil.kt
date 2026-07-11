@@ -499,6 +499,14 @@ private fun expandTypeAliasUncached(fqn: String): String? {
 data class PropertyAccessInfo(
     val name: String,
     val isFunctionCall: Boolean,
+    /**
+     * Non-null when this access targets an UNANNOTATED source property with a custom
+     * accessor body — the value is the property's SOURCE name. Languages with native
+     * accessor syntax (JS `get x()`) declare a REAL accessor and render uses as PLAIN
+     * property access (`obj.x`), which also makes reads correct when use-site resolution
+     * fails; call-based languages (lua, C++) keep the [name] call form.
+     */
+    val sourceAccessorOf: String? = null,
 )
 
 /**
@@ -2320,6 +2328,7 @@ fun resolvePropertyAccess(
             return PropertyAccessInfo(
                 "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
                 isFunctionCall = true,
+                sourceAccessorOf = name,
             )
         }
     }

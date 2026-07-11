@@ -101,7 +101,7 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 48 - custom-getter property declaration and use site agree`() {
+    fun `issue 48 - custom getters are REAL accessors and reads are plain`() {
         val js = transpileSource(
             """
             class Frame(private val id: Int) {
@@ -109,21 +109,22 @@ class PocketIssueMatrixTest {
 
                 fun describe(): Int = heroId + 1
             }
+
+            class Registry {
+                val frames = mutableListOf<Frame>()
+
+                fun sum(): Int {
+                    var total = 0
+                    frames.forEach { u -> total += u.heroId }
+                    return total
+                }
+            }
             """,
         )
-        // Coherence is the requirement: whatever form the DECLARATION takes, every use site
-        // must match it (the bug was `get heroId()` declared + `this.getHeroId()` called).
-        val declaresGetter = js.contains("get heroId()")
-        val declaresMethod = js.contains("getHeroId() {") || js.contains("heroId() {")
-        val callsMethod = js.contains("getHeroId()") || js.contains("this.heroId()")
-        assertFalse(
-            declaresGetter && callsMethod,
-            "#48: getter declared as `get heroId()` but used as a method call:\n$js",
-        )
-        assertTrue(
-            !callsMethod || declaresMethod,
-            "#48: use site calls a method that is never declared:\n$js",
-        )
+        assertContains(js, "get heroId()", message = "#48: declaration must be a real ES6 getter:\n" + js)
+        assertContains(js, "this.heroId + 1", message = "#48: in-class read must be plain property access:\n" + js)
+        assertContains(js, "u.heroId", message = "#48: unattributable-receiver read must be plain (real getter serves it):\n" + js)
+        assertFalse(js.contains("getHeroId"), "#48: no method-form accessor may remain:\n" + js)
     }
 
     @Test

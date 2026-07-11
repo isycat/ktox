@@ -990,6 +990,12 @@ class KtoxLoweringPass(
             }
             return null
         }
+        // An UNANNOTATED source accessor stays a property READ in the tree: languages diverge
+        // on rendering (JS declares a REAL ES6 getter and reads plainly; lua/C++ call the
+        // generated accessor) — the per-language emission hooks decide via
+        // PropertyAccessInfo.sourceAccessorOf. Rewriting here to `getX()` forced the
+        // call form on every target (KTOX-ISSUES #48).
+        if (access.sourceAccessorOf != null) return null
         val name = access.name
         if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.

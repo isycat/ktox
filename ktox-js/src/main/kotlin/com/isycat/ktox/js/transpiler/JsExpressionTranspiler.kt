@@ -1208,14 +1208,16 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
+        // An unannotated source accessor is a REAL ES6 getter — plain property access.
+        val member = access.sourceAccessorOf?.let { it } ?: "${access.name}()"
         return if (qualified is KtSafeQualifiedExpression) {
             if (fileTranspiler.useOptionalChaining) {
-                "$receiver?.${access.name}()"
+                "$receiver?.$member"
             } else {
-                "($receiver != null ? $receiver.${access.name}() : null)"
+                "($receiver != null ? $receiver.$member : null)"
             }
         } else {
-            "$receiver.${access.name}()"
+            "$receiver.$member"
         }
     }
 
@@ -2044,6 +2046,7 @@ class JsExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         val rhsStr = asExpression(rhs, context)
+        setter.sourceAccessorOf?.let { return "$receiver.$it = $rhsStr" }
         return "$receiver.${setter.name}($rhsStr)"
     }
 
@@ -2061,8 +2064,13 @@ class JsExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         val getterExpr =
-            if (getter.isFunctionCall) "$receiver.${getter.name}()" else "$receiver.${getter.name}"
+            when {
+                getter.sourceAccessorOf != null -> "$receiver.${getter.sourceAccessorOf}"
+                getter.isFunctionCall -> "$receiver.${getter.name}()"
+                else -> "$receiver.${getter.name}"
+            }
         val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        setter.sourceAccessorOf?.let { return "$receiver.$it = $newVal" }
         return "$receiver.${setter.name}($newVal)"
     }
 
@@ -2074,7 +2082,7 @@ class JsExpressionTranspiler(
         expression: KtNameReferenceExpression,
         access: PropertyAccessInfo,
         context: TranspilerContext,
-    ): String = "this.${access.name}()"
+    ): String = access.sourceAccessorOf?.let { "this.$it" } ?: "this.${access.name}()"
 
     /**
      * Emits a JS setter call for a bare property assignment with `@set:NativeName`.
@@ -2086,7 +2094,7 @@ class JsExpressionTranspiler(
         setter: PropertyAccessInfo,
         rhsStr: String,
         context: TranspilerContext,
-    ): String = "this.${setter.name}($rhsStr)"
+    ): String = setter.sourceAccessorOf?.let { "this.$it = $rhsStr" } ?: "this.${setter.name}($rhsStr)"
 
     private fun buildCallArgList(
         call: KtCallExpression,

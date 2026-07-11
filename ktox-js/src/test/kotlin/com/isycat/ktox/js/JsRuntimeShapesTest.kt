@@ -35,8 +35,8 @@ class JsRuntimeShapesTest {
 
     @Test
     fun `custom-getter property declaration matches its call sites - issue 48`() {
-        // Core resolves every USE of a custom-accessor property to a getXxx() CALL; the old
-        // ES6 `get xxx()` declaration never matched ("this.getHeroId is not a function").
+        // Custom accessors are REAL ES6 getters and every read is PLAIN property access —
+        // correct even when use-site resolution cannot attribute the receiver.
         val js =
             transpileSource(
                 """
@@ -49,9 +49,9 @@ class JsRuntimeShapesTest {
                 }
                 """,
             )
-        assertContains(js, "getHeroId() {")
-        assertContains(js, "this.getHeroId() + 1")
-        assertFalse(js.contains("get heroId()"), "no mismatched ES6 getter declaration:\n$js")
+        assertContains(js, "get heroId() {")
+        assertContains(js, "this.heroId + 1")
+        assertFalse(js.contains("getHeroId"), "no method-form accessor may remain:\n$js")
     }
 
     @Test
