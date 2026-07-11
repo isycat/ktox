@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import java.lang.reflect.Method
 import kotlin.reflect.full.primaryConstructor
 import java.lang.reflect.Modifier
@@ -845,7 +846,44 @@ class KtoxResolution(
         if (receiverFqn == null && resolved == null && sourceDeclaresPlainProperty(propName)) {
             return PropertyAccessInfo(propName, false)
         }
+        // Same reachability rule for SOURCE-member claims: with an unattributable receiver,
+        // a member of a class OUTSIDE the owner chain cannot be confirmed as the target —
+        // converting the read to ITS accessor is a guess (pocket2: `a.order` on a plain
+        // graph-node wire object borrowed PlayerFrame's `val order get() = …` and emitted a
+        // nonexistent `a.getOrder()` call).
+        if (receiverFqn == null && resolved != null) {
+            val container = resolved.containingClassOrObject
+            // An @NativeName-annotated member is an explicit binding declaration — it keeps
+            // the historic by-name resolution. Only UNANNOTATED accessor conversions (a
+            // plain `val order get() = …` on some unrelated class) are guesses.
+            val unannotated =
+                resolved.annotationEntries.none { it.shortName?.asString() == "NativeName" }
+            if (container != null && unannotated && !ownerChainContains(ownerClass, container.name)) {
+                return PropertyAccessInfo(propName, false)
+            }
+        }
         return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, file)
+    }
+
+    /** Whether [owner]'s class chain (across files, cycle-guarded) contains a class named
+     * [className]. */
+    private fun ownerChainContains(
+        owner: KtClassOrObject?,
+        className: String?,
+    ): Boolean {
+        if (className == null) return false
+        var current: KtClassOrObject? = owner
+        val seen = mutableSetOf<String>()
+        while (current != null) {
+            if (current.name == className) return true
+            current = current.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolveSymbols(superName).filterIsInstance<KtClass>().firstOrNull()
+                }
+        }
+        return false
     }
 
     /** Whether any SOURCE class declares [propName] as a plain property — an unannotated

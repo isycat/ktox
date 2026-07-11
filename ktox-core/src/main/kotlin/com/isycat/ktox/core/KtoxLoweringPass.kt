@@ -365,6 +365,9 @@ class KtoxLoweringPass(
         }
         if (node is KtCallExpression) rewriteBareCallee(node, owner)
         if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) classifySafeCast(node)
+        if (node is KtNameReferenceExpression) {
+            rewriteBareAccessorRead(node, owner)?.let { effective = it }
+        }
         if (node is KtNamedFunction) stampExtensionReceiver(node)
         if (node is KtNamedDeclaration) stampDeclaredNatives(node)
         if (node is KtUnaryExpression) {
@@ -804,6 +807,50 @@ class KtoxLoweringPass(
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression
         if (calleeRef != null && calleeRef.isLocalVariableName(source)) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Rewrites a BARE (implicit-this) reference to an owner-chain property that has a CUSTOM
+     * GETTER into the explicit `this.<name>` form, so the existing qualified-read accessor
+     * machinery converts it to a getter CALL. Without this, a bare read in RECEIVER position
+     * (`shop.sendUpdate()` where `val shop get() = board.shop`) emitted a plain nil field
+     * read (`self.shop:sendUpdate()`) while standalone reads converted — incoherent within
+     * one file (pocket2 KTOX-ISSUES #48, lua face).
+     */
+    private fun rewriteBareAccessorRead(
+        ref: KtNameReferenceExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        if (owner == null) return null
+        val parent = ref.parent
+        // Only a truly BARE reference: not a qualified selector, not a callee, not a named
+        // argument, not a declaration name. (A qualified RECEIVER position is fine.)
+        if (parent is KtQualifiedExpression && parent.selectorExpression === ref) return null
+        if (parent is KtCallExpression && parent.calleeExpression === ref) return null
+        if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return null
+        if (parent is org.jetbrains.kotlin.psi.KtImportDirective) return null
+        val name = ref.getReferencedName()
+        if (ref.isLocalVariableName(name)) return null
+        // The owner chain (across files) must declare the name as a custom-GETTER property.
+        var cls: KtClassOrObject? = owner
+        val seen = mutableSetOf<String>()
+        var found = false
+        while (cls != null && !found) {
+            found = cls.declarations
+                .filterIsInstance<KtProperty>()
+                .any { it.name == name && it.getter != null && it.receiverTypeReference == null }
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolution
+                        .resolveSymbols(superName)
+                        .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                        .firstOrNull()
+                }
+        }
+        if (!found) return null
+        return ref.replace(factory.createExpression("this.$name"))
     }
 
     /** Whether a claiming declaration is in scope for a BARE (receiver-less) reference at a call

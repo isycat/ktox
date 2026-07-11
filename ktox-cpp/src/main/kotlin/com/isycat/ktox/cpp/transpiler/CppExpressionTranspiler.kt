@@ -1020,7 +1020,10 @@ class CppExpressionTranspiler(
                 } else {
                     if (trailingLambda != null) "$args, ${lambdaStr()}" else args
                 }
-            return "$receiver.$nativeName($combinedArgs)"
+            // `this` is a pointer in C++ — member access needs the arrow (bare accessor
+            // reads lower to `this.<prop>` qualified form in core and land here).
+            val sep = if (receiver == "this") "->" else "."
+            return "$receiver$sep$nativeName($combinedArgs)"
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 

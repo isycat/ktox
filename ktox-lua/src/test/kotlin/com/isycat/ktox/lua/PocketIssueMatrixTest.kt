@@ -573,4 +573,58 @@ class PocketIssueMatrixTest {
         )
         assertContains(lua, "ForcePlayActivityOnce(", message = "#8: rename failed on the inherited-property receiver:\n$lua")
     }
+    @Test
+    fun `issue 48 lua - implicit-this read of a custom-getter property is coherent`() {
+        val lua = transpileSource(
+            """
+            class Shop(val n: Int) {
+                fun send() {
+                }
+            }
+
+            class Board(val shop: Shop)
+
+            class Player(val board: Board) {
+                val shop: Shop get() = board.shop
+
+                fun update() {
+                    shop.send()
+                }
+
+                fun state(): Int = shop.n + 1
+            }
+            """,
+        )
+        val plainRead = Regex("""self\.shop[:.]""").containsMatchIn(lua)
+        val getterDefined = lua.contains("getShop") || lua.contains("get_shop")
+        assertFalse(
+            plainRead && getterDefined,
+            "#48(lua): read emits a plain nil field while the getter emits a function:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 49 - unattributable receiver does not borrow an unrelated source custom getter`() {
+        val lua = transpileSource(
+            """
+            class PlayerFrame {
+                val order: Float get() = 1f
+            }
+
+            class GraphNode(val tier: Int, val order: Int)
+
+            fun f(a: Any?, b: Any?): Int {
+                @Suppress("UNCHECKED_CAST")
+                val x = a as GraphNode
+                @Suppress("UNCHECKED_CAST")
+                val y = b as GraphNode
+                return x.order - y.order
+            }
+            """,
+        )
+        assertFalse(
+            lua.contains("x:getOrder") || lua.contains("x.getOrder"),
+            "#49: plain data read borrowed an unrelated class's custom getter:\n$lua",
+        )
+    }
 }
