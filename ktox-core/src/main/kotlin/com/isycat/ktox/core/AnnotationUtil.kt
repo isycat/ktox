@@ -1705,43 +1705,50 @@ private fun candidatePackagesFor(
         add("")
     }.distinct()
 
-/** Cache for [resolveTopLevelMethodFromClasspath], keyed by packages#name. Absent = negative. */
-private val topLevelMethodCache: ConcurrentHashMap<String, Optional<Method>> = ConcurrentHashMap()
+/** Cache for [resolveTopLevelMethodsFromClasspath], keyed by packages#name. Empty = negative. */
+private val topLevelMethodsCache: ConcurrentHashMap<String, List<Method>> = ConcurrentHashMap()
 
 /**
- * The compiled static METHOD of top-level function [functionName] visible from [file] — found on
- * `<File>Kt` facade classes in the candidate packages. The full [Method] (not just a type name)
+ * ALL compiled static METHODS of top-level function [functionName] visible from [file] — found
+ * on `<File>Kt` facade classes in the candidate packages. Full [Method]s (not just type names)
  * so callers can read GENERIC signatures: java reflection preserves `EventKey<T>` /
  * `Function1<? super T, Unit>`, which is what makes Maven-distributed generic APIs resolvable.
+ * Returned SORTED by (class name, JVM descriptor): `Class.getMethods()` order is UNSPECIFIED
+ * and varies between JVM instances, so an unsorted first-match made overload selection — and
+ * therefore emitted output — nondeterministic across otherwise identical builds.
  */
+fun resolveTopLevelMethodsFromClasspath(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    functionName: String,
+): List<Method> {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return emptyList()
+    val urlClassLoader = enumerableClassLoader(cl) ?: return emptyList()
+    val packages = candidatePackagesFor(file, functionName)
+    val key = loaderScopedKey("${packages.joinToString(";")}#methods#$functionName")
+    topLevelMethodsCache[key]?.let { return it }
+    val result = mutableListOf<Method>()
+    for (pkg in packages) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            runCatching {
+                candidate.methods.filter { m ->
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        (m.name == functionName || m.name.startsWith("$functionName-"))
+                }
+            }.getOrNull()?.let { result.addAll(it) }
+        }
+    }
+    val sorted = result.sortedWith(compareBy({ it.declaringClass.name }, { it.toGenericString() }))
+    topLevelMethodsCache[key] = sorted
+    return sorted
+}
+
+/** The first (deterministically ordered) match of [resolveTopLevelMethodsFromClasspath]. */
 fun resolveTopLevelMethodFromClasspath(
     file: org.jetbrains.kotlin.psi.KtFile,
     functionName: String,
-): Method? {
-    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = enumerableClassLoader(cl) ?: return null
-    val packages = candidatePackagesFor(file, functionName)
-    val key = loaderScopedKey("${packages.joinToString(";")}#method#$functionName")
-    topLevelMethodCache[key]?.let { return it.orElse(null) }
-    val result =
-        run {
-            for (pkg in packages) {
-                for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
-                    if (!className.endsWith("Kt")) continue
-                    val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
-                    runCatching {
-                        candidate.methods.firstOrNull { m ->
-                            java.lang.reflect.Modifier.isStatic(m.modifiers) &&
-                                (m.name == functionName || m.name.startsWith("$functionName-"))
-                        }
-                    }.getOrNull()?.let { return@run it }
-                }
-            }
-            null
-        }
-    topLevelMethodCache[key] = Optional.ofNullable(result)
-    return result
-}
+): Method? = resolveTopLevelMethodsFromClasspath(file, functionName).firstOrNull()
 
 /**
  * The GENERIC declared type of top-level `val` [propertyName] visible from [file] — the facade

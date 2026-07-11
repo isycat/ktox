@@ -27,6 +27,19 @@ fun <T> onCompiledEvent(
     context: Any?,
 ): Int = key.name.length + handler.hashCode() + (context?.hashCode() ?: 0)
 
+/** Base payload for the raw-string overload — mirrors listenToGameEvent's GameEvent form. */
+open class CompiledBaseEvent
+
+/**
+ * Raw-string OVERLOAD, mirroring the real dota API: JVM method order is unspecified, so
+ * overload selection must discriminate by argument types, not first-match.
+ */
+fun onCompiledEvent(
+    key: String,
+    handler: (event: CompiledBaseEvent) -> Unit,
+    context: Any?,
+): Int = key.length + handler.hashCode() + (context?.hashCode() ?: 0)
+
 /** Jar class with a GENERIC collection return — the element type lives only in metadata. */
 class CompiledBattle {
     fun unitIndices(): List<CompiledEntityIndex> = listOf()

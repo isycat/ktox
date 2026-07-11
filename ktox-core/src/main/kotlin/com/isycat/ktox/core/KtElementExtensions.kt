@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
+import java.lang.reflect.Method
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -31,6 +32,7 @@ import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
@@ -1136,7 +1138,7 @@ private fun sourceLambdaParamType(
     return null
 }
 
-/** Jar callee: unifies via the compiled method's GENERIC signature. */
+/** Jar callee: unifies via the compiled method's GENERIC signature, overload-aware. */
 private fun classpathLambdaParamType(
     call: KtCallExpression,
     calleeName: String,
@@ -1144,7 +1146,54 @@ private fun classpathLambdaParamType(
     paramIndex: Int,
 ): String? {
     val file = call.containingKtFile
-    val method = resolveTopLevelMethodFromClasspath(file, calleeName) ?: return null
+    // OVERLOADS: try every candidate whose shape matches the call — first-match over the raw
+    // method list picked the WRONG overload nondeterministically (JVM method order varies), so
+    // the emitted output flip-flopped between builds.
+    for (method in resolveTopLevelMethodsFromClasspath(file, calleeName)) {
+        if (method.parameterCount != call.valueArguments.size) continue
+        if (!methodMatchesTypeableArguments(method, call)) continue
+        bindLambdaParamFromMethod(method, call, argIndex, paramIndex)?.let { return it }
+    }
+    return null
+}
+
+/**
+ * Whether every NON-LAMBDA argument whose type is statically knowable is assignable to
+ * [method]'s raw parameter — the overload discriminator (`EventKey<T>` vs `String` forms).
+ * Unknown argument types never disqualify.
+ */
+private fun methodMatchesTypeableArguments(
+    method: Method,
+    call: KtCallExpression,
+): Boolean {
+    val file = call.containingKtFile
+    for ((j, arg) in call.valueArguments.withIndex()) {
+        val expr = arg.getArgumentExpression() ?: continue
+        if (expr is KtLambdaExpression) continue
+        val rawParam = method.parameterTypes.getOrNull(j) ?: return false
+        val actualClass =
+            when (expr) {
+                is KtStringTemplateExpression -> String::class.java
+                is KtNameReferenceExpression ->
+                    when (val t = resolveTopLevelPropertyGenericType(file, expr.getReferencedName())) {
+                        is Class<*> -> t
+                        is java.lang.reflect.ParameterizedType -> t.rawType as? Class<*>
+                        else -> null
+                    }
+                else -> null
+            } ?: continue
+        if (!rawParam.isAssignableFrom(actualClass)) return false
+    }
+    return true
+}
+
+private fun bindLambdaParamFromMethod(
+    method: Method,
+    call: KtCallExpression,
+    argIndex: Int,
+    paramIndex: Int,
+): String? {
+    val file = call.containingKtFile
     val paramTypes = method.genericParameterTypes
     val fnType = paramTypes.getOrNull(argIndex) as? java.lang.reflect.ParameterizedType ?: return null
     if ((fnType.rawType as? Class<*>)?.name?.startsWith("kotlin.jvm.functions.Function") != true) return null
