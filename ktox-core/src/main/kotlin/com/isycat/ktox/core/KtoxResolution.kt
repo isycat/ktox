@@ -169,6 +169,28 @@ class KtoxResolution(
     }
 
     /**
+     * The underlying-property name when [fqn] is a value class — SOURCE declarations first
+     * (a source `value class EntityIndex(val value: Int)` erases exactly like a compiled one;
+     * reads must unwrap consistently with the construction unwrap in
+     * [transparentWrapperVerdict], or `EntityIndex(5)` erases to `5` while `.value` survives
+     * as a dangling member read — pocket2 KTOX-ISSUES #44), then the compiled classpath.
+     */
+    fun resolveValueClassUnderlyingProperty(fqn: String): String? {
+        val simple = fqn.substringAfterLast('.').trimEnd('?')
+        val sourceValueClass =
+            (listOfNotNull(symbolIndex.firstByFqn(fqn)) + resolveSymbols(simple))
+                .filterIsInstance<KtClass>()
+                .firstOrNull { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) }
+        if (sourceValueClass != null) {
+            return sourceValueClass.primaryConstructor
+                ?.valueParameters
+                ?.singleOrNull { it.hasValOrVar() }
+                ?.name
+        }
+        return valueClassUnderlyingProperty(fqn)
+    }
+
+    /**
      * Per-instance cache for [resolveSymbol] results.
      *
      * The allFiles PSI tree and the compile classpath are both fixed for the lifetime of a

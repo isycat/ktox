@@ -1204,7 +1204,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         }
         val receiverFqn = getReceiverFqn(receiverExpr)
         // 2. A value class is erased to its underlying value: reading that single property is the identity.
-        if (receiverFqn != null && valueClassUnderlyingProperty(receiverFqn) == propName) {
+        //    Source-aware (a source `value class` erases like a compiled one; KTOX-ISSUES #44).
+        val underlying =
+            receiverFqn?.let { fqn ->
+                resolution()?.resolveValueClassUnderlyingProperty(fqn) ?: valueClassUnderlyingProperty(fqn)
+            }
+        if (underlying == propName) {
             return asExpression(receiverExpr, context)
         }
         // 3. A bare-global enum constant already IS its `.value` → identity.

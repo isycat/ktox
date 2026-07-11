@@ -817,7 +817,7 @@ class KtoxLoweringPass(
                 e.putUserData(ENUM_ENTRY, resolveEnumClassNativeName(receiverFqn) to entryNative)
                 return null
             }
-            if (valueClassUnderlyingProperty(receiverFqn) == propName) {
+            if (resolution.resolveValueClassUnderlyingProperty(receiverFqn) == propName) {
                 e.putUserData(IDENTITY, true)
                 return null
             }
