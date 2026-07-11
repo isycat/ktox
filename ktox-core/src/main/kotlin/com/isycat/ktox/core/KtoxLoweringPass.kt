@@ -781,12 +781,18 @@ class KtoxLoweringPass(
     /**
      * Classifies a stdlib-NAMED bare call (`listOf(…)`, `max(a, b)`, `println(…)`) that resolution
      * could not attribute to any user or native symbol. Unlike qualified access, a bare call CAN
-     * target a top-level user function — ANY resolvable source symbol claims the name, as does a
+     * target a top-level user function — a resolvable source symbol claims the name, as does a
      * local variable holding a function value. Both disqualify the stdlib lowering.
+     *
+     * A claim only counts when it is REACHABLE from this bare call site: top-level declarations
+     * always, class members only from inside that class (or a subclass). A `val max: Int` member
+     * of an unrelated config class used to disqualify every bare `max(a, b)` in the program —
+     * the emitted bare `max(` was a nil global (pocket2 KTOX-ISSUES #55, math-name edition).
      */
     private fun classifyStdlibBareCall(
         call: KtCallExpression,
         source: String,
+        owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_BARE_NAMES) return
         val claim = resolution.resolveSymbolForReceiver(source, null)
@@ -794,10 +800,36 @@ class KtoxLoweringPass(
         // stdlib declaration) is not a disqualifying claim — the stdlib lowering IS that function.
         val stdlibOwnDeclaration =
             claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
-        if (claim != null && !stdlibOwnDeclaration) return
+        if (claim != null && !stdlibOwnDeclaration && claimReachableFromBareCall(claim, owner)) return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression
         if (calleeRef != null && calleeRef.isLocalVariableName(source)) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /** Whether a claiming declaration is in scope for a BARE (receiver-less) reference at a call
+     * site owned by [owner]: top-level declarations always; a class member only inside its own
+     * class or a subclass (by supertype-chain name walk). */
+    private fun claimReachableFromBareCall(
+        claim: KtNamedDeclaration,
+        owner: KtClassOrObject?,
+    ): Boolean {
+        val container = claim.containingClassOrObject ?: return true
+        var current: KtClassOrObject? = owner ?: return false
+        val seen = mutableSetOf<String>()
+        while (current != null) {
+            if (current.name == container.name) return true
+            current =
+                current.superTypeListEntries
+                    .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                    .firstNotNullOfOrNull { name ->
+                        if (!seen.add(name)) return@firstNotNullOfOrNull null
+                        resolution
+                            .resolveSymbols(name)
+                            .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                            .firstOrNull()
+                    }
+        }
+        return false
     }
 
     /**
@@ -971,7 +1003,7 @@ class KtoxLoweringPass(
         val final =
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
         if (final == null) {
-            classifyStdlibBareCall(call, source)
+            classifyStdlibBareCall(call, source, owner)
             classifyLocalInvoke(call, source)
             return
         }

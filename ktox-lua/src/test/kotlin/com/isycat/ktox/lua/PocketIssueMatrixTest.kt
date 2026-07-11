@@ -524,4 +524,53 @@ class PocketIssueMatrixTest {
             "#13: backtick member emitted as `.5 =` (syntax error):\n$lua",
         )
     }
+    @Test
+    fun `issue 37 - bare kotlin math max maps despite an unrelated member named max`() {
+        val lua = transpileTwo(
+            "cfg.kt" to """
+                package com.example.a
+
+                data class Range(val min: Int, val max: Int)
+            """,
+            "use.kt" to """
+                package com.example.b
+
+                import kotlin.math.max
+
+                fun clamp(a: Int, b: Int): Int = max(a, b)
+            """,
+        )
+        assertContains(lua, "ktox_math.max(", message = "#37/#55: unrelated member max poisoned the bare math call:\n$lua")
+    }
+
+    @Test
+    fun `issue 8 - member rename resolves on an INHERITED property receiver`() {
+        val lua = transpileTwo(
+            "base.kt" to """
+                package com.example.a
+
+                import com.isycat.ktox.annotations.NativeName
+
+                class Unit2 {
+                    @NativeName("ForcePlayActivityOnce")
+                    fun forcePlayActivityOnce(act: Int) {
+                    }
+                }
+
+                open class BaseAbility {
+                    var originalTarget: Unit2? = null
+                }
+            """,
+            "sub.kt" to """
+                package com.example.a
+
+                class LaserAbility : BaseAbility() {
+                    fun flinch() {
+                        originalTarget!!.forcePlayActivityOnce(1)
+                    }
+                }
+            """,
+        )
+        assertContains(lua, "ForcePlayActivityOnce(", message = "#8: rename failed on the inherited-property receiver:\n$lua")
+    }
 }

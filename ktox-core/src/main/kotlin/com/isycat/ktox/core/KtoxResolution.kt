@@ -513,6 +513,13 @@ class KtoxResolution(
                     .filterIsInstance<KtProperty>()
                     .firstOrNull { it.isTopLevel && it.receiverTypeReference == null }
                     ?.let { resolveTypeFromProperty(it) }
+            } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
+                // An INHERITED member property: the enclosing class's SUPERTYPE chain (across
+                // files) may declare it — local/own-class resolution stops at the class's own
+                // declarations, so member renames on inherited-property receivers silently
+                // failed (pocket2 KTOX-ISSUES #8 family: `originalTarget.forcePlayActivityOnce`
+                // where `originalTarget: BaseNPC?` lives on the base ability class).
+                inheritedMemberPropertyType(ref.getReferencedName(), ownerClass)
             } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
 
         if (receiverType == null) return null
@@ -529,6 +536,43 @@ class KtoxResolution(
         val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
         return imported?.importedFqName?.asString()
             ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
+    }
+
+    /**
+     * The declared type of member property [propName] found on the SUPERTYPE chain of
+     * [ownerClass] (source classes across files, cycle-guarded). Null when no ancestor
+     * declares it.
+     */
+    private fun inheritedMemberPropertyType(
+        propName: String,
+        ownerClass: KtClassOrObject?,
+    ): String? {
+        var current: KtClassOrObject? = ownerClass
+        val seen = mutableSetOf<String>()
+        while (current != null) {
+            val superClass =
+                current.superTypeListEntries
+                    .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                    .firstNotNullOfOrNull { name ->
+                        if (!seen.add(name)) return@firstNotNullOfOrNull null
+                        resolveSymbols(name).filterIsInstance<KtClass>().firstOrNull { !it.isInterface() }
+                    } ?: return null
+            superClass.declarations
+                .filterIsInstance<KtProperty>()
+                .firstOrNull { it.name == propName }
+                ?.let { prop ->
+                    return resolveTypeFromProperty(prop)
+                        ?.let { qualifyDeclaredType(it, superClass.containingKtFile) }
+                }
+            superClass.primaryConstructor
+                ?.valueParameters
+                ?.firstOrNull { it.hasValOrVar() && it.name == propName }
+                ?.typeReference
+                ?.text
+                ?.let { return qualifyDeclaredType(it, superClass.containingKtFile) }
+            current = superClass
+        }
+        return null
     }
 
     /**
