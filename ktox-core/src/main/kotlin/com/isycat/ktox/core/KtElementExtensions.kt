@@ -1,4 +1,5 @@
 package com.isycat.ktox.core
+import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -386,6 +387,17 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                     if (typeRef != null) return typeRef.text.cleanType()
                 }
             }
+        } else if (current is KtForExpression) {
+            // `for (u in benchUnits)` — the loop variable's type is the range's ELEMENT type.
+            // Untyped loop variables were invisible to inference, so value-class member reads
+            // on them survived as dangling accesses (pocket2 KTOX-ISSUES #44).
+            val loopParam = current.loopParameter
+            if (loopParam?.name == varName) {
+                loopParam.typeReference?.text?.cleanType()?.let { return it }
+                current.loopRange?.let { range ->
+                    inferReceiverElementType(range, this)?.let { return it }
+                }
+            }
         } else if (current is KtClassOrObject) {
             // Check primary constructor parameters if it's a class
             if (current is KtClass) {
@@ -494,14 +506,16 @@ private fun inferDotQualifiedExpressionType(
                 selector.sourceCalleeName()
                     ?: return null
             resolveMethodReturnTypeFromClasspath(receiverFqn, funcName)
+                // SOURCE owner (`UnitUtil.clone(...)` where UnitUtil is a source object) —
+                // classpath reflection cannot see it (pocket2 KTOX-ISSUES #44).
+                ?: sourceMemberFunctionReturnType(receiverFqn, funcName)
         }
 
         is KtNameReferenceExpression -> {
             val propName = selector.getReferencedName()
-            val capitalized = propName.replaceFirstChar { it.uppercaseChar() }
-            resolveMethodReturnTypeFromClasspath(receiverFqn, "get$capitalized")
-                ?: resolveMethodReturnTypeFromClasspath(receiverFqn, propName)
-                ?: resolveMethodReturnTypeFromClasspath(receiverFqn, "is$capitalized")
+            // Deep walk: source declarations, kotlin metadata (value-class faithful), JVM
+            // getter/is-getter/field reflection, source supertypes.
+            resolveMemberPropertyTypeDeepFrom(receiverFqn, propName)
         }
 
         else -> null
@@ -521,6 +535,10 @@ private fun resolveReceiverFqnForType(
             is KtNameReferenceExpression ->
                 context.resolveLocalVariableType(receiver.getReferencedName())
                     ?: receiver.getReferencedName()
+            // `this.member` — the enclosing class, so `val caster = this.caster` (an inherited
+            // classpath member) types like any other receiver (pocket2 KTOX-ISSUES #44).
+            is KtThisExpression ->
+                PsiTreeUtil.getParentOfType(receiver, KtClassOrObject::class.java)?.name ?: return null
             else -> inferExpressionType(receiver, context) ?: return null
         }
     if (receiverType.contains('.')) return receiverType
@@ -658,6 +676,15 @@ private fun inferReceiverElementType(
             // a directly-chained receiver — `kit.firstOrNull { it.… }` types `it` the same either way.
             (stripNotNullAssertions(prop.initializer) as? KtDotQualifiedExpression)
                 ?.let { inferReceiverElementType(it, context) }
+                ?.let { return it }
+        }
+        // INHERITED member collection (`benchUnits` declared on a supertype interface) — the
+        // enclosing-class scan above can't see supertype members (pocket2 KTOX-ISSUES #44).
+        PsiTreeUtil.getParentOfType(receiver, KtClassOrObject::class.java)?.let { enclosing ->
+            val enclosingName = enclosing.name ?: return@let
+            val ownerFqn = qualifyAgainstDeclaringFile(enclosingName, enclosing.containingKtFile)
+            resolveMemberPropertyTypeDeepFrom(ownerFqn, receiver.getReferencedName())
+                ?.let(::extractCollectionElementType)
                 ?.let { return it }
         }
     }
@@ -878,6 +905,101 @@ private fun inferElementTypeFromCallReceiver(
                 emptyList()
             }
         scoped.ifEmpty { indexed }.map { it.second }.distinct().singleOrNull()?.let { return it }
+    }
+    return null
+}
+
+/**
+ * The type FQN of member property [propName] on [ownerFqn], resolved in order: SOURCE
+ * declarations (body properties + primary-ctor `val`/`var` params, via the run's symbol index),
+ * kotlin-reflect metadata (BEFORE the JVM getter lookup — a value-class-typed property's getter
+ * is name-mangled and returns the ERASED primitive; pocket2 KTOX-ISSUES #44), JVM
+ * getter/is-getter/const-field reflection, then the SOURCE owner's SUPERTYPES — a source
+ * interface extending a jar type inherits members none of the direct lookups see. Declared
+ * source types qualify against their DECLARING file.
+ */
+fun resolveMemberPropertyTypeDeepFrom(
+    ownerFqn: String,
+    propName: String,
+    depth: Int = 0,
+): String? {
+    if (depth > 8) return null
+    val normalized = ownerFqn.trimEnd('?').substringBefore('<')
+    val owner =
+        (
+            KtoxSymbolIndex.current()?.firstByFqn(normalized)
+                ?: KtoxSymbolIndex
+                    .current()
+                    ?.declarationsNamed(normalized.substringAfterLast('.'))
+                    ?.filterIsInstance<KtClassOrObject>()
+                    ?.firstOrNull()
+        ) as? KtClassOrObject
+    if (owner != null) {
+        owner.declarations
+            .filterIsInstance<KtProperty>()
+            .firstOrNull { it.name == propName }
+            ?.let { prop ->
+                resolveTypeFromProperty(prop)?.let { return qualifyAgainstDeclaringFile(it, prop.containingKtFile) }
+            }
+        (owner as? KtClass)
+            ?.primaryConstructor
+            ?.valueParameters
+            ?.firstOrNull { it.hasValOrVar() && it.name == propName }
+            ?.typeReference
+            ?.text
+            ?.let { return qualifyAgainstDeclaringFile(it, owner.containingKtFile) }
+    }
+    resolvePropertyTypeFromClasspath(normalized, propName)?.let { return it }
+    val cap = propName.replaceFirstChar { it.uppercaseChar() }
+    resolveMethodReturnTypeFromClasspath(normalized, "get$cap")?.let { return it }
+    resolveMethodReturnTypeFromClasspath(normalized, propName)?.let { return it }
+    resolveMethodReturnTypeFromClasspath(normalized, "is$cap")?.let { return it }
+    resolveFieldTypeFromClasspath(normalized, propName)?.let { return it }
+    if (owner != null) {
+        for (entry in owner.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?.trimEnd('?') ?: continue
+            val superFqn = qualifyAgainstDeclaringFile(superName, owner.containingKtFile)
+            if (superFqn == ownerFqn || superFqn == normalized) continue
+            resolveMemberPropertyTypeDeepFrom(superFqn, propName, depth + 1)?.let { return it }
+        }
+    }
+    return null
+}
+
+/**
+ * The declared return type of member function [funcName] on SOURCE class [ownerFqn] (with the
+ * same supertype walk as the property variant), qualified against the declaring file. Classpath
+ * owners are handled by [resolveMethodReturnTypeFromClasspath] before callers reach this.
+ */
+fun sourceMemberFunctionReturnType(
+    ownerFqn: String,
+    funcName: String,
+    depth: Int = 0,
+): String? {
+    if (depth > 8) return null
+    val normalized = ownerFqn.trimEnd('?').substringBefore('<')
+    val owner = KtoxSymbolIndex.current()?.firstByFqn(normalized) as? KtClassOrObject ?: return null
+    owner.declarations
+        .filterIsInstance<KtNamedFunction>()
+        .firstOrNull { it.name == funcName && it.typeReference != null }
+        ?.let { fn ->
+            return qualifyAgainstDeclaringFile(fn.typeReference!!.text.cleanType(), fn.containingKtFile)
+        }
+    for (entry in owner.superTypeListEntries) {
+        val superName =
+            entry.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trim()
+                ?.trimEnd('?') ?: continue
+        val superFqn = qualifyAgainstDeclaringFile(superName, owner.containingKtFile)
+        if (superFqn == normalized) continue
+        sourceMemberFunctionReturnType(superFqn, funcName, depth + 1)?.let { return it }
     }
     return null
 }

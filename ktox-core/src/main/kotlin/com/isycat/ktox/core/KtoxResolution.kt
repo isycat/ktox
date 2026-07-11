@@ -564,48 +564,16 @@ class KtoxResolution(
     }
 
     /**
-     * The type of member property [propName] on [ownerFqn], resolved in order: source
-     * declarations, kotlin-reflect metadata (BEFORE the JVM getter lookup — a value-class-typed
-     * property's getter is name-mangled and returns the ERASED primitive, so the getter path
-     * types `unit.entityIndex` as `int` and `.value` reads survive as dangling member accesses;
-     * pocket2 KTOX-ISSUES #44), JVM getter/const-field reflection, then the SOURCE owner's
-     * SUPERTYPES — a source interface extending a jar type (`interface PocketUnit :
-     * BaseNPCCreature`) inherits its members, which none of the direct lookups see.
+     * The type of member property [propName] on [ownerFqn] — source declarations first, then
+     * the shared deep walk (kotlin-reflect metadata, JVM getter/field reflection, source
+     * supertypes). See [resolveMemberPropertyTypeDeepFrom].
      */
     private fun resolveMemberPropertyTypeDeep(
         ownerFqn: String,
         propName: String,
-        depth: Int = 0,
     ): String? {
-        if (depth > 8) return null
         sourceMemberPropertyType(ownerFqn, propName)?.let { return it }
-        resolvePropertyTypeFromClasspath(ownerFqn, propName)?.let { return it }
-        val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
-        resolveMethodReturnTypeFromClasspath(ownerFqn, getterName)?.let { return it }
-        resolveMethodReturnTypeFromClasspath(ownerFqn, propName)?.let { return it }
-        // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
-        // getter, so the method lookups above miss it — fall back to the field's type.
-        resolveFieldTypeFromClasspath(ownerFqn, propName)?.let { return it }
-        val normalized = ownerFqn.trimEnd('?').substringBefore('<')
-        val owner =
-            (
-                symbolIndex.firstByFqn(normalized)
-                    ?: resolveSymbols(normalized.substringAfterLast('.'))
-                        .filterIsInstance<KtClassOrObject>()
-                        .firstOrNull()
-            ) as? KtClassOrObject ?: return null
-        for (entry in owner.superTypeListEntries) {
-            val superName =
-                entry.typeReference
-                    ?.text
-                    ?.substringBefore('<')
-                    ?.trim()
-                    ?.trimEnd('?') ?: continue
-            val superFqn = qualifyDeclaredType(superName, owner.containingKtFile)
-            if (superFqn == ownerFqn || superFqn == normalized) continue
-            resolveMemberPropertyTypeDeep(superFqn, propName, depth + 1)?.let { return it }
-        }
-        return null
+        return resolveMemberPropertyTypeDeepFrom(ownerFqn, propName)
     }
 
     /**

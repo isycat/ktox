@@ -176,6 +176,96 @@ class ValueClassChainTest {
     }
 
     @Test
+    fun `value-class dot-value unwraps on a for-loop variable`() {
+        // pocket2 shape: `for (u in benchUnits) { benchIndices[u.entityIndex.value] = i }` —
+        // the loop variable types from the range's element type (incl. inherited members).
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledIndexedBase
+
+                interface Unit5 : CompiledIndexedBase
+
+                interface Holder5 {
+                    var benchUnits: MutableList<Unit5>
+                }
+
+                class Board5 : Holder5 {
+                    override var benchUnits: MutableList<Unit5> = mutableListOf()
+
+                    fun index(map: MutableMap<Int, Int>) {
+                        var i = 0
+                        for (u in benchUnits) {
+                            map[u.entityIndex.value] = i
+                            i += 1
+                        }
+                    }
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("entityIndex.value") && !lua.contains("entityIndex().value"),
+            "value-class read on a for-loop variable must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class dot-value unwraps on a this-member alias local`() {
+        // pocket2 shape: `val caster = this.caster` (inherited classpath member), then
+        // `caster.teamNumber.value`-style reads through the alias.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledIndexedBase
+
+                abstract class Ability5 : CompiledIndexedBase {
+                    fun read(): Int {
+                        val self2 = this.entityIndex
+                        return self2.value
+                    }
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("self2.value"),
+            "value-class read through a this-member alias must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class dot-value unwraps on a mapIndexed element from a source object function`() {
+        // pocket2 shape: `units.mapIndexed { i, u -> UnitUtil.clone(u, …) }` then value-class
+        // reads on the clones — the element type is the SOURCE object function's return type.
+        val lua =
+            transpileFiles(
+                "Cloner.kt",
+                mapOf(
+                    "Util5.kt" to
+                        """
+                        import game.CompiledIndexedBase
+
+                        interface Unit6 : CompiledIndexedBase
+
+                        object UnitUtil5 {
+                            fun clone(u: Unit6): Unit6 = u
+                        }
+                        """,
+                    "Cloner.kt" to
+                        """
+                        fun cloneAll(units: List<Unit6>, ids: MutableMap<Int, Boolean>) {
+                            val clones = units.map { u -> UnitUtil5.clone(u) }
+                            clones.forEach { c -> ids[c.entityIndex.value] = true }
+                        }
+                        """,
+                ),
+            )
+        assertTrue(
+            !lua.contains("entityIndex.value") && !lua.contains("entityIndex().value"),
+            "value-class read on mapped source-fn results must erase .value:\n$lua",
+        )
+    }
+
+    @Test
     fun `value-class dot-value unwraps through a not-null-asserted member chain`() {
         val lua =
             transpileSource(
