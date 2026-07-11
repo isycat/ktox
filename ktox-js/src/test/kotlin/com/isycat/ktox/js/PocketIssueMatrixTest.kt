@@ -217,7 +217,11 @@ class PocketIssueMatrixTest {
             """
             data class PlayerScore(var wins: Int, var streak: Int)
 
-            class Board(val score: PlayerScore)
+            class Board(val score: PlayerScore) {
+                fun bump() {
+                    score.streak += 1
+                }
+            }
 
             fun f(anything: Any?): Int {
                 @Suppress("UNCHECKED_CAST")
