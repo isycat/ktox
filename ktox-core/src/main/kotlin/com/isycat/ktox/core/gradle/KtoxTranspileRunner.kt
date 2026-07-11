@@ -123,12 +123,6 @@ object KtoxTranspileRunner {
          */
         val preserveOutputs: Set<String> = emptySet(),
         /**
-         * When `true`, output-relative paths are LOWERCASED (Valve's resourcecompiler is
-         * case-sensitive about content paths) — Kotlin sources keep idiomatic PascalCase.
-         * Set by the V8/panorama targets; lua output keeps the source casing.
-         */
-        val lowercaseOutputPaths: Boolean = false,
-        /**
          * Language-specific companion-library detector.  Called with the full set of
          * parsed [KtFile] objects when [copyKtoxLib] is `true`; should return the base
          * names (without extension) of any companion stdlib files that are needed by the
@@ -658,9 +652,7 @@ object KtoxTranspileRunner {
         sourceFile: File,
         params: Params,
     ): String =
-        (
-            KtoxTranspileTask
-                .resolveRelativePath(sourceFile, params.sourceDirs, params.rootNamespace)
-                .removeSuffix(".kt") + ".${params.outputFileExtension}"
-        ).let { if (params.lowercaseOutputPaths) it.lowercase() else it }
+        KtoxTranspileTask
+            .resolveRelativePath(sourceFile, params.sourceDirs, params.rootNamespace)
+            .removeSuffix(".kt") + ".${params.outputFileExtension}"
 }

@@ -55,7 +55,7 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         KtoxTranspileRunner.run(
             p.toRunnerParams(detectCompanionLibs = { parsedFiles ->
                 KotlinToJsTranspiler.detectStdlibLibs(parsedFiles) + extraLibs
-            }).copy(lowercaseOutputPaths = v8),
+            }),
         ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
