@@ -593,9 +593,10 @@ abstract class KtFileTranspiler(
         // without it (e.g. the static stdlib-lib detection) must NOT resolve — their misses would poison
         // the JVM-global classpath caches for the real transpile that follows.
         if (transpilerClassLoader.get() != null) {
-            // Warm the run-wide symbol index BEFORE any lowering/emission so the free-function
-            // inference helpers (KtoxSymbolIndex.current()) never observe a previous run's PSI.
-            KtoxSymbolIndex.forFiles(allFiles)
+            // Pin THIS run's symbol index to the transpiling thread BEFORE any lowering/emission
+            // so the free-function inference helpers (KtoxSymbolIndex.current()) never observe
+            // another (parallel) task's index or a previous run's PSI.
+            KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
             KtoxLoweringPass(resolution).lower(file)
         }
     }

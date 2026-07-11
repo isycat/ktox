@@ -35,28 +35,38 @@ class KtoxSymbolIndex private constructor(
 
     companion object {
         /**
-         * Single-slot identity cache: a transpile run passes the SAME `allFiles` list instance for
-         * every file it processes, so files 2..N hit this slot; the next run (a different list
-         * instance) replaces it, so a long-lived Gradle daemon never accumulates stale PSI.
+         * Identity-keyed cache: a transpile run passes the SAME `allFiles` list instance for
+         * every file it processes, so files 2..N hit their entry. Bounded at TWO entries (one
+         * per concurrently-running transpile task — e.g. a dota addon's :lua and :panorama under
+         * Gradle parallel execution) and cleared beyond that, so a long-lived Gradle daemon
+         * never accumulates stale PSI forests.
          */
-        @Volatile
-        private var lastIndexed: Pair<List<KtFile>, KtoxSymbolIndex>? = null
+        private val indexCache = java.util.IdentityHashMap<List<KtFile>, KtoxSymbolIndex>()
 
+        @Synchronized
         fun forFiles(allFiles: List<KtFile>): KtoxSymbolIndex {
-            lastIndexed?.let { (files, index) -> if (files === allFiles) return index }
+            indexCache[allFiles]?.let { return it }
+            if (indexCache.size >= 2) indexCache.clear()
             val index = build(allFiles)
-            lastIndexed = allFiles to index
+            indexCache[allFiles] = index
             return index
         }
 
         /**
-         * The CURRENT run's index, for the free-function type-inference helpers in
+         * The current THREAD's index, for the free-function type-inference helpers in
          * [KtElementExtensions] that have no [KtoxResolution] in reach (they receive bare PSI).
-         * [KtFileTranspiler.doTranspile] warms the slot with its own `allFiles` before any
-         * lowering/emission runs, so this never observes a previous run's stale PSI mid-file.
-         * Null only for throwaway constructions that never transpile.
+         * [KtFileTranspiler]'s init pins its own `allFiles` index to the transpiling thread
+         * before any lowering/emission runs. A global slot here was NONDETERMINISTIC: two
+         * transpile tasks running in parallel (lua + panorama) alternately overwrote it, so
+         * inference mid-file could consult the OTHER project's index — value-class erasure
+         * flip-flopped between otherwise identical builds. Null only for throwaway
+         * constructions that never transpile.
          */
-        fun current(): KtoxSymbolIndex? = lastIndexed?.second
+        private val currentByThread = ThreadLocal<KtoxSymbolIndex?>()
+
+        fun current(): KtoxSymbolIndex? = currentByThread.get()
+
+        internal fun pinToThread(index: KtoxSymbolIndex) = currentByThread.set(index)
 
         private fun build(allFiles: List<KtFile>): KtoxSymbolIndex {
             val short = HashMap<String, MutableList<KtNamedDeclaration>>()
