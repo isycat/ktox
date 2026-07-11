@@ -86,7 +86,11 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                                 symbolIndex,
                                 allParsedList,
                             )
-                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                        // V8 (panorama) output paths are LOWERCASED: Valve's resourcecompiler
+                        // is case-sensitive about content paths, and forcing lowercase at
+                        // emission frees the Kotlin SOURCE files to use idiomatic PascalCase.
+                        val jsRelative = (relativePath.removeSuffix(".kt") + ".js")
+                            .let { if (p.useV8Target.getOrElse(false)) it.lowercase() else it }
                         val outFile = File(outDir, jsRelative)
                         if (result.content.isNotBlank()) {
                             outFile.parentFile?.mkdirs()
