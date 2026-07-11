@@ -90,13 +90,18 @@ end
 -- chain once per cycle edge so include-time hazards stay findable without rejecting valid
 -- Kotlin.
 local _ktox_require_stack = {}
+local _ktox_cycle_warned = {}
 function ktox_require(path)
     local state = _ktox_required[path]
     if state == true then return end
     if state == "loading" then
-        print("[ktox] circular require of '" .. path .. "' (chain: "
-            .. table.concat(_ktox_require_stack, " -> ") .. " -> " .. path
-            .. "); continuing half-loaded — its symbols resolve nil until its body completes")
+        -- Valid Kotlin: symbols resolve through globals at call time, so continuing
+        -- half-loaded is safe (see the note above). One short line per module, once —
+        -- the full chain would print dozens of long lines in every VM at boot.
+        if not _ktox_cycle_warned[path] then
+            _ktox_cycle_warned[path] = true
+            print("[ktox] circular require: " .. path .. " (continuing half-loaded)")
+        end
         return
     end
     _ktox_required[path] = "loading"
