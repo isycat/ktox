@@ -481,7 +481,9 @@ class JsExpressionTranspiler(
         if (init != null) {
             writer.line("$keyword $name = ${asExpression(init, context)};")
         } else {
-            writer.line("$keyword $name;")
+            // A deferred `val x: T` (assigned later in each branch) has no JS `const` form —
+            // `const x;` is a SyntaxError (const requires an initializer). KTOX-ISSUES #24.
+            writer.line("let $name;")
         }
     }
 

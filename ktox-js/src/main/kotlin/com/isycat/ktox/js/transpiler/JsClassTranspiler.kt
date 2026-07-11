@@ -51,7 +51,12 @@ object JsClassTranspiler : KtClassTranspiler {
                 .firstOrNull()
                 ?.valueArgumentList
                 ?.arguments
-                ?.joinToString(", ") { it.text }
+                // Transpiled like any expression — raw Kotlin text leaked `!!`, suffixed
+                // literals and Kotlin-only call syntax into the emitted super(...)
+                // (KTOX-ISSUES #24).
+                ?.joinToString(", ") { arg ->
+                    arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
+                }
                 ?: ""
 
         val classHeader = if (superClass != null) "class $name extends $superClass" else "class $name"
@@ -77,9 +82,9 @@ object JsClassTranspiler : KtClassTranspiler {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
-                    // Known limitation (docs/known-limitations.md): raw Kotlin default text; a
-                    // non-JS-literal default emits an undefined reference.
-                    val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                    // Transpiled like any expression — raw Kotlin text leaked suffixed literals
+                    // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
+                    val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                     "$pName$default"
                 }
             writer.beginBlock("constructor($paramList)")

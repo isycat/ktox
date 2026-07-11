@@ -1993,12 +1993,56 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 }
             }
 
+            // A tail `if`/`when` whose branches END in statements (or an `if` with no `else` —
+            // Unit-typed in Kotlin) is itself a STATEMENT: return-wrapping it emits an and/or
+            // chain containing raw assignments — invalid lua (KTOX-ISSUES #24).
+            is KtIfExpression, is KtWhenExpression -> {
+                if (!tailProducesValue(expression)) {
+                    transpile(expression, context)
+                    return
+                }
+            }
+
             else -> {
                 Unit
             }
         }
         transpileImplicitReturnValueExpression(expression, context)
     }
+
+    /**
+     * Whether [expression] can stand in VALUE position as a block's tail. Statement shapes
+     * (assignments, declarations, loops, jumps) cannot; an `if` needs an `else` and every branch
+     * tail must itself produce a value; a `when` is a value unless some branch tail is a clear
+     * statement shape (a missing `else` is NOT a signal — an enum/sealed-exhaustive `when` is a
+     * legal value without one, and PSI alone cannot check exhaustiveness).
+     */
+    private fun tailProducesValue(expression: KtExpression?): Boolean =
+        when (expression) {
+            null -> false
+            is KtProperty, is KtDestructuringDeclaration,
+            is KtWhileExpression, is KtDoWhileExpression, is KtForExpression,
+            is KtBreakExpression, is KtContinueExpression,
+            -> false
+            is KtBlockExpression -> tailProducesValue(expression.statements.lastOrNull())
+            is KtIfExpression ->
+                expression.`else` != null &&
+                    tailProducesValue(expression.then) &&
+                    tailProducesValue(expression.`else`)
+            is KtWhenExpression -> expression.entries.all { tailProducesValue(it.expression) }
+            is KtBinaryExpression ->
+                expression.operationToken !in
+                    setOf(
+                        org.jetbrains.kotlin.lexer.KtTokens.EQ,
+                        org.jetbrains.kotlin.lexer.KtTokens.PLUSEQ,
+                        org.jetbrains.kotlin.lexer.KtTokens.MINUSEQ,
+                        org.jetbrains.kotlin.lexer.KtTokens.MULTEQ,
+                        org.jetbrains.kotlin.lexer.KtTokens.DIVEQ,
+                        org.jetbrains.kotlin.lexer.KtTokens.PERCEQ,
+                    )
+            // `return`/`throw` are Nothing-typed: legal in a value branch (`if (c) 1 else throw e`).
+            else -> true
+        }
 
     /**
      * Transpiles a value-producing expression as an implicit return.

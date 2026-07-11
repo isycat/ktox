@@ -56,7 +56,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         if (ownerClass != null || isInCompanion || isInObject) {
             // Inside a class or object literal: emit as method shorthand (no `function` keyword).
             // Companion object members get `static`; object-literal members get a trailing `,`.
-            val params = buildParamList(element, fileTranspiler, isExtension = false)
+            val params = buildParamList(element, bodyExpr, bodyCtx, isExtension = false)
             val staticKw = if (isInCompanion) "static " else ""
             if (element.bodyExpression is KtBlockExpression || element.bodyExpression != null) {
                 writer.beginBlock("${staticKw}$name($params)")
@@ -82,7 +82,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
                 } else {
                     name
                 }
-            val params = buildParamList(element, fileTranspiler, isExtension = receiverTypeRef != null)
+            val params = buildParamList(element, bodyExpr, bodyCtx, isExtension = receiverTypeRef != null)
             if (element.bodyExpression is KtBlockExpression || element.bodyExpression != null) {
                 writer.beginBlock("function $jsName($params)")
                 val body = element.bodyExpression
@@ -99,15 +99,16 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
 
     private fun buildParamList(
         func: KtNamedFunction,
-        fileTranspiler: JsFileTranspiler,
+        expr: JsExpressionTranspiler,
+        context: TranspilerContext,
         isExtension: Boolean,
     ): String {
         val params =
             func.valueParameters.joinToString(", ") { param ->
                 val name = param.name ?: "_"
-                // Known limitation (docs/known-limitations.md): this is the raw Kotlin default text, so
-                // a non-JS-literal default (e.g. `listOf(1, 2)`) emits an undefined reference.
-                val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                // Transpiled like any expression — raw Kotlin text leaked suffixed literals
+                // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
+                val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                 "$name$default"
             }
         return if (isExtension) {
