@@ -222,6 +222,7 @@ class PocketIssueMatrixTest {
             fun f(anything: Any?): Int {
                 @Suppress("UNCHECKED_CAST")
                 val p = anything as Board
+                p.score.streak += 1
                 return p.score.streak
             }
             """.trimIndent(),

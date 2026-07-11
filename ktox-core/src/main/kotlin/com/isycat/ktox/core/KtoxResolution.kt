@@ -835,8 +835,32 @@ class KtoxResolution(
     ): PropertyAccessInfo {
         val receiverFqn = getReceiverFqn(receiverExpr, ownerClass)
         val resolved = resolveSymbolForReceiver(propName, receiverFqn)
+        // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
+        // classpath accessor rename — a guess. When SOME source class declares this name as
+        // a PLAIN property (no annotations, no accessor bodies), the guess is wrong more
+        // often than right: `score.streak` on the shared PlayerScore wire class converted
+        // to `GetStreak` reads AND writes while the object's real key stayed `streak`
+        // (pocket2 KTOX-ISSUES #49). Engine-only names (no source declaration) keep the
+        // classpath rename.
+        if (receiverFqn == null && resolved == null && sourceDeclaresPlainProperty(propName)) {
+            return PropertyAccessInfo(propName, false)
+        }
         return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, file)
     }
+
+    /** Whether any SOURCE class declares [propName] as a plain property — an unannotated
+     * body property without accessor bodies, or an unannotated `val`/`var` ctor parameter. */
+    private fun sourceDeclaresPlainProperty(propName: String): Boolean =
+        resolveSymbols(propName).any { decl ->
+            val unannotated = decl.annotationEntries.none { it.shortName?.asString() == "NativeName" }
+            when (decl) {
+                is KtProperty ->
+                    unannotated && decl.getter == null && decl.setter == null &&
+                        decl.receiverTypeReference == null
+                is org.jetbrains.kotlin.psi.KtParameter -> unannotated && decl.hasValOrVar()
+                else -> false
+            }
+        }
 
     private fun isNumericSimpleName(simple: String): Boolean =
         simple in setOf("Int", "Long", "Short", "Byte", "Double", "Float", "Number")
