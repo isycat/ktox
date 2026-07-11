@@ -133,4 +133,66 @@ class JsCollectionOpsTest {
         assertContains(js, ".sort((a, b) =>")
         assertFalse(js.contains(".sort()"), "sorted() must supply a comparator:\n$js")
     }
+    // -------------------------------------------------------------------------
+    // Container-shape-sensitive mutators (KTOX-ISSUES #54): JS Set/Map are real
+    // Set/Map objects, so Array lowerings are TypeErrors or silent no-ops on them.
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `remove on MutableMap emits delete, not splice`() {
+        val js = transpileSource(
+            """
+            fun f(m: MutableMap<String, Int>) {
+                m.remove("a")
+            }
+            """.trimIndent()
+        )
+        assertContains(js, """m.delete("a")""")
+        assertFalse(js.contains(".splice("), "map remove must not use the Array splice lowering:\n$js")
+    }
+
+    @Test
+    fun `clear on MutableMap emits Map clear, not length assignment`() {
+        val js = transpileSource(
+            """
+            fun f(m: MutableMap<String, Int>) {
+                m.clear()
+            }
+            """.trimIndent()
+        )
+        assertContains(js, "m.clear()")
+        assertFalse(js.contains("m.length = 0"), "map clear must not zero .length:\n$js")
+    }
+
+    @Test
+    fun `size on MutableMap emits dot-size, not dot-length`() {
+        val js = transpileSource("fun f(m: MutableMap<String, Int>) = m.size")
+        assertContains(js, "m.size")
+        assertFalse(js.contains("m.length"), "map size must read .size:\n$js")
+    }
+
+    @Test
+    fun `add on MutableSet emits Set add, not push`() {
+        val js = transpileSource(
+            """
+            fun f(s: MutableSet<String>) {
+                s.add("a")
+            }
+            """.trimIndent()
+        )
+        assertContains(js, """s.add("a")""")
+        assertFalse(js.contains(".push("), "set add must not use the Array push lowering:\n$js")
+    }
+
+    @Test
+    fun `remove on MutableList keeps the splice lowering`() {
+        val js = transpileSource(
+            """
+            fun f(xs: MutableList<String>) {
+                xs.remove("a")
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".splice(")
+    }
 }

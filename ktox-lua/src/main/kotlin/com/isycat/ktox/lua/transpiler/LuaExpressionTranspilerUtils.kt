@@ -6,6 +6,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
 
@@ -82,13 +83,21 @@ fun entriesReceiverBase(receiverExpr: KtExpression?): KtExpression? =
 
 /**
  * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
- * must not append duplicates, but the plain array-backed `ktox_add` would. All other names (and
+ * must not append duplicates, but the plain array-backed `ktox_add` would — and `remove` on a
+ * Map-typed receiver to the KEYED helper (`ktox_removeKey`): the array-backed `ktox_remove`
+ * scans `#t` for an equal VALUE, which on a hash-part map is a silent no-op (pocket2
+ * KTOX-ISSUES #54 — `MutableMap.remove(key)` never removed anything). All other names (and
  * unresolvable receivers, which keep list behaviour) pass through unchanged.
  */
 fun setAwareHelperName(
     funcName: String,
     receiver: org.jetbrains.kotlin.psi.KtExpression?,
-): String = if (funcName == "add" && receiver?.resolvesToSetType() == true) "addUnique" else funcName
+): String =
+    when {
+        funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
+        funcName == "remove" && receiver?.resolvesToMapType() == true -> "removeKey"
+        else -> funcName
+    }
 
 /**
  * The NEAREST enclosing try-body block this element sits in — crossing no function/lambda

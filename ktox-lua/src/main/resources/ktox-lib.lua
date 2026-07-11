@@ -66,19 +66,25 @@ function ktox_exception_wrap(err)
 end
 
 -- Tracks module load state: "loading" while the module body runs, true when done. A require
--- RE-ENTERING a module that is still loading is a CYCLE: the second entry used to silently
--- return nil, so include-time consumers saw half-defined globals (a `class Sub : Base` with a
--- nil Base, config vals iterating missing data) — fail loudly with the chain instead
--- (KTOX-ISSUES #30). Break cycles by resolving one direction at CALL time, not load time.
+-- RE-ENTERING a module that is still loading is a CYCLE. Valid Kotlin allows mutually-
+-- referencing files (on the JVM a partially-initialized class IS observable during circular
+-- static init, not an error), and emissions resolve cross-file symbols through GLOBALS at
+-- call time — so the second entry safely CONTINUES with the module half-loaded, CommonJS-
+-- style. The residual hazard is an INCLUDE-TIME read of a half-loaded module (extending its
+-- class, iterating its config val): a re-entry used to silently return nil and make those
+-- invisible (KTOX-ISSUES #30), then hard-errored on every cycle, which also rejected the
+-- harmless call-time-resolved majority (KTOX-ISSUES #53). Now the diagnostic prints the
+-- chain once per cycle edge so include-time hazards stay findable without rejecting valid
+-- Kotlin.
 local _ktox_require_stack = {}
 function ktox_require(path)
     local state = _ktox_required[path]
     if state == true then return end
     if state == "loading" then
-        error("ktox_require: CIRCULAR require of '" .. path .. "' (chain: "
+        print("[ktox] circular require of '" .. path .. "' (chain: "
             .. table.concat(_ktox_require_stack, " -> ") .. " -> " .. path
-            .. "). The second entry would see a half-loaded module; break the cycle by"
-            .. " resolving one direction at call time instead of load time.", 2)
+            .. "); continuing half-loaded — its symbols resolve nil until its body completes")
+        return
     end
     _ktox_required[path] = "loading"
     table.insert(_ktox_require_stack, path)
@@ -365,9 +371,20 @@ function ktox_removeAt(t, index)
     return table.remove(t, index + 1)
 end
 
--- clear: empties the list in place, preserving the table reference.
+-- removeKey: Kotlin MutableMap.remove(key) — deletes BY KEY and returns the previous value
+-- (or nil). The array-backed ktox_remove scans for an equal VALUE and silently no-ops on a
+-- hash-part map (KTOX-ISSUES #54); map-typed receivers route here instead.
+function ktox_removeKey(t, key)
+    local prev = t[key]
+    t[key] = nil
+    return prev
+end
+
+-- clear: empties the container in place, preserving the table reference. Wipes EVERY key
+-- (pairs), not just the array part: MutableMap.clear routes here too, and `#t`-based
+-- clearing left a map's hash part fully populated (KTOX-ISSUES #54).
 function ktox_clear(t)
-    for i = #t, 1, -1 do t[i] = nil end
+    for k in pairs(t) do t[k] = nil end
 end
 
 -- -------------------------------------------------------------------------

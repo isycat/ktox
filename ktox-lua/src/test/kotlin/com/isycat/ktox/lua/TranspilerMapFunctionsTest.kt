@@ -526,4 +526,61 @@ class TranspilerMapFunctionsTest {
         )
         assertContains(lua, """ktox_minus(m, "alice")""")
     }
+    // -------------------------------------------------------------------------
+    // Keyed mutators on map (KTOX-ISSUES #54)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `remove on MutableMap-typed parameter emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            fun test(m: MutableMap<String, Int>) {
+                m.remove("alice")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_removeKey(m, "alice")""")
+        assertFalse(lua.contains("""ktox_remove(m,"""), "map remove must NOT use the value-scan helper")
+    }
+
+    @Test
+    fun `remove on mutableMapOf-initialized local emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val m = mutableMapOf("a" to 1)
+                m.remove("a")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_removeKey(m, "a")""")
+    }
+
+    @Test
+    fun `remove on MutableList keeps the value-scan helper`() {
+        val lua = transpileSource(
+            """
+            fun test(xs: MutableList<String>) {
+                xs.remove("alice")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_remove(xs, "alice")""")
+    }
+    @Test
+    fun `remove on mutableMapOf-initialized class property emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            class Timers {
+                private val timers = mutableMapOf<String, Int>()
+
+                fun kill(name: String) {
+                    timers.remove(name)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_removeKey(")
+        assertFalse(lua.contains("ktox_remove(self"), "map remove must NOT use the value-scan helper")
+    }
 }

@@ -1496,7 +1496,44 @@ fun KtExpression.resolvesToSetType(): Boolean {
             if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in SET_CONVERSION_NAMES) return true
         is KtNameReferenceExpression -> {
             val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
-            return type.substringBefore('<').trim() in SET_TYPE_BASES
+            val base = type.substringBefore('<').trim()
+            // resolveTypeFromProperty reports a factory-initialized property's "type" as the
+            // callee name (`val s = mutableSetOf()` → "mutableSetOf"), so accept those too.
+            return base in SET_TYPE_BASES || base in SET_FACTORY_NAMES
+        }
+    }
+    return false
+}
+
+private val MAP_FACTORY_NAMES =
+    setOf("mapOf", "mutableMapOf", "hashMapOf", "linkedMapOf", "sortedMapOf", "emptyMap")
+
+/** `.toX()` conversions that produce a Map. */
+private val MAP_CONVERSION_NAMES = setOf("toMap", "toMutableMap", "toSortedMap", "associate", "associateBy", "associateWith", "groupBy")
+
+/** Type-name bases (the part before any `<...>`) that denote a Map. */
+private val MAP_TYPE_BASES =
+    setOf("Map", "MutableMap", "HashMap", "LinkedHashMap", "SortedMap", "TreeMap")
+
+/**
+ * Whether [this] expression is statically known to be a Kotlin **Map**. Language backends use this
+ * to lower keyed mutators to map semantics — `m.remove(key)` must delete BY KEY, not scan the
+ * list representation for an equal VALUE (the array-backed `remove` silently no-ops on a map).
+ * Same three shapes as [resolvesToSetType]; conservative: false when the type is unknown, so an
+ * unresolvable receiver keeps the default list behaviour.
+ */
+fun KtExpression.resolvesToMapType(): Boolean {
+    when (val e = stripNotNullAssertions(this)) {
+        is KtCallExpression ->
+            if (e.calleeExpression?.text in MAP_FACTORY_NAMES) return true
+        is KtDotQualifiedExpression ->
+            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in MAP_CONVERSION_NAMES) return true
+        is KtNameReferenceExpression -> {
+            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
+            val base = type.substringBefore('<').trim()
+            // resolveTypeFromProperty reports a factory-initialized property's "type" as the
+            // callee name (`val m = mutableMapOf()` → "mutableMapOf"), so accept those too.
+            return base in MAP_TYPE_BASES || base in MAP_FACTORY_NAMES
         }
     }
     return false

@@ -21,6 +21,7 @@ import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
@@ -46,6 +47,7 @@ import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
@@ -1302,15 +1304,22 @@ class JsExpressionTranspiler(
             // the list must survive (KTOX-ISSUES #41: `regularArgs` filtered ALL lambdas out and
             // only the trailing one was re-appended, so mid-list callbacks silently vanished and
             // every later argument misbound). A trailing-syntax lambda block still comes last.
+            // CRUCIAL: PSI `valueArguments` CONCATENATES the parenthesized list with the
+            // trailing-syntax lambda arguments (KtLambdaArgument IS-A KtValueArgument), so the
+            // trailing block must be excluded here or it renders TWICE — in place AND re-appended
+            // below (pocket2 KTOX-ISSUES #52: `p.SetPanelEvent("x") { … }` emitted
+            // `SetPanelEvent("x", fn, fn)` and the engine rejected the arity).
             val positional =
-                call.valueArguments.joinToString(", ") { arg ->
-                    val argExpr = arg.getArgumentExpression()
-                    if (argExpr is KtLambdaExpression) {
-                        transpileLambda(argExpr, context)
-                    } else {
-                        argExpr?.let { asExpression(it, context) } ?: "undefined"
+                call.valueArguments
+                    .filterNot { it is KtLambdaArgument }
+                    .joinToString(", ") { arg ->
+                        val argExpr = arg.getArgumentExpression()
+                        if (argExpr is KtLambdaExpression) {
+                            transpileLambda(argExpr, context)
+                        } else {
+                            argExpr?.let { asExpression(it, context) } ?: "undefined"
+                        }
                     }
-                }
             val callArgs =
                 if (call.lambdaArguments.isNotEmpty()) {
                     val lambda = lambdaStr(implicitReturn = true)
@@ -1509,8 +1518,17 @@ class JsExpressionTranspiler(
                 "$receiver.indexOf($args)"
             }
 
+            // In-place mutators are container-shape-sensitive: a JS Set/Map is a real Set/Map
+            // (not an Array), so the Array lowerings are TypeErrors or silent no-ops on them
+            // (`set.push` undefined, `map.remove-by-splice` never fires, `map.length = 0`
+            // leaves every entry — pocket2 KTOX-ISSUES #54). Resolution is conservative:
+            // an unresolvable receiver keeps the Array lowering.
             "add" -> {
-                writer.line("$receiver.push($args);")
+                if (receiverExpr?.resolvesToSetType() == true) {
+                    writer.line("$receiver.add($args);")
+                } else {
+                    writer.line("$receiver.push($args);")
+                }
                 ""
             }
 
@@ -1520,18 +1538,30 @@ class JsExpressionTranspiler(
             }
 
             "remove" -> {
-                writer.line("const __idx = $receiver.indexOf($args);")
-                writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
-                ""
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    "$receiver.delete($args)"
+                } else {
+                    writer.line("const __idx = $receiver.indexOf($args);")
+                    writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
+                    ""
+                }
             }
 
             "clear" -> {
-                writer.line("$receiver.length = 0;")
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    writer.line("$receiver.clear();")
+                } else {
+                    writer.line("$receiver.length = 0;")
+                }
                 ""
             }
 
             "size" -> {
-                "$receiver.length"
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    "$receiver.size"
+                } else {
+                    "$receiver.length"
+                }
             }
 
             // Map operations
