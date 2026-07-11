@@ -130,7 +130,9 @@ object PanoramaScriptInjector {
 
         val existing = SCRIPTS_BLOCK.find(xml)
         if (existing != null) {
-            return xml.replaceRange(existing.range, scriptsBlock.trimStart())
+            // The match consumes the block's leading indentation, so the replacement must carry
+            // its own — trimming here would deindent the block on every re-injection.
+            return xml.replaceRange(existing.range, scriptsBlock)
         }
 
         val rootOpen = ROOT_OPEN.find(xml) ?: return xml

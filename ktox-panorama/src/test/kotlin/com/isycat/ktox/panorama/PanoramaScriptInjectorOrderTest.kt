@@ -51,6 +51,17 @@ class PanoramaScriptInjectorOrderTest {
     }
 
     @Test
+    fun `re-injection is byte-identical, keeping the block's indentation`() {
+        File(tempDir, "app.js").writeText("function main() {}\n")
+        val block = PanoramaScriptInjector.scriptsBlock(tempDir)
+
+        val once = PanoramaScriptInjector.injectInto("<root>\n    <Panel />\n</root>\n", block)
+        val twice = PanoramaScriptInjector.injectInto(once, block)
+        assertTrue(once.contains("    <scripts>"), "block stays indented:\n$once")
+        assertTrue(once == twice, "second injection must change nothing:\nfirst:\n$once\nsecond:\n$twice")
+    }
+
+    @Test
     fun `an extends cycle degrades to seed order without hanging`() {
         File(tempDir, "a.js").writeText("class A extends B {\n}\n")
         File(tempDir, "b.js").writeText("class B extends A {\n}\n")
