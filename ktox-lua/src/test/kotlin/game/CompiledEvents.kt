@@ -1,9 +1,15 @@
+@file:KtoxLibrarySource(language = Lua::class)
+
 package game
+
+import com.isycat.ktox.annotations.KtoxLibrarySource
+import com.isycat.ktox.lua.Lua
 
 /**
  * Classpath fixtures for GENERIC event-API binding (pocket2 KTOX-ISSUES #44, jar parity):
  * compiled like a Maven-distributed typings jar, so the callee's generic signature
- * (`CompiledEventKey<T>` / `(T) -> Unit`) is only visible through reflection.
+ * (`CompiledEventKey<T>` / `(T) -> Unit`) is only visible through reflection. The
+ * `@KtoxLibrarySource` marker is what admits the file's extensions into call-site routing.
  */
 class CompiledEventKey<T>(
     val name: String,

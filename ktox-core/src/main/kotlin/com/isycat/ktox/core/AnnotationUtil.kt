@@ -1827,6 +1827,19 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
         for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            // ONLY @KtoxLibrarySource facades route: they are the jars that bundle transpiled
+            // output defining the emitted names. Without this gate, stdlib extensions
+            // (kotlin.math `Double.roundToInt` + `Float.roundToInt`) entered the map, shadowed
+            // the language's own stdlib mappings, and made every un-inferable receiver a
+            // false ambiguity rejection.
+            val isLibrarySource =
+                runCatching {
+                    candidate.annotations.any {
+                        it.annotationClass.java.name
+                            .startsWith("com.isycat.ktox.annotations.$KTOX_LIBRARY_SOURCE")
+                    }
+                }.getOrDefault(false)
+            if (!isLibrarySource) continue
             val metadata = candidate.getAnnotation(Metadata::class.java) ?: continue
             if (metadata.kind != 2 && metadata.kind != 5) continue
             runCatching {
