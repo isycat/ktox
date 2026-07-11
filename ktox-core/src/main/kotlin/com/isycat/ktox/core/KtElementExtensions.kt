@@ -1526,8 +1526,13 @@ private fun collectionConstructorType(name: String): String? =
 private fun inferTypeFromArrayAccessInitializer(prop: KtProperty): String? {
     val access = stripNotNullAssertions(prop.initializer) as? KtArrayAccessExpression ?: return null
     val arrayRef = access.arrayExpression as? KtNameReferenceExpression ?: return null
-    val collectionProp = findDeclaringProperty(arrayRef, arrayRef.getReferencedName()) ?: return null
-    return collectionPropertyElementType(collectionProp)
+    findDeclaringProperty(arrayRef, arrayRef.getReferencedName())
+        ?.let(::collectionPropertyElementType)
+        ?.let { return it }
+    // The indexed collection may itself be a typed PARAMETER or a chain-initialized local
+    // (`val unit = sortedUnits[i]` where `sortedUnits = units.sortedByDescending { … }`) —
+    // the full element resolver covers both (pocket2 KTOX-ISSUES #44).
+    return inferReceiverElementType(arrayRef, arrayRef)
 }
 
 /** The nearest `val`/`var` named [name] visible from [context] — enclosing block, class member, or top-level. */

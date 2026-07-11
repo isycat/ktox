@@ -195,6 +195,14 @@ class ValueClassChainTest {
                         val sorted = units.sortedByDescending { it.hashCode() }
                         sorted.forEach { u -> dist[u.entityIndex.value] = 0 }
                     }
+
+                    fun remainder(units: List<Unit7>, dist: MutableMap<Int, Int>, n: Int) {
+                        val sorted = units.sortedByDescending { it.hashCode() }
+                        for (i in 0 until n) {
+                            val unit = sorted[i]
+                            dist[unit.entityIndex.value] = 1
+                        }
+                    }
                 }
                 """,
             )
