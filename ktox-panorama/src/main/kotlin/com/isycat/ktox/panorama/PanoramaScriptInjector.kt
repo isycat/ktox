@@ -43,9 +43,12 @@ object PanoramaScriptInjector {
     }
 
     /**
-     * Builds the `<scripts>` block listing every `.js` under [scriptsRoot]. Stable, deterministic
-     * order: the runtime + library helpers first (purely conventional — nothing runs at include
-     * time), then the rest sorted. Returns `""` when there are no scripts.
+     * Builds the `<scripts>` block listing every `.js` under [scriptsRoot]. Include-time
+     * ordering is REAL: emitted `class X extends Y` runs at include, so a base class sorting
+     * after its subclass is a ReferenceError (KTOX-ISSUES #28). Scripts order by the
+     * extends-DEPENDENCY graph (a file's base-class files include first); everything
+     * unconstrained keeps the deterministic runtime-helpers-first + name order. Returns `""`
+     * when there are no scripts.
      */
     fun scriptsBlock(scriptsRoot: File): String {
         if (!scriptsRoot.exists()) return ""
@@ -58,13 +61,50 @@ object PanoramaScriptInjector {
         if (rel.isEmpty()) return ""
 
         val priority = listOf("ktox_panorama.js", "PanoramaPanel.js")
-        val ordered =
+        val seedOrder =
             rel.sortedWith(
                 compareBy(
                     { f -> priority.indexOf(f.substringAfterLast('/')).let { if (it == -1) priority.size else it } },
                     { f -> f },
                 ),
             )
+
+        // extends-graph: which file DECLARES each class, and which classes each file extends.
+        val classRegex = Regex("""\bclass\s+([A-Za-z_$][\w$]*)""")
+        val extendsRegex = Regex("""\bclass\s+[A-Za-z_$][\w$]*\s+extends\s+([A-Za-z_$][\w$]*)""")
+        val declaredIn = HashMap<String, String>()
+        val extendedClasses = HashMap<String, Set<String>>()
+        for (path in seedOrder) {
+            val text = File(scriptsRoot, path).readText()
+            classRegex.findAll(text).forEach { declaredIn.putIfAbsent(it.groupValues[1], path) }
+            extendedClasses[path] = extendsRegex.findAll(text).map { it.groupValues[1] }.toSet()
+        }
+        val seedIndex = seedOrder.withIndex().associate { (i, f) -> f to i }
+        val dependsOn =
+            seedOrder.associateWith { file ->
+                extendedClasses[file]
+                    .orEmpty()
+                    .mapNotNull { declaredIn[it] }
+                    .filter { it != file }
+                    .sortedBy { seedIndex[it] }
+            }
+
+        // Depth-first in seed order, dependencies first: bases always precede their subclasses,
+        // unconstrained files keep the seed order, and a (pathological) cycle degrades to the
+        // seed order instead of hanging.
+        val ordered = ArrayList<String>(seedOrder.size)
+        val placed = HashSet<String>()
+        fun place(
+            file: String,
+            visiting: MutableSet<String>,
+        ) {
+            if (file in placed || !visiting.add(file)) return
+            dependsOn[file]?.forEach { place(it, visiting) }
+            visiting.remove(file)
+            placed.add(file)
+            ordered.add(file)
+        }
+        for (file in seedOrder) place(file, mutableSetOf())
 
         return buildString {
             append("    <scripts>\n")
