@@ -604,6 +604,216 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 57 - classpath extern accessors on a typed receiver emit engine calls`() {
+        // pocket2 live-game shape: `unit` is typed as a CLASSPATH extern (BaseNPC on the test
+        // classpath, @get:NativeName accessors), and NO source file declares the accessed names.
+        // Reads must emit engine method CALLS, writes must resolve the SETTER name — a classpath
+        // MOCK declaration must never pass the "plain source property" tests (its annotations
+        // live in the compiled class, so its PSI is unannotated).
+        val lua = transpileSource(
+            """
+            external fun getHero(): BaseNPC
+
+            fun main() {
+                val unit = getHero()
+                if (unit.isAlive) {
+                    unit.health = 0
+                }
+            }
+            """,
+        )
+        assertContains(lua, "unit:IsAlive()", message = "#57: extern getter read must emit an engine call:\n$lua")
+        assertContains(lua, "unit:SetHealth(0)", message = "#57: extern setter write must resolve the SETTER name:\n$lua")
+        assertFalse(
+            lua.contains("unit.IsAlive") || lua.contains("unit.GetHealth"),
+            "#57: extern accessor emitted as a field access:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 57 - unrelated plain source property does not hijack a typed extern accessor`() {
+        // pocket2 `ability.level = 1` shape: pocket source declares plain `level` ctor vals on
+        // unrelated classes; the receiver's type is the classpath extern. The unrelated source
+        // property must not force a plain field write.
+        val lua = transpileTwo(
+            "Bench.kt" to
+                """
+                data class BenchRow(val health: Int, val isAlive: Boolean)
+                """,
+            "Test.kt" to
+                """
+                external fun getHero(): BaseNPC
+
+                fun main() {
+                    val unit = getHero()
+                    unit.health = 1
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "unit:SetHealth(1)",
+            message = "#57: unrelated plain source property hijacked the typed extern setter:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 57 - contract-narrowed source interface resolves inherited engine accessors`() {
+        // The full pocket2 GameMode shape: a CBaseEntity-ish handle narrowed by a CONTRACT
+        // helper to a SOURCE interface that refines a CLASSPATH extern; the accessed member
+        // lives on the classpath supertype, and an unrelated source class declares a plain
+        // property with the same name. Only the K1 oracle can see the narrowing, and the
+        // member must resolve on the classpath supertype ROOT — never the unrelated source
+        // property, never a plain field write.
+        val lua = transpileTwo(
+            "Bench.kt" to
+                """
+                data class BenchRow(val health: Int)
+                """,
+            "Test.kt" to
+                """
+                import kotlin.contracts.ExperimentalContracts
+                import kotlin.contracts.contract
+
+                interface PocketNPC : BaseNPC
+
+                external fun getHero(): BaseNPC?
+
+                @OptIn(ExperimentalContracts::class)
+                fun isPocket(e: Any?): Boolean {
+                    contract { returns(true) implies (e is PocketNPC) }
+                    return e != null
+                }
+
+                fun main() {
+                    val unit = getHero()
+                    if (!isPocket(unit)) {
+                        return
+                    }
+                    if (unit.isAlive) {
+                        unit.health = 1
+                    }
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "unit:SetHealth(1)",
+            message = "#57: inherited engine setter must resolve through the source interface:\n$lua",
+        )
+        assertContains(
+            lua,
+            "unit:IsAlive()",
+            message = "#57: inherited engine getter must resolve through the source interface:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 58 - bare companion function calls qualify with the class table`() {
+        // pocket2 BoardLocations shape: an instance method and a companion function both call
+        // sibling companion functions BARE. Companion functions are emitted on the class table
+        // (`Board.fn`), so an unqualified emission is a nil global at runtime.
+        val lua = transpileSource(
+            """
+            class Board(val id: Int) {
+                fun findWithin(name: String): Int = consensusMatch(name, id)
+
+                companion object {
+                    private fun near(a: Int, b: Int): Boolean = a == b
+
+                    private fun consensusMatch(name: String, root: Int): Int {
+                        if (near(root, 0)) {
+                            return 0
+                        }
+                        return name.length + allRoots()
+                    }
+
+                    private fun allRoots(): Int = 3
+                }
+            }
+            """,
+        )
+        assertContains(lua, "Board.consensusMatch(name, self.id)", message = "#58: instance→companion call unqualified:\n$lua")
+        assertContains(lua, "Board.near(root, 0)", message = "#58: companion→companion call unqualified:\n$lua")
+        assertContains(lua, "Board.allRoots()", message = "#58: companion→companion call unqualified:\n$lua")
+    }
+
+    @Test
+    fun `issue 58 - locals and instance members still win over a same-named companion function`() {
+        val lua = transpileSource(
+            """
+            class Board(val id: Int) {
+                fun ping(): Int = 1
+
+                fun viaMember(): Int = ping()
+
+                fun viaLocal(): Int {
+                    fun near(a: Int): Int = a
+                    return near(2)
+                }
+
+                companion object {
+                    fun ping(): Int = 0
+
+                    fun near(a: Int): Int = 0
+                }
+            }
+            """,
+        )
+        assertContains(lua, "self:ping()", message = "#58: own instance member must win over the companion:\n$lua")
+        assertFalse(
+            lua.contains("Board.near(2)"),
+            "#58: local fun must shadow the companion member:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 59 - uninitialized class val assigned in init emits no dead stub accessor`() {
+        val lua = transpileSource(
+            """
+            class Spot(val id: Int) {
+                val target: Int
+                var label: String
+
+                init {
+                    target = id + 1
+                    label = "spot"
+                }
+            }
+            """,
+        )
+        assertFalse(
+            lua.contains("function Spot:getTarget() end") || lua.contains("function Spot:setLabel"),
+            "#59: plain init-assigned property emitted a dead stub accessor:\n$lua",
+        )
+        assertContains(lua, "self.target = self.id + 1", message = "#59: init assignment must be a plain field write:\n$lua")
+    }
+
+    @Test
+    fun `issue 60 - elvis with a side-effecting RHS evaluates lazily`() {
+        // `x ?: error("missing")` — lua evaluates call arguments EAGERLY, so plain
+        // `ktox_elvis(x, error(...))` threw ALWAYS, even when x was present (pocket2:
+        // every BoardLocations construction died on a fail-fast that should never fire).
+        val lua = transpileSource(
+            """
+            external fun probe(): String?
+
+            fun need(): String = probe() ?: error("missing probe")
+
+            fun pick(fallback: () -> String): String = probe() ?: fallback()
+
+            fun cheap(v: String?): String = v ?: "default"
+            """,
+        )
+        assertContains(lua, "ktox_elvis_lazy", message = "#60: side-effecting elvis RHS must be a thunk:\n$lua")
+        assertFalse(
+            Regex("""ktox_elvis\([^\n]*error\(""").containsMatchIn(lua),
+            "#60: error() passed as an EAGER ktox_elvis argument:\n$lua",
+        )
+        assertContains(lua, "ktox_elvis(v, \"default\")", message = "#60: pure RHS keeps the cheap eager form:\n$lua")
+    }
+
+    @Test
     fun `issue 49 - unattributable receiver does not borrow an unrelated source custom getter`() {
         val lua = transpileSource(
             """

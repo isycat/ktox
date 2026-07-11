@@ -125,9 +125,14 @@ private val classesForPackageCache: ConcurrentHashMap<String, List<String>> = Co
  * An uncached lookup does `Class.forName` + a `methods` scan over EVERY class in the package —
  * huge for generated API packages — once per property REFERENCE. Misses (the common case: the
  * name simply isn't a top-level property) are cached as [Optional.empty].
+ *
+ * Holds (declaring class FQN, method name) — NEVER the [java.lang.reflect.Method] itself: a
+ * Method pins its declaring Class and therefore the whole worker URLClassLoader (classes +
+ * metaspace) in this JVM-global map across builds (gradle daemons died of metaspace on
+ * classpath churn). Re-reflecting on a hit is two cached JVM lookups.
  */
 private val topLevelPropertyGetterCache:
-    ConcurrentHashMap<String, java.util.Optional<java.lang.reflect.Method>> = ConcurrentHashMap()
+    ConcurrentHashMap<String, java.util.Optional<Pair<String, String>>> = ConcurrentHashMap()
 
 /**
  * Per-FQN cache for [resolveTopLevelPropertyNativeName] — same package-wide reflection scan
@@ -307,9 +312,20 @@ private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
  */
 private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
     val key = loaderScopedKey(fqn)
-    topLevelPropertyGetterCache[key]?.let { return it.orElse(null) }
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+    topLevelPropertyGetterCache[key]?.let { cached ->
+        val ref = cached.orElse(null) ?: return null
+        return runCatching {
+            Class.forName(ref.first, false, cl).methods.firstOrNull {
+                it.name == ref.second &&
+                    java.lang.reflect.Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 0
+            }
+        }.getOrNull()
+    }
     val result = findTopLevelPropertyGetterUncached(fqn)
-    topLevelPropertyGetterCache[key] = java.util.Optional.ofNullable(result)
+    topLevelPropertyGetterCache[key] =
+        java.util.Optional.ofNullable(result?.let { it.declaringClass.name to it.name })
     return result
 }
 
@@ -368,7 +384,9 @@ internal fun classpathClassesForPackage(
 ): List<String> =
     // Key on the PASSED loader (not transpilerClassLoader) — callers may hand in a derived loader.
     classesForPackageCache.getOrPut("${System.identityHashCode(cl)}:$pkg") {
-        classpathClassesForPackageUncached(cl, pkg)
+        KtoxTiming.count("classpathClassesForPackage(miss)") {
+            classpathClassesForPackageUncached(cl, pkg)
+        }
     }
 
 private fun classpathClassesForPackageUncached(
@@ -499,14 +517,6 @@ private fun expandTypeAliasUncached(fqn: String): String? {
 data class PropertyAccessInfo(
     val name: String,
     val isFunctionCall: Boolean,
-    /**
-     * Non-null when this access targets an UNANNOTATED source property with a custom
-     * accessor body — the value is the property's SOURCE name. Languages with native
-     * accessor syntax (JS `get x()`) declare a REAL accessor and render uses as PLAIN
-     * property access (`obj.x`), which also makes reads correct when use-site resolution
-     * fails; call-based languages (lua, C++) keep the [name] call form.
-     */
-    val sourceAccessorOf: String? = null,
 )
 
 /**
@@ -1052,7 +1062,10 @@ fun resolveNativeNameFromClasspath(
     val key = loaderScopedKey("$className|$memberName|$useSiteTarget")
     val cached = resolveNativeNameFromClasspathCache[key]
     if (cached != null) return cached.orElse(null)
-    val result = resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget)
+    val result =
+        KtoxTiming.count("resolveNativeNameFromClasspath(miss)") {
+            resolveNativeNameFromClasspathUncached(className, memberName, useSiteTarget)
+        }
     resolveNativeNameFromClasspathCache[key] = Optional.ofNullable(result)
     return result
 }
@@ -2271,8 +2284,13 @@ fun resolvePropertyAccess(
             (resolved as? org.jetbrains.kotlin.psi.KtAnnotated)
                 ?.annotationEntries
                 ?.none { it.shortName?.asString() == "NativeName" } == true
+    // A classpath-derived MOCK is NOT a source declaration: its annotations live in the
+    // compiled class (resolved reflectively), so the unannotated-PSI test below would
+    // misread an engine accessor property (`unit.isRealHero`) as a plain field.
+    val isClasspathMock =
+        resolved?.getUserData(KtoxResolution.CLASSPATH_ORIGIN) != null
     val sourcePlainField =
-        resolved != null && hasNoNativeNameAnnotation &&
+        resolved != null && !isClasspathMock && hasNoNativeNameAnnotation &&
             when (resolved) {
                 is org.jetbrains.kotlin.psi.KtProperty ->
                     resolved.getter == null && resolved.setter == null &&
@@ -2328,7 +2346,6 @@ fun resolvePropertyAccess(
             return PropertyAccessInfo(
                 "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
                 isFunctionCall = true,
-                sourceAccessorOf = name,
             )
         }
     }

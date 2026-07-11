@@ -314,7 +314,10 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // When @get:NativeName IS present (nativeGetName != null), transpileNativeGetter already
         // handled the getter (including any custom body) so we must not emit a duplicate.
         val hasCustomGetter = getter != null && getter.bodyExpression != null
-        val isAbstract = getter == null && prop.initializer == null && delegate == null
+        // Abstractness is the MODIFIER, nothing else: a class-body `val x: T` assigned in `init`
+        // has no initializer either, and it is a plain FIELD (reads emit `self.x`) — emitting a
+        // stub getter for it would just be dead, misleading code.
+        val isAbstract = prop.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
         val isInterface = (owner as? KtClass)?.isInterface() == true
         val needsGetter = nativeGetName == null && (hasCustomGetter || isAbstract || isInterface)
 
@@ -378,7 +381,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             // When @set:NativeName IS present (nativeSetName != null), transpileNativeSetter already
             // handled the setter (including any custom body) so we must not emit a duplicate.
             val hasCustomSetter = setter != null && setter.bodyExpression != null
-            val isAbstractSetter = setter == null && prop.initializer == null && delegate == null
+            // Same rule as the getter above: only the MODIFIER makes a property abstract.
+            val isAbstractSetter = isAbstract
             val needsSetter = nativeSetName == null && (hasCustomSetter || isAbstractSetter || isInterface)
 
             if (needsSetter) {

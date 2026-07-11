@@ -1,0 +1,89 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.resolve.BindingContext
+import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
+import org.jetbrains.kotlin.types.KotlinType
+import java.util.Collections
+import java.util.WeakHashMap
+
+/**
+ * The COMPILER-BACKED type oracle. Types are never ambiguous in successfully compiled
+ * Kotlin — the frontend has already proven every expression's type — so resolution
+ * questions are answered here from real K1 analysis ([BindingContext]) rather than
+ * re-derived with PSI-walking heuristics. The heuristic paths remain only as fallback
+ * for PSI subtrees SYNTHESIZED or REWRITTEN by the lowering (those don't exist in the
+ * analyzed tree, so the oracle answers null for them).
+ *
+ * Wiring: each [KotlinParser] registers an analysis provider for the PSI [Project] it
+ * owns; analysis runs lazily over the parser's full parsed-file set (including
+ * resolution-only sources of local project dependencies) on the first query, and is
+ * re-computed only when new files are parsed afterwards. [prime] forces the analysis
+ * BEFORE the lowering mutates a tree — the computed context stays keyed to the pristine
+ * node identities.
+ */
+object KtoxAnalysis {
+    // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
+    // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
+    // entry (and its full BindingContext) forever. The owning [KotlinParser] keeps the only
+    // strong reference to its provider; when the parser goes away, the entry evicts.
+    private val providers: MutableMap<Project, java.lang.ref.WeakReference<() -> BindingContext?>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /**
+     * Called by [KotlinParser] to install its lazy analysis for the PSI project it owns.
+     * The caller MUST hold [provider] strongly for as long as it wants the oracle wired
+     * (only a [java.lang.ref.WeakReference] is retained here).
+     */
+    fun registerProvider(
+        project: Project,
+        provider: () -> BindingContext?,
+    ) {
+        providers[project] = java.lang.ref.WeakReference(provider)
+    }
+
+    /** Called by [KotlinParser.close] to drop the analysis wiring promptly. */
+    fun unregisterProvider(project: Project) {
+        providers.remove(project)
+    }
+
+    /**
+     * Force the analysis for [element]'s tree to materialize NOW. Must run before the
+     * lowering's first mutation of that tree: analysis of a half-rewritten file would see
+     * non-compiling Kotlin, and a later lazy trigger would do exactly that.
+     */
+    fun prime(element: KtElement) {
+        providers[element.project]?.get()?.invoke()
+    }
+
+    /** The analysis context owning [expr]'s tree, or null when its parser never registered. */
+    fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke()
+
+    /**
+     * The PROVEN type of [expr] as a Kotlin FQN string with `?` for nullable
+     * (`com.isycat.pocket.shared.PlayerScore?`) and no type arguments — the SMART-CAST
+     * (narrowed) type when the frontend recorded one, else the expression type. Null when
+     * [expr] is not part of the analyzed tree (a lowering-synthesized node), the type is
+     * an error type (didn't resolve against the analysis classpath), or analysis is
+     * unavailable.
+     */
+    fun typeFqnOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.typeFqnOf") {
+            val context = contextOf(expr) ?: return@count null
+            val type =
+                context[BindingContext.SMARTCAST, expr]?.defaultType
+                    ?: context.getType(expr)
+                    ?: return@count null
+            fqnOf(type)
+        }
+
+    private fun fqnOf(type: KotlinType): String? {
+        val descriptor = type.constructor.declarationDescriptor ?: return null
+        if (descriptor.name.isSpecial) return null
+        val fqn = descriptor.fqNameSafe.asString()
+        if (fqn.isEmpty() || fqn.contains('<')) return null
+        return if (type.isMarkedNullable) "$fqn?" else fqn
+    }
+}

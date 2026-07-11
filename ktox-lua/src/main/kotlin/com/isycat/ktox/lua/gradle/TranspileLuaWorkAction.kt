@@ -94,7 +94,9 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
 
                 // filesToProcess is already filtered by includePackages (step 2.6 in runner)
+                val perFileMs = mutableListOf<Pair<Long, String>>()
                 filesToProcess.forEach { sourceFile ->
+                    val fileStarted = System.nanoTime()
                     try {
                         val ktFile = parsedFiles[sourceFile] ?: return@forEach
                         // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
@@ -133,7 +135,20 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                         throw e
                     } catch (e: Exception) {
                         logger.warn("Failed to transpile ${sourceFile.absolutePath}: ${e.message}")
+                    } finally {
+                        if (com.isycat.ktox.core.KtoxTiming.enabled) {
+                            perFileMs += (System.nanoTime() - fileStarted) / 1_000_000 to sourceFile.name
+                        }
                     }
+                }
+                if (com.isycat.ktox.core.KtoxTiming.enabled && perFileMs.isNotEmpty()) {
+                    val slowest =
+                        perFileMs
+                            .sortedByDescending { it.first }
+                            .take(8)
+                            .joinToString(", ") { (ms, name) -> "$name=${ms}ms" }
+                    System.err.println("[ktox-timing] lua per-file total=${perFileMs.sumOf { it.first }}ms slowest: $slowest")
+                    com.isycat.ktox.core.KtoxTiming.dumpCounters("lua")
                 }
             }
 

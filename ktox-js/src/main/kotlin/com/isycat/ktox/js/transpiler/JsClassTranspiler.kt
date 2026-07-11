@@ -133,15 +133,15 @@ object JsClassTranspiler : KtClassTranspiler {
                     is KtProperty -> {
                         // Properties are initialised in the constructor; emit getter/setter only if
                         // an explicit getter or setter body is provided.
-                        // Emitted as REAL ES6 accessors (`get xxx()`): every use site is a PLAIN
-                        // property access, so reads stay correct even when use-site resolution
-                        // cannot attribute the receiver (KTOX-ISSUES #48/#49 family — the
-                        // getXxx()-method form depended on converting every read).
+                        // Emitted as METHODS (`getXxx()` / `setXxx(v)`), never ES6 accessors: the
+                        // deployment target is a bare V8 host, and core rewrites every use site to
+                        // the call form — one emission shape across all targets.
                         val pName = decl.declaredNativeName() ?: decl.name ?: continue
+                        val capName = pName.replaceFirstChar { it.uppercaseChar() }
                         val getter = decl.getter
                         val setter = decl.setter
                         if (getter?.bodyExpression != null) {
-                            writer.beginBlock("get $pName()")
+                            writer.beginBlock("get$capName()")
                             val getterBody = getter.bodyExpression!!
                             if (getterBody is KtBlockExpression) {
                                 expr.transpileBlock(getterBody, context)
@@ -152,7 +152,7 @@ object JsClassTranspiler : KtClassTranspiler {
                         }
                         if (setter?.bodyExpression != null) {
                             val paramName = setter.parameter?.name ?: "value"
-                            writer.beginBlock("set $pName($paramName)")
+                            writer.beginBlock("set$capName($paramName)")
                             val setterBody = setter.bodyExpression!!
                             if (setterBody is KtBlockExpression) {
                                 expr.transpileBlock(setterBody, context)

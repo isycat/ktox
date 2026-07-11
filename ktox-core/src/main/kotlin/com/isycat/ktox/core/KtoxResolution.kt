@@ -75,9 +75,93 @@ class KtoxResolution(
         if (receiverFqn == null) return symbols.first()
         val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
         symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
+        // A KNOWN source receiver type scopes the pick to its SOURCE SUPERTYPE CLOSURE — a member
+        // it inherits from a source base class is a legitimate match; a same-named member of an
+        // UNRELATED class is not, whatever the receiver.
+        val receiverClass = sourceClassByFqn(receiverFqn)
+        if (receiverClass != null) {
+            val closureNames = sourceSupertypeClosureNames(receiverClass)
+            symbols.firstOrNull { it.enclosingClassSimpleName() in closureNames }?.let { return it }
+            symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
+            // The receiver type is KNOWN and declares no such member anywhere in source — the
+            // member lives on a CLASSPATH supertype; resolution proceeds there, never on an
+            // unrelated source symbol (pocket2 #57: `ability.level = 1` on a source interface
+            // extending BaseAbility hijacked by a plain `level` ctor val elsewhere).
+            return null
+        }
         symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
         if (forNameOrPropertyType(receiverFqn) != null) return null
         return symbols.first()
+    }
+
+    /** The source class/interface a receiver FQN names, matched by FQN first, then simple name. */
+    private fun sourceClassByFqn(receiverFqn: String): KtClassOrObject? {
+        val normalized = receiverFqn.substringBefore('<').trimEnd('?')
+        (symbolIndex.firstByFqn(normalized) as? KtClassOrObject)?.let { return it }
+        val simple = normalized.substringAfterLast('.')
+        return resolveSymbols(simple)
+            .filterIsInstance<KtClassOrObject>()
+            .firstOrNull { cls ->
+                val pkg = cls.containingKtFile.packageFqName.asString()
+                val fqn = if (pkg.isEmpty()) simple else "$pkg.$simple"
+                fqn == normalized || !normalized.contains('.')
+            }
+    }
+
+    /** Simple names of [cls] and every SOURCE class in its supertype closure (cycle-guarded). */
+    private fun sourceSupertypeClosureNames(cls: KtClassOrObject): Set<String> {
+        val names = mutableSetOf<String>()
+        fun walk(current: KtClassOrObject) {
+            val name = current.name ?: return
+            if (!names.add(name)) return
+            current.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .forEach { superName ->
+                    resolveSymbols(superName)
+                        .filterIsInstance<KtClassOrObject>()
+                        .firstOrNull()
+                        ?.let { walk(it) }
+                }
+        }
+        walk(cls)
+        return names
+    }
+
+    /**
+     * The nearest CLASSPATH supertype FQN of the SOURCE type named by [receiverFqn], or null when
+     * [receiverFqn] is not a source type or its supertype closure never leaves the source set.
+     * A source interface refining an engine type (`interface PocketUnitAbility : BaseAbility`)
+     * resolves its inherited engine members (`level` → `SetLevel`) against this root.
+     */
+    fun classpathSupertypeRoot(receiverFqn: String): String? {
+        val cls = sourceClassByFqn(receiverFqn) ?: return null
+        return classpathSupertypeRootOf(cls, mutableSetOf())
+    }
+
+    private fun classpathSupertypeRootOf(
+        cls: KtClassOrObject,
+        seen: MutableSet<String>,
+    ): String? {
+        for (entry in cls.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() ?: continue
+            if (!seen.add(superName)) continue
+            val sourceSuper =
+                resolveSymbols(superName)
+                    .filterIsInstance<KtClassOrObject>()
+                    .firstOrNull()
+            if (sourceSuper != null) {
+                classpathSupertypeRootOf(sourceSuper, seen)?.let { return it }
+            } else {
+                val fqn = resolveFqn(superName, cls.containingKtFile) ?: continue
+                if (forNameOrPropertyType(fqn) != null) return fqn
+            }
+        }
+        return null
     }
 
     /**
@@ -457,6 +541,13 @@ class KtoxResolution(
         // would have keyed on no longer exists in the tree.
         receiver?.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
         if (receiver == null) return null
+
+        // The COMPILER's answer wins over every heuristic below: K1 analysis has already proven
+        // this expression's type — including CONTRACT/`is`-check SMART CASTS no PSI walk can see
+        // (`if (!isPocketUnit(unit)) return` narrows `unit` for the rest of the block). The
+        // heuristics run only for nodes the lowering synthesized/rewrote (absent from the
+        // analyzed tree, so the oracle answers null).
+        KtoxAnalysis.typeFqnOf(receiver)?.let { return it.trimEnd('?') }
 
         // Strip !! (not-null assertion) — it does not change the receiver type.
         if (receiver is KtPostfixExpression && receiver.operationReference.text == "!!") {
@@ -866,7 +957,9 @@ class KtoxResolution(
         // converting the read to ITS accessor is a guess (pocket2: `a.order` on a plain
         // graph-node wire object borrowed PlayerFrame's `val order get() = …` and emitted a
         // nonexistent `a.getOrder()` call).
-        if (receiverFqn == null && resolved != null) {
+        if (receiverFqn == null && resolved != null &&
+            resolved.getUserData(CLASSPATH_ORIGIN) == null
+        ) {
             val container = resolved.containingClassOrObject
             // An @NativeName-annotated member is an explicit binding declaration — it keeps
             // the historic by-name resolution. Only UNANNOTATED accessor conversions (a
@@ -877,7 +970,16 @@ class KtoxResolution(
                 return PropertyAccessInfo(propName, false)
             }
         }
-        return resolvePropertyAccess(resolved, propName, receiverFqn, isSetter, file)
+        // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH
+        // supertype root — resolve the accessor there (`ability.level` on a source interface
+        // extending BaseAbility → `SetLevel` from the engine type).
+        val effectiveFqn =
+            if (resolved == null && receiverFqn != null && forNameOrPropertyType(receiverFqn) == null) {
+                classpathSupertypeRoot(receiverFqn) ?: receiverFqn
+            } else {
+                receiverFqn
+            }
+        return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
     }
 
     /** Whether [owner]'s class chain (across files, cycle-guarded) contains a class named
@@ -905,6 +1007,7 @@ class KtoxResolution(
      * body property without accessor bodies, or an unannotated `val`/`var` ctor parameter. */
     private fun sourceDeclaresPlainProperty(propName: String): Boolean =
         resolveSymbols(propName).any { decl ->
+            if (decl.getUserData(CLASSPATH_ORIGIN) != null) return@any false
             val unannotated = decl.annotationEntries.none { it.shortName?.asString() == "NativeName" }
             when (decl) {
                 is KtProperty ->

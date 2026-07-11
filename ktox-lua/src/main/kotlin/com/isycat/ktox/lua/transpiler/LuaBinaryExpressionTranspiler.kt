@@ -16,6 +16,7 @@ import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -250,7 +251,15 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.ELVIS -> {
-                    return "ktox_elvis($left, $right)"
+                    // Kotlin's `?:` evaluates the RHS ONLY when the LHS is null. A plain
+                    // `ktox_elvis(l, r)` call evaluates r EAGERLY (lua argument semantics) —
+                    // fatal when r has side effects (`x ?: error("missing")` threw always).
+                    // A side-effect-free RHS keeps the cheap eager call.
+                    return if (e.right?.let { hasCallOrSideEffect(it) } == true) {
+                        "ktox_elvis_lazy($left, function() return $right end)"
+                    } else {
+                        "ktox_elvis($left, $right)"
+                    }
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
@@ -399,6 +408,15 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
      * (e.g. `bit.band(a, b)`) for [LuaVersion.LUA_5_1] — the latter being the only form that
      * loads under an embedded 5.1 runtime.
      */
+    /**
+     * Whether [expr] is or contains any CALL (function, constructor, qualified) — the
+     * conservative "may have side effects" test that forces the lazy elvis form.
+     */
+    private fun hasCallOrSideEffect(expr: org.jetbrains.kotlin.psi.KtExpression): Boolean =
+        expr is KtCallExpression ||
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildOfType(expr, KtCallExpression::class.java) != null
+
     private fun bitwise(
         left: String,
         right: String,

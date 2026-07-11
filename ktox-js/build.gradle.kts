@@ -41,6 +41,9 @@ kotlin {
 tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
     useJUnit()
+    // Every transpiler test instance runs a K1 analysis (the KtoxAnalysis type oracle)
+    // over the test classpath — transient but peaky.
+    maxHeapSize = "3g"
 }
 
 tasks.register<Exec>("docs") {

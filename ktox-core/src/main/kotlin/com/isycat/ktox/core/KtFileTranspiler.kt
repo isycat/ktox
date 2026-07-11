@@ -596,8 +596,15 @@ abstract class KtFileTranspiler(
             // Pin THIS run's symbol index to the transpiling thread BEFORE any lowering/emission
             // so the free-function inference helpers (KtoxSymbolIndex.current()) never observe
             // another (parallel) task's index or a previous run's PSI.
-            KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
-            KtoxLoweringPass(resolution).lower(file)
+            KtoxTiming.count("KtoxSymbolIndex.forFiles") {
+                KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
+            }
+            // Materialize the K1 type oracle BEFORE the first mutation: analysis must see the
+            // PRISTINE tree (a lazy trigger mid-lowering would analyze half-rewritten Kotlin).
+            KtoxAnalysis.prime(file)
+            KtoxTiming.count("KtoxLoweringPass.lower") {
+                KtoxLoweringPass(resolution).lower(file)
+            }
         }
     }
 
@@ -819,6 +826,13 @@ abstract class KtFileTranspiler(
                     }
 
                 for (className in classNames) {
+                    // Override-alias annotations live in ktox modules (language plugins and
+                    // consumer tracks alike declare them under the com.isycat.ktox namespace).
+                    // Class.forName-LOADING every class of every jar on the worker classpath
+                    // cost seconds per daemon and filled metaspace with tens of thousands of
+                    // classes (kotlin-compiler-embeddable alone) — which is what killed
+                    // long-lived daemons on classpath churn.
+                    if (!className.startsWith("com.isycat.ktox")) continue
                     val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
                     if (!cls.isAnnotation) continue
                     // Support repeatable @KtTranspilerOverride — each instance may have a different

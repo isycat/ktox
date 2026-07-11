@@ -203,7 +203,10 @@ object KtoxTranspileRunner {
                     .flatMap { root -> if (root.isDirectory) root.walkTopDown().toList() else listOf(root) }
                     .filter { it.isFile && it.extension == "kt" }
                     .toSet() - allKtFiles
-            val parsedFiles = (allKtFiles + resolutionKtFiles).associateWith { parser.parseFile(it) }
+            val parsedFiles =
+                com.isycat.ktox.core.KtoxTiming.measure("parse (${allKtFiles.size}+${resolutionKtFiles.size} files)") {
+                    (allKtFiles + resolutionKtFiles).associateWith { parser.parseFile(it) }
+                }
 
             // Step 0.5 — Companion stdlib libs copy.
             // Called after parsing so detectCompanionLibs can inspect file content.
@@ -297,7 +300,9 @@ object KtoxTranspileRunner {
             // Step 3 — Language-specific transpilation.
             // Delegated to the WorkAction via the doTranspile lambda so that each
             // language can apply its own transpiler, symbol index, and options.
-            doTranspile(parsedFiles, filteredFilesToProcess)
+            com.isycat.ktox.core.KtoxTiming.measure("transpile (${filteredFilesToProcess.size} files)") {
+                doTranspile(parsedFiles, filteredFilesToProcess)
+            }
 
             // Step 3.5 — Runtime libs required by the deployed output.
             // Companion-lib detection (step 0.5) only sees the current module's `.kt`

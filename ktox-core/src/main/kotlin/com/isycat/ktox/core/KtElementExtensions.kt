@@ -300,7 +300,10 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
  * Attempt to resolve the declared type of variable [varName] visible
  * at [context] by scanning enclosing blocks, function parameters, and class properties.
  */
-fun KtExpression.resolveLocalVariableType(varName: String): String? {
+fun KtExpression.resolveLocalVariableType(varName: String): String? =
+    KtoxTiming.count("resolveLocalVariableType") { resolveLocalVariableTypeInner(varName) }
+
+private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String? {
     // 1. Scan enclosing blocks for local properties.
     var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
     while (current != null) {

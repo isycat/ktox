@@ -2,8 +2,11 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -990,12 +993,6 @@ class KtoxLoweringPass(
             }
             return null
         }
-        // An UNANNOTATED source accessor stays a property READ in the tree: languages diverge
-        // on rendering (JS declares a REAL ES6 getter and reads plainly; lua/C++ call the
-        // generated accessor) — the per-language emission hooks decide via
-        // PropertyAccessInfo.sourceAccessorOf. Rewriting here to `getX()` forced the
-        // call form on every target (KTOX-ISSUES #48).
-        if (access.sourceAccessorOf != null) return null
         val name = access.name
         if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
@@ -1056,6 +1053,11 @@ class KtoxLoweringPass(
         val final =
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
         if (final == null) {
+            companionCalleeTarget(call, source, owner)?.let { dotted ->
+                call.putUserData(SOURCE_CALLEE_NAME, source)
+                call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
+                return
+            }
             classifyStdlibBareCall(call, source, owner)
             classifyLocalInvoke(call, source)
             return
@@ -1079,6 +1081,84 @@ class KtoxLoweringPass(
                 "`$final`"
             }
         calleeRef.replace(factory.createSimpleName(identifier))
+    }
+
+    /**
+     * The qualified emission target (`Owner.fn`) for a bare call that binds to a COMPANION-OBJECT
+     * function. Kotlin scopes an enclosing class's (and its source supertypes') companion members
+     * into instance and companion bodies alike, but every target language emits companion functions
+     * on the CLASS table/static side — so the bare name would be a dangling global. Shadowing
+     * mirrors Kotlin's resolution order: locals/parameters and the class's own instance members
+     * win over the companion member.
+     */
+    private fun companionCalleeTarget(
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): String? {
+        if (owner == null) return null
+        if (localCallableShadows(call, source)) return null
+
+        // Every enclosing class (a nested class sees its outers' companions too), each walked
+        // up its SOURCE supertype chain — a base class's companion members are in scope for
+        // subclasses and are emitted on the BASE class's table.
+        var enclosing: KtClassOrObject? = owner
+        while (enclosing != null) {
+            var cls: KtClassOrObject? = enclosing
+            val seen = mutableSetOf<String>()
+            while (cls != null) {
+                // The class's own instance member wins over any companion member.
+                if (cls.declarations.any { it is KtNamedFunction && it.name == source }) return null
+                val companionFn =
+                    cls.companionObjects
+                        .flatMap { it.declarations }
+                        .filterIsInstance<KtNamedFunction>()
+                        .firstOrNull { it.name == source }
+                if (companionFn != null) {
+                    val clsName = cls.name ?: return null
+                    return "$clsName.${companionFn.declaredNativeName() ?: source}"
+                }
+                cls =
+                    cls.superTypeListEntries
+                        .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                        .firstNotNullOfOrNull { name ->
+                            if (!seen.add(name)) return@firstNotNullOfOrNull null
+                            resolution
+                                .resolveSymbols(name)
+                                .filterIsInstance<KtClass>()
+                                .firstOrNull()
+                        }
+            }
+            enclosing = enclosing.containingClassOrObject
+        }
+        return null
+    }
+
+    /**
+     * Whether a local function, function-typed local, or function-typed parameter named [source]
+     * is in scope at [call] — those shadow a companion member of the enclosing class.
+     */
+    private fun localCallableShadows(
+        call: KtCallExpression,
+        source: String,
+    ): Boolean {
+        var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call
+        while (current != null && current !is KtClassOrObject && current !is KtFile) {
+            when (current) {
+                is KtBlockExpression ->
+                    if (current.statements.any {
+                            (it is KtNamedFunction || it is KtProperty) && (it as KtNamedDeclaration).name == source
+                        }
+                    ) {
+                        return true
+                    }
+
+                is KtFunction ->
+                    if (current.valueParameters.any { it.name == source }) return true
+            }
+            current = current.parent
+        }
+        return false
     }
 
     /**

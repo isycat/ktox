@@ -101,7 +101,10 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 48 - custom getters are REAL accessors and reads are plain`() {
+    fun `issue 48 - custom getters are METHODS and every read is a call`() {
+        // The deployment target is a bare V8 host: accessors emit as getX()/setX() METHODS
+        // and core rewrites EVERY read site — typed, implicit-this, and lambda-param receivers
+        // alike — to the call form. No ES6 `get x()` syntax, no plain reads of accessor names.
         val js = transpileSource(
             """
             class Frame(private val id: Int) {
@@ -121,10 +124,10 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(js, "get heroId()", message = "#48: declaration must be a real ES6 getter:\n" + js)
-        assertContains(js, "this.heroId + 1", message = "#48: in-class read must be plain property access:\n" + js)
-        assertContains(js, "u.heroId", message = "#48: unattributable-receiver read must be plain (real getter serves it):\n" + js)
-        assertFalse(js.contains("getHeroId"), "#48: no method-form accessor may remain:\n" + js)
+        assertContains(js, "getHeroId()", message = "#48: declaration must be a getX() METHOD:\n" + js)
+        assertContains(js, "this.getHeroId() + 1", message = "#48: in-class read must call the accessor:\n" + js)
+        assertContains(js, "u.getHeroId()", message = "#48: lambda-param receiver read must call the accessor:\n" + js)
+        assertFalse(js.contains("get heroId()"), "#48: no ES6 accessor syntax may remain:\n" + js)
     }
 
     @Test

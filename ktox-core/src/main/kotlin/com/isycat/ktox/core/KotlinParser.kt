@@ -3,13 +3,17 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
+import org.jetbrains.kotlin.cli.jvm.compiler.NoScopeRecordCliBindingTrace
+import org.jetbrains.kotlin.cli.jvm.compiler.TopDownAnalyzerFacadeForJVM
 import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
 import org.jetbrains.kotlin.config.CommonConfigurationKeys
 import org.jetbrains.kotlin.config.CompilerConfiguration
+import org.jetbrains.kotlin.config.JVMConfigurationKeys
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtPsiFactory
+import org.jetbrains.kotlin.resolve.BindingContext
 import java.io.File
 import java.net.URLClassLoader
 
@@ -70,7 +74,20 @@ open class KotlinParser(
             CompilerConfiguration().apply {
                 put(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
                 put(CommonConfigurationKeys.MODULE_NAME, "ktox-module")
-                addJvmClasspathRoots(classpath.toList())
+                // The K1 analysis (KtoxAnalysis oracle) resolves against real JVM roots: the
+                // current JDK plus the compile classpath. With no explicit classpath (tests,
+                // ad-hoc parsing) the process classpath stands in — same scope the reflective
+                // classloader fallback above already uses.
+                put(JVMConfigurationKeys.JDK_HOME, File(System.getProperty("java.home")))
+                addJvmClasspathRoots(
+                    classpath.toList().filter { it.exists() }.ifEmpty {
+                        System
+                            .getProperty("java.class.path")
+                            .split(File.pathSeparator)
+                            .map(::File)
+                            .filter { it.exists() }
+                    },
+                )
             },
             EnvironmentConfigFiles.JVM_CONFIG_FILES,
         ).also {
@@ -164,6 +181,66 @@ open class KotlinParser(
     /** PSI factory shared by all parse calls on this instance. */
     val psiFactory: KtPsiFactory = KtPsiFactory(env.project, markGenerated = false)
 
+    // ── K1 analysis (the KtoxAnalysis type oracle) ─────────────────────────────
+    //
+    // The latest parse of every file path this parser has seen. Analysis runs lazily over
+    // this snapshot on the oracle's first query and is invalidated ONLY by a new parse —
+    // never by lowering mutation, so the computed BindingContext stays keyed to the
+    // PRISTINE node identities (mutated/synthesized nodes simply miss and fall back to
+    // heuristics, by design).
+    private val analysisFiles = LinkedHashMap<String, KtFile>()
+
+    @Volatile
+    private var analysisDirty = true
+    private var cachedBindingContext: BindingContext? = null
+
+    // The registry holds providers WEAKLY (a strong one would pin the project key via this
+    // parser); this field is the strong reference keeping the wiring alive for our lifetime.
+    private val analysisProvider: () -> BindingContext? = { bindingContext() }
+
+    init {
+        KtoxAnalysis.registerProvider(env.project, analysisProvider)
+    }
+
+    /**
+     * The K1 [BindingContext] over every file this parser has parsed, or null when analysis
+     * fails (the oracle then degrades to heuristic resolution). Computed lazily, re-computed
+     * only when new files are parsed afterwards.
+     */
+    @Synchronized
+    fun bindingContext(): BindingContext? {
+        if (analysisDirty) {
+            analysisDirty = false
+            val started = System.nanoTime()
+            var analyzedCount = 0
+            cachedBindingContext =
+                try {
+                    val files = synchronized(analysisFiles) { analysisFiles.values.toList() }
+                    analyzedCount = files.size
+                    if (files.isEmpty()) {
+                        null
+                    } else {
+                        TopDownAnalyzerFacadeForJVM
+                            .analyzeFilesWithJavaIntegration(
+                                env.project,
+                                files,
+                                NoScopeRecordCliBindingTrace(env.project),
+                                env.configuration,
+                                env::createPackagePartProvider,
+                            ).bindingContext
+                    }
+                } catch (e: Throwable) {
+                    System.err.println(
+                        "[ktox] Warning: K1 analysis unavailable (${e.message}); " +
+                            "type resolution falls back to heuristics",
+                    )
+                    null
+                }
+            KtoxTiming.log(started, "K1 analysis ($analyzedCount files)")
+        }
+        return cachedBindingContext
+    }
+
     /**
      * Parse [sourceFile] and return its PSI representation as a [KtFile].
      *
@@ -176,10 +253,16 @@ open class KotlinParser(
         // from the following declaration's modifier list), which silently breaks @NativeName /
         // annotation resolution for any CRLF source file. Line numbers are preserved (same count of
         // `\n`), so source maps are unaffected.
-        psiFactory.createFile(
-            sourceFile.absolutePath,
-            sourceFile.readText().replace("\r\n", "\n").replace("\r", "\n"),
-        )
+        psiFactory
+            .createFile(
+                sourceFile.absolutePath,
+                sourceFile.readText().replace("\r\n", "\n").replace("\r", "\n"),
+            ).also { ktFile ->
+                synchronized(analysisFiles) {
+                    analysisFiles[sourceFile.absolutePath] = ktFile
+                    analysisDirty = true
+                }
+            }
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],
@@ -302,6 +385,9 @@ open class KotlinParser(
     }
 
     override fun close() {
+        KtoxAnalysis.unregisterProvider(env.project)
+        cachedBindingContext = null
+        synchronized(analysisFiles) { analysisFiles.clear() }
         (classpathClassLoader as? URLClassLoader)?.close()
         Disposer.dispose(disposable)
     }

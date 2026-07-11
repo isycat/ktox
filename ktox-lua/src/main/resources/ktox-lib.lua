@@ -258,6 +258,13 @@ function ktox_elvis(a, b)
     if a ~= nil then return a else return b end
 end
 
+-- Kotlin elvis `?:` with a SIDE-EFFECTING right-hand side: Kotlin evaluates the RHS only
+-- when the LHS is null, so an RHS containing any call arrives as a thunk (a plain
+-- ktox_elvis argument would run it eagerly — `x ?: error("missing")` threw always).
+function ktox_elvis_lazy(a, fallback)
+    if a ~= nil then return a else return fallback() end
+end
+
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).
