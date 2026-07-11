@@ -204,6 +204,13 @@ class LuaFileTranspiler(
             KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS
 
         /**
+         * ALL receiver-style kotlin.math extensions (`x.roundToInt()`, `a.pow(b)`, bit ops) —
+         * see [KotlinMetadata.KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS].
+         */
+        val KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS: Set<String> =
+            KotlinMetadata.KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS
+
+        /**
          * Maps kotlinx.datetime type names to their ktox_datetime Lua equivalents.
          */
         val DATETIME_RECEIVER_MAPPINGS: Map<String, String> =
@@ -822,8 +829,8 @@ class LuaFileTranspiler(
                         for ((k, v) in LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
                             callMappings[k] = v
                         }
-                        // Integer extension functions on Int/Long (receiver.fn() syntax).
-                        for (fn in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                        // Extension functions called receiver-style (`x.roundToInt()`, `a.pow(b)`).
+                        for (fn in KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS) {
                             extFnMappings[fn] = "ktox_math.$fn"
                         }
                     } else {
@@ -834,11 +841,11 @@ class LuaFileTranspiler(
                             callMappings[simpleName] = luaConst
                         } else if (simpleName in KotlinMetadata.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
-                            // Integer extension functions are also receiver-style; register in both maps.
-                            if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                            // kotlin.math EXTENSIONS are also receiver-style; register in both maps.
+                            if (simpleName in KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS) {
                                 extFnMappings[simpleName] = "ktox_math.$simpleName"
                             }
-                        } else if (simpleName in KOTLIN_MATH_INT_EXTENSION_FUNCTIONS) {
+                        } else if (simpleName in KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS) {
                             extFnMappings[simpleName] = "ktox_math.$simpleName"
                         }
                     }

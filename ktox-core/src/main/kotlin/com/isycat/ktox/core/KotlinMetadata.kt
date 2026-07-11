@@ -657,6 +657,22 @@ object KotlinMetadata {
         )
 
     /**
+     * ALL kotlin.math extension functions called RECEIVER-style (`x.roundToInt()`, `a.pow(b)`,
+     * `n.countOneBits()`) — routed to `ktox_math.FUNCTION(receiver, args…)`. These are declared
+     * as EXTENSIONS in Kotlin, so receiver-style is their normal usage; the bare-call mapping
+     * alone left `x.roundToInt()` as colon dispatch on a NUMBER — a runtime crash.
+     */
+    val KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS: Set<String> =
+        KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
+            setOf(
+                "roundToInt",
+                "roundToLong",
+                "pow",
+                "withSign",
+                "IEEErem",
+            )
+
+    /**
      * Set of common Kotlin types that receive special treatment in transpilers.
      *
      * This includes:
