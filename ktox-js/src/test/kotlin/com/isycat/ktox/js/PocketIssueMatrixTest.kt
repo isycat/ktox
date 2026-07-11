@@ -236,4 +236,27 @@ class PocketIssueMatrixTest {
             "#49: plain source property converted to an engine accessor:\n$js",
         )
     }
+    @Test
+    fun `issue 49 - comparator lambda params do not borrow an unrelated source custom getter`() {
+        val js = transpileSource(
+            """
+            class PlayerFrame {
+                val order: Float get() = 1f
+            }
+
+            class Node(val tier: Int, val order: Int)
+
+            fun <T> toArray(networked: Any?): List<T> = listOf()
+
+            fun f(o: Any?): List<Node> =
+                toArray<Node>(o).sortedWith { a, b ->
+                    if (a.tier == b.tier) a.order - b.order else a.tier - b.tier
+                }
+            """.trimIndent(),
+        )
+        assertFalse(
+            js.contains("a.getOrder()"),
+            "#49: comparator param read borrowed an unrelated class's custom getter: " + js,
+        )
+    }
 }

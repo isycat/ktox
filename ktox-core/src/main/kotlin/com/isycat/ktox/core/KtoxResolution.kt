@@ -834,7 +834,22 @@ class KtoxResolution(
         isSetter: Boolean,
         ownerClass: KtClassOrObject?,
     ): PropertyAccessInfo {
-        val receiverFqn = getReceiverFqn(receiverExpr, ownerClass)
+        val rawFqn = getReceiverFqn(receiverExpr, ownerClass)
+        // getReceiverFqn's LAST resort GUESSES the receiver's bare name as a class/object name
+        // (correct for `Timers.method` statics). When that guess grounds to NOTHING — neither a
+        // source symbol nor a loadable classpath class — it is just the variable name and must
+        // count as UNATTRIBUTABLE, or it defeats every downstream reachability guard (pocket2:
+        // comparator param `a` typed as the phantom class "a", so `a.order` borrowed an
+        // unrelated class's custom getter and emitted a nonexistent `a.getOrder()`).
+        val rawReceiverName = (receiverExpr as? KtNameReferenceExpression)?.getReferencedName()
+        val receiverFqn =
+            rawFqn?.takeUnless { fqn ->
+                rawReceiverName != null &&
+                    fqn.substringAfterLast('.') == rawReceiverName &&
+                    symbolIndex.firstByFqn(fqn) == null &&
+                    resolveSymbols(rawReceiverName).none { it is KtClassOrObject } &&
+                    runCatching { forNameOrPropertyType(fqn) }.getOrNull() == null
+            }
         val resolved = resolveSymbolForReceiver(propName, receiverFqn)
         // An UNATTRIBUTABLE receiver with no resolved symbol falls back to a bare-name
         // classpath accessor rename — a guess. When SOME source class declares this name as

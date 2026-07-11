@@ -91,6 +91,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.removedFiles.from(removedFiles)
             p.incremental.set(incremental)
             p.sourceDirectories.from(sourceDirectories)
+            p.resolutionSources.from(resolutionSources)
             p.classpath.from(classpath)
             p.outputDirectory.set(outputDirectory)
             p.libraryResourcesDirectory.set(libraryResourcesDirectory)

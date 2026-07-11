@@ -43,6 +43,18 @@ abstract class KtoxTranspileTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val classpath: ConfigurableFileCollection
 
+    /**
+     * Kotlin source directories of LOCAL PROJECT DEPENDENCIES (e.g. a `:shared` module),
+     * fed into symbol RESOLUTION only — the files are parsed for receiver typing and
+     * @NativeName/accessor decisions but never transpiled or swept by this task. Without
+     * this, cross-module symbols resolve only through the dependency's compiled jar,
+     * losing source-level knowledge (plain wire properties borrowed engine accessors —
+     * pocket2 KTOX-ISSUES #49 family).
+     */
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val resolutionSources: ConfigurableFileCollection
+
     @get:OutputDirectory
     abstract val outputDirectory: DirectoryProperty
 

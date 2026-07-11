@@ -90,6 +90,9 @@ object KtoxTranspileRunner {
         val incremental: Boolean,
         val classpath: Set<File>,
         val sourceDirs: Set<File>,
+        /** Kotlin sources of local project dependencies — parsed into the RESOLUTION context
+         * (receiver typing, @NativeName/accessor decisions) but never transpiled or swept. */
+        val resolutionOnlySources: Set<File> = emptySet(),
         val outDir: File,
         val libResDir: File?,
         val rootNamespace: String,
@@ -195,7 +198,12 @@ object KtoxTranspileRunner {
         KotlinParser(params.classpath).use { parser ->
             // Parse every source file up-front so later steps can reuse the same
             // KtFile instances without redundant disk I/O or repeated parsing.
-            val parsedFiles = allKtFiles.associateWith { parser.parseFile(it) }
+            val resolutionKtFiles =
+                params.resolutionOnlySources
+                    .flatMap { root -> if (root.isDirectory) root.walkTopDown().toList() else listOf(root) }
+                    .filter { it.isFile && it.extension == "kt" }
+                    .toSet() - allKtFiles
+            val parsedFiles = (allKtFiles + resolutionKtFiles).associateWith { parser.parseFile(it) }
 
             // Step 0.5 — Companion stdlib libs copy.
             // Called after parsing so detectCompanionLibs can inspect file content.
@@ -235,8 +243,10 @@ object KtoxTranspileRunner {
             //   - auto-transpile (source = "") → include in the doTranspile set
             //     as normal, but also register the output path in the library
             //     descriptor so consuming projects can find it.
-            val (filesToProcess, filesToRemove, explicitLibraryPaths) =
+            val (rawFilesToProcess, filesToRemove, explicitLibraryPaths) =
                 prepareFileSets(params, parsedFiles, outDir, languageType)
+            // Resolution-only sources are CONTEXT, never transpile candidates.
+            val filesToProcess = rawFilesToProcess - resolutionKtFiles
 
             // Step 2.5 — Stale output-file deletion.
             // Delete output files whose Kotlin sources were removed since the last
@@ -352,6 +362,7 @@ object KtoxTranspileRunner {
             // Sources that WOULD emit on a full build (independent of this run's incremental
             // subset): everything else with the extension is stale.
             for ((file, ktFile) in parsedFiles) {
+                if (file in resolutionKtFiles) continue
                 val libSources = ktFile.ktoxLibrarySources()
                 val excludedByLanguage =
                     libSources.isNotEmpty() && libSources.none { it.first == languageType.id }
