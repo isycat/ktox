@@ -254,4 +254,45 @@ class JsCollectionOpsTest {
         assertContains(js, "a.add(b)")
         assertFalse(js.contains("a.push("), "user method must not be hijacked by the stdlib lowering:\n$js")
     }
+    @Test
+    fun `collection add survives on a declared-return-type function call receiver`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Inv {
+                private val items = mutableListOf<Int>()
+
+                fun items(): MutableList<Int> = items
+
+                fun put(item: Int) {
+                    items().add(item)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".push(item)")
+    }
+
+    @Test
+    fun `collection add survives on a property-read receiver of a source class`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Ev {
+                val disables: MutableList<String> = mutableListOf()
+            }
+
+            fun f(event: Ev) {
+                event.disables.add("x")
+            }
+            """.trimIndent()
+        )
+        assertContains(js, """.push("x")""")
+    }
 }

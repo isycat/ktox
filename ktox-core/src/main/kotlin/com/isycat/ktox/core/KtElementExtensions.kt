@@ -1502,21 +1502,33 @@ private fun setConversionInitializerType(initializer: KtExpression?): String? {
  * the type is unknown, so a non-Set — or unresolvable — receiver keeps the default list behaviour.
  */
 fun KtExpression.resolvesToSetType(): Boolean {
-    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    when (e) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in SET_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
             if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in SET_CONVERSION_NAMES) return true
-        is KtNameReferenceExpression -> {
-            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
-            val base = type.substringBefore('<').trim()
-            // resolveTypeFromProperty reports a factory-initialized property's "type" as the
-            // callee name (`val s = mutableSetOf()` → "mutableSetOf"), so accept those too.
-            return base in SET_TYPE_BASES || base in SET_FACTORY_NAMES
-        }
+        else -> {}
     }
-    return false
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in SET_TYPE_BASES || base in SET_FACTORY_NAMES
 }
+
+/**
+ * The simple type-name base of [e]'s inferred type — locals/params/members via
+ * [resolveLocalVariableType], property reads and call return types via [inferExpressionType]
+ * (`event.disables`, `items()`, `map[key]` all resolve), factory-initialized properties as the
+ * factory callee name (`val s = mutableSetOf()` → "mutableSetOf"). Null when unknown.
+ */
+private fun collectionTypeBase(
+    e: KtExpression,
+    context: KtExpression,
+): String? =
+    inferExpressionType(e, context)
+        ?.substringBefore('<')
+        ?.substringAfterLast('.')
+        ?.trimEnd('?')
+        ?.trim()
 
 private val MAP_FACTORY_NAMES =
     setOf("mapOf", "mutableMapOf", "hashMapOf", "linkedMapOf", "sortedMapOf", "emptyMap")
@@ -1536,20 +1548,16 @@ private val MAP_TYPE_BASES =
  * unresolvable receiver keeps the default list behaviour.
  */
 fun KtExpression.resolvesToMapType(): Boolean {
-    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    when (e) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in MAP_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
             if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in MAP_CONVERSION_NAMES) return true
-        is KtNameReferenceExpression -> {
-            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
-            val base = type.substringBefore('<').trim()
-            // resolveTypeFromProperty reports a factory-initialized property's "type" as the
-            // callee name (`val m = mutableMapOf()` → "mutableMapOf"), so accept those too.
-            return base in MAP_TYPE_BASES || base in MAP_FACTORY_NAMES
-        }
+        else -> {}
     }
-    return false
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in MAP_TYPE_BASES || base in MAP_FACTORY_NAMES
 }
 
 private val LIST_FACTORY_NAMES =
@@ -1567,18 +1575,16 @@ private val LIST_TYPE_BASES =
  * [resolvesToSetType]; conservative: false when the type is unknown.
  */
 fun KtExpression.resolvesToListType(): Boolean {
-    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    when (e) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in LIST_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
             if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in LIST_CONVERSION_NAMES) return true
-        is KtNameReferenceExpression -> {
-            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
-            val base = type.substringBefore('<').trim()
-            return base in LIST_TYPE_BASES || base in LIST_FACTORY_NAMES
-        }
+        else -> {}
     }
-    return false
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in LIST_TYPE_BASES || base in LIST_FACTORY_NAMES
 }
 
 /**
