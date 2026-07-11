@@ -33,6 +33,7 @@ import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
 
 /**
@@ -380,6 +381,14 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? {
                 val inferred = inferImplicitItType(current)
                 if (inferred != null) return inferred
             }
+            // Not a collection chain: type the parameter from the CALLED function's declared
+            // signature (source or JAR), unifying generics — `listenToGameEvent(ENTITY_KILLED,
+            // { event -> … })` binds `event` to the EventKey's payload type.
+            val untypedIndex =
+                if (isImplicitIt) 0 else current.valueParameters.indexOfFirst { it.name == varName && it.typeReference == null }
+            if (untypedIndex >= 0) {
+                inferLambdaParamTypeFromCallee(current, untypedIndex)?.let { return it }
+            }
         } else if (current is KtNamedFunction) {
             for (param in current.valueParameters) {
                 if (param.name == varName) {
@@ -686,6 +695,9 @@ private fun inferReceiverElementType(
             resolveMemberPropertyTypeDeepFrom(ownerFqn, receiver.getReferencedName())
                 ?.let(::extractCollectionElementType)
                 ?.let { return it }
+            // Jar-declared collection properties: metadata carries the generic element type
+            // the classifier-only path loses.
+            classpathMemberCollectionElementType(ownerFqn, receiver.getReferencedName())?.let { return it }
         }
     }
     return null
@@ -906,6 +918,24 @@ private fun inferElementTypeFromCallReceiver(
             }
         scoped.ifEmpty { indexed }.map { it.second }.distinct().singleOrNull()?.let { return it }
     }
+
+    // JAR member function (`b.getUnitIndices()` where the interface ships compiled): kotlin
+    // metadata carries the FULL generic return (`List<EntityIndex>`) — the classifier-only
+    // paths lose the element. Maven-distributed typings must resolve like source.
+    ((receiver as? KtDotQualifiedExpression)?.receiverExpression as? KtNameReferenceExpression)
+        ?.let { inner -> context.resolveLocalVariableType(inner.getReferencedName()) }
+        ?.let { innerType ->
+            val base =
+                innerType
+                    .substringBefore('<')
+                    .trimEnd('?')
+                    .trim()
+            // Declared source text is a SIMPLE name; the classpath lookup needs the FQN.
+            classpathMemberCollectionElementType(
+                qualifyAgainstDeclaringFile(base, context.containingKtFile),
+                funcName,
+            )
+        }?.let { return it }
     return null
 }
 
@@ -1002,6 +1032,189 @@ fun sourceMemberFunctionReturnType(
         sourceMemberFunctionReturnType(superFqn, funcName, depth + 1)?.let { return it }
     }
     return null
+}
+
+/**
+ * Types an UNTYPED lambda parameter from the CALLED function's declared signature — the shape
+ * `listenToGameEvent(ENTITY_KILLED, { event -> … }, null)`, which no collection-chain inference
+ * covers. Source callees resolve via the symbol index (declared function-type parameter text,
+ * generic type parameters unified against sibling arguments' declared types); JAR callees via
+ * compiled GENERIC signatures — java reflection preserves `EventKey<T>` and
+ * `Function1<? super T, Unit>` — so Maven-distributed typings resolve identically
+ * (KTOX-ISSUES #44, jar parity).
+ */
+private fun inferLambdaParamTypeFromCallee(
+    literal: KtFunctionLiteral,
+    paramIndex: Int,
+): String? {
+    val lambdaExpr = literal.parent as? KtLambdaExpression ?: return null
+    val call =
+        when (val p = lambdaExpr.parent) {
+            is KtLambdaArgument -> p.parent as? KtCallExpression
+            is KtValueArgument -> (p.parent as? KtValueArgumentList)?.parent as? KtCallExpression
+            else -> null
+        } ?: return null
+    // Named arguments break positional alignment with the declared signature — bail.
+    if (call.valueArguments.any { it.getArgumentName() != null }) return null
+    val argIndex = call.valueArguments.indexOfFirst { it.getArgumentExpression() === lambdaExpr }
+    if (argIndex < 0) return null
+    val calleeName = call.sourceCalleeName() ?: return null
+    sourceLambdaParamType(call, calleeName, argIndex, paramIndex)?.let { return it }
+    return classpathLambdaParamType(call, calleeName, argIndex, paramIndex)
+}
+
+/** Source-declared callee: reads the function-type parameter's text, unifying generics. */
+private fun sourceLambdaParamType(
+    call: KtCallExpression,
+    calleeName: String,
+    argIndex: Int,
+    paramIndex: Int,
+): String? {
+    val candidates =
+        KtoxSymbolIndex
+            .current()
+            ?.declarationsNamed(calleeName)
+            ?.filterIsInstance<KtNamedFunction>()
+            .orEmpty()
+    for (fn in candidates) {
+        val fnParam = fn.valueParameters.getOrNull(argIndex) ?: continue
+        val typeText = fnParam.typeReference?.text ?: continue
+        val arrow = typeText.indexOf("->")
+        if (arrow < 0) continue
+        val inParens =
+            typeText
+                .substring(0, arrow)
+                .trim()
+                .removePrefix("(")
+                .removeSuffix(")")
+                .trim()
+        val entry = splitTopLevelTypeArguments(inParens).getOrNull(paramIndex)?.trim() ?: continue
+        // `(event: T)` names the parameter; `(T)` does not.
+        val declared = (if (entry.contains(':')) entry.substringAfter(':') else entry).trim().trimEnd('?')
+        if (declared.isEmpty()) continue
+        val typeParamNames = fn.typeParameters.mapNotNull { it.name }
+        if (declared !in typeParamNames) {
+            return qualifyAgainstDeclaringFile(declared, fn.containingKtFile)
+        }
+        // Generic parameter: bind it from a sibling argument whose declared param type carries it
+        // as a type argument (`eventName: EventKey<T>` ← the actual `ENTITY_KILLED`'s type).
+        for ((j, other) in fn.valueParameters.withIndex()) {
+            if (j == argIndex) continue
+            val otherText = other.typeReference?.text ?: continue
+            val open = otherText.indexOf('<')
+            val close = otherText.lastIndexOf('>')
+            if (open < 0 || close <= open) continue
+            val slot =
+                splitTopLevelTypeArguments(otherText.substring(open + 1, close))
+                    .indexOfFirst { it.trim().trimEnd('?') == declared }
+            if (slot < 0) continue
+            val argExpr = call.valueArguments.getOrNull(j)?.getArgumentExpression() ?: continue
+            // RAW declared text — the general type resolvers strip generics (cleanType), and
+            // the binding lives entirely in the type ARGUMENTS.
+            val actualText =
+                rawDeclaredTypeTextOf(argExpr)
+                    ?: (argExpr as? KtNameReferenceExpression)?.let { ref ->
+                        resolveTopLevelPropertyGenericType(call.containingKtFile, ref.getReferencedName())
+                            ?.let(::reflectTypeName)
+                    } ?: continue
+            val aOpen = actualText.indexOf('<')
+            val aClose = actualText.lastIndexOf('>')
+            if (aOpen < 0 || aClose <= aOpen) continue
+            splitTopLevelTypeArguments(actualText.substring(aOpen + 1, aClose))
+                .getOrNull(slot)
+                ?.trim()
+                ?.trimEnd('?')
+                ?.let { return qualifySimpleNameGlobally(it) }
+        }
+    }
+    return null
+}
+
+/** Jar callee: unifies via the compiled method's GENERIC signature. */
+private fun classpathLambdaParamType(
+    call: KtCallExpression,
+    calleeName: String,
+    argIndex: Int,
+    paramIndex: Int,
+): String? {
+    val file = call.containingKtFile
+    val method = resolveTopLevelMethodFromClasspath(file, calleeName) ?: return null
+    val paramTypes = method.genericParameterTypes
+    val fnType = paramTypes.getOrNull(argIndex) as? java.lang.reflect.ParameterizedType ?: return null
+    if ((fnType.rawType as? Class<*>)?.name?.startsWith("kotlin.jvm.functions.Function") != true) return null
+    val target = unwrapReflectType(fnType.actualTypeArguments.getOrNull(paramIndex) ?: return null)
+    reflectTypeName(target)?.let { return it }
+    val typeVar = target as? java.lang.reflect.TypeVariable<*> ?: return null
+    for ((j, pt) in paramTypes.withIndex()) {
+        if (j == argIndex) continue
+        val parameterized = pt as? java.lang.reflect.ParameterizedType ?: continue
+        val slot =
+            parameterized.actualTypeArguments.indexOfFirst {
+                (unwrapReflectType(it) as? java.lang.reflect.TypeVariable<*>)?.name == typeVar.name
+            }
+        if (slot < 0) continue
+        val argRef = call.valueArguments.getOrNull(j)?.getArgumentExpression() as? KtNameReferenceExpression ?: continue
+        (resolveTopLevelPropertyGenericType(file, argRef.getReferencedName()) as? java.lang.reflect.ParameterizedType)
+            ?.actualTypeArguments
+            ?.getOrNull(slot)
+            ?.let(::unwrapReflectType)
+            ?.let(::reflectTypeName)
+            ?.let { return it }
+    }
+    return null
+}
+
+/**
+ * The RAW declared type text (generics intact) of a name reference or `Owner.member` read —
+ * locals/members via the scope walk, top-level source properties via the index.
+ */
+private fun rawDeclaredTypeTextOf(expr: KtExpression): String? =
+    when (expr) {
+        is KtNameReferenceExpression ->
+            findDeclaringProperty(expr, expr.getReferencedName())?.typeReference?.text
+                ?: sourcePropertyDeclaredType(expr.getReferencedName(), ownerName = null)
+        is KtDotQualifiedExpression -> {
+            val member = (expr.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val owner = (expr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+            member?.let { sourcePropertyDeclaredType(it, owner) }
+        }
+        else -> null
+    }
+
+/** Strips wildcard variance (`? super T` from `Function1<? super T, Unit>`). */
+private fun unwrapReflectType(type: java.lang.reflect.Type): java.lang.reflect.Type =
+    (type as? java.lang.reflect.WildcardType)
+        ?.let { it.lowerBounds.firstOrNull() ?: it.upperBounds.firstOrNull() }
+        ?: type
+
+/** The canonical FQN of a reflected type, or null for type variables. */
+private fun reflectTypeName(type: java.lang.reflect.Type): String? =
+    when (type) {
+        is Class<*> -> type.canonicalName
+        is java.lang.reflect.ParameterizedType -> {
+            val raw = (type.rawType as? Class<*>)?.canonicalName
+            val args = type.actualTypeArguments.mapNotNull { reflectTypeName(unwrapReflectType(it)) }
+            if (raw != null && args.size == type.actualTypeArguments.size && args.isNotEmpty()) {
+                "$raw<${args.joinToString(", ")}>"
+            } else {
+                raw
+            }
+        }
+        else -> null
+    }
+
+/** Qualifies a bare simple type name via the source index when it names exactly ONE class. */
+private fun qualifySimpleNameGlobally(name: String): String {
+    if (name.contains('.')) return name
+    val matches =
+        KtoxSymbolIndex
+            .current()
+            ?.declarationsNamed(name)
+            ?.filterIsInstance<KtClassOrObject>()
+            .orEmpty()
+    val single = matches.singleOrNull() ?: return name
+    val pkg = single.containingKtFile.packageFqName.asString()
+    return if (pkg.isEmpty()) name else "$pkg.$name"
 }
 
 /**

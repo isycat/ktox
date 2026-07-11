@@ -115,6 +115,30 @@ class JsCrossFileExtensionTest {
     }
 
     @Test
+    fun `JAR-declared extension routes to the bundled scoped function`() {
+        // A Maven-distributed ktox library bundles `String_N_ext_compiledShout` in its
+        // transpiled JS; the consumer's call site must route there (KTOX-ISSUES #16, jar parity).
+        val js =
+            transpile(
+                "Caller.kt",
+                mapOf(
+                    "Caller.kt" to
+                        """
+                        import game.compiledShout
+
+                        fun greet(name: String): String {
+                            return name.compiledShout()
+                        }
+                        """,
+                ),
+            )
+        assertTrue(
+            js.contains("String_N_ext_compiledShout(name)"),
+            "jar extension call must route to the scoped free function:\n$js",
+        )
+    }
+
+    @Test
     fun `private extensions in other files stay invisible`() {
         val js =
             transpile(

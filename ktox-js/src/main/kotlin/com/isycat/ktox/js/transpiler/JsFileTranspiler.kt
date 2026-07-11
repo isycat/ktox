@@ -108,6 +108,15 @@ open class JsFileTranspiler(
             val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
             candidates.getOrPut(kotlinName) { mutableListOf() }.add(baseType to jsName)
         }
+        // CLASSPATH extensions (Maven-distributed ktox libraries bundle their scoped
+        // `Receiver_N_ext_<name>` functions in the transpiled JS): route imported jar
+        // extensions exactly like source ones (KTOX-ISSUES #16, jar parity).
+        for ((name, receiverFqn) in com.isycat.ktox.core.classpathExtensionFunctions(file)) {
+            val receiverSimple = receiverFqn.substringAfterLast('.')
+            candidates
+                .getOrPut(name) { mutableListOf() }
+                .add(receiverSimple to scopedExtensionFunctionName(receiverSimple, name))
+        }
         val unambiguous = LinkedHashMap<String, String>()
         val ambiguous = LinkedHashMap<String, List<Pair<String, String>>>()
         for ((name, list) in candidates) {

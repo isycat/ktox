@@ -15,6 +15,7 @@ import com.isycat.ktox.core.TranspileResult
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.TranspilerWriter
 import com.isycat.ktox.core.collectOperatorOverloadClasses
+import com.isycat.ktox.core.classpathExtensionFunctions
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
@@ -701,6 +702,16 @@ class LuaFileTranspiler(
                 is KtNamedFunction -> if (prefix != null) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
                 is KtProperty -> propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
             }
+        }
+        // CLASSPATH extensions (Maven-distributed ktox libraries bundle `string_<name>`-style
+        // emitted functions in their transpiled lua): route imported jar extensions exactly
+        // like source ones (KTOX-ISSUES #16, jar parity).
+        for ((name, receiverFqn) in classpathExtensionFunctions(file)) {
+            val receiverSimple = receiverFqn.substringAfterLast('.')
+            val prefix = luaExtensionPrefix(receiverSimple) ?: continue
+            funcCandidates
+                .getOrPut(name) { mutableListOf() }
+                .add(LuaExtensionCandidate(receiverSimple, "${prefix}_$name", isPrimitiveReceiver = true))
         }
 
         fun unambiguous(candidates: List<LuaExtensionCandidate>): LuaExtensionCandidate? = candidates.distinct().singleOrNull()

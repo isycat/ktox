@@ -1,0 +1,30 @@
+package game
+
+/**
+ * Classpath fixtures for GENERIC event-API binding (pocket2 KTOX-ISSUES #44, jar parity):
+ * compiled like a Maven-distributed typings jar, so the callee's generic signature
+ * (`CompiledEventKey<T>` / `(T) -> Unit`) is only visible through reflection.
+ */
+class CompiledEventKey<T>(
+    val name: String,
+)
+
+class CompiledKilledEvent(
+    val entindex_killed: CompiledEntityIndex,
+)
+
+val COMPILED_KILLED: CompiledEventKey<CompiledKilledEvent> = CompiledEventKey("compiled_killed")
+
+fun <T> onCompiledEvent(
+    key: CompiledEventKey<T>,
+    handler: (event: T) -> Unit,
+    context: Any?,
+): Int = key.name.length + handler.hashCode() + (context?.hashCode() ?: 0)
+
+/** Jar class with a GENERIC collection return — the element type lives only in metadata. */
+class CompiledBattle {
+    fun unitIndices(): List<CompiledEntityIndex> = listOf()
+}
+
+/** Jar-declared primitive-receiver extension — call sites must route like source ones. */
+fun String.compiledShout(): String = this + "!"

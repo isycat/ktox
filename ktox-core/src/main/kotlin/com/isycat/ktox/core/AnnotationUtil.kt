@@ -1679,6 +1679,188 @@ private fun enumerableClassLoader(cl: ClassLoader): URLClassLoader? {
  * resolve on a function-call *result* — both `foo().member` and `val x = foo(); x.member` — instead of
  * silently degrading to a bare (often wrong / no-op) field or name access.
  */
+/**
+ * The candidate packages a bare top-level symbol [name] can resolve from in [file]: its explicit
+ * import's package, the file's own package, star-import packages, and the root package.
+ */
+private fun candidatePackagesFor(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    name: String,
+): List<String> =
+    buildList {
+        file.importDirectives
+            .mapNotNull { it.importedFqName?.asString() }
+            .firstOrNull { it.substringAfterLast('.') == name }
+            ?.substringBeforeLast('.', "")
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { add(it) }
+        file.packageFqName
+            .asString()
+            .takeIf { it.isNotEmpty() }
+            ?.let { add(it) }
+        file.importDirectives
+            .filter { it.isAllUnder }
+            .mapNotNull { it.importedFqName?.asString() }
+            .forEach { add(it) }
+        add("")
+    }.distinct()
+
+/** Cache for [resolveTopLevelMethodFromClasspath], keyed by packages#name. Absent = negative. */
+private val topLevelMethodCache: ConcurrentHashMap<String, Optional<Method>> = ConcurrentHashMap()
+
+/**
+ * The compiled static METHOD of top-level function [functionName] visible from [file] — found on
+ * `<File>Kt` facade classes in the candidate packages. The full [Method] (not just a type name)
+ * so callers can read GENERIC signatures: java reflection preserves `EventKey<T>` /
+ * `Function1<? super T, Unit>`, which is what makes Maven-distributed generic APIs resolvable.
+ */
+fun resolveTopLevelMethodFromClasspath(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    functionName: String,
+): Method? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = enumerableClassLoader(cl) ?: return null
+    val packages = candidatePackagesFor(file, functionName)
+    val key = loaderScopedKey("${packages.joinToString(";")}#method#$functionName")
+    topLevelMethodCache[key]?.let { return it.orElse(null) }
+    val result =
+        run {
+            for (pkg in packages) {
+                for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+                    if (!className.endsWith("Kt")) continue
+                    val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+                    runCatching {
+                        candidate.methods.firstOrNull { m ->
+                            java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                                (m.name == functionName || m.name.startsWith("$functionName-"))
+                        }
+                    }.getOrNull()?.let { return@run it }
+                }
+            }
+            null
+        }
+    topLevelMethodCache[key] = Optional.ofNullable(result)
+    return result
+}
+
+/**
+ * The GENERIC declared type of top-level `val` [propertyName] visible from [file] — the facade
+ * getter's `genericReturnType` (falls back to a static field's generic type). Preserves type
+ * arguments (`EventKey<EntityKilled>`), which the erased/kotlin-classifier paths lose.
+ */
+fun resolveTopLevelPropertyGenericType(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    propertyName: String,
+): java.lang.reflect.Type? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = enumerableClassLoader(cl) ?: return null
+    val getterName = "get${propertyName.replaceFirstChar { it.uppercaseChar() }}"
+    // Candidate packages derive from the PROPERTY name (that's what the import names) — the
+    // getter only exists in the bytecode.
+    for (pkg in candidatePackagesFor(file, propertyName)) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            runCatching {
+                candidate.methods.firstOrNull { m ->
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        (m.name == getterName || m.name.startsWith("$getterName-"))
+                }
+            }.getOrNull()?.let { return it.genericReturnType }
+            runCatching {
+                candidate.fields.firstOrNull { f ->
+                    java.lang.reflect.Modifier.isStatic(f.modifiers) && f.name == propertyName
+                }
+            }.getOrNull()?.let { return it.genericType }
+        }
+    }
+    return null
+}
+
+/**
+ * The element type FQN of a COLLECTION-typed member [memberName] (property or function return)
+ * on the compiled class [className], via kotlin-reflect type ARGUMENTS — the classifier-only
+ * paths report `List` and lose `List<EntityIndex>`'s element, leaving jar-typed chains
+ * elementless (KTOX-ISSUES #44 jar parity).
+ */
+fun classpathMemberCollectionElementType(
+    className: String,
+    memberName: String,
+): String? {
+    val kClass = forNameOrPropertyType(className)?.kotlin ?: return null
+    val type =
+        runCatching {
+            kClass.memberProperties.firstOrNull { it.name == memberName }?.returnType
+                ?: kClass.functions.firstOrNull { it.name == memberName }?.returnType
+        }.getOrNull() ?: return null
+    val baseName = (type.classifier as? KClass<*>)?.simpleName ?: return null
+    if (baseName !in setOf("List", "MutableList", "Collection", "MutableCollection", "Iterable", "Set", "MutableSet")) {
+        return null
+    }
+    return (
+        type.arguments
+            .firstOrNull()
+            ?.type
+            ?.classifier as? KClass<*>
+    )?.qualifiedName
+}
+
+/**
+ * Top-level EXTENSION functions declared on the CLASSPATH and visible from [file] — (name,
+ * receiver type FQN) pairs, read from facade `@Metadata` (kotlin-reflect cannot enumerate file
+ * facades). Explicit imports resolve per name; star imports enumerate every extension the
+ * package's facades export. `@NativeName` extensions are excluded — they route through native-
+ * name resolution, not the emitted-name maps. Maven-distributed ktox libraries bundle their
+ * transpiled output, so consumer call sites must route to those emitted names exactly like
+ * source extensions (KTOX-ISSUES #16, jar parity).
+ */
+fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
+    val cl = transpilerClassLoader.get() ?: return emptyList()
+    val urlClassLoader = enumerableClassLoader(cl) ?: return emptyList()
+    val result = mutableListOf<Pair<String, String>>()
+    val seen = mutableSetOf<Pair<String, String>>()
+
+    fun facadeExtensions(
+        pkg: String,
+        nameFilter: String?,
+    ) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            val metadata = candidate.getAnnotation(Metadata::class.java) ?: continue
+            if (metadata.kind != 2 && metadata.kind != 5) continue
+            runCatching {
+                val (nameResolver, proto) = JvmProtoBufUtil.readPackageDataFrom(metadata.data1, metadata.data2)
+                for (fn in proto.functionList) {
+                    val fnName = nameResolver.getString(fn.name)
+                    if (nameFilter != null && fnName != nameFilter) continue
+                    if (!fn.hasReceiverType() || !fn.receiverType.hasClassName()) continue
+                    val hasNativeName =
+                        candidate.methods.any { m ->
+                            (m.name == fnName || m.name.startsWith("$fnName-")) &&
+                                m.annotations.any { it.annotationClass.simpleName == NATIVE_NAME }
+                        }
+                    if (hasNativeName) continue
+                    val receiverFqn =
+                        nameResolver.getQualifiedClassName(fn.receiverType.className).replace('/', '.')
+                    val entry = fnName to receiverFqn
+                    if (seen.add(entry)) result.add(entry)
+                }
+            }
+        }
+    }
+
+    for (import in file.importDirectives) {
+        val fqn = import.importedFqName?.asString() ?: continue
+        if (import.isAllUnder) {
+            facadeExtensions(fqn, nameFilter = null)
+        } else {
+            facadeExtensions(fqn.substringBeforeLast('.', ""), nameFilter = fqn.substringAfterLast('.'))
+        }
+    }
+    return result
+}
+
 fun resolveTopLevelFunctionReturnType(
     file: org.jetbrains.kotlin.psi.KtFile,
     functionName: String,
