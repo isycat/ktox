@@ -1447,8 +1447,23 @@ private fun extractCollectionElementType(typeText: String): String? {
             "Set",
             "MutableSet",
         )
+    val args = typeText.substring(openAngle + 1, closeAngle).trim()
+    // A map's indexed-access "element" is its VALUE type — the argument after the TOP-LEVEL
+    // comma (`Map<String, MutableList<String>>` → `MutableList<String>`, whose own comma is
+    // nested inside angle brackets and must not split).
+    if (baseName in setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")) {
+        var depth = 0
+        for (i in args.indices) {
+            when (args[i]) {
+                '<' -> depth++
+                '>' -> depth--
+                ',' -> if (depth == 0) return args.substring(i + 1).trim().cleanType()
+            }
+        }
+        return null
+    }
     if (baseName !in collectionBases) return null
-    return typeText.substring(openAngle + 1, closeAngle).trim().cleanType()
+    return args.cleanType()
 }
 
 /** Kotlin factory functions that produce a Set (as opposed to a List / Array / Map). */
@@ -1659,9 +1674,11 @@ private fun collectionPropertyElementType(prop: KtProperty): String? {
     prop.typeReference?.text?.let { extractCollectionElementType(it)?.let { et -> return et } }
     val init = stripNotNullAssertions(prop.initializer) as? KtCallExpression ?: return null
     val callee = init.sourceCalleeName() ?: return null
-    if (collectionConstructorType(callee) == null) return null
-    // Explicit factory type argument wins: `listOf<Spec>()`.
-    init.typeArguments.firstOrNull()?.text?.cleanType()?.let { return it }
+    val kind = collectionConstructorType(callee) ?: return null
+    // Explicit factory type argument wins: `listOf<Spec>()`. A MAP factory's indexed-access
+    // element is its VALUE type — the LAST type argument (`mutableMapOf<String, Spec>()` → Spec).
+    val typeArg = if (kind.endsWith("Map")) init.typeArguments.lastOrNull() else init.typeArguments.firstOrNull()
+    typeArg?.text?.cleanType()?.let { return it }
     // Otherwise infer from the first element's constructor/factory name: `listOf(Spec("a"))` → "Spec".
     val firstArg = init.valueArguments.firstOrNull()?.getArgumentExpression() as? KtCallExpression ?: return null
     return firstArg.sourceCalleeName()?.cleanType()
