@@ -151,6 +151,13 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // compileDotaXmlKts must always run AFTER copyPanoramaLayout — this is enforced
         // below (after copyLayout is registered) via mustRunAfter.
 
+        // checkJsOutput scans the staged scripts tree that compileDotaXmlKts also writes into —
+        // without an explicit ordering Gradle 9's implicit-dependency validation fails the build
+        // when both run in one invocation.
+        project.tasks.matching { it.name == "checkJsOutput" }.configureEach { task ->
+            task.mustRunAfter(compileDotaXmlKts)
+        }
+
         // Benchmark timing for transpileKotlinToV8Js (panorama JS transpilation).
         project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
             var startMs = 0L
