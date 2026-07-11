@@ -25,7 +25,6 @@ import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.kotlinLine
-import com.isycat.ktox.core.nativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -1560,13 +1559,31 @@ class LuaExpressionTranspiler(
     }
 
     /**
-     * Transpiles a binary expression with type RHS (e.g., `as`, `as?`).
-     * Example: `x as String` -> `x` (no-op cast)
+     * Transpiles a binary expression with type RHS.
+     *
+     * `as` is a TYPE-ONLY cast (`x as String` -> `x`): on an erased target it exists for shape
+     * casts (interfaces, engine externs, generic containers) and must not add runtime checks.
+     *
+     * `as?` has RUNTIME semantics in Kotlin (nil on mismatch) and used to silently drop the check
+     * (KTOX-ISSUES #10) — it now guards every CHECKABLE type: lua-primitive types via
+     * `ktox_as_type` and transpiled source classes (a runtime identity exists) via
+     * `ktox_as_instance`. Erased/extern/interface targets keep the type-only pass-through.
      */
     override fun transpileBinaryWithTypeRHS(
         e: KtBinaryExpressionWithTypeRHS,
         context: TranspilerContext,
-    ): String = transpileExpression(e.left, context)
+    ): String {
+        val left = transpileExpression(e.left, context)
+        // CORE classified the cast: a primitive kind or a source class gets a runtime guard;
+        // erased targets keep the type-only pass-through (KTOX-ISSUES #10).
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
+            return "ktox_as_type($left, \"$kind\")"
+        }
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
+            return "ktox_as_instance($left, $cls)"
+        }
+        return left
+    }
 
     /**
      * Transpiles an annotated expression.
@@ -1847,6 +1864,10 @@ class LuaExpressionTranspiler(
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
                 if (receiver in staticReceivers || isStdlibReceiver) {
+                    "$receiver.$nativeName($args)"
+                } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
+                    // A function-typed PROPERTY invocation: the colon form would inject the
+                    // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
                     "$receiver.$nativeName($args)"
                 } else {
                     "$receiver:$nativeName($args)"
@@ -2134,6 +2155,12 @@ class LuaExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: transpileExpression(e.calleeExpression, context)
         val args = transpileArgs(e, context)
+
+        // A dotted @NativeName target (`A.b`) cannot live in the tree as a name reference — core
+        // stamps it and the emitter renders the qualified call directly (KTOX-ISSUES #35).
+        e.getUserData(KtoxLoweringPass.DOTTED_NATIVE_CALLEE)?.let { dotted ->
+            return if (args.isEmpty()) "$dotted()" else "$dotted($args)"
+        }
 
         val chain = singleArgNullSafeChain(e)
         if (chain != null) {

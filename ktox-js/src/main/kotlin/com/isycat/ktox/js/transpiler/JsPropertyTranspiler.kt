@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isExternalBinding
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
@@ -30,6 +31,11 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
     ) {
         val writer = context.writer as? JsWriter ?: return
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return
+
+        // An external BINDING never emits: `val JsObject = externalSource()` used to emit
+        // `const Object = externalSource();`, shadowing the JS builtin (KTOX-ISSUES #27).
+        if (element.isExternalBinding()) return
+
         val owner = expr.getOwnerClass()
 
         if (owner != null) {

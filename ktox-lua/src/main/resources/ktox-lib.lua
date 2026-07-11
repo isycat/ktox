@@ -65,6 +65,19 @@ function ktox_exception_wrap(err)
     return ktox_exception("Exception", tostring(err), {Throwable = true})
 end
 
+-- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
+-- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
+-- mismatch, matching Kotlin's safe-cast semantics.
+function ktox_as_type(v, t)
+    if type(v) == t then return v end
+    return nil
+end
+
+function ktox_as_instance(v, cls)
+    if cls ~= nil and ktox_isinstance(v, cls) then return v end
+    return nil
+end
+
 -- Tracks module load state: "loading" while the module body runs, true when done. A require
 -- RE-ENTERING a module that is still loading is a CYCLE. Valid Kotlin allows mutually-
 -- referencing files (on the JVM a partially-initialized class IS observable during circular

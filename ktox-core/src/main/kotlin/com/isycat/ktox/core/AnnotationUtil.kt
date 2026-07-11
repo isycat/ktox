@@ -719,6 +719,17 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.isExternalBinding(): Boolean =
         bodyExpression.isExternalSourceCall()
 
 /**
+ * A property BOUND to an externally-provided value — `external val` or an `externalSource()`
+ * initializer/getter. Must never emit: a `@NativeName("Object") val JsObject = externalSource()`
+ * in a transpiled panorama source emitted `const Object = externalSource();`, shadowing and
+ * TDZ-poisoning the JS builtin for the whole layout context (pocket2 KTOX-ISSUES #27).
+ */
+fun org.jetbrains.kotlin.psi.KtProperty.isExternalBinding(): Boolean =
+    hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) ||
+        initializer.isExternalSourceCall() ||
+        getter?.bodyExpression.isExternalSourceCall()
+
+/**
  * Another SOURCE class/object anywhere in the source set that would emit the same flat global
  * name as this one (pocket2 KTOX-ISSUES #12) — the second definition silently clobbers the
  * first at require time. Interfaces and enums don't emit globals; companions inline into

@@ -880,8 +880,17 @@ class JsExpressionTranspiler(
         e: KtBinaryExpressionWithTypeRHS,
         context: TranspilerContext,
     ): String {
-        // JS has no static casts; just emit the expression.
-        return asExpression(e.left, context)
+        val left = asExpression(e.left, context)
+        // CORE classified the cast: `as?` has RUNTIME semantics (null on mismatch,
+        // KTOX-ISSUES #10) — a primitive kind renders a typeof guard, a source class an
+        // instanceof guard. Erased targets (and every plain `as`) keep the type-only cast.
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
+            return "((__v) => typeof __v === \"$kind\" ? __v : null)($left)"
+        }
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
+            return "((__v) => __v instanceof $cls ? __v : null)($left)"
+        }
+        return left
     }
 
     override fun transpileAnnotated(
@@ -1767,6 +1776,12 @@ class JsExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
+
+        // A dotted @NativeName target (`A.b`) cannot live in the tree as a name reference — core
+        // stamps it and the emitter renders the qualified call directly (KTOX-ISSUES #35).
+        e.getUserData(KtoxLoweringPass.DOTTED_NATIVE_CALLEE)?.let { dotted ->
+            return if (args.isEmpty()) "$dotted()" else "$dotted($args)"
+        }
 
         // Bare `run { … }` as an EXPRESSION → arrow IIFE yielding the body's value. The old
         // emission called a nonexistent `run` global (KTOX-ISSUES #50); the statement form is

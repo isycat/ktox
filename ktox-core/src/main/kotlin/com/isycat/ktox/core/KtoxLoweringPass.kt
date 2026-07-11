@@ -57,6 +57,41 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.source.calleeName")
 
         /**
+         * A DOTTED `@NativeName` target for a BARE call (`@NativeName("Timers.CreateTimer")`): the
+         * callee identifier cannot be rewritten in the tree (a name reference cannot hold a dot), so
+         * the final dotted callee is stamped here and language emitters render `A.b(args)` directly
+         * (pocket2 KTOX-ISSUES #35: the call site silently kept the Kotlin name — a nil global).
+         */
+        val DOTTED_NATIVE_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.dotted.nativeCallee")
+
+        /**
+         * The Kotlin PRIMITIVE-KIND of an `as?` safe-cast target ("number" / "string" / "boolean"),
+         * stamped when the target type has a runtime-checkable primitive representation. Languages
+         * render their own type guard (lua `type()`, JS `typeof`) — Kotlin `as?` must yield null on
+         * mismatch, not silently pass the value through (pocket2 KTOX-ISSUES #10).
+         */
+        val SAFE_CAST_PRIMITIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.primitive")
+
+        /**
+         * The FINAL (native) class name of an `as?` safe-cast target that is a transpiled SOURCE
+         * class — a runtime identity exists, so languages render an instance guard. Erased targets
+         * (interfaces, externs, generic containers) get neither stamp and keep the type-only cast.
+         */
+        val SAFE_CAST_CLASS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.class")
+
+        /**
+         * CLASSIFICATION tag: this qualified call invokes a FUNCTION-TYPED PROPERTY of the receiver
+         * (`h.cb(5)` where `cb: (Int) -> Int`), not a method. Colon-call languages must emit a
+         * DOT call — `h:cb(5)` is sugar for `h.cb(h, 5)`, silently shifting every real argument
+         * by one (pocket2 KTOX-ISSUES #11).
+         */
+        val FUNCTION_PROPERTY_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionPropertyCall")
+
+        /**
          * The RESOLVED type FQN of a rewritten accessor expression (`recv.GetHealth()`), stamped at
          * lowering time because the source property name — the key type inference would have used — no
          * longer exists in the tree. Checked FIRST by receiver-type / initializer-type inference.
@@ -329,6 +364,7 @@ class KtoxLoweringPass(
             }
         }
         if (node is KtCallExpression) rewriteBareCallee(node, owner)
+        if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) classifySafeCast(node)
         if (node is KtNamedFunction) stampExtensionReceiver(node)
         if (node is KtNamedDeclaration) stampDeclaredNatives(node)
         if (node is KtUnaryExpression) {
@@ -940,6 +976,13 @@ class KtoxLoweringPass(
             return
         }
         if (final == source) return
+        if (final.contains('.') && final.none { it == '(' || it == ')' || it == '`' }) {
+            // A dotted target (`A.b`) cannot replace the name-reference identifier — stamp it for
+            // the language emitters to render directly (KTOX-ISSUES #35).
+            call.putUserData(SOURCE_CALLEE_NAME, source)
+            call.putUserData(DOTTED_NATIVE_CALLEE, final)
+            return
+        }
         if (final.any { it == '.' || it == '(' || it == ')' }) return
         call.putUserData(SOURCE_CALLEE_NAME, source)
         val identifier =
@@ -1030,6 +1073,68 @@ class KtoxLoweringPass(
     }
 
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
+    /**
+     * Classifies `receiver.name(args)` where `name` resolves to a FUNCTION-TYPED PROPERTY of the
+     * receiver's class (a member `val cb: (Int) -> Int` or a `val` constructor parameter) — the call
+     * invokes the stored function value, not a method, so colon-call languages must emit a dot call
+     * (KTOX-ISSUES #11: `h:cb(5)` injects the receiver as the lambda's first argument).
+     */
+    private fun classifyFunctionPropertyCall(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) } ?: return
+        val typeText =
+            when (val sym = resolution.resolveSymbolForReceiver(source, receiverFqn)) {
+                is KtProperty -> sym.typeReference?.text
+                is KtParameter -> sym.takeIf { it.hasValOrVar() }?.typeReference?.text
+                else -> null
+            } ?: return
+        val stripped = typeText.trim().removeSurrounding("(", ")").trim()
+        val functionTypeNames = setOf(
+            "Function", "Function0", "Function1", "Function2", "Function3", "Function4",
+            "KFunction", "KFunction0", "KFunction1", "KFunction2",
+        )
+        if (stripped.contains("->") || stripped.substringBefore('<').trim() in functionTypeNames) {
+            call.putUserData(FUNCTION_PROPERTY_CALL, true)
+        }
+    }
+
+    /**
+     * Classifies an `as?` safe-cast by its target's runtime checkability (KTOX-ISSUES #10): a
+     * primitive kind or a transpiled source class stamps the guard for language emitters; erased
+     * targets (interfaces, externs, generic containers) stay a type-only pass-through. Plain `as`
+     * is a type-only cast by design (shape casts on erased targets) and is never stamped.
+     */
+    private fun classifySafeCast(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
+        if (e.operationReference.text != "as?") return
+        val simple = e.right?.text?.substringBefore('<')?.trimEnd('?')?.trim() ?: return
+        val primitive =
+            when (simple) {
+                "Float", "Double", "Int", "Long", "Short", "Byte", "Number" -> "number"
+                "String", "CharSequence" -> "string"
+                "Boolean" -> "boolean"
+                else -> null
+            }
+        if (primitive != null) {
+            e.putUserData(SAFE_CAST_PRIMITIVE, primitive)
+            return
+        }
+        val cls =
+            resolution
+                .resolveSymbols(simple)
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                .firstOrNull {
+                    !it.isInterface() &&
+                        !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD)
+                }
+        if (cls != null) {
+            e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
+        }
+    }
+
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
@@ -1038,6 +1143,7 @@ class KtoxLoweringPass(
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
         classifyScopeFunction(call, source, e.receiverExpression, owner)
+        classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)

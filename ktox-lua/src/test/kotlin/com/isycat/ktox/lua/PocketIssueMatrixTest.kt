@@ -1,0 +1,527 @@
+package com.isycat.ktox.lua
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Verification matrix for the pocket2 KTOX-ISSUES list (lua side): one test per issue whose
+ * fix status needed CONFIRMING before the consumer workaround is unwound. Each test is the
+ * minimal repro from the issue write-up.
+ */
+class PocketIssueMatrixTest {
+    private lateinit var transpiler: KotlinToLuaTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToLuaTranspiler()
+        tempDir = Files.createTempDirectory("ktox-lua-issue-matrix").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    private fun transpileTwo(
+        first: Pair<String, String>,
+        second: Pair<String, String>,
+    ): String {
+        val f1 = File(tempDir, first.first).apply { writeText(first.second.trimIndent()) }
+        val f2 = File(tempDir, second.first).apply { writeText(second.second.trimIndent()) }
+        return transpiler.transpile(f2, allSourceFiles = listOf(f1, f2))
+    }
+
+    @Test
+    fun `issue 7 - intra-class call to an overridden renamed hook uses the native name`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            open class Base {
+                @NativeName("OnDestroy")
+                open fun onDestroy() {
+                }
+            }
+
+            class Sub : Base() {
+                @NativeName("OnDestroy")
+                override fun onDestroy() {
+                }
+
+                fun shutdown() {
+                    onDestroy()
+                }
+            }
+            """,
+        )
+        assertFalse(lua.contains("self:onDestroy()"), "#7: overridden-hook self-call kept the Kotlin name:\n$lua")
+        assertContains(lua, "OnDestroy", message = "#7: hook rename missing entirely:\n$lua")
+    }
+
+    @Test
+    fun `issue 9 - function overloads do not silently collide`() {
+        val lua = try {
+            transpileSource(
+                """
+                object Timers {
+                    fun createTimer(cb: () -> Unit) {
+                    }
+
+                    fun createTimer(delay: Float, cb: () -> Unit) {
+                    }
+                }
+                """,
+            )
+        } catch (e: Exception) {
+            return // loud rejection is an acceptable fix
+        }
+        val definitions = Regex("function Timers[.:]createTimer").findAll(lua).count()
+        assertTrue(definitions != 2, "#9: two same-named colliding definitions emitted (second clobbers first):\n$lua")
+    }
+
+    @Test
+    fun `issue 10 - safe-cast emits a type guard, not a plain assignment`() {
+        val lua = transpileSource(
+            """
+            fun f(result: Any?): Float? {
+                val again = result as? Float
+                return again
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""local again = result\s*$""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#10: `as? Float` dropped the cast entirely:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 11 - invoking a function-typed property emits a dot-call`() {
+        val lua = transpileSource(
+            """
+            class H(val cb: (Int) -> Int)
+
+            fun f(h: H): Int = h.cb(5)
+            """,
+        )
+        assertFalse(lua.contains("h:cb(5)"), "#11: colon-call injects the receiver as the lambda's first arg:\n$lua")
+    }
+
+    @Test
+    fun `issue 14 - super-constructor named arguments are reordered to declaration order`() {
+        val lua = transpileSource(
+            """
+            open class Base(val a: String, val b: Int)
+
+            class Sub : Base(b = 2, a = "x")
+            """,
+        )
+        val superCall = Regex("""Base[^\n]*\(([^\n]*)\)""").findAll(lua)
+            .map { it.groupValues[1] }
+            .firstOrNull { it.contains("\"x\"") || it.contains("2") }
+        assertTrue(
+            superCall != null && superCall.indexOf("\"x\"") in 0 until superCall.indexOf("2"),
+            "#14: super-ctor args not in declaration order (got: $superCall):\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 17 - return inside try propagates out of the pcall closure`() {
+        val lua = transpileSource(
+            """
+            fun f(): Int {
+                try {
+                    return 1
+                } catch (e: Exception) {
+                }
+                return 2
+            }
+            """,
+        )
+        // the pcall body's return must be wrapped so the OUTER function returns 1: the body
+        // yields `return {1}` and the epilogue unwraps `return __r[1]`
+        val body = lua.substringAfter("pcall")
+        assertTrue(
+            body.contains("return {") && Regex("""return\s+__?\w+\[1\]""").containsMatchIn(body),
+            "#17: no return-propagation protocol around the try body:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 18 - try-catch in expression position emits valid assigning lua`() {
+        val lua = transpileSource(
+            """
+            fun g(): Boolean = true
+
+            fun f(): Boolean {
+                val x = try {
+                    g()
+                } catch (e: Exception) {
+                    false
+                }
+                return x
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""^\s*false\s*$""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#18: catch-branch value emitted as a bare statement (invalid lua):\n$lua",
+        )
+        assertContains(lua, "pcall", message = "#18: no pcall for the try expression:\n$lua")
+    }
+
+    @Test
+    fun `issue 21 - top-level val calling a later function still initializes correctly`() {
+        val lua = transpileSource(
+            """
+            val X: Int = buildX()
+
+            fun buildX(): Int = 41 + 1
+            """,
+        )
+        val defIdx = lua.indexOf("function buildX")
+        val useIdx = lua.indexOf("X = buildX()")
+        assertTrue(defIdx in 0 until useIdx, "#21: val initializer runs before the function exists (def=$defIdx use=$useIdx):\n$lua")
+    }
+
+    @Test
+    fun `issue 22 - return of a postfix increment emits valid lua`() {
+        val lua = transpileSource(
+            """
+            var counter: Int = 0
+
+            fun next(): Int {
+                return counter++
+            }
+            """,
+        )
+        assertFalse(lua.contains("return counter = "), "#22: postfix inc in return position emitted an assignment:\n$lua")
+    }
+
+    @Test
+    fun `issue 23 - star-projected is-check does not emit generics verbatim`() {
+        val lua = transpileSource(
+            """
+            fun f(x: Any?): Boolean = x is List<*>
+            """,
+        )
+        assertFalse(lua.contains("List<*>"), "#23: star projection survived into the lua:\n$lua")
+    }
+
+    @Test
+    fun `issue 24 - statement-bodied if as a lambda tail emits valid lua`() {
+        val lua = transpileSource(
+            """
+            fun f(xs: List<Int>) {
+                var a = 0
+                var b = 0
+                xs.forEach { x ->
+                    if (x > 0) {
+                        a = x
+                    } else {
+                        b = x
+                    }
+                }
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""and\s+\w+\s*=""").containsMatchIn(lua),
+            "#24: statement-bodied if branches collapsed into an and/or chain:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 32 - list index through a property chain converts to 1-based`() {
+        val lua = transpileSource(
+            """
+            class Cfg(val types: List<String>)
+
+            fun f(cfg: Cfg): String = cfg.types[0]
+            """,
+        )
+        assertTrue(
+            lua.contains("[(0) + 1]") || lua.contains("[0 + 1]") || lua.contains("[1]"),
+            "#32: property-chain index emitted raw 0-based access:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 33 - consecutive run blocks do not emit adjacent IIFE statements`() {
+        val lua = transpileSource(
+            """
+            fun f() {
+                run {
+                    val a = 1
+                }
+                run {
+                    val b = 2
+                }
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""end\)\(\)\s*\n\s*\(function""").containsMatchIn(lua),
+            "#33: adjacent IIFEs — Lua 5.1 'ambiguous syntax' at load:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 34 - one-arg constructor of an imported class is not unwrapped`() {
+        val lua = transpileTwo(
+            "wrap.kt" to """
+                package com.example.a
+
+                class Wrap(val x: Int)
+            """,
+            "use.kt" to """
+                package com.example.b
+
+                import com.example.a.Wrap
+
+                fun f(): Wrap = Wrap(5)
+            """,
+        )
+        assertFalse(
+            Regex("""return 5\s*$""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#34: Wrap(5) unwrapped to its bare argument:\n$lua",
+        )
+        assertContains(lua, "Wrap", message = "#34: no constructor call emitted at all:\n$lua")
+    }
+
+    @Test
+    fun `issue 36 - inherited-method self-call qualifies the receiver`() {
+        val lua = transpileSource(
+            """
+            open class Base {
+                fun register() {
+                }
+            }
+
+            class Sub : Base() {
+                fun go() {
+                    register()
+                }
+            }
+            """,
+        )
+        assertTrue(
+            lua.contains("self:register()") || lua.contains("self.register("),
+            "#36: inherited self-call emitted as a bare global:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 38 - NativeName on a bodied top-level project function renames def and call`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.TranspileBehavior
+
+            @NativeName("EngineName", TranspileBehavior.NORMAL)
+            fun kotlinName(): Int = 1
+
+            fun use(): Int = kotlinName()
+            """,
+        )
+        assertContains(lua, "function EngineName", message = "#38: renamed definition missing:\n$lua")
+        assertFalse(lua.contains("kotlinName()"), "#38: call site kept the Kotlin name:\n$lua")
+    }
+
+    @Test
+    fun `issue 39 - kotlin contracts do not survive as runtime calls`() {
+        val lua = transpileSource(
+            """
+            import kotlin.contracts.ExperimentalContracts
+            import kotlin.contracts.contract
+
+            @OptIn(ExperimentalContracts::class)
+            fun check(x: Any?): Boolean {
+                contract { returns(true) implies (x != null) }
+                return x != null
+            }
+            """,
+        )
+        assertFalse(lua.contains("contract("), "#39: contract DSL emitted as a runtime call:\n$lua")
+    }
+
+    @Test
+    fun `issue 47 - map entries consumers work with the emitted representation`() {
+        val lua = transpileSource(
+            """
+            fun f(timers: MutableMap<String, Int>): List<String> {
+                return timers.entries.filter { it.value > 1 }.map { it.key }
+            }
+            """,
+        )
+        // either the emission destructures via the (k, v) helpers, or the entries records
+        // carry .key/.value — a bare positional-pair + .key read mismatch is the bug
+        val usesEntriesHelper = lua.contains("ktox_entries")
+        val readsProperties = lua.contains(".key") || lua.contains(".value")
+        assertFalse(
+            usesEntriesHelper && readsProperties && !ktoxLibAttachesEntryFields(),
+            "#47: .key/.value reads against positional ktox_entries pairs:\n$lua",
+        )
+    }
+
+    private fun ktoxLibAttachesEntryFields(): Boolean {
+        val lib = checkNotNull(javaClass.classLoader.getResourceAsStream("ktox-lib.lua")) { "ktox-lib.lua" }
+            .readBytes().decodeToString()
+        val fn = lib.substringAfter("function ktox_entries", "").substringBefore("\nend")
+        return fn.contains("key = ") && fn.contains("value = ")
+    }
+
+    @Test
+    fun `issue 15 - two catch clauses do not both run`() {
+        val lua = transpileSource(
+            """
+            class AppError(message: String) : Exception(message)
+
+            fun f(): Int {
+                var r = 0
+                try {
+                    r = 1
+                } catch (e: AppError) {
+                    r = 2
+                } catch (e: Exception) {
+                    r = 3
+                }
+                return r
+            }
+            """,
+        )
+        // handler bodies must be gated on a type match, not emitted sequentially
+        assertTrue(
+            lua.contains("ktox_exception_matches") || Regex("""(elseif|else\s+if)""").containsMatchIn(lua),
+            "#15: no type discrimination between catch handlers:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 12 - private nested class does not clobber a same-named global`() {
+        val lua = try {
+            transpileTwo(
+            "one.kt" to """
+                package com.example.one
+
+                object TimersOne {
+                    private class Entry(val n: Int)
+
+                    fun make(): Int = Entry(1).n
+                }
+            """,
+            "two.kt" to """
+                package com.example.two
+
+                object TimersTwo {
+                    private class Entry(val n: Int)
+
+                    fun make(): Int = Entry(2).n
+                }
+            """,
+            )
+        } catch (e: Exception) {
+            return // loud rejection of the flat-global collision is an acceptable fix
+        }
+        assertFalse(
+            Regex("""^Entry = """, RegexOption.MULTILINE).containsMatchIn(lua),
+            "#12: nested private class emitted as the bare global `Entry`:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 29 - enum class is visible across files`() {
+        val lua = transpileTwo(
+            "types.kt" to """
+                package com.example.a
+
+                enum class PocketType { NORMAL, GRASS }
+            """,
+            "use.kt" to """
+                package com.example.b
+
+                import com.example.a.PocketType
+
+                fun f(): PocketType = PocketType.GRASS
+            """,
+        )
+        assertFalse(
+            Regex("""^local PocketType""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#29: enum emitted file-LOCAL, cross-file reads are nil:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 35 - dotted NativeName on a top-level extern renames the call site`() {
+        val lua = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            @NativeName("Timers.CreateTimer")
+            external fun createTimer(cb: () -> Unit)
+
+            fun f() {
+                createTimer { }
+            }
+            """,
+        )
+        assertFalse(
+            lua.contains("createTimer("),
+            "#35: dotted NativeName call site kept the Kotlin name:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 31 - setOf literal has set semantics`() {
+        val lua = transpileSource(
+            """
+            val S: Set<String> = setOf("a", "b", "a")
+            """,
+        )
+        assertTrue(
+            lua.contains("ktox_setOf") || lua.contains("addUnique"),
+            "#31: setOf emitted a plain array with duplicates:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 31 - HashSet constructor does not emit a nil class call`() {
+        val lua = transpileSource(
+            """
+            fun f(): MutableSet<String> = HashSet()
+            """,
+        )
+        assertFalse(
+            lua.contains("HashSet:new") || lua.contains("HashSet.new"),
+            "#31: HashSet() emitted a call on a nonexistent class:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 13 - backtick numeric member emits bracket-quoted`() {
+        val lua = transpileSource(
+            """
+            object Data {
+                val `5`: String = "five"
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""\.5\s*=""").containsMatchIn(lua),
+            "#13: backtick member emitted as `.5 =` (syntax error):\n$lua",
+        )
+    }
+}

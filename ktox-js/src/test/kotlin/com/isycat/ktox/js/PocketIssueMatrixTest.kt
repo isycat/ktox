@@ -1,0 +1,214 @@
+package com.isycat.ktox.js
+
+import org.junit.After
+import org.junit.Before
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertContains
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+/**
+ * Verification matrix for the pocket2 KTOX-ISSUES list (JS side): one test per issue whose
+ * fix status needed CONFIRMING before the consumer workaround is unwound.
+ */
+class PocketIssueMatrixTest {
+    private lateinit var transpiler: KotlinToJsTranspiler
+    private lateinit var tempDir: File
+
+    @Before
+    fun setUp() {
+        transpiler = KotlinToJsTranspiler()
+        tempDir = Files.createTempDirectory("ktox-js-issue-matrix").toFile()
+    }
+
+    @After
+    fun tearDown() {
+        transpiler.close()
+        tempDir.deleteRecursively()
+    }
+
+    private fun transpileSource(source: String): String {
+        val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+        return transpiler.transpile(file, allSourceFiles = listOf(file))
+    }
+
+    @Test
+    fun `issue 24 - deferred val declaration emits let, not const`() {
+        val js = transpileSource(
+            """
+            fun f(flag: Boolean): Int {
+                val x: Int
+                if (flag) {
+                    x = 1
+                } else {
+                    x = 2
+                }
+                return x
+            }
+            """,
+        )
+        assertFalse(js.contains("const x;"), "#24: deferred val emitted `const x;` (TDZ/assign error):\n$js")
+    }
+
+    @Test
+    fun `issue 24 - float literal suffix does not leak into JS defaults`() {
+        val js = transpileSource(
+            """
+            fun schedule(delay: Float = 0.03f) {
+            }
+            """,
+        )
+        assertFalse(js.contains("0.03f"), "#24: Float suffix leaked into JS:\n$js")
+    }
+
+    @Test
+    fun `issue 25 - mapOf literal with to-pairs emits valid JS`() {
+        val js = transpileSource(
+            """
+            val NAMES: Map<String, String> = mapOf("a" to "b", "c" to "d")
+            """,
+        )
+        assertFalse(js.contains(" to "), "#25: infix `to` survived into JS:\n$js")
+        assertContains(js, "new Map(", message = "#25: no Map construction emitted:\n$js")
+    }
+
+    @Test
+    fun `issue 27 - externalSource val with NativeName emits nothing`() {
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.externalSource
+
+            interface JsObjectApi {
+                @NativeName("values")
+                fun <T> jsValues(obj: Any?): List<T>
+            }
+
+            @NativeName("Object")
+            val JsObject: JsObjectApi = externalSource()
+
+            fun f(o: Any?): List<Int> = JsObject.jsValues(o)
+            """,
+        )
+        assertFalse(js.contains("externalSource"), "#27: externalSource initializer emitted:\n$js")
+        assertFalse(
+            Regex("""const Object\b""").containsMatchIn(js),
+            "#27: emitted const shadows the JS builtin `Object`:\n$js",
+        )
+        assertContains(js, "Object.values(", message = "#27: call site did not rename to the JS builtin:\n$js")
+    }
+
+    @Test
+    fun `issue 48 - custom-getter property declaration and use site agree`() {
+        val js = transpileSource(
+            """
+            class Frame(private val id: Int) {
+                val heroId get() = id * 2
+
+                fun describe(): Int = heroId + 1
+            }
+            """,
+        )
+        // Coherence is the requirement: whatever form the DECLARATION takes, every use site
+        // must match it (the bug was `get heroId()` declared + `this.getHeroId()` called).
+        val declaresGetter = js.contains("get heroId()")
+        val declaresMethod = js.contains("getHeroId() {") || js.contains("heroId() {")
+        val callsMethod = js.contains("getHeroId()") || js.contains("this.heroId()")
+        assertFalse(
+            declaresGetter && callsMethod,
+            "#48: getter declared as `get heroId()` but used as a method call:\n$js",
+        )
+        assertTrue(
+            !callsMethod || declaresMethod,
+            "#48: use site calls a method that is never declared:\n$js",
+        )
+    }
+
+    @Test
+    fun `issue 50 - expression run block emits an IIFE, not a bare run call`() {
+        val js = transpileSource(
+            """
+            fun f(): Int {
+                val x = run {
+                    val a = 1
+                    a + 1
+                }
+                return x
+            }
+            """,
+        )
+        assertFalse(Regex("""\brun\(""").containsMatchIn(js), "#50: bare `run(` global call emitted:\n$js")
+    }
+
+    @Test
+    fun `issue 51 - equality with null matches undefined too`() {
+        val js = transpileSource(
+            """
+            fun f(v: Any?): Boolean = v == null
+            """,
+        )
+        assertFalse(
+            js.contains("v === null"),
+            "#51: strict `=== null` lets `undefined` through every null-guard:\n$js",
+        )
+        assertContains(js, "== null", message = "#51: no null comparison emitted at all:\n$js")
+    }
+
+    @Test
+    fun `issue 51 - if-guard on nullable value matches undefined too`() {
+        val js = transpileSource(
+            """
+            fun f(v: Any?): Int {
+                if (v != null) {
+                    return 1
+                }
+                return 0
+            }
+            """,
+        )
+        assertFalse(
+            js.contains("v !== null"),
+            "#51: strict `!== null` guard passes `undefined` through:\n$js",
+        )
+    }
+
+    @Test
+    fun `issue 44 - Map keys and values reads emit callable forms on real JS Maps`() {
+        val js = transpileSource(
+            """
+            fun f(m: MutableMap<String, Int>): List<String> {
+                val out = mutableListOf<String>()
+                m.keys.forEach { k -> out.add(k) }
+                return out
+            }
+            """,
+        )
+        assertFalse(
+            Regex("""m\.keys[^(]""").containsMatchIn(js),
+            "#44: Map.keys emitted as a raw property read (a function on a JS Map):\n$js",
+        )
+    }
+
+    @Test
+    fun `issue 9 - JS overloads do not silently collide`() {
+        val js = try {
+            transpileSource(
+                """
+                object Listeners {
+                    fun listen(cb: () -> Unit) {
+                    }
+
+                    fun listen(name: String, cb: () -> Unit) {
+                    }
+                }
+                """,
+            )
+        } catch (e: Exception) {
+            return // loud rejection is an acceptable fix
+        }
+        val defs = Regex("""listen\s*\(""").findAll(js.substringAfter("class").substringBefore("new ")).count()
+        assertTrue(defs != 2 || js.contains("listen_"), "#9: colliding overload definitions:\n$js")
+    }
+}
