@@ -15,3 +15,9 @@ class IndexedCompiled {
 
     fun nextIndex(): CompiledEntityIndex = CompiledEntityIndex(1)
 }
+
+/** Base for the source-interface-extends-jar-type shape (`interface PocketUnit : BaseNPCCreature`). */
+interface CompiledIndexedBase {
+    val entityIndex: CompiledEntityIndex
+        get() = CompiledEntityIndex(0)
+}

@@ -33,6 +33,15 @@ class ValueClassChainTest {
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
+    /** Writes each (name → source) pair and transpiles [mainName] with all files visible. */
+    private fun transpileFiles(
+        mainName: String,
+        files: Map<String, String>,
+    ): String {
+        val onDisk = files.mapValues { (name, source) -> File(tempDir, name).apply { writeText(source.trimIndent()) } }
+        return transpiler.transpile(onDisk.getValue(mainName), allSourceFiles = onDisk.values)
+    }
+
     @Test
     fun `value-class dot-value unwraps on a CLASSPATH property chain`() {
         // The compiled getter is name-mangled and returns the ERASED primitive, so the JVM
@@ -109,6 +118,60 @@ class ValueClassChainTest {
         assertTrue(
             !lua.contains("eid.value"),
             "value-class read on a nested-lambda param must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class dot-value unwraps on a property inherited from a classpath base`() {
+        // pocket2 shape: `interface PocketUnit : BaseNPCCreature` — entityIndex is INHERITED
+        // from the jar type; the property lookup must walk the source owner's supertypes.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledIndexedBase
+
+                interface Unit4 : CompiledIndexedBase
+
+                fun read(u: Unit4): Int {
+                    return u.entityIndex.value
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("entityIndex.value") && !lua.contains("entityIndex().value"),
+            "value-class property inherited from a classpath base must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class element type qualifies against the declaring file`() {
+        // pocket2 shape: the CALLING file has NO import for the element type — it must qualify
+        // against the DECLARING file's imports (`b.getUnitIndices()` from another file).
+        val lua =
+            transpileFiles(
+                "Coordinator.kt",
+                mapOf(
+                    "Battle3.kt" to
+                        """
+                        import game.CompiledEntityIndex
+
+                        interface Battle3 {
+                            fun getUnitIndices(): List<CompiledEntityIndex>
+                        }
+                        """,
+                    "Coordinator.kt" to
+                        """
+                        fun index(battles: List<Battle3>, map: MutableMap<Int, Battle3>) {
+                            battles.forEach { b ->
+                                b.getUnitIndices().forEach { eid -> map[eid.value] = b }
+                            }
+                        }
+                        """,
+                ),
+            )
+        assertTrue(
+            !lua.contains("eid.value"),
+            "element types must qualify against the declaring file's imports:\n$lua",
         )
     }
 

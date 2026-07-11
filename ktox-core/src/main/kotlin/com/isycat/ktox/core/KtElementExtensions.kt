@@ -842,7 +842,7 @@ private fun inferElementTypeFromCallReceiver(
                 ?: continue
         val returnTypeText = func.typeReference?.text ?: continue
         val elementType = extractCollectionElementType(returnTypeText) ?: continue
-        return elementType
+        return qualifyAgainstDeclaringFile(elementType, f)
     }
 
     // Cross-file and MEMBER functions: the run's symbol index sees every declaration
@@ -854,8 +854,15 @@ private fun inferElementTypeFromCallReceiver(
             .current()
             ?.declarationsNamed(funcName)
             ?.filterIsInstance<KtNamedFunction>()
-            ?.mapNotNull { fn -> fn.typeReference?.text?.let(::extractCollectionElementType)?.let { fn to it } }
-            .orEmpty()
+            ?.mapNotNull { fn ->
+                fn.typeReference
+                    ?.text
+                    ?.let(::extractCollectionElementType)
+                    // Element types resolve against the DECLARING file — the CALLING file
+                    // usually has no import for a type it only receives.
+                    ?.let { qualifyAgainstDeclaringFile(it, fn.containingKtFile) }
+                    ?.let { fn to it }
+            }.orEmpty()
     if (indexed.isNotEmpty()) {
         val receiverTypeName =
             ((receiver as? KtDotQualifiedExpression)?.receiverExpression as? KtNameReferenceExpression)
@@ -873,6 +880,36 @@ private fun inferElementTypeFromCallReceiver(
         scoped.ifEmpty { indexed }.map { it.second }.distinct().singleOrNull()?.let { return it }
     }
     return null
+}
+
+/**
+ * Qualifies a declared simple type name against its DECLARING file's imports/package (the free-
+ * function twin of KtoxResolution's qualifier — this inference stack receives bare PSI). Types
+ * that resolve nowhere (stdlib names) pass through unchanged.
+ */
+private fun qualifyAgainstDeclaringFile(
+    typeText: String,
+    declFile: KtFile,
+): String {
+    val base =
+        typeText
+            .substringBefore('<')
+            .trim()
+            .trimEnd('?')
+    if (base.contains('.')) return typeText
+    declFile.importDirectives
+        .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == base }
+        ?.importedFqName
+        ?.asString()
+        ?.let { return it }
+    val pkg = declFile.packageFqName.asString()
+    val samePackage = if (pkg.isEmpty()) base else "$pkg.$base"
+    if (KtoxSymbolIndex.current()?.firstByFqn(samePackage) != null) return samePackage
+    for (imp in declFile.importDirectives.filter { it.isAllUnder }) {
+        val candidate = imp.importedFqName?.asString()?.plus(".$base") ?: continue
+        if (KtoxSymbolIndex.current()?.firstByFqn(candidate) != null || forName(candidate) != null) return candidate
+    }
+    return typeText
 }
 
 /**

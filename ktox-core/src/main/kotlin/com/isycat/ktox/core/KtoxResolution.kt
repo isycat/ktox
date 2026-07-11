@@ -477,18 +477,7 @@ class KtoxResolution(
                 // SOURCE class member first: `h.flags` where the inner type is a source class —
                 // the classpath reflection below cannot see source declarations, which left
                 // property-chain receivers untyped (and e.g. `flags?.get(k)` unrouted).
-                sourceMemberPropertyType(innerFqn, propName)?.let { return it }
-                // Kotlin metadata BEFORE the JVM getter lookup: a value-class-typed property's
-                // getter is name-mangled and returns the ERASED primitive, so the getter path
-                // types `unit.entityIndex` as `int` — and `.value` reads survive as dangling
-                // member accesses (pocket2 KTOX-ISSUES #44).
-                resolvePropertyTypeFromClasspath(innerFqn, propName)?.let { return it }
-                val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
-                return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
-                    ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
-                    // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
-                    // getter, so the method lookups above miss it — fall back to the field's type.
-                    ?: resolveFieldTypeFromClasspath(innerFqn, propName)
+                return resolveMemberPropertyTypeDeep(innerFqn, propName)
             }
             // Method call: resolve the return type of the called method on the inner type.
             if (selector is KtCallExpression) {
@@ -572,6 +561,51 @@ class KtoxResolution(
             ?.typeReference
             ?.text
             ?.let { qualifyDeclaredType(it, owner.containingKtFile) }
+    }
+
+    /**
+     * The type of member property [propName] on [ownerFqn], resolved in order: source
+     * declarations, kotlin-reflect metadata (BEFORE the JVM getter lookup — a value-class-typed
+     * property's getter is name-mangled and returns the ERASED primitive, so the getter path
+     * types `unit.entityIndex` as `int` and `.value` reads survive as dangling member accesses;
+     * pocket2 KTOX-ISSUES #44), JVM getter/const-field reflection, then the SOURCE owner's
+     * SUPERTYPES — a source interface extending a jar type (`interface PocketUnit :
+     * BaseNPCCreature`) inherits its members, which none of the direct lookups see.
+     */
+    private fun resolveMemberPropertyTypeDeep(
+        ownerFqn: String,
+        propName: String,
+        depth: Int = 0,
+    ): String? {
+        if (depth > 8) return null
+        sourceMemberPropertyType(ownerFqn, propName)?.let { return it }
+        resolvePropertyTypeFromClasspath(ownerFqn, propName)?.let { return it }
+        val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
+        resolveMethodReturnTypeFromClasspath(ownerFqn, getterName)?.let { return it }
+        resolveMethodReturnTypeFromClasspath(ownerFqn, propName)?.let { return it }
+        // A `const val` (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) is a static final FIELD with no
+        // getter, so the method lookups above miss it — fall back to the field's type.
+        resolveFieldTypeFromClasspath(ownerFqn, propName)?.let { return it }
+        val normalized = ownerFqn.trimEnd('?').substringBefore('<')
+        val owner =
+            (
+                symbolIndex.firstByFqn(normalized)
+                    ?: resolveSymbols(normalized.substringAfterLast('.'))
+                        .filterIsInstance<KtClassOrObject>()
+                        .firstOrNull()
+            ) as? KtClassOrObject ?: return null
+        for (entry in owner.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?.trimEnd('?') ?: continue
+            val superFqn = qualifyDeclaredType(superName, owner.containingKtFile)
+            if (superFqn == ownerFqn || superFqn == normalized) continue
+            resolveMemberPropertyTypeDeep(superFqn, propName, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     /**
