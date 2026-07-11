@@ -176,6 +176,35 @@ class ValueClassChainTest {
     }
 
     @Test
+    fun `value-class dot-value unwraps on a lambda param from a typed parameter collection`() {
+        // pocket2 shape: `fun f(units: List<PocketUnit>) { units.map { u -> u.entityIndex.value } }`
+        // — the collection receiver is a typed FUNCTION PARAMETER; property scans can't see it.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledIndexedBase
+
+                interface Unit7 : CompiledIndexedBase
+
+                object Util7 {
+                    fun ids(units: List<Unit7>): List<Int> {
+                        return units.map { u -> u.entityIndex.value }
+                    }
+
+                    fun spread(units: List<Unit7>, dist: MutableMap<Int, Int>) {
+                        val sorted = units.sortedByDescending { it.hashCode() }
+                        sorted.forEach { u -> dist[u.entityIndex.value] = 0 }
+                    }
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("entityIndex.value") && !lua.contains("entityIndex().value"),
+            "value-class read on params-collection lambda elements must erase .value:\n$lua",
+        )
+    }
+
+    @Test
     fun `value-class dot-value unwraps on a for-loop variable`() {
         // pocket2 shape: `for (u in benchUnits) { benchIndices[u.entityIndex.value] = i }` —
         // the loop variable types from the range's element type (incl. inherited members).

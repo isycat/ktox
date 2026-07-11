@@ -687,6 +687,12 @@ private fun inferReceiverElementType(
                 ?.let { inferReceiverElementType(it, context) }
                 ?.let { return it }
         }
+        // A typed PARAMETER as the collection receiver (`units: List<PocketUnit>` →
+        // `units.map { u -> … }`): the declared param type carries the element — the property
+        // scans above cannot see parameters, and the general type resolver strips generics.
+        rawDeclaredParamTypeTextOf(receiver, receiver.getReferencedName())
+            ?.let(::extractCollectionElementType)
+            ?.let { return qualifyAgainstDeclaringFile(it, receiver.containingKtFile) }
         // INHERITED member collection (`benchUnits` declared on a supertype interface) — the
         // enclosing-class scan above can't see supertype members (pocket2 KTOX-ISSUES #44).
         PsiTreeUtil.getParentOfType(receiver, KtClassOrObject::class.java)?.let { enclosing ->
@@ -1166,12 +1172,14 @@ private fun classpathLambdaParamType(
 
 /**
  * The RAW declared type text (generics intact) of a name reference or `Owner.member` read —
- * locals/members via the scope walk, top-level source properties via the index.
+ * locals/members via the scope walk, parameters via [rawDeclaredParamTypeTextOf], top-level
+ * source properties via the index.
  */
 private fun rawDeclaredTypeTextOf(expr: KtExpression): String? =
     when (expr) {
         is KtNameReferenceExpression ->
             findDeclaringProperty(expr, expr.getReferencedName())?.typeReference?.text
+                ?: rawDeclaredParamTypeTextOf(expr, expr.getReferencedName())
                 ?: sourcePropertyDeclaredType(expr.getReferencedName(), ownerName = null)
         is KtDotQualifiedExpression -> {
             val member = (expr.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
@@ -1180,6 +1188,41 @@ private fun rawDeclaredTypeTextOf(expr: KtExpression): String? =
         }
         else -> null
     }
+
+/**
+ * The RAW declared type text of parameter [name] in scope at [context] — function/lambda value
+ * parameters, primary-constructor parameters, and for-loop variables. The general resolver
+ * ([resolveLocalVariableType]) strips generics via cleanType, which loses the element type a
+ * collection receiver needs.
+ */
+private fun rawDeclaredParamTypeTextOf(
+    context: KtExpression,
+    name: String,
+): String? {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = context
+    while (current != null) {
+        when (current) {
+            is KtNamedFunction ->
+                current.valueParameters.firstOrNull { it.name == name }?.typeReference?.text?.let { return it }
+            is KtFunctionLiteral ->
+                current.valueParameters.firstOrNull { it.name == name }?.typeReference?.text?.let { return it }
+            is KtClass ->
+                current.primaryConstructorParameters
+                    .firstOrNull { it.name == name }
+                    ?.typeReference
+                    ?.text
+                    ?.let { return it }
+            is KtForExpression ->
+                current.loopParameter
+                    ?.takeIf { it.name == name }
+                    ?.typeReference
+                    ?.text
+                    ?.let { return it }
+        }
+        current = current.parent
+    }
+    return null
+}
 
 /** Strips wildcard variance (`? super T` from `Function1<? super T, Unit>`). */
 private fun unwrapReflectType(type: java.lang.reflect.Type): java.lang.reflect.Type =
