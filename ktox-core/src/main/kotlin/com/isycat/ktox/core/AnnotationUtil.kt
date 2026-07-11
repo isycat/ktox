@@ -2257,8 +2257,13 @@ fun resolvePropertyAccess(
     // engine accessor by bare-name fallback (pocket2 KTOX-ISSUES #49: `score.streak` on the
     // shared PlayerScore wire class converted to `GetStreak` reads AND writes because the
     // panorama classpath declares a GetStreak; the object's real key stayed `streak`).
+    val hasNoNativeNameAnnotation =
+        resolved != null &&
+            (resolved as? org.jetbrains.kotlin.psi.KtAnnotated)
+                ?.annotationEntries
+                ?.none { it.shortName?.asString() == "NativeName" } == true
     val sourcePlainField =
-        resolved != null && receiverFqn == null && resolved.nativeName() == null &&
+        resolved != null && receiverFqn == null && hasNoNativeNameAnnotation &&
             when (resolved) {
                 is org.jetbrains.kotlin.psi.KtProperty ->
                     resolved.getter == null && resolved.setter == null &&
