@@ -1452,6 +1452,19 @@ private fun extractCollectionElementType(typeText: String): String? {
 }
 
 /** Kotlin factory functions that produce a Set (as opposed to a List / Array / Map). */
+/**
+ * Unwraps a `this.x` qualified read to its selector so the property-shape resolvers see the
+ * plain name reference (`this.listeners` resolves exactly like `listeners` — the PSI walk
+ * from the selector reaches the same enclosing-class declarations). Deeper chains and
+ * non-this receivers pass through untouched.
+ */
+private fun unwrapThisQualifier(e: KtExpression?): KtExpression? =
+    if (e is KtDotQualifiedExpression && e.receiverExpression is KtThisExpression) {
+        e.selectorExpression ?: e
+    } else {
+        e
+    }
+
 private val SET_FACTORY_NAMES =
     setOf("setOf", "mutableSetOf", "hashSetOf", "linkedSetOf", "sortedSetOf", "linkedHashSetOf", "emptySet")
 
@@ -1489,7 +1502,7 @@ private fun setConversionInitializerType(initializer: KtExpression?): String? {
  * the type is unknown, so a non-Set — or unresolvable — receiver keeps the default list behaviour.
  */
 fun KtExpression.resolvesToSetType(): Boolean {
-    when (val e = stripNotNullAssertions(this)) {
+    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in SET_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
@@ -1523,7 +1536,7 @@ private val MAP_TYPE_BASES =
  * unresolvable receiver keeps the default list behaviour.
  */
 fun KtExpression.resolvesToMapType(): Boolean {
-    when (val e = stripNotNullAssertions(this)) {
+    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in MAP_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
@@ -1538,6 +1551,43 @@ fun KtExpression.resolvesToMapType(): Boolean {
     }
     return false
 }
+
+private val LIST_FACTORY_NAMES =
+    setOf("listOf", "mutableListOf", "arrayListOf", "emptyList", "listOfNotNull", "arrayOf", "emptyArray")
+
+/** `.toX()` conversions that produce a List/Array. */
+private val LIST_CONVERSION_NAMES = setOf("toList", "toMutableList", "toTypedArray", "sorted", "sortedBy", "sortedByDescending", "sortedWith", "reversed", "distinct")
+
+/** Type-name bases (the part before any `<...>`) that denote a List/Array. */
+private val LIST_TYPE_BASES =
+    setOf("List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection", "Iterable")
+
+/**
+ * Whether [this] expression is statically known to be a Kotlin **List/Array**. Same three shapes as
+ * [resolvesToSetType]; conservative: false when the type is unknown.
+ */
+fun KtExpression.resolvesToListType(): Boolean {
+    when (val e = unwrapThisQualifier(stripNotNullAssertions(this))) {
+        is KtCallExpression ->
+            if (e.calleeExpression?.text in LIST_FACTORY_NAMES) return true
+        is KtDotQualifiedExpression ->
+            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in LIST_CONVERSION_NAMES) return true
+        is KtNameReferenceExpression -> {
+            val type = e.resolveLocalVariableType(e.getReferencedName()) ?: return false
+            val base = type.substringBefore('<').trim()
+            return base in LIST_TYPE_BASES || base in LIST_FACTORY_NAMES
+        }
+    }
+    return false
+}
+
+/**
+ * Whether [this] expression POSITIVELY resolves to a Kotlin collection (List/Array, Set, or Map) —
+ * the shape check core uses to keep stdlib collection calls stdlib even when a user class
+ * somewhere declares a member with the same name (see classifyStdlibSelectorCall).
+ */
+fun KtExpression.resolvesToCollectionType(): Boolean =
+    resolvesToListType() || resolvesToSetType() || resolvesToMapType()
 
 /** Maps a Kotlin collection-factory function name to the collection type it produces (else null). */
 private fun collectionConstructorType(name: String): String? =

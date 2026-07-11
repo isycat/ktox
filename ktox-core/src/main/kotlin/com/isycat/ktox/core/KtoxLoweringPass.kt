@@ -651,6 +651,17 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_CALL_NAMES) return
+        // A receiver that POSITIVELY resolves to a collection is stdlib no matter what user
+        // symbols share the name: the veto below keys on the resolved symbol for the receiver
+        // FQN, and an unattributable receiver (inferred-type local `val xs = mutableListOf()`,
+        // a class property, `this.xs`) fell through to a NAME-GLOBAL user-symbol match — one
+        // user class declaring `add` anywhere poisoned every such `xs.add(x)` in the program
+        // into a raw method-call emission, a runtime crash on a plain table/Array
+        // (pocket2 KTOX-ISSUES #55).
+        if (receiverExpr != null && receiverExpr.resolvesToCollectionType()) {
+            call.putUserData(STDLIB_ELIGIBLE, true)
+            return
+        }
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)

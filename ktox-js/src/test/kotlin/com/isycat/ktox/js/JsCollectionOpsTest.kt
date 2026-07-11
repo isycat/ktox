@@ -195,4 +195,63 @@ class JsCollectionOpsTest {
         )
         assertContains(js, ".splice(")
     }
+    // -------------------------------------------------------------------------
+    // Stdlib classification vs same-named user members (KTOX-ISSUES #55): a user
+    // class declaring `add` must not poison collection `add` on receivers the
+    // symbol table can't attribute (inferred-type locals, class properties).
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `collection add survives a user class declaring add - local receiver`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            fun f() {
+                val xs = mutableListOf<Int>()
+                xs.add(1)
+            }
+            """.trimIndent()
+        )
+        assertContains(js, "xs.push(1)")
+        assertFalse(js.contains("xs.add(1)"), "list add must not emit a raw method call:\n$js")
+    }
+
+    @Test
+    fun `collection add survives a user class declaring add - class property receiver`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Handler {
+                private var listeners = mutableListOf<Int>()
+
+                fun register(l: Int) {
+                    listeners.add(l)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".push(l)")
+        assertFalse(js.contains("listeners.add(l)"), "property list add must not emit a raw method call:\n$js")
+    }
+
+    @Test
+    fun `user class add on a TYPED receiver stays a method call`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            fun f(a: Vec, b: Vec): Vec = a.add(b)
+            """.trimIndent()
+        )
+        assertContains(js, "a.add(b)")
+        assertFalse(js.contains("a.push("), "user method must not be hijacked by the stdlib lowering:\n$js")
+    }
 }
