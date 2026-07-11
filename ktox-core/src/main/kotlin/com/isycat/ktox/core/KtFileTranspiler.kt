@@ -604,6 +604,57 @@ abstract class KtFileTranspiler(
     fun resolveSymbols(name: String): List<KtNamedDeclaration> = resolution.resolveSymbols(name)
 
     /**
+     * Top-level extension declarations (functions and properties) **visible to [file]** under
+     * Kotlin's scoping rules, in precedence order:
+     * 1. [file]'s own declarations,
+     * 2. non-`private` declarations from same-package files and package-wildcard-imported files,
+     * 3. individually imported declarations from other packages.
+     *
+     * Language modules key their call-site routing maps by SIMPLE name, so on a name collision
+     * the earlier entry is the more local declaration — insert first-wins (`putIfAbsent`), never
+     * overwrite. Scanning only `file.declarations` made every cross-file extension call silently
+     * fall through to plain member dispatch (pocket2 KTOX-ISSUES #16).
+     *
+     * Cross-file files are matched by file name, not identity: the transpiled [file] is a lowered
+     * copy of the indexed tree, so `===` against [allFiles] entries is meaningless (same
+     * convention as [findEmittedClassNameCollision]).
+     */
+    fun visibleTopLevelExtensions(): List<KtCallableDeclaration> {
+        fun extensionsIn(f: KtFile) =
+            f.declarations
+                .filterIsInstance<KtCallableDeclaration>()
+                .filter { (it is KtNamedFunction || it is KtProperty) && it.receiverTypeReference != null }
+
+        val result = ArrayList<KtCallableDeclaration>(extensionsIn(file))
+
+        val ownPath = file.name
+        val ownPackage = file.packageFqName.asString()
+        val importedFqns = mutableSetOf<String>()
+        val wildcardPackages = mutableSetOf<String>()
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            if (import.isAllUnder) wildcardPackages.add(fqn) else importedFqns.add(fqn)
+        }
+
+        for (f in allFiles) {
+            if (f.name == ownPath) continue
+            val pkg = f.packageFqName.asString()
+            val wholeFileVisible = pkg == ownPackage || pkg in wildcardPackages
+            for (decl in extensionsIn(f)) {
+                // `private` top-level declarations are file-scoped in Kotlin.
+                if (decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)) continue
+                if (!wholeFileVisible) {
+                    val name = decl.name ?: continue
+                    val fqn = if (pkg.isEmpty()) name else "$pkg.$name"
+                    if (fqn !in importedFqns) continue
+                }
+                result.add(decl)
+            }
+        }
+        return result
+    }
+
+    /**
      * Collect all simple names that are **Kotlin object singletons** (non-companion `object`
      * declarations) visible from the current [file].
      *

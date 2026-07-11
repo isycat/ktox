@@ -84,19 +84,41 @@ open class JsFileTranspiler(
      */
     fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
 
-    private fun collectExtensionFunctions(): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
+    /**
+     * Extension names visible on SEVERAL receiver types whose scoped JS names differ — such a
+     * name can't route by simple name; the call site picks by the receiver's inferred type
+     * (pocket2 KTOX-ISSUES #16). Values pair the receiver's base type with the scoped JS name.
+     */
+    internal val ambiguousExtensionFunctions: Map<String, List<Pair<String, String>>> by lazy {
+        extensionFunctionRouting.second
+    }
+
+    private val extensionFunctionRouting: Pair<Map<String, String>, Map<String, List<Pair<String, String>>>> by lazy {
+        val candidates = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+        // Every extension VISIBLE to this file routes — own declarations, same-package files,
+        // imports. Scanning only this file made cross-file extension calls silently emit
+        // method dispatch (KTOX-ISSUES #16).
+        for (func in visibleTopLevelExtensions().filterIsInstance<KtNamedFunction>()) {
             val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
             // @NativeName extension functions are excluded from the routing map regardless of
             // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
             if (func.declaredNativeName() != null) continue
+            val baseType = receiverTypeRef.text.substringBefore('<').substringBefore('?').trim()
             val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
-            result[kotlinName] = jsName
+            candidates.getOrPut(kotlinName) { mutableListOf() }.add(baseType to jsName)
         }
-        return result
+        val unambiguous = LinkedHashMap<String, String>()
+        val ambiguous = LinkedHashMap<String, List<Pair<String, String>>>()
+        for ((name, list) in candidates) {
+            val distinct = list.distinct()
+            val single = distinct.singleOrNull()
+            if (single != null) unambiguous[name] = single.second else ambiguous[name] = distinct
+        }
+        unambiguous to ambiguous
     }
+
+    private fun collectExtensionFunctions(): Map<String, String> = extensionFunctionRouting.first
 
     private fun makeExpression(ownerClass: KtClassOrObject?): JsExpressionTranspiler =
         JsExpressionTranspiler(writer, ownerClass, this)

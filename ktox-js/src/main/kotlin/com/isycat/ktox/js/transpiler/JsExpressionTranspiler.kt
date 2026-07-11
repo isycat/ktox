@@ -44,6 +44,7 @@ import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -117,6 +118,61 @@ class JsExpressionTranspiler(
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
+
+    /**
+     * Scoped JS name for extension call [name] on [receiverExpr] when the name is visible on
+     * SEVERAL receiver types (pocket2 KTOX-ISSUES #16) — picked by the receiver's inferred base
+     * type. Returns null (→ normal method dispatch) when the inferred type matches no candidate,
+     * or when the type can't be inferred but the name also exists as a source class MEMBER.
+     * Throws loudly when the name is extension-only and the receiver can't be typed — silently
+     * picking a candidate (or degrading to method dispatch) would be wrong output.
+     */
+    private fun resolveAmbiguousExtensionName(
+        name: String,
+        candidates: List<Pair<String, String>>,
+        receiverExpr: KtExpression,
+        site: KtElement,
+    ): String? {
+        val base = inferredReceiverBaseType(receiverExpr)
+        if (base != null) {
+            return candidates.filter { it.first == base }.map { it.second }.distinct().singleOrNull()
+        }
+        val isAlsoSourceMember =
+            fileTranspiler.resolveSymbols(name).any { decl ->
+                decl is org.jetbrains.kotlin.psi.KtCallableDeclaration &&
+                    decl.receiverTypeReference == null &&
+                    decl.parent?.parent is KtClassOrObject
+            }
+        if (isAlsoSourceMember) return null
+        throw KtoxUnsupportedException.forAmbiguousExtension(site, name, candidates.map { "${it.first}.$name" })
+    }
+
+    /**
+     * The receiver's base type name (generics/nullability/package stripped) when statically
+     * knowable: a typed local/param/member, a string/number/boolean literal, or `this`.
+     */
+    private fun inferredReceiverBaseType(receiverExpr: KtExpression): String? {
+        val raw =
+            when (receiverExpr) {
+                is KtNameReferenceExpression ->
+                    receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                is KtStringTemplateExpression -> "String"
+                is KtThisExpression -> ownerClass?.name
+                is KtConstantExpression -> {
+                    val text = receiverExpr.text
+                    when {
+                        text == "true" || text == "false" -> "Boolean"
+                        text.endsWith("f") || text.endsWith("F") -> "Float"
+                        text.contains('.') -> "Double"
+                        text.endsWith("L") -> "Long"
+                        text.toLongOrNull() != null -> "Int"
+                        else -> null
+                    }
+                }
+                else -> null
+            } ?: return null
+        return raw.substringBefore('<').substringBefore('?').trim().substringAfterLast('.')
+    }
 
     override fun getReplaceReferencesMap(): Map<String, String> = fileTranspiler.replaceReferencesMap
 
@@ -1036,11 +1092,19 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
+                // If this is a visible extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val jsName = fileTranspiler.extensionFunctions[funcName] ?: funcName
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+                }
+                // Same name visible on several receiver types → pick by the receiver's inferred
+                // type (KTOX-ISSUES #16).
+                fileTranspiler.ambiguousExtensionFunctions[funcName]?.let { candidates ->
+                    resolveAmbiguousExtensionName(funcName, candidates, e.receiverExpression, selector)?.let { jsName ->
+                        val args = buildCallArgList(selector, context)
+                        return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+                    }
                 }
                 transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }

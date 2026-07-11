@@ -655,23 +655,86 @@ class LuaFileTranspiler(
     }
 
     /**
-     * Collect the mapping of Kotlin extension function name -> Lua name for all
-     * top-level extension functions declared in this file whose receiver is a
-     * primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
+     * Call-site routing for every top-level extension VISIBLE to this file (own declarations,
+     * same-package files, imports — see [visibleTopLevelExtensions]); scanning only this file
+     * made cross-file extension calls silently fall through to plain colon dispatch
+     * (pocket2 KTOX-ISSUES #16).
+     *
+     * Names whose visible candidates agree on one emitted form route by simple name (the
+     * `functions`/`primitiveProperties`/`classProperties` maps). Names visible on SEVERAL
+     * receiver types with different emitted names can't — those keep their full candidate
+     * lists and are disambiguated at the call site by the receiver's inferred type
+     * (see [LuaExpressionTranspiler.resolveAmbiguousExtension]).
+     */
+    private data class ExtensionRouting(
+        val functions: Map<String, String>,
+        val ambiguousFunctions: Map<String, List<LuaExtensionCandidate>>,
+        val primitiveProperties: Map<String, String>,
+        val classProperties: Map<String, String>,
+        val ambiguousProperties: Map<String, List<LuaExtensionCandidate>>,
+    )
+
+    private val extensionRouting by lazy { collectExtensionRouting() }
+
+    internal val ambiguousExtensionFunctions: Map<String, List<LuaExtensionCandidate>>
+        get() = extensionRouting.ambiguousFunctions
+    internal val ambiguousExtensionProperties: Map<String, List<LuaExtensionCandidate>>
+        get() = extensionRouting.ambiguousProperties
+
+    private fun collectExtensionRouting(): ExtensionRouting {
+        val funcCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
+        val propCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
+        for (decl in visibleTopLevelExtensions()) {
+            val receiverText = decl.receiverTypeReference?.text ?: continue
+            val kotlinName = decl.name ?: continue
+            val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
+            val prefix = luaExtensionPrefix(receiverText)
+            val luaName = decl.declaredNativeName() ?: kotlinName
+            val candidate =
+                when {
+                    prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isPrimitiveReceiver = true)
+                    else -> LuaExtensionCandidate(baseType, luaName, isPrimitiveReceiver = false)
+                }
+            when (decl) {
+                // Class-receiver extension FUNCTIONS dispatch as colon methods by their (native)
+                // name at the call site — no routing map needed.
+                is KtNamedFunction -> if (prefix != null) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+                is KtProperty -> propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+            }
+        }
+
+        fun unambiguous(candidates: List<LuaExtensionCandidate>): LuaExtensionCandidate? = candidates.distinct().singleOrNull()
+
+        val functions = LinkedHashMap<String, String>()
+        val ambiguousFunctions = LinkedHashMap<String, List<LuaExtensionCandidate>>()
+        for ((name, candidates) in funcCandidates) {
+            val single = unambiguous(candidates)
+            if (single != null) functions[name] = single.emittedName else ambiguousFunctions[name] = candidates.distinct()
+        }
+        val primitiveProperties = LinkedHashMap<String, String>()
+        val classProperties = LinkedHashMap<String, String>()
+        val ambiguousProperties = LinkedHashMap<String, List<LuaExtensionCandidate>>()
+        for ((name, candidates) in propCandidates) {
+            val single = unambiguous(candidates)
+            when {
+                single == null -> ambiguousProperties[name] = candidates.distinct()
+                single.isPrimitiveReceiver -> primitiveProperties[name] = single.emittedName
+                else -> classProperties[name] = single.emittedName
+            }
+        }
+        return ExtensionRouting(functions, ambiguousFunctions, primitiveProperties, classProperties, ambiguousProperties)
+    }
+
+    /**
+     * Kotlin extension function name -> Lua name for visible top-level extension functions
+     * whose receiver is a primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]) and whose
+     * emitted name is unambiguous by simple name.
      *
      * Class-receiver extensions are NOT included; they are emitted with colon
      * syntax and dispatched normally at the call site.
      */
     private fun collectExtensionFunctions(): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
-            val receiverText = func.receiverTypeReference?.text ?: continue
-            val prefix = luaExtensionPrefix(receiverText) ?: continue
-            val kotlinName = func.name ?: continue
-            val luaName = func.declaredNativeName() ?: kotlinName
-            result[kotlinName] = "${prefix}_$luaName"
-        }
-
+        val result = extensionRouting.functions
         // Merge stdlib extension function mappings (e.g. n.countOneBits()) into
         // primitiveExtensionFunctions so receiver.fn(args) -> ktox_math.fn(receiver, args).
         val stdlib = stdlibMappings
@@ -682,23 +745,15 @@ class LuaFileTranspiler(
     }
 
     /**
-     * Collect the mapping of Kotlin extension property name -> Lua getter-function
-     * name for all top-level extension properties declared in this file whose
-     * receiver is a primitive-ish type (see [KOTLIN_PRIMITIVE_RECEIVER_TYPES]).
+     * Kotlin extension property name -> Lua getter-function name for visible top-level
+     * extension properties whose receiver is a primitive-ish type (see
+     * [KOTLIN_PRIMITIVE_RECEIVER_TYPES]) and whose emitted name is unambiguous by simple name.
      *
      * Class-receiver extension properties are NOT included here; they are tracked
      * separately in [collectClassExtensionProperties].
      */
     private fun collectExtensionProperties(): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (prop in file.declarations.filterIsInstance<KtProperty>()) {
-            val receiverText = prop.receiverTypeReference?.text ?: continue
-            val prefix = luaExtensionPrefix(receiverText) ?: continue
-            val kotlinName = prop.name ?: continue
-            val luaName = prop.declaredNativeName() ?: kotlinName
-            result[kotlinName] = "${prefix}_$luaName"
-        }
-
+        val result = extensionRouting.primitiveProperties
         // Merge stdlib property mappings (e.g. Duration.inWholeMilliseconds) into
         // extensionProperties so that receiver.propName -> ktox_lib.fn(receiver).
         val stdlib = stdlibMappings
@@ -710,22 +765,12 @@ class LuaFileTranspiler(
 
     /**
      * Collect a mapping from Kotlin extension property name -> Lua method name for
-     * top-level extension properties whose receiver is a user-defined (non-primitive)
-     * class.  At the call site, `receiver.kotlinName` is routed to
-     * `receiver:luaName()` (colon getter call), where `luaName` is the `@NativeName`
-     * value when present, otherwise the Kotlin property name.
+     * visible top-level extension properties whose receiver is a user-defined (non-primitive)
+     * class and whose emitted name is unambiguous by simple name.  At the call site,
+     * `receiver.kotlinName` is routed to `receiver:luaName()` (colon getter call), where
+     * `luaName` is the `@NativeName` value when present, otherwise the Kotlin property name.
      */
-    private fun collectClassExtensionProperties(): Map<String, String> =
-        file.declarations
-            .filterIsInstance<KtProperty>()
-            .filter { prop ->
-                val receiverText = prop.receiverTypeReference?.text ?: return@filter false
-                luaExtensionPrefix(receiverText) == null
-            }.mapNotNull { prop ->
-                val kotlinName = prop.name ?: return@mapNotNull null
-                val luaName = prop.declaredNativeName() ?: kotlinName
-                kotlinName to luaName
-            }.toMap()
+    private fun collectClassExtensionProperties(): Map<String, String> = extensionRouting.classProperties
 
     /**
      * Collect the set of names that should use `.` (dot) call syntax rather than
@@ -895,3 +940,19 @@ class LuaFileTranspiler(
         return libs
     }
 }
+
+/**
+ * One visible top-level extension declaration for a Kotlin simple name — used when several
+ * receiver types declare the same name and the call site must pick by the receiver's
+ * inferred type (pocket2 KTOX-ISSUES #16).
+ *
+ * @property receiverBaseType receiver type with generics/nullability stripped (e.g. `List`, `CoolCat`)
+ * @property emittedName the Lua name the declaration emits under
+ * @property isPrimitiveReceiver true = free call `emitted(receiver, args…)`;
+ *   false = colon dispatch `receiver:emitted(…)`
+ */
+internal data class LuaExtensionCandidate(
+    val receiverBaseType: String,
+    val emittedName: String,
+    val isPrimitiveReceiver: Boolean,
+)

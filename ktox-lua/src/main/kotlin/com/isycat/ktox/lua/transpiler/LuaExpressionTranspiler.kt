@@ -411,6 +411,67 @@ class LuaExpressionTranspiler(
     val operatorOverloadClasses: Map<String, Set<String>>
         get() = fileTranspiler?.operatorOverloadClasses ?: emptyMap()
 
+    /**
+     * Picks the extension declaration a call/read of [name] on [receiverExpr] dispatches to when
+     * the name is visible on SEVERAL receiver types with different emitted forms
+     * (pocket2 KTOX-ISSUES #16) — by the receiver's inferred base type.
+     *
+     * Returns null (→ normal member dispatch) when the receiver's inferred type matches no
+     * candidate, or when the type can't be inferred but the name also exists as a source class
+     * MEMBER (member dispatch is then the plausible reading). Throws loudly when the name is
+     * extension-only and the receiver can't be typed — silently picking a candidate (or degrading
+     * to a colon call on a primitive) would be wrong output.
+     */
+    private fun resolveAmbiguousExtension(
+        name: String,
+        candidates: List<LuaExtensionCandidate>,
+        receiverExpr: KtExpression,
+        site: KtElement,
+    ): LuaExtensionCandidate? {
+        val base = inferredReceiverBaseType(receiverExpr)
+        if (base != null) {
+            return candidates.filter { it.receiverBaseType == base }.distinct().singleOrNull()
+        }
+        val isAlsoSourceMember =
+            fileTranspiler
+                ?.resolveSymbols(name)
+                .orEmpty()
+                .any { decl ->
+                    decl is org.jetbrains.kotlin.psi.KtCallableDeclaration &&
+                        decl.receiverTypeReference == null &&
+                        decl.parent?.parent is KtClassOrObject
+                }
+        if (isAlsoSourceMember) return null
+        throw KtoxUnsupportedException.forAmbiguousExtension(site, name, candidates.map { "${it.receiverBaseType}.$name" })
+    }
+
+    /**
+     * The receiver's base type name (generics/nullability/package stripped) when statically
+     * knowable: a typed local/param/member, a string/char/number/boolean literal, or `this`.
+     */
+    private fun inferredReceiverBaseType(receiverExpr: KtExpression): String? {
+        val raw =
+            when (receiverExpr) {
+                is KtNameReferenceExpression ->
+                    receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                is KtStringTemplateExpression -> "String"
+                is KtThisExpression -> ownerClass?.name
+                is KtConstantExpression -> {
+                    val text = receiverExpr.text
+                    when {
+                        text == "true" || text == "false" -> "Boolean"
+                        text.endsWith("f") || text.endsWith("F") -> "Float"
+                        text.contains('.') -> "Double"
+                        text.endsWith("L") -> "Long"
+                        text.toLongOrNull() != null -> "Int"
+                        else -> null
+                    }
+                }
+                else -> null
+            } ?: return null
+        return raw.substringBefore('<').substringBefore('?').trim().substringAfterLast('.')
+    }
+
     companion object {
         /**
          * Receiver types whose `[]` index access is 0-based in Kotlin and must be converted to Lua's
@@ -1765,6 +1826,18 @@ class LuaExpressionTranspiler(
                     val args = transpileArgs(selector, context)
                     return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                 }
+                // Same name visible on several receiver types → pick by the receiver's inferred
+                // type (KTOX-ISSUES #16).
+                fileTranspiler?.ambiguousExtensionFunctions?.get(funcName)?.let { candidates ->
+                    resolveAmbiguousExtension(funcName, candidates, e.receiverExpression, selector)?.let { cand ->
+                        val extArgs = transpileArgs(selector, context)
+                        return if (extArgs.isEmpty()) {
+                            "${cand.emittedName}($receiver)"
+                        } else {
+                            "${cand.emittedName}($receiver, $extArgs)"
+                        }
+                    }
+                }
                 val args = transpileArgs(selector, context)
                 // Static receivers (singletons / companion objects) use dot syntax.
                 // Also use dot syntax when the receiver is a stdlib module (e.g.
@@ -1825,7 +1898,17 @@ class LuaExpressionTranspiler(
                     }
 
                     else -> {
-                        luaMemberRef(receiver, propName)
+                        // Same name visible as an extension property on several receiver types →
+                        // pick by the receiver's inferred type (KTOX-ISSUES #16).
+                        val ambiguous =
+                            fileTranspiler?.ambiguousExtensionProperties?.get(propName)?.let { candidates ->
+                                resolveAmbiguousExtension(propName, candidates, e.receiverExpression, selector)
+                            }
+                        when {
+                            ambiguous == null -> luaMemberRef(receiver, propName)
+                            ambiguous.isPrimitiveReceiver -> "${ambiguous.emittedName}($receiver)"
+                            else -> "$receiver:${ambiguous.emittedName}()"
+                        }
                     }
                 }
             }
@@ -1938,6 +2021,20 @@ class LuaExpressionTranspiler(
                     val call =
                         if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                     return "$receiver ~= nil and $call or nil"
+                }
+                // Same name visible on several receiver types → pick by the receiver's inferred
+                // type (KTOX-ISSUES #16).
+                fileTranspiler?.ambiguousExtensionFunctions?.get(funcName)?.let { candidates ->
+                    resolveAmbiguousExtension(funcName, candidates, e.receiverExpression, selector)?.let { cand ->
+                        val extArgs = transpileArgs(selector, context)
+                        val call =
+                            if (extArgs.isEmpty()) {
+                                "${cand.emittedName}($receiver)"
+                            } else {
+                                "${cand.emittedName}($receiver, $extArgs)"
+                            }
+                        return "$receiver ~= nil and $call or nil"
+                    }
                 }
                 val args = transpileArgs(selector, context)
                 // The FINAL callee name, already resolved by CORE and passed in.

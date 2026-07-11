@@ -121,6 +121,24 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * A call to extension [name] is visible from MORE THAN ONE receiver type whose emitted
+         * names differ, and the receiver's type could not be inferred at the call site — picking
+         * one silently would dispatch to the wrong function. pocket2 KTOX-ISSUES #16.
+         */
+        fun forAmbiguousExtension(
+            element: KtElement,
+            name: String,
+            candidates: Collection<String>,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Extension `$name` is declared on several receiver types visible here " +
+                    "(${candidates.joinToString()}) and the receiver's type could not be inferred " +
+                    "at this call site. Add an explicit type to the receiver variable, or give the " +
+                    "extensions distinct names.\n" +
+                    "  At: ${locationOf(element)}",
+            )
+
+        /**
          * Constructs a [KtoxUnsupportedException] from a PSI element, including its
          * type name, source snippet, and a clickable file+line+column location.
          */

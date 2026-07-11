@@ -72,11 +72,14 @@ class CppFileTranspiler(
 
     private fun collectExtensionFunctions(): Map<String, String> {
         val result = mutableMapOf<String, String>()
-        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
-            func.receiverTypeReference ?: continue
+        // Every extension VISIBLE to this file routes — own declarations, same-package files,
+        // imports (KTOX-ISSUES #16). First-wins keeps the more local declaration on a name
+        // collision; C++ free functions overload legally, so same-named extensions on different
+        // receivers coexist under one emitted name.
+        for (func in visibleTopLevelExtensions().filterIsInstance<KtNamedFunction>()) {
             val kotlinName = func.name ?: continue
             val cppName = func.declaredNativeName() ?: kotlinName
-            result[kotlinName] = cppName
+            result.putIfAbsent(kotlinName, cppName)
         }
         return result
     }
