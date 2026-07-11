@@ -146,14 +146,9 @@ class KotlinToJsWatchSession(
      */
     fun outputFileFor(sourceFile: File): File = File(outDir, jsOutputRelativePath(sourceFile))
 
-    /**
-     * The output-relative path for [sourceFile]. V8 (panorama) paths are LOWERCASED —
-     * Valve's resourcecompiler is case-sensitive about content paths, so the emission
-     * owns the casing and Kotlin sources stay idiomatic PascalCase.
-     */
+    /** The output-relative path for [sourceFile]. */
     private fun jsOutputRelativePath(sourceFile: File): String =
-        (resolveRelativePath(sourceFile).removeSuffix(".kt") + ".js")
-            .let { if (useV8) it.lowercase() else it }
+        resolveRelativePath(sourceFile).removeSuffix(".kt") + ".js"
 
     override fun close() = transpiler.close()
 
@@ -200,11 +195,7 @@ class KotlinToJsWatchSession(
                     }
                 }
 
-            val outFile =
-                File(
-                    outDir,
-                    (relativePath.removeSuffix(".kt") + ".js").let { if (useV8) it.lowercase() else it },
-                )
+            val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".js")
             if (result.content.isNotBlank()) {
                 outFile.parentFile?.mkdirs()
                 outFile.writeText(result.content)
