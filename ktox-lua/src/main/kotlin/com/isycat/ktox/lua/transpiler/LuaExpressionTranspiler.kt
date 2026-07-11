@@ -2250,11 +2250,12 @@ class LuaExpressionTranspiler(
 
         // Kotlin SET factories → dedupe factory (checked before LIST_CONSTRUCTORS, which also
         // contains them): a plain array literal silently loses Set semantics — `setOf("a","b","a")`
-        // must have 2 elements.
+        // must have 2 elements. The elements pass as ONE table literal: a vararg call breaks
+        // past ~200 elements (Lua 5.1 register limit, KTOX-ISSUES #56).
         if (calleeRef != null && resolvedCallee in KotlinMetadata.SET_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            return if (args.isEmpty()) "{}" else "ktox_setOf($args)"
+            return if (args.isEmpty()) "{}" else "ktox_setOf({$args})"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.

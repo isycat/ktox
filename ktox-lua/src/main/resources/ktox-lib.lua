@@ -348,9 +348,11 @@ function ktox_addUnique(t, value)
 end
 
 -- setOf/mutableSetOf: builds an insertion-ordered array WITHOUT duplicates (Set semantics).
-function ktox_setOf(...)
+-- Takes the elements as ONE table literal: a vararg call breaks past ~200 elements
+-- ("function or expression too complex" — Lua 5.1's per-call register limit), while a
+-- table constructor has no such limit (KTOX-ISSUES #56).
+function ktox_setOf(input)
     local r, n = {}, 0
-    local input = {...}
     for i = 1, #input do
         local v = input[i]
         local seen = false

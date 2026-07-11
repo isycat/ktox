@@ -578,7 +578,7 @@ class TranspilerIterableFunctionsTest {
             fun test(): Set<String> = setOf("a", "b")
             """.trimIndent()
         )
-        assertContains(lua, """ktox_setOf("a", "b")""")
+        assertContains(lua, """ktox_setOf({"a", "b"})""")
     }
 
     @Test
