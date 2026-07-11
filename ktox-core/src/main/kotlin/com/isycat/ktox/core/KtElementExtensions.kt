@@ -628,10 +628,22 @@ private fun inferReceiverElementType(
                 call.lambdaArguments.firstOrNull()?.getLambdaExpression()
                     ?: (call.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression)
             val body = lambda?.functionLiteral?.bodyExpression
-            body?.statements?.lastOrNull()?.let { inferExpressionType(it, context) }?.let { return it }
+            // The body statement resolves in ITS OWN scope (not the downstream literal's): the
+            // `it` of `.map { it }` is invisible from the trailing lambda, so anchoring there
+            // broke the identity-map chain (`BOARDS.values.map { it }.filter { b -> … }`).
+            body?.statements?.lastOrNull()?.let { tail -> inferExpressionType(tail, tail) }?.let { return it }
         }
         if (opName in ELEMENT_PRESERVING_OPS) {
             inferReceiverElementType(receiver.receiverExpression, context)?.let { return it }
+        }
+        // `.values` / `.keys` on a Map-typed receiver: the element is the map's value/key TYPE
+        // ARGUMENT — `BOARDS.values.map { it }` types `it` as the map's value type. An untyped
+        // chain here left value-class member reads dangling (pocket2 KTOX-ISSUES #44).
+        val propSel = (receiver.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+        if (propSel == "values" || propSel == "keys") {
+            declaredTypeTextOf(receiver.receiverExpression, context)?.let { mapType ->
+                mapSideTypeArgument(mapType, valueSide = propSel == "values")?.let { return it }
+            }
         }
     }
     // Fallbacks: a `.map { it as T }` cast in the chain, the receiver function's List<T> return type, or
@@ -832,7 +844,123 @@ private fun inferElementTypeFromCallReceiver(
         val elementType = extractCollectionElementType(returnTypeText) ?: continue
         return elementType
     }
+
+    // Cross-file and MEMBER functions: the run's symbol index sees every declaration
+    // (`b.getUnitIndices()` where the interface lives in another file). Prefer functions
+    // declared on the receiver's resolved type; otherwise accept only an UNAMBIGUOUS element
+    // type — never guess between conflicting same-named members (pocket2 KTOX-ISSUES #44).
+    val indexed =
+        KtoxSymbolIndex
+            .current()
+            ?.declarationsNamed(funcName)
+            ?.filterIsInstance<KtNamedFunction>()
+            ?.mapNotNull { fn -> fn.typeReference?.text?.let(::extractCollectionElementType)?.let { fn to it } }
+            .orEmpty()
+    if (indexed.isNotEmpty()) {
+        val receiverTypeName =
+            ((receiver as? KtDotQualifiedExpression)?.receiverExpression as? KtNameReferenceExpression)
+                ?.let { context.resolveLocalVariableType(it.getReferencedName()) }
+                ?.substringBefore('<')
+                ?.substringBefore('?')
+                ?.trim()
+                ?.substringAfterLast('.')
+        val scoped =
+            if (receiverTypeName != null) {
+                indexed.filter { (fn, _) -> (fn.parent?.parent as? KtClassOrObject)?.name == receiverTypeName }
+            } else {
+                emptyList()
+            }
+        scoped.ifEmpty { indexed }.map { it.second }.distinct().singleOrNull()?.let { return it }
+    }
     return null
+}
+
+/**
+ * The DECLARED type text (generics preserved) of a local/param name or an `Owner.member` source
+ * property read — the shapes a collection chain starts from. Explicit declarations only; never a
+ * guess.
+ */
+private fun declaredTypeTextOf(
+    expr: KtExpression,
+    context: KtExpression,
+): String? =
+    when (expr) {
+        is KtNameReferenceExpression ->
+            context.resolveLocalVariableType(expr.getReferencedName())
+                ?: sourcePropertyDeclaredType(expr.getReferencedName(), ownerName = null)
+        is KtDotQualifiedExpression -> {
+            val member = (expr.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+            val owner = (expr.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+            member?.let { sourcePropertyDeclaredType(it, owner) }
+        }
+        else -> null
+    }
+
+/**
+ * The declared type text of SOURCE property [name] via the run's symbol index, preferring a
+ * declaration inside a class/object named [ownerName]. Ambiguous (conflicting) declarations
+ * return null rather than a guess.
+ */
+private fun sourcePropertyDeclaredType(
+    name: String,
+    ownerName: String?,
+): String? {
+    val candidates =
+        KtoxSymbolIndex
+            .current()
+            ?.declarationsNamed(name)
+            ?.filterIsInstance<KtProperty>()
+            ?.mapNotNull { prop -> prop.typeReference?.text?.let { prop to it } }
+            .orEmpty()
+    if (candidates.isEmpty()) return null
+    val scoped =
+        if (ownerName != null) {
+            candidates.filter { (prop, _) -> (prop.parent?.parent as? KtClassOrObject)?.name == ownerName }
+        } else {
+            emptyList()
+        }
+    return scoped.ifEmpty { candidates }.map { it.second }.distinct().singleOrNull()
+}
+
+/** The key/value type argument of a Map-shaped [typeText] (`MutableMap<Int, Board>` → `Board`). */
+private fun mapSideTypeArgument(
+    typeText: String,
+    valueSide: Boolean,
+): String? {
+    val base = typeText.substringBefore('<').trim().removeSuffix("?")
+    if (base.substringAfterLast('.') !in KotlinMetadata.MAP_TYPE_NAMES) return null
+    val open = typeText.indexOf('<')
+    val close = typeText.lastIndexOf('>')
+    if (open < 0 || close <= open) return null
+    val args = splitTopLevelTypeArguments(typeText.substring(open + 1, close))
+    if (args.size != 2) return null
+    return args[if (valueSide) 1 else 0].trim().cleanType()
+}
+
+/** Splits `K, Map<A, B>` on TOP-LEVEL commas only (nested generics stay intact). */
+private fun splitTopLevelTypeArguments(argsText: String): List<String> {
+    val result = mutableListOf<String>()
+    val current = StringBuilder()
+    var depth = 0
+    for (ch in argsText) {
+        when {
+            ch == '<' -> {
+                depth++
+                current.append(ch)
+            }
+            ch == '>' -> {
+                depth--
+                current.append(ch)
+            }
+            ch == ',' && depth == 0 -> {
+                result.add(current.toString())
+                current.clear()
+            }
+            else -> current.append(ch)
+        }
+    }
+    if (current.isNotBlank()) result.add(current.toString())
+    return result
 }
 
 /**

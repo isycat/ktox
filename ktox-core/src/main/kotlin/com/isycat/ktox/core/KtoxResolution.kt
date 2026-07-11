@@ -478,6 +478,11 @@ class KtoxResolution(
                 // the classpath reflection below cannot see source declarations, which left
                 // property-chain receivers untyped (and e.g. `flags?.get(k)` unrouted).
                 sourceMemberPropertyType(innerFqn, propName)?.let { return it }
+                // Kotlin metadata BEFORE the JVM getter lookup: a value-class-typed property's
+                // getter is name-mangled and returns the ERASED primitive, so the getter path
+                // types `unit.entityIndex` as `int` — and `.value` reads survive as dangling
+                // member accesses (pocket2 KTOX-ISSUES #44).
+                resolvePropertyTypeFromClasspath(innerFqn, propName)?.let { return it }
                 val getterName = "get${propName.replaceFirstChar { it.uppercaseChar() }}"
                 return resolveMethodReturnTypeFromClasspath(innerFqn, getterName)
                     ?: resolveMethodReturnTypeFromClasspath(innerFqn, propName)
@@ -557,13 +562,49 @@ class KtoxResolution(
         owner.declarations
             .filterIsInstance<KtProperty>()
             .firstOrNull { it.name == propName }
-            ?.let { return resolveTypeFromProperty(it) }
+            ?.let { prop ->
+                return resolveTypeFromProperty(prop)?.let { qualifyDeclaredType(it, prop.containingKtFile) }
+            }
         return (owner as? KtClass)
             ?.primaryConstructor
             ?.valueParameters
             ?.firstOrNull { it.hasValOrVar() && it.name == propName }
             ?.typeReference
             ?.text
+            ?.let { qualifyDeclaredType(it, owner.containingKtFile) }
+    }
+
+    /**
+     * Qualifies a DECLARED simple type name against its DECLARING file's imports and package.
+     * Chain-resolved receiver types must be loadable/queryable FQNs — the raw source text
+     * (`CompiledEntityIndex` from `val playerId: CompiledEntityIndex`) misses both the source
+     * index and the classpath, so value-class identity never fired on property-chain receivers
+     * (pocket2 KTOX-ISSUES #44). Types that resolve nowhere (stdlib `List<...>` etc.) return
+     * unchanged for the downstream simple-name logic.
+     */
+    private fun qualifyDeclaredType(
+        typeText: String,
+        declFile: KtFile,
+    ): String {
+        val base =
+            typeText
+                .substringBefore('<')
+                .trim()
+                .trimEnd('?')
+        if (base.contains('.')) return typeText
+        declFile.importDirectives
+            .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == base }
+            ?.importedFqName
+            ?.asString()
+            ?.let { return it }
+        val pkg = declFile.packageFqName.asString()
+        val samePackage = if (pkg.isEmpty()) base else "$pkg.$base"
+        if (symbolIndex.firstByFqn(samePackage) != null) return samePackage
+        for (imp in declFile.importDirectives.filter { it.isAllUnder }) {
+            val candidate = imp.importedFqName?.asString()?.plus(".$base") ?: continue
+            if (symbolIndex.firstByFqn(candidate) != null || forName(candidate) != null) return candidate
+        }
+        return typeText
     }
 
     /**

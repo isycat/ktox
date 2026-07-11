@@ -19,6 +19,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.jar.JarFile
 import kotlin.reflect.KClass
 import kotlin.reflect.full.functions
+import kotlin.reflect.full.memberProperties
 import java.io.File as JFile
 
 private const val NATIVE_NAME = "NativeName"
@@ -1480,12 +1481,46 @@ fun resolveFieldTypeFromClasspath(
     fieldName: String,
 ): String? {
     val clazz = forNameOrPropertyType(className) ?: return null
+    // Kotlin metadata first: JVM field signatures ERASE value classes (a `val id: EntityIndex`
+    // field reports `int`), which mis-typed every value-class member and left `.value` reads
+    // dangling in the output (pocket2 KTOX-ISSUES #44).
+    resolvePropertyTypeFromClasspath(className, fieldName)?.let { return it }
     return runCatching {
         clazz.fields
             .firstOrNull { it.name == fieldName }
             ?.type
             ?.let { it.canonicalName ?: it.name }
     }.getOrNull()
+}
+
+/** Cache for [resolvePropertyTypeFromClasspath], keyed by "class|property". */
+private val resolvePropertyTypeCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+
+/**
+ * The declared Kotlin type FQN of property [propName] on the compiled class [className], from
+ * kotlin-reflect metadata. This is the ONLY faithful source for value-class-typed properties:
+ * the JVM signature erases them (the backing field reports `int`, the getter compiles under a
+ * MANGLED name `getX-hash` returning the primitive), so Java reflection — fields or getter
+ * lookup alike — mis-types every such member and `.value` reads survive as dangling member
+ * accesses (pocket2 KTOX-ISSUES #44).
+ */
+fun resolvePropertyTypeFromClasspath(
+    className: String,
+    propName: String,
+): String? {
+    val key = loaderScopedKey("$className|$propName")
+    resolvePropertyTypeCache[key]?.let { return it.orElse(null) }
+    val result =
+        runCatching {
+            forNameOrPropertyType(className)
+                ?.kotlin
+                ?.memberProperties
+                ?.firstOrNull { it.name == propName }
+                ?.returnType
+                ?.classifier as? KClass<*>
+        }.getOrNull()?.qualifiedName
+    resolvePropertyTypeCache[key] = Optional.ofNullable(result)
+    return result
 }
 
 fun resolveMethodReturnTypeFromClasspath(

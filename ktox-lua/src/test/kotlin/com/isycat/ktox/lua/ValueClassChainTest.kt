@@ -34,6 +34,85 @@ class ValueClassChainTest {
     }
 
     @Test
+    fun `value-class dot-value unwraps on a CLASSPATH property chain`() {
+        // The compiled getter is name-mangled and returns the ERASED primitive, so the JVM
+        // getter lookup types `u.entityIndex` as `int` — only kotlin metadata sees the value
+        // class. pocket2 shape: `battleMap[unit.entityIndex.value]`.
+        val lua =
+            transpileSource(
+                """
+                import game.IndexedCompiled
+
+                fun read(u: IndexedCompiled): Int {
+                    return u.entityIndex.value
+                }
+
+                fun readCall(u: IndexedCompiled): Int {
+                    return u.nextIndex().value
+                }
+                """,
+            )
+        assertTrue(
+            lua.contains("return u.entityIndex") && !lua.contains("entityIndex.value"),
+            "classpath value-class property read must erase .value:\n$lua",
+        )
+        assertTrue(
+            !lua.contains("nextIndex().value") && !lua.contains("nextIndex():value"),
+            "classpath value-class call-result read must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class dot-value unwraps on a lambda param from a mapped collection chain`() {
+        // pocket2 shape: `BOARDS.values.map { it }.filter { b -> b.playerId.value != 0 }`.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledEntityIndex
+
+                class Board(val playerId: CompiledEntityIndex)
+
+                object Game2 {
+                    val BOARDS: Map<String, Board> = mapOf()
+                }
+
+                fun liveBoards(): List<Board> {
+                    return Game2.BOARDS.values.map { it }.filter { b -> b.playerId.value != 0 }
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("playerId.value"),
+            "value-class read on a chained-lambda param must erase .value:\n$lua",
+        )
+    }
+
+    @Test
+    fun `value-class dot-value unwraps on a nested lambda param`() {
+        // pocket2 shape: `battles.forEach { b -> b.getUnitIndices().forEach { eid -> map[eid.value] = b } }`.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledEntityIndex
+
+                class Battle2 {
+                    fun getUnitIndices(): List<CompiledEntityIndex> = listOf()
+                }
+
+                fun index(battles: List<Battle2>, map: MutableMap<Int, Battle2>) {
+                    battles.forEach { b ->
+                        b.getUnitIndices().forEach { eid -> map[eid.value] = b }
+                    }
+                }
+                """,
+            )
+        assertTrue(
+            !lua.contains("eid.value"),
+            "value-class read on a nested-lambda param must erase .value:\n$lua",
+        )
+    }
+
+    @Test
     fun `value-class dot-value unwraps through a not-null-asserted member chain`() {
         val lua =
             transpileSource(

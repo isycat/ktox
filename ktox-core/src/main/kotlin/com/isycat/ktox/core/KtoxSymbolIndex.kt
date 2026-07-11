@@ -49,6 +49,15 @@ class KtoxSymbolIndex private constructor(
             return index
         }
 
+        /**
+         * The CURRENT run's index, for the free-function type-inference helpers in
+         * [KtElementExtensions] that have no [KtoxResolution] in reach (they receive bare PSI).
+         * [KtFileTranspiler.doTranspile] warms the slot with its own `allFiles` before any
+         * lowering/emission runs, so this never observes a previous run's stale PSI mid-file.
+         * Null only for throwaway constructions that never transpile.
+         */
+        fun current(): KtoxSymbolIndex? = lastIndexed?.second
+
         private fun build(allFiles: List<KtFile>): KtoxSymbolIndex {
             val short = HashMap<String, MutableList<KtNamedDeclaration>>()
             val deep = HashMap<String, KtNamedDeclaration>()
