@@ -506,12 +506,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun getReceiverFqn(receiver: KtExpression?): String? =
         resolution()?.getReceiverFqn(receiver, getOwnerClass())
 
-    /** See [KtoxResolution.resolveCallNativeName]. */
-    fun resolveCallNativeName(
-        funcName: String,
-        receiverExpr: KtExpression?,
-        args: List<org.jetbrains.kotlin.psi.ValueArgument>? = null,
-    ): String? = resolution()?.resolveCallNativeName(funcName, receiverExpr, args, getOwnerClass())
+    // NOTE deliberately ABSENT: a resolveCallNativeName delegate. Call-site renaming is the
+    // CORE LOWERING's monopoly (rewriteBareCallee / rewriteSelectorCallee rewrite the tree) —
+    // a language module must never be ABLE to re-derive or fall back on a callee name
+    // (pocket2 KTOX-ISSUES #62: an emission-side fallback silently shipped the source name).
 
     /** See [KtoxResolution.argumentTypeFqns]. */
     fun argumentTypeFqns(args: List<org.jetbrains.kotlin.psi.ValueArgument>): List<String?> =

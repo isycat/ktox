@@ -1324,6 +1324,75 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * The IMPOSSIBILITY guarantee for unrenamed emission: when a member CALL on a receiver that
+     * roots to an EXTERN SURFACE (a classpath type whose members carry `@NativeName` — the ktox
+     * types packages) resolves to no rename, the member must EXIST there UNANNOTATED, or the
+     * transpile FAILS — successfully compiled Kotlin proves the member exists, so a miss is a
+     * ktox resolution hole that would otherwise ship the source name and be nil at runtime
+     * (pocket2 KTOX-ISSUES #62). Source-class receivers, stdlib-lowered calls, unattributable
+     * receivers, and extension claims all pass through untouched — their source names are
+     * legitimate emissions.
+     */
+    private fun enforceExternCallResolution(
+        call: KtCallExpression,
+        source: String,
+        e: KtQualifiedExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return
+        // A SOURCE symbol scoped to the receiver's type claims the call — a plain member of a
+        // source class emits by its own name, legitimately (`mod.tick()` on a smart-cast
+        // source modifier).
+        if (resolution.resolveSymbolForReceiver(source, receiverFqn) != null) return
+        val effectiveFqn =
+            if (forNameOrPropertyType(receiverFqn) == null) {
+                resolution.classpathSupertypeRoot(receiverFqn) ?: return
+            } else {
+                receiverFqn
+            }
+        val cls = forNameOrPropertyType(effectiveFqn) ?: return
+        // Only extern SURFACES: at least one member carries @NativeName. Ordinary classpath
+        // libraries (kotlin stdlib etc.) keep their names by design.
+        val methods = runCatching { cls.methods }.getOrNull() ?: return
+        fun hasNativeName(m: java.lang.reflect.Method): Boolean =
+            m.annotations.any { it.annotationClass.java.name.endsWith(".NativeName") }
+        if (methods.none(::hasNativeName)) return
+        // A visible SOURCE extension function claims the call — legitimate source dispatch.
+        if (resolution
+                .resolveSymbols(source)
+                .filterIsInstance<KtNamedFunction>()
+                .any { it.receiverTypeReference != null }
+        ) {
+            return
+        }
+        // A callee that IS some member's @NativeName VALUE is lowering OUTPUT (accessor and
+        // rename rewrites synthesize final-name calls in the tree) — already correct.
+        fun nativeNameValue(m: java.lang.reflect.Method): String? =
+            m.annotations
+                .firstOrNull { it.annotationClass.java.name.endsWith(".NativeName") }
+                ?.let { anno ->
+                    runCatching { anno.javaClass.getMethod("value").invoke(anno) as? String }.getOrNull()
+                }
+        if (methods.any { nativeNameValue(it)?.removeSuffix("()") == source }) return
+        val named = methods.filter { it.name == source || it.name.startsWith("$source-") }
+        if (named.isEmpty()) {
+            throw KtoxUnsupportedException(
+                "Member call '$source' on extern type '$effectiveFqn' resolved to NOTHING " +
+                    "(${call.containingKtFile.name}). The Kotlin compiled, so the member exists — " +
+                    "this is a ktox resolution hole; emitting the source name would be nil at runtime.",
+            )
+        }
+        if (named.all(::hasNativeName)) {
+            throw KtoxUnsupportedException(
+                "Member call '$source' on extern type '$effectiveFqn' carries @NativeName but the " +
+                    "rename did not resolve (${call.containingKtFile.name}) — a ktox resolution hole; " +
+                    "emitting the source name would be nil at runtime.",
+            )
+        }
+        // The member exists unannotated on the extern surface — the source name IS its name.
+    }
+
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
@@ -1338,6 +1407,9 @@ class KtoxLoweringPass(
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
         if (final == null) {
             classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
+            if (call.getUserData(STDLIB_ELIGIBLE) != true) {
+                enforceExternCallResolution(call, source, e, owner)
+            }
             return
         }
         if (final == source) return
