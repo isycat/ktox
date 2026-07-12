@@ -754,39 +754,12 @@ class KtoxResolution(
         args: List<org.jetbrains.kotlin.psi.ValueArgument>?,
         ownerClass: KtClassOrObject?,
     ): String? {
-        val receiverType =
-            (receiverExpr as? KtNameReferenceExpression)?.let {
-                receiverExpr.resolveLocalVariableType(it.getReferencedName())
-            } ?: (receiverExpr as? KtThisExpression)?.let { ownerClass?.name }
-        val receiverFqn =
-            if (receiverType != null) {
-                // Strip trailing `?` — nullable types (e.g. `Panel?`) share the same import
-                // as their non-nullable counterpart (`Panel`).
-                val normalizedType = receiverType.trimEnd('?')
-                // The type may already be a fully-qualified name (e.g. from call-result type inference,
-                // which returns FQNs). Only resolve a SIMPLE name via imports/package — prepending the
-                // file's package to an already-qualified name would mangle it (`pkg.a.b.C`).
-                if (normalizedType.contains('.')) {
-                    normalizedType
-                } else {
-                    file.let { f ->
-                        val imports = f.importDirectives
-                        val imported =
-                            imports.find {
-                                it.importedFqName?.shortName()?.asString() ==
-                                    normalizedType
-                            }
-                        imported?.importedFqName?.asString()
-                            ?: if (f.packageFqName.asString().isNotEmpty()) {
-                                "${f.packageFqName.asString()}.$normalizedType"
-                            } else {
-                                normalizedType
-                            }
-                    } ?: normalizedType
-                }
-            } else {
-                getReceiverFqn(receiverExpr, ownerClass)
-            }
+        // getReceiverFqn is ORACLE-FIRST (the K1-proven type, including contract smart casts),
+        // with the local-declared-type and import/package heuristics as its own fallbacks — the
+        // previous local-variable shortcut here saw only DECLARED types, so a narrowed receiver
+        // (`entIndexToHScript(...)` narrowed to PocketUnit) resolved member calls against the
+        // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
+        val receiverFqn = getReceiverFqn(receiverExpr, ownerClass)
         // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
         // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
         // back to a name lookup only when there is no receiver (a top-level / same-object call).
@@ -829,7 +802,17 @@ class KtoxResolution(
                 resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
             }
         }
-        return resolveNativeName(resolved, funcName, receiverFqn, null, file, argTypeFqns)
+        // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH
+        // supertype root — resolve the rename there (`unit.addNoDraw()` on a source interface
+        // extending the engine type → `AddNoDraw`). Same substitution the property path makes
+        // in resolveMemberPropertyAccess.
+        val effectiveFqn =
+            if (resolved == null && receiverFqn != null && forNameOrPropertyType(receiverFqn) == null) {
+                classpathSupertypeRoot(receiverFqn) ?: receiverFqn
+            } else {
+                receiverFqn
+            }
+        return resolveNativeName(resolved, funcName, effectiveFqn, null, file, argTypeFqns)
     }
 
     /**

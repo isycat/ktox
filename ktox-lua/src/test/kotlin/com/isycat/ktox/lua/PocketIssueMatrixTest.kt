@@ -709,6 +709,43 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 57 - contract-narrowed source interface resolves inherited engine METHOD renames`() {
+        // The method-call face of the accessor case above: `unit.removeSelf()` where `unit` is
+        // contract-narrowed to a SOURCE interface refining the classpath extern, and the method's
+        // @NativeName lives on the classpath supertype. The call rename must resolve through the
+        // narrowed type's classpath supertype root (`unit:RemoveSelf()`), never emit unrenamed.
+        val lua = transpileSource(
+            """
+            import kotlin.contracts.ExperimentalContracts
+            import kotlin.contracts.contract
+
+            interface PocketNPC : BaseNPC
+
+            external fun getHero(): BaseNPC?
+
+            @OptIn(ExperimentalContracts::class)
+            fun isPocket(e: Any?): Boolean {
+                contract { returns(true) implies (e is PocketNPC) }
+                return e != null
+            }
+
+            fun main() {
+                val unit = getHero()
+                if (!isPocket(unit)) {
+                    return
+                }
+                unit.removeSelf()
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "unit:RemoveSelf()",
+            message = "#57(methods): inherited engine method rename must resolve through the source interface:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 58 - bare companion function calls qualify with the class table`() {
         // pocket2 BoardLocations shape: an instance method and a companion function both call
         // sibling companion functions BARE. Companion functions are emitted on the class table
