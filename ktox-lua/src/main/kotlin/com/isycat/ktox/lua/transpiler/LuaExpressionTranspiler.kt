@@ -82,6 +82,11 @@ class LuaExpressionTranspiler(
     private val stdlibReceiverMappings: Map<String, String> = emptyMap(),
     private val allFiles: List<KtFile> = emptyList(),
     internal val fileTranspiler: LuaFileTranspiler? = null,
+    /** Constants legal in VALUE position (`PI` -> `ktox_math.PI`) — the only stdlib mappings a
+     *  bare name reference may take. A bare reference to an imported stdlib FUNCTION is not
+     *  valid Kotlin (`::name` is), so mapping functions on name references hijacked same-named
+     *  LOCALS (`val min = bounds.Mins; min.x` emitted `ktox_math.min.x`). */
+    private val stdlibValueMappings: Map<String, String> = emptyMap(),
 ) : KtExpressionTranspiler {
     /**
      * Names of the enclosing constructor's parameters to treat as BARE LOCALS rather than `self.`
@@ -189,7 +194,9 @@ class LuaExpressionTranspiler(
         // on idiomatic Kotlin names (e.g. "PI", "E") before any annotation renames them.
         // If a declaration has both a stdlib mapping and a @NativeName, the stdlib mapping
         // takes precedence because it targets the specific Lua global/namespace form.
-        stdlibCallMappings[originalName]?.let { return it }
+        // CONSTANTS only: function mappings apply at CALL sites — a bare reference named like
+        // an imported stdlib function is always a local/member (valid Kotlin requires `::`).
+        stdlibValueMappings[originalName]?.let { return it }
         // Bare class-member access: prepend the implicit receiver when applicable.
         // PSI walk uses the original Kotlin name to match the PSI tree, but the output
         // uses resolvedName (already @NativeName-resolved by core) so the emitted Lua
@@ -3004,6 +3011,7 @@ class LuaExpressionTranspiler(
             stdlibReceiverMappings,
             allFiles,
             fileTranspiler,
+            stdlibValueMappings = stdlibValueMappings,
         )
 
     /**

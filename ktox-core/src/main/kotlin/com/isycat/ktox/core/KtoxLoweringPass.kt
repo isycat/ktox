@@ -815,8 +815,23 @@ class KtoxLoweringPass(
             claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
         if (claim != null && !stdlibOwnDeclaration && claimReachableFromBareCall(claim, owner)) return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression
-        if (calleeRef != null && calleeRef.isLocalVariableName(source)) return
+        if (calleeRef != null && localShadowsCall(calleeRef, source)) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Whether a local named [source] shadows a CALL of that name. Kotlin resolves a call past a
+     * NON-INVOKABLE local straight to the imported/stdlib function (`val min = box.lo;
+     * min(a, b)` binds the import) — only a function-typed local claims the call. A local whose
+     * type cannot be determined keeps the veto (conservative).
+     */
+    private fun localShadowsCall(
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+    ): Boolean {
+        if (!calleeRef.isLocalVariableName(source)) return false
+        val localType = calleeRef.resolveLocalVariableType(source)
+        return localType == null || localType.contains("->")
     }
 
     /**
@@ -899,7 +914,9 @@ class KtoxLoweringPass(
     ) {
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         if (resolution.resolveSymbolForReceiver(source, null) != null) return
-        if (!calleeRef.isLocalVariableName(source)) return
+        // Only an INVOKABLE local is a local invoke — a non-function-typed local doesn't
+        // claim a call (Kotlin resolves past it to the imported/stdlib function).
+        if (!localShadowsCall(calleeRef, source)) return
         call.putUserData(LOCAL_INVOKE, true)
     }
 

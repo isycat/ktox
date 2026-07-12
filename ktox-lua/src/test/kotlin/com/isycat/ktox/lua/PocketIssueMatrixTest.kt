@@ -814,6 +814,39 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 61 - locals named like imported stdlib functions are not hijacked`() {
+        // pocket2 BoardLocations shape: `import kotlin.math.min` + a LOCAL named `min` holding
+        // an object. Name-reference mapping sent every bare `min` to ktox_math.min — so `min.x`
+        // emitted `ktox_math.min.x` ("attempt to index field 'min' (a function value)"). A bare
+        // reference to an imported stdlib FUNCTION is not valid Kotlin (that needs `::`), so
+        // only CONSTANTS (PI, E) may map in value position; function mappings stay call-only.
+        val lua = transpileSource(
+            """
+            import kotlin.math.PI
+            import kotlin.math.max
+            import kotlin.math.min
+
+            class V(val x: Int)
+
+            class B(val lo: V, val hi: V)
+
+            fun mid(b: B): Double {
+                val max = b.hi
+                val min = b.lo
+                return (min.x + max.x) / 2 + min(min.x, max.x) + max(1, 2) + PI
+            }
+            """,
+        )
+        assertFalse(
+            lua.contains("ktox_math.min.x") || lua.contains("ktox_math.max.x"),
+            "#61: local named like an imported stdlib function was hijacked:\n$lua",
+        )
+        assertContains(lua, "ktox_math.min(min.x, max.x)", message = "#61: the CALL must still map:\n$lua")
+        assertContains(lua, "ktox_math.max(1, 2)", message = "#61: the CALL must still map:\n$lua")
+        assertContains(lua, "ktox_math.PI", message = "#61: constants stay mapped in value position:\n$lua")
+    }
+
+    @Test
     fun `issue 49 - unattributable receiver does not borrow an unrelated source custom getter`() {
         val lua = transpileSource(
             """

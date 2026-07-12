@@ -629,6 +629,7 @@ class LuaFileTranspiler(
             stdlibMappings.receiverMappings,
             allFiles,
             this,
+            stdlibValueMappings = stdlibMappings.valueMappings,
         )
 
     /**
@@ -811,6 +812,7 @@ class LuaFileTranspiler(
      *                        (used for `receiver.fn(args)` -> `luaFn(receiver, args)`)
      */
     private fun collectStdlibMappings(): StdlibMappings {
+        val valueMappings = mutableMapOf<String, String>()
         val callMappings = mutableMapOf<String, String>()
         val receiverMappings = mutableMapOf<String, String>()
         val propertyMappings = mutableMapOf<String, String>()
@@ -827,7 +829,7 @@ class LuaFileTranspiler(
                             callMappings[fn] = "ktox_math.$fn"
                         }
                         for ((k, v) in LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS) {
-                            callMappings[k] = v
+                            valueMappings[k] = v
                         }
                         // Extension functions called receiver-style (`x.roundToInt()`, `a.pow(b)`).
                         for (fn in KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS) {
@@ -838,7 +840,7 @@ class LuaFileTranspiler(
                         val simpleName = fqn.substringAfterLast('.')
                         val luaConst = LuaExpressionTranspiler.KOTLIN_MATH_CONSTANTS[simpleName]
                         if (luaConst != null) {
-                            callMappings[simpleName] = luaConst
+                            valueMappings[simpleName] = luaConst
                         } else if (simpleName in KotlinMetadata.KOTLIN_MATH_FUNCTIONS) {
                             callMappings[simpleName] = "ktox_math.$simpleName"
                             // kotlin.math EXTENSIONS are also receiver-style; register in both maps.
@@ -907,11 +909,15 @@ class LuaFileTranspiler(
             }
         }
 
-        return StdlibMappings(callMappings, receiverMappings, propertyMappings, extFnMappings)
+        return StdlibMappings(valueMappings, callMappings, receiverMappings, propertyMappings, extFnMappings)
     }
 
-    /** Holds the four mapping tables produced by [collectStdlibMappings]. */
+    /** Holds the mapping tables produced by [collectStdlibMappings]. */
     private data class StdlibMappings(
+        /** Constants legal in VALUE position (`PI` -> `ktox_math.PI`) — the only mappings a bare
+         *  name reference may take: a bare reference to an imported stdlib FUNCTION is not valid
+         *  Kotlin (that needs `::name`), so mapping functions there hijacked same-named LOCALS. */
+        val valueMappings: Map<String, String>,
         val callMappings: Map<String, String>,
         val receiverMappings: Map<String, String>,
         val propertyMappings: Map<String, String>,
