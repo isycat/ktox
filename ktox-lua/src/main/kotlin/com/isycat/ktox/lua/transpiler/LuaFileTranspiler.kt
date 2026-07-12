@@ -980,3 +980,25 @@ internal data class LuaExtensionCandidate(
     val emittedName: String,
     val isPrimitiveReceiver: Boolean,
 )
+
+/**
+ * A derived context whose expression transpiler renders [cls]'s primary-constructor parameter
+ * names as BARE LOCALS (constructor scope) instead of `self.<member>` reads — the public face
+ * of the `:new()`-body context for EXTERNAL class transpilers (engine-class plugins) that emit
+ * constructor-equivalent code outside core's own class emission (e.g. ktox-dota's
+ * engine-lifecycle initializer). Returns [context] unchanged when it is not a lua context or
+ * [cls] has no constructor parameters.
+ */
+fun constructorScopedContext(
+    cls: KtClassOrObject,
+    context: TranspilerContext,
+): TranspilerContext {
+    val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext ?: return context
+    val paramNames = cls.primaryConstructorParameters.mapNotNull { it.name }
+    if (paramNames.isEmpty()) return context
+    val expr =
+        luaContext.fileTranspiler.makeExpression(cls).also {
+            it.constructorParamLocals = paramNames.toSet()
+        }
+    return luaContext.makeInner(context.writer, expr)
+}
