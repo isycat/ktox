@@ -197,7 +197,28 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.line("const $name = Object.freeze({")
         for (entry in entries) {
             val entryName = entry.name ?: continue
-            writer.line("    $entryName: \"$entryName\",")
+            // Entry value parity with the lua target: the FIRST constructor argument (a
+            // string-backed enum's wire value), else @NativeName, else the entry name.
+            // JS previously always emitted the entry NAME — a string-valued enum crossing
+            // the server/client wire compared unequal between the two VMs.
+            val nativeName = entry.declaredNativeName() ?: entryName
+            val firstArgExpression =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
+                    ?.children
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.valueArgumentList
+                    ?.arguments
+                    ?.firstOrNull()
+                    ?.getArgumentExpression()
+            val value =
+                if (firstArgExpression != null) {
+                    context.expression(firstArgExpression)
+                } else {
+                    "\"$nativeName\""
+                }
+            writer.line("    $entryName: $value,")
         }
         writer.line("});")
         writer.line()
