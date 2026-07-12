@@ -4,7 +4,9 @@ import com.isycat.ktox.lua.LuaOutputChecker
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -25,6 +27,18 @@ abstract class CheckLuaOutputTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val luaDirectory: DirectoryProperty
+
+    /**
+     * Success marker: a task with no declared output is NEVER up-to-date, so this check
+     * re-ran on every build including no-op builds. The marker makes gradle skip it
+     * while the checked directory is unchanged.
+     */
+    @get:OutputFile
+    abstract val markerFile: RegularFileProperty
+
+    init {
+        markerFile.convention(project.layout.buildDirectory.file("ktox/checkLuaOutput.ok"))
+    }
 
     @TaskAction
     fun check() {
@@ -50,6 +64,10 @@ abstract class CheckLuaOutputTask : DefaultTask() {
                 "checkLuaOutput: ${failures.size} of $checked emitted Lua file(s) failed to compile:\n" +
                     failures.joinToString("\n") { "  - $it" },
             )
+        }
+        markerFile.get().asFile.apply {
+            parentFile?.mkdirs()
+            writeText("checked=$checked")
         }
         logger.lifecycle("[ktox] checkLuaOutput: $checked Lua file(s) compile clean")
     }

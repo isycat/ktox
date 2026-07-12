@@ -183,51 +183,100 @@ open class KotlinParser(
 
     // ── K1 analysis (the KtoxAnalysis type oracle) ─────────────────────────────
     //
-    // The latest parse of every file path this parser has seen. Analysis runs lazily over
-    // this snapshot on the oracle's first query and is invalidated ONLY by a new parse —
-    // never by lowering mutation, so the computed BindingContext stays keyed to the
-    // PRISTINE node identities (mutated/synthesized nodes simply miss and fall back to
-    // heuristics, by design).
+    // The latest parse of every file path this parser has seen. The analysis SESSION
+    // (module container + lazy analyzer) is created over this snapshot on the oracle's
+    // first query and invalidated ONLY by a new parse — never by lowering mutation, so
+    // the recorded types stay keyed to PRISTINE node identities (mutated/synthesized
+    // nodes simply miss and fall back to heuristics, by design).
+    //
+    // Bodies resolve PER TOP-LEVEL DECLARATION on demand: whole-module body resolve costs
+    // milliseconds of tower call resolution per statement (tens of seconds on a real
+    // project), while a build only needs the declarations it actually transpiles —
+    // incremental builds analyze just the changed file's declarations.
     private val analysisFiles = LinkedHashMap<String, KtFile>()
 
     @Volatile
     private var analysisDirty = true
-    private var cachedBindingContext: BindingContext? = null
+    private var analysisSession: AnalysisSession? = null
+
+    private class AnalysisSession(
+        val trace: org.jetbrains.kotlin.resolve.BindingTrace,
+        val analyzer: org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer,
+    ) {
+        val analyzedDeclarations: MutableSet<org.jetbrains.kotlin.psi.KtDeclaration> =
+            java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+    }
 
     // The registry holds providers WEAKLY (a strong one would pin the project key via this
     // parser); this field is the strong reference keeping the wiring alive for our lifetime.
-    private val analysisProvider: () -> BindingContext? = { bindingContext() }
+    private val analysisProvider: (org.jetbrains.kotlin.psi.KtElement) -> BindingContext? =
+        { element -> bindingContextFor(element) }
 
     init {
         KtoxAnalysis.registerProvider(env.project, analysisProvider)
     }
 
     /**
-     * The K1 [BindingContext] over every file this parser has parsed, or null when analysis
-     * fails (the oracle then degrades to heuristic resolution). Computed lazily, re-computed
-     * only when new files are parsed afterwards.
+     * The K1 [BindingContext] with [element]'s containing top-level declaration resolved,
+     * or null when analysis is unavailable (the oracle then degrades to heuristic
+     * resolution). Declaration bodies are analyzed on first demand and cached.
      */
     @Synchronized
-    fun bindingContext(): BindingContext? {
+    fun bindingContextFor(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? {
+        val session = ensureAnalysisSession() ?: return null
+        val topLevel =
+            generateSequence(element as? org.jetbrains.kotlin.com.intellij.psi.PsiElement) { it.parent }
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtDeclaration>()
+                .lastOrNull { it.parent is KtFile }
+                ?: return session.trace.bindingContext
+        if (session.analyzedDeclarations.add(topLevel)) {
+            val started = System.nanoTime()
+            try {
+                session.analyzer.analyzeDeclarations(
+                    org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
+                    listOf(topLevel),
+                )
+            } catch (e: Throwable) {
+                // The declaration stays marked: a failing declaration would otherwise
+                // re-analyze (and re-fail) on every query against it.
+                System.err.println(
+                    "[ktox] Warning: K1 analysis of '${(topLevel as? KtNamedDeclaration)?.name}' " +
+                        "failed (${e.message}); its types fall back to heuristics",
+                )
+            }
+            KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
+        }
+        return session.trace.bindingContext
+    }
+
+    @Synchronized
+    private fun ensureAnalysisSession(): AnalysisSession? {
         if (analysisDirty) {
             analysisDirty = false
             val started = System.nanoTime()
-            var analyzedCount = 0
-            cachedBindingContext =
+            analysisSession =
                 try {
                     val files = synchronized(analysisFiles) { analysisFiles.values.toList() }
-                    analyzedCount = files.size
                     if (files.isEmpty()) {
                         null
                     } else {
-                        TopDownAnalyzerFacadeForJVM
-                            .analyzeFilesWithJavaIntegration(
+                        val trace = NoScopeRecordCliBindingTrace(env.project)
+                        val container =
+                            TopDownAnalyzerFacadeForJVM.createContainer(
                                 env.project,
                                 files,
-                                NoScopeRecordCliBindingTrace(env.project),
+                                trace,
                                 env.configuration,
                                 env::createPackagePartProvider,
-                            ).bindingContext
+                                { storageManager, ktFiles ->
+                                    org.jetbrains.kotlin.resolve.lazy.declarations
+                                        .FileBasedDeclarationProviderFactory(storageManager, ktFiles)
+                                },
+                            )
+                        AnalysisSession(
+                            trace,
+                            container.create(org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer::class.java),
+                        )
                     }
                 } catch (e: Throwable) {
                     System.err.println(
@@ -236,9 +285,9 @@ open class KotlinParser(
                     )
                     null
                 }
-            KtoxTiming.log(started, "K1 analysis ($analyzedCount files)")
+            KtoxTiming.log(started, "K1 analysis session (${analysisFiles.size} files)")
         }
-        return cachedBindingContext
+        return analysisSession
     }
 
     /**
@@ -258,9 +307,23 @@ open class KotlinParser(
                 sourceFile.absolutePath,
                 sourceFile.readText().replace("\r\n", "\n").replace("\r", "\n"),
             ).also { ktFile ->
+                // @file:KtoxDataFile marks declarative data — excluded from the K1 oracle's
+                // analysis set (full analysis pays tower call resolution PER STATEMENT; a
+                // generated 10k-line data table costs tens of seconds for zero resolution
+                // value). Its types resolve from declared source signatures instead, and
+                // cross-file references to its declarations degrade to the same
+                // declared-signature fallback.
+                val isDataFile =
+                    ktFile.fileAnnotationList
+                        ?.annotationEntries
+                        ?.any { it.shortName?.asString() == "KtoxDataFile" } == true
                 synchronized(analysisFiles) {
-                    analysisFiles[sourceFile.absolutePath] = ktFile
-                    analysisDirty = true
+                    if (isDataFile) {
+                        analysisFiles.remove(sourceFile.absolutePath)
+                    } else {
+                        analysisFiles[sourceFile.absolutePath] = ktFile
+                        analysisDirty = true
+                    }
                 }
             }
 
@@ -386,7 +449,7 @@ open class KotlinParser(
 
     override fun close() {
         KtoxAnalysis.unregisterProvider(env.project)
-        cachedBindingContext = null
+        analysisSession = null
         synchronized(analysisFiles) { analysisFiles.clear() }
         (classpathClassLoader as? URLClassLoader)?.close()
         Disposer.dispose(disposable)

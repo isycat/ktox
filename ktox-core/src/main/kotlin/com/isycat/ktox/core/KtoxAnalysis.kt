@@ -27,19 +27,21 @@ import java.util.WeakHashMap
 object KtoxAnalysis {
     // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
     // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
-    // entry (and its full BindingContext) forever. The owning [KotlinParser] keeps the only
+    // entry (and its recorded analysis) forever. The owning [KotlinParser] keeps the only
     // strong reference to its provider; when the parser goes away, the entry evicts.
-    private val providers: MutableMap<Project, java.lang.ref.WeakReference<() -> BindingContext?>> =
+    private val providers: MutableMap<Project, java.lang.ref.WeakReference<(KtElement) -> BindingContext?>> =
         Collections.synchronizedMap(WeakHashMap())
 
     /**
      * Called by [KotlinParser] to install its lazy analysis for the PSI project it owns.
-     * The caller MUST hold [provider] strongly for as long as it wants the oracle wired
-     * (only a [java.lang.ref.WeakReference] is retained here).
+     * The provider resolves the CONTAINING TOP-LEVEL DECLARATION of the passed element on
+     * demand and returns the trace context. The caller MUST hold [provider] strongly for
+     * as long as it wants the oracle wired (only a [java.lang.ref.WeakReference] is
+     * retained here).
      */
     fun registerProvider(
         project: Project,
-        provider: () -> BindingContext?,
+        provider: (KtElement) -> BindingContext?,
     ) {
         providers[project] = java.lang.ref.WeakReference(provider)
     }
@@ -50,16 +52,17 @@ object KtoxAnalysis {
     }
 
     /**
-     * Force the analysis for [element]'s tree to materialize NOW. Must run before the
-     * lowering's first mutation of that tree: analysis of a half-rewritten file would see
-     * non-compiling Kotlin, and a later lazy trigger would do exactly that.
+     * Force the analysis of [element]'s containing top-level declaration NOW. The lowering
+     * calls this per declaration before mutating it: analysis of a half-rewritten
+     * declaration would see non-compiling Kotlin, and a later lazy trigger would do
+     * exactly that.
      */
     fun prime(element: KtElement) {
-        providers[element.project]?.get()?.invoke()
+        providers[element.project]?.get()?.invoke(element)
     }
 
     /** The analysis context owning [expr]'s tree, or null when its parser never registered. */
-    fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke()
+    fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke(expr)
 
     /**
      * The PROVEN type of [expr] as a Kotlin FQN string with `?` for nullable

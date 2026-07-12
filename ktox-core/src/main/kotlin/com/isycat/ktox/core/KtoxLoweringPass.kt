@@ -305,6 +305,13 @@ class KtoxLoweringPass(
     }
 
     fun lower(file: KtFile) {
+        // Per-declaration oracle priming: each top-level declaration's K1 analysis must run
+        // BEFORE this pass mutates it (analysis of half-rewritten Kotlin sees broken code).
+        // Priming here — not whole-module up front — keeps analysis cost proportional to the
+        // declarations actually transpiled (incremental builds analyze only the changed file).
+        for (declaration in file.declarations) {
+            KtoxAnalysis.prime(declaration)
+        }
         lowerChildren(file, owner = null)
         file.putUserData(LOWERED, true)
     }

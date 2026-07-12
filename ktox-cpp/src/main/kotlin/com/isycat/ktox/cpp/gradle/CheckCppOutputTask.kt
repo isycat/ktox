@@ -6,7 +6,9 @@ import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -35,6 +37,18 @@ abstract class CheckCppOutputTask : DefaultTask() {
     @get:Input
     abstract val cppStandard: Property<String>
 
+    /**
+     * Success marker: a task with no declared output is NEVER up-to-date, so this check
+     * re-ran on every build including no-op builds. The marker makes gradle skip it
+     * while the checked directory is unchanged.
+     */
+    @get:OutputFile
+    abstract val markerFile: RegularFileProperty
+
+    init {
+        markerFile.convention(project.layout.buildDirectory.file("ktox/checkCppOutput.ok"))
+    }
+
     @TaskAction
     fun check() {
         val dir = cppDirectory.get().asFile
@@ -62,6 +76,10 @@ abstract class CheckCppOutputTask : DefaultTask() {
                 "checkCppOutput: ${failures.size} of $checked emitted C++ file(s) failed the syntax check:\n" +
                     failures.joinToString("\n") { "  - $it" },
             )
+        }
+        markerFile.get().asFile.apply {
+            parentFile?.mkdirs()
+            writeText("checked=$checked")
         }
         logger.lifecycle("[ktox] checkCppOutput: $checked C++ file(s) parse clean")
     }
