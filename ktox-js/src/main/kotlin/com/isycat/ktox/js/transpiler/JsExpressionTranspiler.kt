@@ -1092,8 +1092,27 @@ class JsExpressionTranspiler(
                 return "$jsName($array, $args)"
             }
         }
+        // Kotlin Map read `m[k]`: the runtime container is a real JS `Map` — bracket access is
+        // a PROPERTY read (silently undefined), so the Map API must be emitted instead. Stores
+        // (`m[k] = v`) are rewritten by transpileIndexedAssignment.
+        if (receiverIsMapOrSet(e.arrayExpression)) {
+            val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            return "$array.get($args)"
+        }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
+    }
+
+    override fun transpileIndexedAssignment(
+        lhs: KtArrayAccessExpression,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String? {
+        // A bracket write on a real JS `Map` is a property write — the entry is silently lost.
+        if (!receiverIsMapOrSet(lhs.arrayExpression)) return null
+        val receiver = asExpression(lhs.arrayExpression, context)
+        val key = lhs.indexExpressions.joinToString(", ") { asExpression(it, context) }
+        return "$receiver.set($key, ${asExpression(rhs, context)})"
     }
 
     override fun transpileDotFallback(

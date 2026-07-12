@@ -131,6 +131,47 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 65 - string-backed enum entries carry their constructor value`() {
+        // Wire parity with the lua target: a string-backed enum's runtime value is its FIRST
+        // constructor argument (else @NativeName, else the entry name). JS previously always
+        // emitted the entry NAME, so a value crossing the server/client wire compared unequal.
+        val js = transpileSource(
+            """
+            enum class Sellability(val id: String) {
+                NOT_OWNED("notOwned"),
+                VALID("valid"),
+            }
+
+            enum class GameState {
+                PREP,
+                BATTLE,
+            }
+            """,
+        )
+        assertContains(js, "NOT_OWNED: \"notOwned\"", message = "#65: ctor value must be the runtime value:\n$js")
+        assertContains(js, "VALID: \"valid\"", message = "#65: ctor value must be the runtime value:\n$js")
+        assertContains(js, "PREP: \"PREP\"", message = "#65: bare entries keep their name:\n$js")
+    }
+
+    @Test
+    fun `issue 66 - Map indexing emits the Map API, not property brackets`() {
+        // Kotlin `m[k]` / `m[k] = v` on a Map lower to get/set. The JS runtime container is a
+        // real `Map`, where brackets are PROPERTY access: reads come back undefined and writes
+        // silently lose the entry.
+        val js = transpileSource(
+            """
+            fun f(m: MutableMap<String, Int>): Int? {
+                m["a"] = 1
+                return m["a"]
+            }
+            """,
+        )
+        assertContains(js, ".set(\"a\", 1)", message = "#66: indexed store must emit Map.set:\n$js")
+        assertContains(js, ".get(\"a\")", message = "#66: indexed read must emit Map.get:\n$js")
+        assertFalse(js.contains("m[\"a\"]"), "#66: bracket access on a JS Map is a property access:\n$js")
+    }
+
+    @Test
     fun `issue 50 - expression run block emits an IIFE, not a bare run call`() {
         val js = transpileSource(
             """

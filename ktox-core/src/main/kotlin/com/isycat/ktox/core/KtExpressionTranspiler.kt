@@ -1475,6 +1475,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val token = e.operationToken
         if (token == KtTokens.EQ || token in COMPOUND_ASSIGN_TOKENS) {
             val leftExpr = e.left
+            // Indexed store `m[k] = v`: give the language module first refusal — some runtime
+            // container shapes cannot take a bracket write (see transpileIndexedAssignment).
+            if (token == KtTokens.EQ && leftExpr is KtArrayAccessExpression) {
+                e.right?.let { rhs ->
+                    transpileIndexedAssignment(leftExpr, rhs, context)?.let { return it }
+                }
+            }
             // Safe-qualified LHS (`a?.b = c`) is a CONDITIONAL assignment — "if a != null, a.b = c" —
             // NOT an assignment to a safe-call READ. Handle it before the dot-qualified path below: a
             // safe call as a plain read lowers to a ternary, and `(a != null ? a.b : null) = c` is
@@ -1820,6 +1827,19 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtArrayAccessExpression,
         context: TranspilerContext,
     ): String
+
+    /**
+     * Language hook for an indexed STORE `receiver[key] = value`: return the full emitted
+     * assignment, or null to keep the generic bracket emission. JS overrides this for Kotlin
+     * Map receivers — a bracket write on a real JS `Map` is a property write that silently
+     * loses the entry — while targets whose native indexing is correct (lua tables) keep the
+     * default.
+     */
+    fun transpileIndexedAssignment(
+        lhs: KtArrayAccessExpression,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String? = null
 
     /**
      * Transpiles a block expression as an expression (e.g., inside another expression).
