@@ -2732,6 +2732,13 @@ class LuaExpressionTranspiler(
         // receivers (a single index). Maps are excluded — their keys are used verbatim — as are
         // unresolved receivers, to avoid corrupting non-list indexing.
         val simple = resolvedVarType?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+        // Kotlin `String[i]` (CharSequence.get) — lua strings are NOT indexable tables; a
+        // table-index on a string is silently nil (pocket2 #64: generateId built "nil"×16,
+        // every timer shared ONE name and each CreateTimer clobbered the previous — the
+        // whole game's timing collapsed). One char = one-char string in lua.
+        if ((simple == "String" || simple == "CharSequence") && e.indexExpressions.size == 1) {
+            return "string.sub($arr, ($indexText) + 1, ($indexText) + 1)"
+        }
         if (simple in LIST_INDEX_TYPES && e.indexExpressions.size == 1) {
             return "$arr[($indexText) + 1]"
         }

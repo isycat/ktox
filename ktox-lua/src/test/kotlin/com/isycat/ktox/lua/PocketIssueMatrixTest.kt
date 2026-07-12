@@ -884,6 +884,38 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 64 - string indexing emits sub, never table indexing`() {
+        // Lua strings are not indexable tables — `s[i]` on a string is silently nil. pocket2's
+        // generateId built "nil"x16 from CHARSET[randomInt(...)], so EVERY timer shared one
+        // name and each CreateTimer clobbered the previous: the whole game's timing collapsed.
+        val lua = transpileSource(
+            """
+            private const val CHARSET = "ABC123"
+
+            fun generateId(length: Int): String {
+                var id = ""
+                for (i in 0 until length) {
+                    id += CHARSET[i % CHARSET.length]
+                }
+                return id
+            }
+
+            fun firstChar(s: String): Char = s[0]
+            """,
+        )
+        assertContains(
+            lua,
+            "string.sub(CHARSET, (i % #(CHARSET)) + 1, (i % #(CHARSET)) + 1)",
+            message = "#64: string index must emit string.sub:\n$lua",
+        )
+        assertContains(lua, "string.sub(s, (0) + 1, (0) + 1)", message = "#64: param string index must emit string.sub:\n$lua")
+        assertFalse(
+            Regex("""CHARSET\[""").containsMatchIn(lua),
+            "#64: string emitted as an indexed table:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 49 - unattributable receiver does not borrow an unrelated source custom getter`() {
         val lua = transpileSource(
             """
