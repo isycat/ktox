@@ -469,7 +469,13 @@ class KtoxResolution(
                     .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
                     .joinToString(", ") { p ->
                         val name = p.name ?: "arg"
-                        "$name: Any?"
+                        // Synthetic `= null` records default-PRESENCE only (same convention as
+                        // createKtClassMock): slot alignment must keep an omitted defaulted
+                        // MIDDLE parameter as an explicit placeholder so a trailing lambda
+                        // stays in the LAST declared slot — dropping it shifted the lambda
+                        // into the defaulted slot and the real last parameter arrived nil.
+                        // The real default value lives in the compiled function body.
+                        if (p.isOptional) "$name: Any? = null" else "$name: Any?"
                     }
             } else {
                 method.parameters.joinToString(", ") { p ->
