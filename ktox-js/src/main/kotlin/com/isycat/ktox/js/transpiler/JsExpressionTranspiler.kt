@@ -246,21 +246,75 @@ class JsExpressionTranspiler(
     ): Boolean {
         val owner = getOwnerClass() ?: return false
         if (owner is KtObjectDeclaration && owner.isCompanion()) return false
-        // Confirm `name` is a val/var property of the owner: either declared in the body, OR a
-        // `val`/`var` primary-constructor parameter (which is equally a member property — referencing it
-        // from a method must be `this.name`, not a bare identifier that would be a ReferenceError).
-        val isBodyProperty =
-            owner.body
-                ?.declarations
-                ?.filterIsInstance<KtProperty>()
-                ?.any { !it.isLocal && it.name == name } == true
-        val isConstructorProperty =
-            (owner as? KtClass)
-                ?.primaryConstructor
-                ?.valueParameters
-                ?.any { it.hasValOrVar() && it.name == name } == true
-        if (!isBodyProperty && !isConstructorProperty) return false
+        // In CONSTRUCTOR scope (super-call args, ctor-param defaults, property initializers,
+        // init blocks) a primary-constructor PARAMETER binding shadows any same-named member —
+        // including an inherited one — and must render bare (`super(name)`, not
+        // `super(this.name)`, which is invalid before super() even runs).
+        if (ctorParamShadows(expression, owner, name)) return false
+        // Confirm `name` is a val/var property of the owner OR of a SOURCE base class in its
+        // superclass chain: either declared in a body, or a `val`/`var` primary-constructor
+        // parameter (equally a member property). An INHERITED property still lives on `this` —
+        // a bare identifier is a ReferenceError at runtime (KTOX-ISSUES #70, the js mirror of
+        // the lua subclass-read bug).
+        var cls: KtClassOrObject? = owner
+        val seen = mutableSetOf<KtClassOrObject>()
+        var found = false
+        while (cls != null && seen.add(cls)) {
+            val isBodyProperty =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.any { !it.isLocal && it.name == name } == true
+            val isConstructorProperty =
+                (cls as? KtClass)
+                    ?.primaryConstructor
+                    ?.valueParameters
+                    ?.any { it.hasValOrVar() && it.name == name } == true
+            if (isBodyProperty || isConstructorProperty) {
+                found = true
+                break
+            }
+            cls =
+                (cls as? KtClass)
+                    ?.superTypeListEntries
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.typeReference
+                    ?.text
+                    ?.substringBefore("(")
+                    ?.let { resolveSourceSymbol(it) as? KtClassOrObject }
+        }
+        if (!found) return false
         return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * Whether [expression] sits in [owner]'s constructor scope — inside the super-type list,
+     * an init block, the primary constructor itself (parameter defaults), or a body property's
+     * INITIALIZER — where a primary-constructor parameter named [name] is the binding in scope.
+     * Method and accessor bodies see members, not ctor params, so the walk stops there.
+     */
+    private fun ctorParamShadows(
+        expression: KtNameReferenceExpression,
+        owner: KtClassOrObject,
+        name: String,
+    ): Boolean {
+        val hasParam =
+            (owner as? KtClass)?.primaryConstructor?.valueParameters?.any { it.name == name } == true
+        if (!hasParam) return false
+        var current: PsiElement? = expression.parent
+        while (current != null && current !== owner) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtSuperTypeList -> return true
+                is org.jetbrains.kotlin.psi.KtAnonymousInitializer -> return true
+                is org.jetbrains.kotlin.psi.KtPrimaryConstructor -> return true
+                is org.jetbrains.kotlin.psi.KtPropertyAccessor -> return false
+                is KtProperty -> if (!current.isLocal && current.parent === owner.body) return true
+                is org.jetbrains.kotlin.psi.KtNamedFunction -> return false
+            }
+            current = current.parent
+        }
+        return false
     }
 
     /**

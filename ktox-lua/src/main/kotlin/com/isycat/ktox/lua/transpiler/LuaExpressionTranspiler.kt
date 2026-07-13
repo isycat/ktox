@@ -299,19 +299,39 @@ class LuaExpressionTranspiler(
         expression: KtNameReferenceExpression,
         name: String,
     ): Boolean {
-        if (ownerClass == null) return false
+        val owner = ownerClass ?: return false
         // A constructor parameter in scope (see [constructorParamLocals]) is the parameter here, not
         // the eventual `self.<member>` — it must render bare.
         if (name in constructorParamLocals) return false
-        // Confirm `name` is a val/var property of ownerClass.
-        val memberDecl: org.jetbrains.kotlin.psi.KtAnnotated? =
-            ownerClass.primaryConstructorParameters
-                .firstOrNull { it.name == name && it.hasValOrVar() }
-                ?: ownerClass.body
-                    ?.declarations
-                    ?.filterIsInstance<KtProperty>()
-                    ?.firstOrNull { !it.isLocal && it.name == name }
-        if (memberDecl == null) return false
+        // Confirm `name` is a val/var property of ownerClass OR of a SOURCE base class in its
+        // superclass chain: an INHERITED property still lives on `self`, and the bare name is
+        // a nil GLOBAL at runtime (KTOX-ISSUES #70 — this silently killed every subclass read
+        // of a base-declared field: status conditions, listener registrations, ability state).
+        var cls: org.jetbrains.kotlin.psi.KtClassOrObject? = owner
+        val seen = mutableSetOf<org.jetbrains.kotlin.psi.KtClassOrObject>()
+        var found = false
+        while (cls != null && seen.add(cls)) {
+            val hit =
+                cls.primaryConstructorParameters.any { it.name == name && it.hasValOrVar() } ||
+                    cls.body
+                        ?.declarations
+                        ?.filterIsInstance<KtProperty>()
+                        ?.any { !it.isLocal && it.name == name } == true
+            if (hit) {
+                found = true
+                break
+            }
+            cls =
+                (cls as? org.jetbrains.kotlin.psi.KtClass)
+                    ?.superTypeListEntries
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.typeReference
+                    ?.text
+                    ?.substringBefore("(")
+                    ?.let { resolveSourceSymbol(it) as? org.jetbrains.kotlin.psi.KtClassOrObject }
+        }
+        if (!found) return false
         return !isShadowedByCloserLocal(expression, name)
     }
 

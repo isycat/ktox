@@ -985,8 +985,8 @@ internal data class LuaExtensionCandidate(
  * A derived context whose expression transpiler renders [cls]'s primary-constructor parameter
  * names as BARE LOCALS (constructor scope) instead of `self.<member>` reads — the public face
  * of the `:new()`-body context for EXTERNAL class transpilers (engine-class plugins) that emit
- * constructor-equivalent code outside core's own class emission (e.g. ktox-dota's
- * engine-lifecycle initializer). Returns [context] unchanged when it is not a lua context or
+ * constructor-equivalent code outside core's own class emission (an engine-lifecycle
+ * initializer, for example). Returns [context] unchanged when it is not a lua context or
  * [cls] has no constructor parameters.
  */
 fun constructorScopedContext(

@@ -154,6 +154,33 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 70 - inherited source-base member reads qualify with this`() {
+        // Mirror of the lua #70: a property inherited from a SOURCE base class read from a
+        // subclass method must emit `this.<name>` — a bare name is a ReferenceError (or a
+        // silently-shadowing global) in emitted JS.
+        val js = transpileSource(
+            """
+            abstract class Base(
+                val condition: String,
+            ) {
+                protected var registration: Any? = null
+            }
+
+            class Child : Base("slp") {
+                fun probe(): String {
+                    if (registration != null) {
+                        return condition
+                    }
+                    return condition
+                }
+            }
+            """,
+        )
+        assertContains(js, "this.registration", message = "#70: inherited body var must read via this:\n$js")
+        assertContains(js, "return this.condition", message = "#70: inherited ctor-param val must read via this:\n$js")
+    }
+
+    @Test
     fun `issue 66 - Map indexing emits the Map API, not property brackets`() {
         // Kotlin `m[k]` / `m[k] = v` on a Map lower to get/set. The JS runtime container is a
         // real `Map`, where brackets are PROPERTY access: reads come back undefined and writes

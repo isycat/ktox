@@ -45,6 +45,39 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 70 - inherited source-base member reads qualify with self`() {
+        // A property inherited from a SOURCE base class (ctor-param val AND body var) read
+        // from a subclass method must emit `self.<name>` — the bare name is a nil GLOBAL at
+        // runtime. This silently broke every status condition (bare `condition`), battle
+        // listener deregistration (bare `registration`), and the transform ability (bare
+        // `originalTarget`); reads of the subclass's OWN members were always correct.
+        val lua = transpileSource(
+            """
+            abstract class Base(
+                val condition: String,
+            ) {
+                protected var registration: Any? = null
+            }
+
+            class Child : Base("slp") {
+                fun probe(): String {
+                    if (registration != null) {
+                        return condition
+                    }
+                    return condition
+                }
+            }
+            """,
+        )
+        assertContains(lua, "self.registration ~= nil", message = "#70: inherited body var must read via self:\n$lua")
+        assertContains(lua, "return self.condition", message = "#70: inherited ctor-param val must read via self:\n$lua")
+        assertFalse(
+            Regex("""\bif registration\b""").containsMatchIn(lua),
+            "#70: bare global read of an inherited member:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 7 - intra-class call to an overridden renamed hook uses the native name`() {
         val lua = transpileSource(
             """
