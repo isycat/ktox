@@ -1144,16 +1144,34 @@ class LuaExpressionTranspiler(
                 }
             }
         } else {
-            val receiver = transpileExpression(range, context)
-            val varType =
-                (range as? KtNameReferenceExpression)?.let { ref ->
-                    ref.resolveLocalVariableType(ref.getReferencedName())
-                } ?: (range as? KtThisExpression)?.let { "this" }
-
-            if (varType != null && KotlinInfix.ITERATOR in (operatorOverloadClasses[varType] ?: emptySet())) {
-                writer.beginBlock("for $param in $receiver:iterator() do")
+            // Kotlin `for (i in xs.indices)` — `.indices` is a stdlib List/Array property with
+            // no lua counterpart (the raw read is nil and ipairs(nil) crashes). Lower to the
+            // numeric 0-based loop over the table length (pocket2 KTOX-ISSUES #72).
+            val indicesReceiver =
+                (coreRange as? KtDotQualifiedExpression)
+                    ?.takeIf {
+                        (it.selectorExpression as? KtNameReferenceExpression)
+                            ?.getReferencedName() == "indices"
+                    }?.receiverExpression
+            if (indicesReceiver != null) {
+                val r = transpileExpression(indicesReceiver, context)
+                if (stepExpression != null) {
+                    writer.beginBlock("for $param = 0, #$r - 1, $stepExpression do")
+                } else {
+                    writer.beginBlock("for $param = 0, #$r - 1 do")
+                }
             } else {
-                writer.beginBlock("for _, $param in ipairs($receiver) do")
+                val receiver = transpileExpression(range, context)
+                val varType =
+                    (range as? KtNameReferenceExpression)?.let { ref ->
+                        ref.resolveLocalVariableType(ref.getReferencedName())
+                    } ?: (range as? KtThisExpression)?.let { "this" }
+
+                if (varType != null && KotlinInfix.ITERATOR in (operatorOverloadClasses[varType] ?: emptySet())) {
+                    writer.beginBlock("for $param in $receiver:iterator() do")
+                } else {
+                    writer.beginBlock("for _, $param in ipairs($receiver) do")
+                }
             }
         }
         expression.body?.let { transpile(it, context) }
@@ -1419,12 +1437,14 @@ class LuaExpressionTranspiler(
 
     /**
      * Transpiles a `this` expression.
-     * Example: `this` -> `self`
+     * Example: `this` -> `self` in an instance (class) context; in a singleton `object`,
+     * members are DOT-emitted with no self parameter, so an explicit `this.member` must
+     * render as `Object.member` — a literal `self` there is a nil global read.
      */
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String = "self"
+    ): String = implicitReceiver
 
     /**
      * Transpiles a parenthesized expression.

@@ -1365,6 +1365,18 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             return transpileFunctionCall(e, context)
         }
 
+        // Kotlin scoping: inside a class, a bare call resolves to the class's OWN (or
+        // source-inherited) member FUNCTION before any same-named top-level class
+        // constructor. A name-first pick here classified `refresh("free")` inside a shop
+        // class as a CONSTRUCTION of an unrelated `class refresh` — a silent wrong-object
+        // call (pocket2 #73). Only bare calls qualify: a receiver rules the member out.
+        if (callee != null &&
+            (e.parent as? KtQualifiedExpression)?.selectorExpression !== e &&
+            ownerScopeDeclaresMemberFunction(callee)
+        ) {
+            return transpileFunctionCall(e, context)
+        }
+
         // Try resolution first to avoid heuristic mistakes
         val resolved = callee?.let { resolveSourceSymbol(it) }
         val isConstructor =
@@ -1827,6 +1839,34 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtArrayAccessExpression,
         context: TranspilerContext,
     ): String
+
+    /**
+     * Whether the enclosing class — or any SOURCE base class in its superclass chain —
+     * declares a member function named [name]. Used by [transpileCall] to give the member
+     * precedence over a same-named top-level class constructor, matching Kotlin scoping.
+     */
+    fun ownerScopeDeclaresMemberFunction(name: String): Boolean {
+        var cls: KtClassOrObject? = getOwnerClass()
+        val seen = mutableSetOf<KtClassOrObject>()
+        while (cls != null && seen.add(cls)) {
+            val declares =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.any { it.name == name } == true
+            if (declares) return true
+            cls =
+                (cls as? org.jetbrains.kotlin.psi.KtClass)
+                    ?.superTypeListEntries
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.typeReference
+                    ?.text
+                    ?.substringBefore("(")
+                    ?.let { resolveSourceSymbol(it) as? KtClassOrObject }
+        }
+        return false
+    }
 
     /**
      * Language hook for an indexed STORE `receiver[key] = value`: return the full emitted

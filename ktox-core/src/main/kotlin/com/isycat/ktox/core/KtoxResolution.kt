@@ -82,17 +82,29 @@ class KtoxResolution(
         if (receiverClass != null) {
             val closureNames = sourceSupertypeClosureNames(receiverClass)
             symbols.firstOrNull { it.enclosingClassSimpleName() in closureNames }?.let { return it }
-            symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
+            // Top-level candidates must be EXTENSIONS: a plain top-level function/property is
+            // only callable BARE — accepting it for `receiver.name` left the extern member call
+            // unrenamed (pocket2 #71: a KV script entry point fun removeModifierByName hijacked
+            // unit.removeModifierByName, nil method at runtime).
+            symbols.firstOrNull { it.enclosingClassSimpleName() == null && it.isExtensionCallable() }?.let { return it }
             // The receiver type is KNOWN and declares no such member anywhere in source — the
             // member lives on a CLASSPATH supertype; resolution proceeds there, never on an
             // unrelated source symbol (pocket2 #57: `ability.level = 1` on a source interface
             // extending BaseAbility hijacked by a plain `level` ctor val elsewhere).
             return null
         }
-        symbols.firstOrNull { it.enclosingClassSimpleName() == null }?.let { return it }
+        // Same extension-only rule for the unknown-receiver path (see above).
+        symbols.firstOrNull { it.enclosingClassSimpleName() == null && it.isExtensionCallable() }?.let { return it }
         if (forNameOrPropertyType(receiverFqn) != null) return null
-        return symbols.first()
+        // Historic fallback for an unresolvable receiver TYPE keeps member candidates, but a
+        // plain top-level declaration stays excluded — it can never be the target of a
+        // qualified access (#71), and accepting it blocked the classpath rename fallback.
+        return symbols.firstOrNull { it.enclosingClassSimpleName() != null || it.isExtensionCallable() }
     }
+
+    /** Whether this declaration is an extension (fun/val/var with a receiver type). */
+    private fun KtNamedDeclaration.isExtensionCallable(): Boolean =
+        (this as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.receiverTypeReference != null
 
     /** The source class/interface a receiver FQN names, matched by FQN first, then simple name. */
     private fun sourceClassByFqn(receiverFqn: String): KtClassOrObject? {

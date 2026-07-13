@@ -45,6 +45,111 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 71 - a same-named top-level fun cannot satisfy a qualified member call`() {
+        // A KV script entry point (top-level fun removeModifierByName) shares its name with an
+        // extern MEMBER. A QUALIFIED call `unit.removeModifierByName(x)` must still rename on
+        // the receiver's classpath root — a top-level non-extension function is only callable
+        // BARE, so accepting it left the member call unrenamed (nil method at runtime).
+        val lua = transpileTwo(
+            "Globals.kt" to
+                """
+                class ItemRunScript
+
+                fun removeSelf(params: ItemRunScript) {
+                }
+                """,
+            "Test.kt" to
+                """
+                interface PocketUnit : BaseNPC
+
+                fun strip(to: PocketUnit, names: List<String>) {
+                    names.forEach { t -> to.removeSelf() }
+                }
+                """,
+        )
+        assertContains(lua, "to:RemoveSelf()", message = "#71: member call must rename on the extern root:\n$lua")
+        assertFalse(
+            lua.contains("to:removeSelf"),
+            "#71: unrenamed member call (top-level fun hijacked resolution):\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 74 - explicit this inside a singleton object renders as the object table`() {
+        // Object members are DOT-emitted with no self parameter — an explicit `this.member`
+        // must render `Object.member`; a literal `self` is a nil global (the shop's unit
+        // pool cache crashed on first roll).
+        val lua = transpileSource(
+            """
+            object Cfg {
+                var cache: Int? = null
+
+                fun roll(): Int {
+                    if (this.cache == null) {
+                        this.cache = 5
+                    }
+                    return this.cache!!
+                }
+            }
+            """,
+        )
+        assertContains(lua, "Cfg.cache", message = "#74: explicit this must qualify with the object table:\n$lua")
+        assertFalse(lua.contains("self.cache"), "#74: literal self inside an object is a nil global:\n$lua")
+    }
+
+    @Test
+    fun `issue 73 - a same-named top-level class cannot hijack a bare member call`() {
+        // Kotlin scoping: inside a class, a bare call resolves to the class's OWN member
+        // function before any same-named top-level class constructor. A move ability
+        // `class refresh` hijacked PocketShop's `refresh("free")` into a silent ability
+        // CONSTRUCTION — the shop never sent an update and every card stayed blank.
+        val lua = transpileTwo(
+            "Ability.kt" to
+                """
+                class refresh {
+                    fun cast() {
+                    }
+                }
+                """,
+            "Test.kt" to
+                """
+                class Shop {
+                    fun prep() {
+                        refresh("free")
+                    }
+
+                    fun refresh(source: String) {
+                    }
+                }
+                """,
+        )
+        assertContains(lua, "self:refresh(\"free\")", message = "#73: bare member call must self-qualify:\n$lua")
+        assertFalse(
+            Regex("""(?<!self:)refresh\("free"\)""").containsMatchIn(lua),
+            "#73: member call hijacked into a class construction:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 72 - for over indices emits a numeric range, not a property read`() {
+        // Kotlin `for (i in list.indices)` — `.indices` is not a lua table field; the raw
+        // property read emitted nil and ipairs(nil) crashed. Lower to a numeric 0-based loop.
+        val lua = transpileSource(
+            """
+            fun sum(items: List<Int>): Int {
+                var total = 0
+                for (i in items.indices) {
+                    total += items[i]
+                }
+                return total
+            }
+            """,
+        )
+        assertFalse(lua.contains(".indices"), "#72: .indices survived as a property read:\n$lua")
+        assertContains(lua, "for i = 0, #items - 1 do", message = "#72: expected a numeric 0-based loop:\n$lua")
+    }
+
+    @Test
     fun `issue 70 - inherited source-base member reads qualify with self`() {
         // A property inherited from a SOURCE base class (ctor-param val AND body var) read
         // from a subclass method must emit `self.<name>` — the bare name is a nil GLOBAL at
