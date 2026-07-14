@@ -1143,7 +1143,12 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(lua, "if CFixtureNPC ~= nil then", message = "#86: native-table installs must be guarded:\n$lua")
+        assertContains(
+            lua,
+            "if CFixtureNPC ~= nil then __ktox_install() " +
+                "else ktox_defer_global_install(\"CFixtureNPC\", __ktox_install) end",
+            message = "#86: native-table installs must install-or-defer:\n$lua",
+        )
         assertContains(lua, "function CFixtureNPC:poke()", message = "#86: the method still lands on the table:\n$lua")
     }
 

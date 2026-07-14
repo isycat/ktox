@@ -107,10 +107,13 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     // through their bound) — same contract as LuaFunctionTranspiler's extension path.
                     val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
                     val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
-                    // A NATIVE class table only exists in the VM that owns the class — see the
-                    // matching guard in LuaFunctionTranspiler (pocket2 #86).
+                    // Install-or-defer on NATIVE class tables — see the matching emission in
+                    // LuaFunctionTranspiler (pocket2 #86).
                     val guarded = baseType != baseTypeRaw
-                    if (guarded) writer.beginBlock("if $baseType ~= nil then")
+                    if (guarded) {
+                        writer.beginBlock("do")
+                        writer.beginBlock("local function __ktox_install()")
+                    }
                     when {
                         getter != null && getter.bodyExpression != null -> {
                             val body = getter.bodyExpression!!
@@ -153,7 +156,14 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             writer.line("function $baseType:$kotlinName() end")
                         }
                     }
-                    if (guarded) writer.endBlock()
+                    if (guarded) {
+                        writer.endBlock()
+                        writer.line(
+                            "if $baseType ~= nil then __ktox_install() " +
+                                "else ktox_defer_global_install(\"$baseType\", __ktox_install) end",
+                        )
+                        writer.endBlock()
+                    }
                 }
                 writer.line()
                 return

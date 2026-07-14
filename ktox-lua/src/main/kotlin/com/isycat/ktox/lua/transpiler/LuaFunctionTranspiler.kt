@@ -150,10 +150,14 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 // correct for plain Kotlin receivers.
                 val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
                 val guarded = baseType != baseTypeRaw
-                // A NATIVE class table only exists in the VM that owns the class (engines run
-                // several VMs; a class bound in one is a nil global in another) — installing
-                // the method unguarded crashed every foreign-VM load of the file (pocket2 #86).
-                if (guarded) writer.beginBlock("if $baseType ~= nil then")
+                // A NATIVE class table may not exist yet (hosts create class globals at their
+                // own time) or ever (foreign VMs). Install immediately when present, else
+                // defer to ktox_flush_global_installs — an unguarded install crashed foreign
+                // VMs, and a silent skip left the method permanently nil (pocket2 #86).
+                if (guarded) {
+                    writer.beginBlock("do")
+                    writer.beginBlock("local function __ktox_install()")
+                }
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
@@ -171,7 +175,14 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                         writer.endBlock()
                     }
                 }
-                if (guarded) writer.endBlock()
+                if (guarded) {
+                    writer.endBlock()
+                    writer.line(
+                        "if $baseType ~= nil then __ktox_install() " +
+                            "else ktox_defer_global_install(\"$baseType\", __ktox_install) end",
+                    )
+                    writer.endBlock()
+                }
             }
         } else if (element.isLocal) {
             // Local (nested) function: must be `local function` to stay block-scoped in Lua

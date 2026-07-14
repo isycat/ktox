@@ -285,19 +285,64 @@ end
 --   AnimalClass      = setmetatable({}, …) or plain {}
 --                       getmetatable → {__index = …} or nil (no further parent)
 function ktox_isinstance(obj, cls)
-    if obj == nil then return false end
+    if obj == nil or cls == nil then return false end
     local mt = getmetatable(obj)
-    while mt ~= nil do
-        if mt == cls then return true end
-        -- Each class table's metatable is an anonymous proxy {__index = ParentClass}.
-        -- Walk through it to reach the parent class table.
-        local proxy = getmetatable(mt)
-        if proxy == nil then break end
-        local parent = proxy.__index
-        if parent == nil or parent == mt then break end
-        mt = parent
+    if mt == nil then return false end
+    -- Two instance shapes exist:
+    --  * ktox instances: the metatable IS the class table (Class.__index = Class).
+    --  * host-`class()` / engine-created instances (dota modifiers, abilities): the
+    --    metatable is an ANONYMOUS {__index = Class} wrapper — comparing it against the
+    --    class never matched, so EVERY runtime is-check on an engine-made instance was
+    --    silently false (pocket2 #88: battle listeners never registered, battledata
+    --    lookups always nil).
+    local c = mt
+    if c ~= cls and type(c) == "table" then
+        local target = rawget(c, "__index")
+        if type(target) == "table" and target ~= c then c = target end
+    end
+    local seen = {}
+    while type(c) == "table" and not seen[c] do
+        if c == cls then return true end
+        seen[c] = true
+        -- Parent link: host classes store __base__; ktox classes chain through the class
+        -- table's metatable {__index = ParentClass} proxy (which ktox also sets on host
+        -- classes for source subclassing).
+        local nxt = rawget(c, "__base__")
+        if nxt == nil then
+            local cmt = getmetatable(c)
+            if cmt ~= nil then nxt = cmt.__index end
+        end
+        if nxt == c then break end
+        c = nxt
     end
     return false
+end
+
+-- -------------------------------------------------------------------------
+-- Deferred native-class extension installs
+-- -------------------------------------------------------------------------
+-- Extensions on HOST class tables (`function CDOTA_BaseNPC:valid()`) can load before the
+-- host defines the class global (engine VMs create them at different times, and foreign
+-- VMs never do). The emission installs immediately when the global exists, else registers
+-- here; ktox_flush_global_installs retries at safe points (the dota runtime calls it from
+-- its engine-lifecycle hooks, by which time entities — and their classes — exist).
+ktox_pending_global_installs = ktox_pending_global_installs or {}
+
+function ktox_defer_global_install(globalName, installer)
+    table.insert(ktox_pending_global_installs, { globalName, installer })
+end
+
+function ktox_flush_global_installs()
+    if #ktox_pending_global_installs == 0 then return end
+    local remaining = {}
+    for _, entry in ipairs(ktox_pending_global_installs) do
+        if _G[entry[1]] ~= nil then
+            entry[2]()
+        else
+            table.insert(remaining, entry)
+        end
+    end
+    ktox_pending_global_installs = remaining
 end
 
 -- -------------------------------------------------------------------------
