@@ -20,6 +20,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.isJumpExpression
+import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isListConstructor
@@ -560,6 +561,23 @@ class LuaExpressionTranspiler(
          *
          * Example: `scores.forEach { (k, v) -> ... }` -> `ktox_mapForEach(scores, function(k, v) ... end)`
          */
+        /**
+         * Stamped on a DESTRUCTURED lambda whose call routed to a LIST helper (a
+         * `List<Pair>`-typed receiver, #91): the element arrives as ONE record argument, so
+         * the emitter unpacks it positionally (`local k = __ktox_e[1] …`) instead of
+         * expanding the entries into the (k, v) parameter list the map helpers deliver.
+         */
+        val LIST_DESTRUCTURED_LAMBDA: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lua.listDestructuredLambda")
+
+        /**
+         * Stamped instead of [LIST_DESTRUCTURED_LAMBDA] when the list-routed receiver was
+         * wrapped in `ktox_entries(...)` (#91): those elements are NAMED `{key, value}`
+         * records, so `(k, v)` unpacks `.key`/`.value`, not `[1]`/`[2]`.
+         */
+        val ENTRY_RECORD_DESTRUCTURED_LAMBDA: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lua.entryRecordDestructuredLambda")
+
         val MAP_ENTRY_ROUTING: Map<String, String> =
             mapOf(
                 "forEach" to "mapForEach",
@@ -1877,14 +1895,34 @@ class LuaExpressionTranspiler(
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    val entryRouted = MAP_ENTRY_ROUTING[funcName]?.takeIf { selector.hasDestructuringLambdaArg == true }
+                    // Destructured lambdas route to the map (k, v) helpers only for map-shaped
+                    // receivers; a POSITIVELY list-typed receiver (List<Pair>) unpacks its
+                    // record elements positionally instead (#91).
+                    val entryRouted =
+                        MAP_ENTRY_ROUTING[funcName]?.takeIf {
+                            selector.hasDestructuringLambdaArg &&
+                                destructuredLambdaRoutesToMap(e.receiverExpression)
+                        }
+                    if (entryRouted == null && MAP_ENTRY_ROUTING.containsKey(funcName)) {
+                        val stamp =
+                            if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                                ENTRY_RECORD_DESTRUCTURED_LAMBDA
+                            } else {
+                                LIST_DESTRUCTURED_LAMBDA
+                            }
+                        selector.destructuringLambdaArg?.putUserData(stamp, true)
+                    }
                     val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
                     // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
-                    // trailing `.entries` (whose record array they cannot iterate).
+                    // trailing `.entries` (whose record array they cannot iterate). Inversely, a
+                    // non-map-routed op over a MAP-represented intermediate needs its record
+                    // array materialized (#91).
                     val effectiveReceiver =
                         if (entryRouted != null) {
                             entriesReceiverBase(e.receiverExpression)
                                 ?.let { transpileExpression(it, context) } ?: receiver
+                        } else if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                            "ktox_entries($receiver)"
                         } else {
                             receiver
                         }
@@ -2081,14 +2119,32 @@ class LuaExpressionTranspiler(
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    val entryRouted = MAP_ENTRY_ROUTING[funcName]?.takeIf { selector.hasDestructuringLambdaArg }
+                    // See the plain-dot branch: map routing only for map-shaped receivers (#91).
+                    val entryRouted =
+                        MAP_ENTRY_ROUTING[funcName]?.takeIf {
+                            selector.hasDestructuringLambdaArg &&
+                                destructuredLambdaRoutesToMap(e.receiverExpression)
+                        }
+                    if (entryRouted == null && MAP_ENTRY_ROUTING.containsKey(funcName)) {
+                        val stamp =
+                            if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                                ENTRY_RECORD_DESTRUCTURED_LAMBDA
+                            } else {
+                                LIST_DESTRUCTURED_LAMBDA
+                            }
+                        selector.destructuringLambdaArg?.putUserData(stamp, true)
+                    }
                     val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
                     // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
-                    // trailing `.entries` (whose record array they cannot iterate).
+                    // trailing `.entries` (whose record array they cannot iterate). Inversely, a
+                    // non-map-routed op over a MAP-represented intermediate needs its record
+                    // array materialized (#91).
                     val effectiveReceiver =
                         if (entryRouted != null) {
                             entriesReceiverBase(e.receiverExpression)
                                 ?.let { transpileExpression(it, context) } ?: receiver
+                        } else if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                            "ktox_entries($receiver)"
                         } else {
                             receiver
                         }
@@ -2714,6 +2770,28 @@ class LuaExpressionTranspiler(
         e: KtLambdaExpression,
         context: TranspilerContext,
     ): String {
+        // A LIST-routed destructured lambda receives its element as ONE record argument —
+        // unpack it like the destructuring for-loop over a record list (#91): positionally
+        // for Pair/componentN records ({a, b}), by NAME for ktox_entries records
+        // ({key = k, value = v}).
+        val entryRecordDestructured = e.getUserData(ENTRY_RECORD_DESTRUCTURED_LAMBDA) == true
+        val listDestructured =
+            (entryRecordDestructured || e.getUserData(LIST_DESTRUCTURED_LAMBDA) == true) &&
+                e.valueParameters.size == 1 &&
+                e.valueParameters[0].destructuringDeclaration != null
+        if (listDestructured) {
+            val entries = e.valueParameters[0].destructuringDeclaration!!.entries
+            writer.indent()
+            val unpacks =
+                entries
+                    .mapIndexed { i, entry ->
+                        val field = if (entryRecordDestructured) (if (i == 0) ".key" else ".value") else "[${i + 1}]"
+                        "${writer.indentOf(writer.currentIndent)}local ${entry.name ?: "_"} = __ktox_e$field"
+                    }.joinToString("\n")
+            val body = transpileBody(e.bodyExpression, context)
+            writer.dedent()
+            return "function(__ktox_e)\n$unpacks\n$body\n${writer.indentOf(writer.currentIndent)}end"
+        }
         val params =
             if (e.valueParameters.isEmpty()) {
                 // Kotlin implicit lambda parameter: 'it'. Detect whether the body

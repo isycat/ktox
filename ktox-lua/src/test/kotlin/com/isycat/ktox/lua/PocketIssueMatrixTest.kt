@@ -1252,6 +1252,66 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 91 - entry chains keep coherent representations across lambda styles`() {
+        // pocket2 AbilityUtil.whitelistedMoves: a destructured entries-filter (map-routed,
+        // MAP-represented result) followed by a NON-destructured record map. The plain
+        // ktox_map over the hash-part map iterated nothing — every move list came back {}
+        // and every move-selector dropdown was empty.
+        val producer = transpileSource(
+            """
+            class Cfg {
+                val learnSet: Map<String, Int> = mapOf()
+            }
+
+            val configs = mutableMapOf<String, Cfg>()
+            val whitelist = listOf("tackle")
+
+            fun whitelisted(name: String): List<Pair<String, Int>> {
+                return configs[name]!!.learnSet.entries
+                    .filter { (abilityName, _) -> whitelist.contains(abilityName) }
+                    .map { Pair(it.key, it.value) }
+            }
+            """,
+        )
+        assertContains(
+            producer,
+            "ktox_mapFilter(",
+            message = "#91: the destructured entries-filter keeps the map (k, v) route:\n$producer",
+        )
+        assertContains(
+            producer,
+            "ktox_map(ktox_entries(",
+            message = "#91: the record map over a MAP-represented intermediate must materialize " +
+                "its entry array first:\n$producer",
+        )
+    }
+
+    @Test
+    fun `issue 91 - destructured lambdas over a Pair list unpack records positionally`() {
+        // pocket2 AbilityUtil.currentMoveList: destructured filters/maps over the
+        // List<Pair> from whitelistedMoves map-routed to ktox_mapFilter — pairs() over the
+        // ARRAY bound k to indices and v to the Pair record.
+        val consumer = transpileSource(
+            """
+            fun consume(ps: List<Pair<String, Int>>): List<String> {
+                return ps
+                    .filter { (k, v) -> v > 0 && k != "" }
+                    .map { (k, _) -> k }
+            }
+            """,
+        )
+        assertFalse(
+            consumer.contains("ktox_mapFilter") || consumer.contains("ktox_mapTransform"),
+            "#91: a POSITIVELY list-typed receiver must not take the map route:\n$consumer",
+        )
+        assertContains(
+            consumer,
+            "__ktox_e[1]",
+            message = "#91: the destructured Pair element unpacks positionally:\n$consumer",
+        )
+    }
+
+    @Test
     fun `issue 90 - statement elvis-jump on a safe-call chain parenthesizes the nil guard`() {
         // pocket2 GameMode shape: `configs[name]?.evoLevel?.takeIf { ... } ?: return` in
         // STATEMENT position. Safe-call chains render as `guard and value or nil`, and Lua's

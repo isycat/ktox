@@ -4,10 +4,12 @@ import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
+import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
@@ -82,6 +84,36 @@ fun entriesReceiverBase(receiverExpr: KtExpression?): KtExpression? =
     (receiverExpr as? KtDotQualifiedExpression)
         ?.takeIf { (it.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() == "entries" }
         ?.receiverExpression
+
+/**
+ * Whether a DESTRUCTURED collection-op lambda on [receiverExpr] takes the MAP (k, v)-callback
+ * route. A receiver that POSITIVELY resolves to a List (e.g. `List<Pair<K, V>>`) destructures
+ * its RECORD elements positionally instead — pairs() over its array part would bind k to
+ * ARRAY INDICES and v to the record itself (pocket2 KTOX-ISSUES #91). Unresolvable receivers
+ * keep the historic map default: chain intermediates (a map-routed `filter` result) resolve
+ * to nothing statically but ARE map-represented at runtime.
+ */
+fun destructuredLambdaRoutesToMap(receiverExpr: KtExpression?): Boolean =
+    entriesReceiverBase(receiverExpr) != null ||
+        receiverExpr?.resolvesToMapType() == true ||
+        receiverExpr?.resolvesToListType() != true
+
+/**
+ * Whether [receiverExpr] is a chain intermediate that stays MAP-represented at runtime: a
+ * map-routed destructured `filter` (`ktox_mapFilter` — the only map→map member of
+ * MAP_ENTRY_ROUTING). Kotlin types its result as a collection of `Map.Entry`, so a following
+ * NON-destructured entry op (`.map { it.key }`) must not iterate it as a record array — the
+ * emitter wraps it in `ktox_entries(...)` first (pocket2 KTOX-ISSUES #91: the unwrapped
+ * `ktox_map` over the hash-part map returned {} and every move list came back empty).
+ */
+fun emitsMapShapedIntermediate(receiverExpr: KtExpression?): Boolean {
+    val dot = receiverExpr as? KtDotQualifiedExpression ?: return false
+    val call = dot.selectorExpression as? KtCallExpression ?: return false
+    val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+    if (name != "filter") return false
+    if (!call.hasDestructuringLambdaArg) return false
+    return destructuredLambdaRoutesToMap(dot.receiverExpression)
+}
 
 /**
  * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
@@ -267,17 +299,38 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     val name =
                         (step.calleeExpression as? KtNameReferenceExpression)
                             ?.getReferencedName() ?: transpileExpression(step.calleeExpression, context)
-                    val args = transpileArgs(step, context)
                     // For the first step the receiver is the chain root, whose type we can resolve, so
                     // an ambiguous mutator on a user class / unknown type stays a method call. Deeper
                     // steps act on a prior result we can't type, so keep the collection-helper default.
                     val routeToHelper = if (i == 0) routesToCollectionHelper(chain.root, name) else true
+                    // Map (k, v) routing only for map-shaped receivers; a first-step receiver that
+                    // POSITIVELY resolves to a List unpacks its records positionally instead (#91).
+                    // Deeper steps keep the historic map default (their type is unresolvable). The
+                    // stamp must land BEFORE transpileArgs emits the lambda.
+                    val entryRouted =
+                        LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]?.takeIf {
+                            step.hasDestructuringLambdaArg &&
+                                (i > 0 || destructuredLambdaRoutesToMap(chain.root))
+                        }
+                    // Only the first step can be list-routed (deeper steps default to map);
+                    // its receiver is the chain root. A map-represented root needs its entry
+                    // records materialized, and the lambda unpacks NAMED records then.
+                    val rootIsMapShaped = i == 0 && emitsMapShapedIntermediate(chain.root)
+                    if (entryRouted == null && LuaExpressionTranspiler.MAP_ENTRY_ROUTING.containsKey(name)) {
+                        val stamp =
+                            if (rootIsMapShaped) {
+                                LuaExpressionTranspiler.ENTRY_RECORD_DESTRUCTURED_LAMBDA
+                            } else {
+                                LuaExpressionTranspiler.LIST_DESTRUCTURED_LAMBDA
+                            }
+                        step.destructuringLambdaArg?.putUserData(stamp, true)
+                    }
+                    val args = transpileArgs(step, context)
                     if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
-                        val effectiveName =
-                            LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]
-                                ?.takeIf { step.hasDestructuringLambdaArg }
-                                ?: name
-                        "($prev ~= nil) and ${ktoxCall(effectiveName, prev, args)} or nil"
+                        val effectiveName = entryRouted ?: name
+                        val effectivePrev =
+                            if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
+                        "($prev ~= nil) and ${ktoxCall(effectiveName, effectivePrev, args)} or nil"
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
                     } else {

@@ -120,11 +120,20 @@ fun KtElement.kotlinColumn(): Int {
  * destructuring declaration – e.g. `{ (k, v) -> … }`.
  */
 val KtCallExpression.hasDestructuringLambdaArg: Boolean
+    get() = destructuringLambdaArg != null
+
+/**
+ * The call's (trailing or first-argument) lambda when its first parameter is a DESTRUCTURING
+ * declaration — `{ (k, v) -> … }` — else null. Language backends use the expression identity
+ * to stamp routing decisions the lambda emitter must honor (e.g. positional record unpacking
+ * for `List<Pair>` receivers vs the map (k, v)-callback form).
+ */
+val KtCallExpression.destructuringLambdaArg: KtLambdaExpression?
     get() {
         val lambda =
             lambdaArguments.firstOrNull()?.getLambdaExpression()
                 ?: valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
-        return lambda?.valueParameters?.firstOrNull()?.destructuringDeclaration != null
+        return lambda?.takeIf { it.valueParameters.firstOrNull()?.destructuringDeclaration != null }
     }
 
 /**
@@ -1594,21 +1603,37 @@ private val LIST_FACTORY_NAMES =
 /** `.toX()` conversions that produce a List/Array. */
 private val LIST_CONVERSION_NAMES = setOf("toList", "toMutableList", "toTypedArray", "sorted", "sortedBy", "sortedByDescending", "sortedWith", "reversed", "distinct")
 
+/**
+ * Chain ops that PRESERVE listness: `list.<op>{...}` is a List whenever the receiver is.
+ * (On a Map receiver `filter` returns a Map — the recursion below only adds truth when the
+ * receiver POSITIVELY resolves to a list, so map chains are unaffected.)
+ */
+private val LIST_PRESERVING_OPS =
+    setOf(
+        "filter", "filterNot", "filterNotNull", "map", "mapNotNull", "mapIndexed",
+        "take", "takeWhile", "drop", "dropWhile", "flatten", "shuffled", "onEach",
+    )
+
 /** Type-name bases (the part before any `<...>`) that denote a List/Array. */
 private val LIST_TYPE_BASES =
     setOf("List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection", "Iterable")
 
 /**
  * Whether [this] expression is statically known to be a Kotlin **List/Array**. Same three shapes as
- * [resolvesToSetType]; conservative: false when the type is unknown.
+ * [resolvesToSetType], plus list-preserving chain ops over a positively-list receiver
+ * (`pairs.filter { … }.map { … }` stays a List through every step, #91); conservative: false when
+ * the type is unknown.
  */
 fun KtExpression.resolvesToListType(): Boolean {
     val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
     when (e) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in LIST_FACTORY_NAMES) return true
-        is KtDotQualifiedExpression ->
-            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in LIST_CONVERSION_NAMES) return true
+        is KtDotQualifiedExpression -> {
+            val callee = (e.selectorExpression as? KtCallExpression)?.sourceCalleeName()
+            if (callee in LIST_CONVERSION_NAMES) return true
+            if (callee in LIST_PRESERVING_OPS && e.receiverExpression.resolvesToListType()) return true
+        }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false
