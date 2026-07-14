@@ -710,6 +710,42 @@ class TranspilerIterableFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun `withIndex destructuring for-loop destructures the record per element`() {
+        // pairs() over the record ARRAY binds k to array indices and v to {index, value}
+        // records — u:method() then explodes on a plain table (pocket2 #77).
+        val lua = transpileSource(
+            """
+            fun test(xs: List<String>): Int {
+                var n = 0
+                for ((i, u) in xs.withIndex()) {
+                    n = n + i + u.length
+                }
+                return n
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for _, __ktox_e in ipairs(ktox_withIndex(xs)) do")
+        assertContains(lua, "local i = __ktox_e[1]")
+        assertContains(lua, "local u = __ktox_e[2]")
+    }
+
+    @Test
+    fun `map destructuring for-loop still iterates pairs directly`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Int {
+                var n = 0
+                for ((k, v) in m) {
+                    n = n + v
+                }
+                return n
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for k, v in pairs(m) do")
+    }
+
+    @Test
     fun `rangeTo as expression emits ktox_range with all elements`() {
         val lua = transpileSource(
             """

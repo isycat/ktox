@@ -27,6 +27,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveFqn
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
@@ -1067,15 +1068,29 @@ class LuaExpressionTranspiler(
         val loopParam = expression.loopParameter
         val destr = loopParam?.destructuringDeclaration
 
-        // Destructuring loop: for ((k, v) in map) → for k, v in pairs(map) do
+        // Destructuring loop. Two distinct element shapes:
+        //  - a MAP range yields (k, v) directly: for k, v in pairs(map) do
+        //  - anything else is a LIST of records ({index, value} from withIndex(),
+        //    {first, second} Pairs, componentN data classes) — pairs() over it would
+        //    bind k to ARRAY INDICES and v to the record itself, so the record must be
+        //    destructured per element (1-based, same convention as `val (a, b) = expr`).
         if (destr != null) {
-            val params = destr.entries.joinToString(", ") { it.name ?: "_" }
-            // `for ((k, v) in map.entries)` iterates the MAP: pairs() over the ktox_entries
-            // record array would bind k to array indices and v to records.
-            val range = entriesReceiverBase(expression.loopRange) ?: expression.loopRange
-            writer.beginBlock(
-                "for $params in pairs(${transpileExpression(range, context)}) do",
-            )
+            val entriesBase = entriesReceiverBase(expression.loopRange)
+            val range = entriesBase ?: expression.loopRange
+            val isMapIteration = entriesBase != null || range?.resolvesToMapType() == true
+            if (isMapIteration) {
+                val params = destr.entries.joinToString(", ") { it.name ?: "_" }
+                writer.beginBlock(
+                    "for $params in pairs(${transpileExpression(range, context)}) do",
+                )
+            } else {
+                writer.beginBlock(
+                    "for _, __ktox_e in ipairs(${transpileExpression(range, context)}) do",
+                )
+                for ((index, entry) in destr.entries.withIndex()) {
+                    writer.line("local ${entry.name ?: "_"} = __ktox_e[${index + 1}]")
+                }
+            }
             expression.body?.let { transpile(it, context) }
             if (expression.body.bodyContainsContinue()) writer.line("::continue::")
             writer.endBlock()
