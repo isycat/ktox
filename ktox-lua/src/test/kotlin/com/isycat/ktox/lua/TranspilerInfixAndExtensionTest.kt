@@ -1278,12 +1278,19 @@ class TranspilerInfixAndExtensionTest {
                 fun test(t: List<Int>): Int? = t.secondOrNull
                 """.trimIndent(),
             )
-        // Getter function signature
+        // Getter function signature. The if-expression takes the closure form: `self[1]` can
+        // be nil, so the compact and/or ternary would be unsound (#80).
         assertContains(
             lua,
             """
             function list_secondOrNull(self)
-                return (#(self) >= 2 and self[1] or nil)
+                return (function()
+                    if #(self) >= 2 then
+                        return self[1]
+                    else
+                        return nil
+                    end
+                end)()
             end
             """.trimIndent(),
         )

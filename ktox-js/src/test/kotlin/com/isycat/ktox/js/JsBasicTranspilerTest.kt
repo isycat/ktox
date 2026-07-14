@@ -76,6 +76,29 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `invoking a lambda-literal local emits a plain call, never a bare invoke global`() {
+        // pocket2 MoveSelector shape (#81): a local `val f = { p: Panel -> … }` has no
+        // resolvable CLASS name, and the old fallback emitted `invoke(f, arg)` — an
+        // Uncaught ReferenceError, since no `invoke` global exists.
+        val js =
+            transpileSource(
+                """
+                fun build(tag: String) {
+                    val createButton = { suffix: String ->
+                        println(tag + suffix)
+                    }
+                    createButton("-remove")
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, """createButton("-remove")""")
+        assertFalse(
+            Regex("""(?<![.\w])invoke\(""").containsMatchIn(js),
+            "#81: bare invoke() global leaked:\n$js",
+        )
+    }
+
+    @Test
     fun `simple top-level function`() {
         val js = transpileSource(
             """

@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.declaredReceiverNativeType
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -101,8 +102,12 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
                     }
                 } else {
-                    // Class receiver: emit as `function ClassName:name()` (colon style)
-                    val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
+                    // Class receiver: emit as `function ClassName:name()` (colon style). The lowering
+                    // stamp carries the receiver's @NativeName (and resolves type-parameter receivers
+                    // through their bound) — same contract as LuaFunctionTranspiler's extension path.
+                    val baseType =
+                        element.declaredReceiverNativeType()
+                            ?: receiverText.substringBefore("<").substringBefore("?").trim()
                     when {
                         getter != null && getter.bodyExpression != null -> {
                             val body = getter.bodyExpression!!

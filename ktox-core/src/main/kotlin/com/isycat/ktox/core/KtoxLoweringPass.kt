@@ -378,7 +378,9 @@ class KtoxLoweringPass(
         if (node is KtNameReferenceExpression) {
             rewriteBareAccessorRead(node, owner)?.let { effective = it }
         }
-        if (node is KtNamedFunction) stampExtensionReceiver(node)
+        if (node is KtNamedFunction || node is KtProperty) {
+            stampExtensionReceiver(node as org.jetbrains.kotlin.psi.KtCallableDeclaration)
+        }
         if (node is KtNamedDeclaration) stampDeclaredNatives(node)
         if (node is KtUnaryExpression) {
             rewriteIncDec(node, owner)?.let { effective = it }
@@ -729,15 +731,26 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Stamps an extension-function declaration with its receiver type's native class name (resolved
-     * from the classpath `@NativeName`) so declaration emitters render the stamp instead of resolving.
+     * Stamps an extension declaration (function OR property) with its receiver type's native class
+     * name (resolved from the classpath `@NativeName`) so declaration emitters render the stamp
+     * instead of resolving. A TYPE-PARAMETER receiver (`val <T : BaseNPC> T.valid`) resolves through
+     * its extends-bound — the parameter name itself would leak into the emission (`function T:valid()`).
      */
-    private fun stampExtensionReceiver(fn: KtNamedFunction) {
-        val receiverText = fn.receiverTypeReference?.text ?: return
-        val raw = receiverText.substringBefore("<").substringBefore("?").trim()
-        val fqn = resolveFqn(raw, fn.containingKtFile) ?: return
-        val native = resolveNativeNameFromClasspath(fqn) ?: return
-        if (native != raw) fn.putUserData(DECLARED_RECEIVER_NATIVE, native)
+    private fun stampExtensionReceiver(decl: org.jetbrains.kotlin.psi.KtCallableDeclaration) {
+        val receiverText = decl.receiverTypeReference?.text ?: return
+        val originalBase = receiverText.substringBefore("<").substringBefore("?").trim()
+        val base =
+            decl.typeParameters
+                .firstOrNull { it.name == originalBase }
+                ?.extendsBound
+                ?.text
+                ?.substringBefore("<")
+                ?.substringBefore("?")
+                ?.trim()
+                ?: originalBase
+        val native =
+            resolveFqn(base, decl.containingKtFile)?.let { resolveNativeNameFromClasspath(it) } ?: base
+        if (native != originalBase) decl.putUserData(DECLARED_RECEIVER_NATIVE, native)
     }
 
     /**
@@ -1379,7 +1392,11 @@ class KtoxLoweringPass(
         if (named.isEmpty()) {
             throw KtoxUnsupportedException(
                 "Member call '$source' on extern type '$effectiveFqn' resolved to NOTHING " +
-                    "(${call.containingKtFile.name}). The Kotlin compiled, so the member exists — " +
+                    "(${call.containingKtFile.name}: `${e.text.take(120)}`, receiver " +
+                    "`${e.receiverExpression.text.take(60)}` line ${e.kotlinLine()}, " +
+                    "narrowed=${resolution.narrowedTypeNameOf(e.receiverExpression)}, " +
+                    "stamp=${e.receiverExpression.getUserData(RETURN_TYPE_FQN)}). " +
+                    "The Kotlin compiled, so the member exists — " +
                     "this is a ktox resolution hole; emitting the source name would be nil at runtime.",
             )
         }

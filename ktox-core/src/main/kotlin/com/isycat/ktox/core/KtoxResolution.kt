@@ -560,6 +560,16 @@ class KtoxResolution(
         receiver?.getUserData(KtoxLoweringPass.RETURN_TYPE_FQN)?.let { return it }
         if (receiver == null) return null
 
+        // A dominating `is`-check is a SEMANTIC GUARANTEE and outranks even the oracle: when a
+        // dependency of the checked type degrades analysis, K1 silently skips the smart cast
+        // and reports the DECLARED type (`mod: Buff` inside `if (mod is modifier_pocketstats)`)
+        // — a non-null wrong answer no fallback ordering can recover from.
+        (receiver as? KtNameReferenceExpression)?.let { ref ->
+            isNarrowedTypeName(ref)?.let { narrowed ->
+                return resolveFqn(narrowed.substringBefore('<').trimEnd('?'), file) ?: narrowed
+            }
+        }
+
         // The COMPILER's answer wins over every heuristic below: K1 analysis has already proven
         // this expression's type — including CONTRACT/`is`-check SMART CASTS no PSI walk can see
         // (`if (!isPocketUnit(unit)) return` narrows `unit` for the rest of the block). The
@@ -613,6 +623,13 @@ class KtoxResolution(
         val receiverType =
             (receiver as? KtNameReferenceExpression)?.let {
                 receiver.resolveLocalVariableType(it.getReferencedName())
+            } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
+                // A local initialized by INDEXING a CROSS-FILE top-level collection
+                // (`val boards = AIConfig[round]` where `val AIConfig: Map<String, List<T>>`
+                // lives in another file): the same-file walkers cannot see the declaration, so
+                // the local stayed untyped and list-index conversion (0→1) silently skipped
+                // (`recordedBoards[randomInt(...)]` read lua index 0 — nil).
+                indexedCrossFileCollectionValueType(ref)
             } ?: (receiver as? KtThisExpression)?.let {
                 ownerClass?.name
             } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
@@ -646,6 +663,126 @@ class KtoxResolution(
         val imported = imports.find { it.importedFqName?.shortName()?.asString() == normalizedType }
         return imported?.importedFqName?.asString()
             ?: if (f.packageFqName.asString().isNotEmpty()) "${f.packageFqName.asString()}.$normalizedType" else normalizedType
+    }
+
+    /** Diagnostic face of [isNarrowedTypeName] for guard messages. */
+    fun narrowedTypeNameOf(expr: KtExpression?): String? =
+        (expr as? KtNameReferenceExpression)?.let { isNarrowedTypeName(it) }
+
+    /**
+     * The VALUE type a local gets from indexing a CROSS-FILE top-level collection:
+     * [ref] names a local whose initializer is `X[key]`, `X` resolves through the symbol index
+     * to a top-level property declared `Map<K, V>` (→ V) or `List<T>`/`Array<T>` (→ T).
+     * Null for any other shape — same-file cases are the walkers' job.
+     */
+    private fun indexedCrossFileCollectionValueType(ref: KtNameReferenceExpression): String? {
+        val local = findDeclaringProperty(ref, ref.getReferencedName()) ?: return null
+        if (local.typeReference != null) return null // annotated locals are already handled
+        val access =
+            stripNotNullAssertions(local.initializer) as? org.jetbrains.kotlin.psi.KtArrayAccessExpression
+                ?: return null
+        val collectionName =
+            (access.arrayExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        val declared =
+            resolveSymbols(collectionName)
+                .filterIsInstance<KtProperty>()
+                .firstOrNull { it.isTopLevel && it.receiverTypeReference == null }
+                ?.typeReference
+                ?.text ?: return null
+        val base = declared.substringBefore('<').trim().trimEnd('?')
+        val args = genericArguments(declared)
+        return when {
+            base in MAP_TYPE_BASES && args.size == 2 -> args[1]
+            base in listOf("List", "MutableList", "ArrayList", "Array", "Collection") &&
+                args.size == 1 -> args[0]
+            else -> null
+        }
+    }
+
+    /** Top-level generic arguments of a type text, nesting-aware: `Map<String, List<T>>` → [String, List<T>]. */
+    private fun genericArguments(typeText: String): List<String> {
+        val open = typeText.indexOf('<')
+        if (open < 0) return emptyList()
+        val close = typeText.lastIndexOf('>')
+        if (close <= open) return emptyList()
+        val inner = typeText.substring(open + 1, close)
+        val args = mutableListOf<String>()
+        var depth = 0
+        val cur = StringBuilder()
+        for (c in inner) {
+            when (c) {
+                '<' -> { depth++; cur.append(c) }
+                '>' -> { depth--; cur.append(c) }
+                ',' -> if (depth == 0) { args.add(cur.toString().trim()); cur.clear() } else cur.append(c)
+                else -> cur.append(c)
+            }
+        }
+        if (cur.isNotBlank()) args.add(cur.toString().trim())
+        return args
+    }
+
+    /**
+     * PSI smart-cast: the type [ref] is `is`-NARROWED to at its use site, or null. Covers the
+     * two dominating shapes — `if (x is T) { …x here… }` and an early-jump guard
+     * `if (x !is T) return; …x here…` — without crossing function/lambda boundaries. This is
+     * the `is`-check mirror of the CONTRACT narrowing the oracle proves (#57): when the oracle
+     * cannot answer (degraded analysis, synthesized nodes), the declared local type must not
+     * win over an explicit dominating check (`mod is modifier_pocketstats` narrows a Buff local,
+     * else the member call resolves against Buff and dies — pocket2 UnitUtil.getStats).
+     * Heuristic caveat: a `var` reassigned after the check is mis-narrowed; guards are vals in
+     * practice.
+     */
+    private fun isNarrowedTypeName(ref: KtNameReferenceExpression): String? {
+        val name = ref.getReferencedName()
+
+        fun narrowingType(
+            cond: org.jetbrains.kotlin.psi.KtExpression?,
+            negated: Boolean,
+        ): String? {
+            val isExpr = cond as? org.jetbrains.kotlin.psi.KtIsExpression ?: return null
+            if (isExpr.isNegated != negated) return null
+            val lhs = isExpr.leftHandSide as? KtNameReferenceExpression ?: return null
+            if (lhs.getReferencedName() != name) return null
+            return isExpr.typeReference?.text
+        }
+
+        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = ref.parent
+        var child: org.jetbrains.kotlin.com.intellij.psi.PsiElement = ref
+        while (cur != null) {
+            // Shape 1: inside the THEN branch of `if (name is T)`. PSI wraps each branch in a
+            // KtContainerNodeForControlStructureBody, so walking UP the child at the
+            // KtIfExpression step is the CONTAINER — compare against the branch's parent too.
+            if (cur is KtIfExpression && (child === cur.then || child === cur.then?.parent)) {
+                narrowingType(cur.condition, negated = false)?.let { return it }
+            }
+            // Shape 2: a PRECEDING sibling statement `if (name !is T) <jump>` guards this one.
+            if (cur is KtBlockExpression) {
+                for (stmt in cur.statements) {
+                    if (stmt.textOffset >= child.textOffset) break
+                    val guard = stmt as? KtIfExpression ?: continue
+                    val jump = guard.then
+                    val jumps =
+                        jump is KtReturnExpression || jump is KtThrowExpression ||
+                            jump is KtContinueExpression || jump is KtBreakExpression ||
+                            (
+                                jump is KtBlockExpression && jump.statements.size == 1 &&
+                                    (
+                                        jump.statements[0] is KtReturnExpression ||
+                                            jump.statements[0] is KtThrowExpression ||
+                                            jump.statements[0] is KtContinueExpression ||
+                                            jump.statements[0] is KtBreakExpression
+                                    )
+                            )
+                    if (jumps && guard.`else` == null) {
+                        narrowingType(guard.condition, negated = true)?.let { return it }
+                    }
+                }
+            }
+            if (cur is KtNamedFunction || cur is KtFunctionLiteral) return null
+            child = cur
+            cur = cur.parent
+        }
+        return null
     }
 
     /**
@@ -888,7 +1025,75 @@ class KtoxResolution(
             // Only NUMERIC-vs-NUMERIC is ambiguous (an Int literal may widen to Float/Long/Double/…); skip
             // those. A scalar arg against a non-numeric param (e.g. Int vs String) IS a real mismatch.
             if (isNumericSimpleName(argSimple) && isNumericSimpleName(paramSimple)) continue
-            if (!paramSimple.equals(argSimple, ignoreCase = false)) return true
+            if (paramSimple.equals(argSimple, ignoreCase = false)) continue
+            // A SUBTYPE passed where its supertype is declared is CONFORMANT, not a mismatch —
+            // treating it as one dropped the source symbol and let a same-named classpath member's
+            // rename hijack the call (#78: `UnitUtil.isAlive(pocketUnit)` against
+            // `fun isAlive(unit: BaseNPC?)` emitted `UnitUtil.IsAlive` — a nil field).
+            if (argTypeConformsTo(argFqn, paramSimple)) continue
+            return true
+        }
+        return false
+    }
+
+    /**
+     * True when the type named by [argFqn] IS [paramSimple] or inherits it: walks the SOURCE
+     * supertype chain (collecting every supertype simple name, resolved or not) and crosses into
+     * the classpath via reflection where the chain leaves the source set. Simple-name matching,
+     * consistent with the rest of overload selection.
+     */
+    private fun argTypeConformsTo(
+        argFqn: String,
+        paramSimple: String,
+    ): Boolean {
+        if (paramSimple == "Any") return true
+        val normalized = argFqn.substringBefore('<').trimEnd('?')
+        if (normalized.substringAfterLast('.') == paramSimple) return true
+        val sourceCls = sourceClassByFqn(normalized)
+        if (sourceCls != null) {
+            val seen = mutableSetOf<String>()
+            fun walk(cls: KtClassOrObject): Boolean {
+                for (entry in cls.superTypeListEntries) {
+                    val superName =
+                        entry.typeReference
+                            ?.text
+                            ?.substringBefore('<')
+                            ?.substringBefore('(')
+                            ?.trim() ?: continue
+                    if (!seen.add(superName)) continue
+                    if (superName.substringAfterLast('.') == paramSimple) return true
+                    val sourceSuper =
+                        resolveSymbols(superName)
+                            .filterIsInstance<KtClassOrObject>()
+                            .firstOrNull()
+                    if (sourceSuper != null) {
+                        if (walk(sourceSuper)) return true
+                    } else {
+                        val fqn = resolveFqn(superName, cls.containingKtFile) ?: continue
+                        if (classpathTypeConformsTo(fqn, paramSimple)) return true
+                    }
+                }
+                return false
+            }
+            return walk(sourceCls)
+        }
+        return classpathTypeConformsTo(normalized, paramSimple)
+    }
+
+    /** Reflection walk of a CLASSPATH type's superclass/interface closure for [paramSimple]. */
+    private fun classpathTypeConformsTo(
+        fqn: String,
+        paramSimple: String,
+    ): Boolean {
+        val start = forNameOrPropertyType(fqn) ?: return false
+        val queue = ArrayDeque<Class<*>>().apply { add(start) }
+        val seen = mutableSetOf<Class<*>>()
+        while (queue.isNotEmpty()) {
+            val c = queue.removeFirst()
+            if (!seen.add(c)) continue
+            if (c.simpleName == paramSimple) return true
+            c.superclass?.let { queue.add(it) }
+            queue.addAll(c.interfaces)
         }
         return false
     }

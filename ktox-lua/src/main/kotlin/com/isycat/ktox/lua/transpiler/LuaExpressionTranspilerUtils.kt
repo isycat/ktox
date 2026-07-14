@@ -5,6 +5,8 @@ import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.isListConstructor
+import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
@@ -162,11 +164,68 @@ fun LuaExpressionTranspiler.transpileIfExpression(
     e: KtIfExpression,
     context: TranspilerContext,
 ): String {
-    // Inline ternary – best effort
     val cond = transpileExpression(e.condition, context)
-    val then = singleExpression(e.then, context)
-    val els = singleExpression(e.`else`, context)
-    return "($cond and $then or $els)"
+    // The `cond and a or b` ternary is only SOUND when `a` can never evaluate to nil/false —
+    // otherwise `b` runs instead of (or in addition to, for multi-statement IIFE branches) `a`.
+    // pocket2 #80: a forEach-tail if/else emitted as and/or ran BOTH board-seeding branches.
+    if (e.then.isAlwaysTruthyResult()) {
+        val then = singleExpression(e.then, context)
+        val els = singleExpression(e.`else`, context)
+        return "($cond and $then or $els)"
+    }
+    // General form: a closure with the STATEMENT if inside; each branch returns its value,
+    // so exactly one branch executes and nil/false results survive.
+    val writer = getTranspilerWriter()
+    val outerIndent = writer.indentOf(writer.currentIndent)
+    writer.indent()
+    val ifIndent = writer.indentOf(writer.currentIndent)
+    writer.indent()
+    val thenBody =
+        e.then?.let { ifExpressionBranchBody(it, context) }
+            ?: "${writer.indentOf(writer.currentIndent)}return nil"
+    val elseBody = e.`else`?.let { ifExpressionBranchBody(it, context) }
+    writer.dedent()
+    writer.dedent()
+    return buildString {
+        append("(function()\n")
+        append(ifIndent).append("if ").append(cond).append(" then\n")
+        append(thenBody).append('\n')
+        if (elseBody != null) {
+            append(ifIndent).append("else\n")
+            append(elseBody).append('\n')
+        }
+        append(ifIndent).append("end\n")
+        append(outerIndent).append("end)()")
+    }
+}
+
+/**
+ * Renders one branch of an expression-position if for the closure form: a block transpiles
+ * with implicit-return semantics (only the tail value is returned); a bare expression IS the
+ * branch's return value.
+ */
+private fun LuaExpressionTranspiler.ifExpressionBranchBody(
+    branch: KtExpression,
+    context: TranspilerContext,
+): String {
+    if (branch is KtBlockExpression) return transpileBody(branch, context)
+    val writer = getTranspilerWriter()
+    return "${writer.indentOf(writer.currentIndent)}return ${asExpression(branch, context)}"
+}
+
+/**
+ * True when [this] branch's RESULT can never be nil/false at runtime — the compact and/or
+ * ternary is sound only then. Conservative whitelist: truthy literals, string templates,
+ * and list/map constructions (tables are always truthy). Everything else takes the closure.
+ */
+private fun KtExpression?.isAlwaysTruthyResult(): Boolean {
+    val e = if (this is KtBlockExpression && statements.size == 1) statements[0] else this
+    return when (e) {
+        is KtConstantExpression -> e.text != "null" && e.text != "false"
+        is KtStringTemplateExpression -> true
+        is KtCallExpression -> e.isListConstructor || e.isMapConstructor
+        else -> false
+    }
 }
 
 fun LuaExpressionTranspiler.singleExpression(

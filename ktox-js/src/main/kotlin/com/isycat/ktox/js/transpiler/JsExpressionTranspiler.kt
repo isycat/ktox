@@ -1936,17 +1936,14 @@ class JsExpressionTranspiler(
             val receiverTypeName = calleeRef.resolveLocalVariableType(calleeName)
             // A Kotlin function type (`() -> Unit`, `(T) -> R`, `FunctionN<…>`) is invoked directly —
             // `onClick()` → `onClick()` — NOT through an `operator fun invoke` extension. Only a
-            // non-function receiver with a user-defined `operator invoke` uses the scoped-extension form
-            // (e.g. `Panel_N_ext_invoke(panel, selector)`).
-            if (receiverTypeName != null && isFunctionTypeName(receiverTypeName)) {
+            // non-function receiver with a POSITIVELY RESOLVED type uses the scoped-extension form
+            // (e.g. `Panel_N_ext_invoke(panel, selector)`). An UNRESOLVED type (a lambda-literal
+            // local like `val f = { p: Panel -> … }` has no class name) also invokes directly:
+            // the old bare-`invoke(f, …)` fallback was a guaranteed ReferenceError (#81).
+            if (receiverTypeName == null || isFunctionTypeName(receiverTypeName)) {
                 return if (args.isEmpty()) "$callee()" else "$callee($args)"
             }
-            val invokeJsName =
-                if (receiverTypeName != null) {
-                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
-                } else {
-                    "invoke"
-                }
+            val invokeJsName = JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
             return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 

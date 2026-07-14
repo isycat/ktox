@@ -17,3 +17,8 @@ interface BaseNPC {
     @NativeName("RemoveSelf")
     fun removeSelf()
 }
+
+interface ModifierFixture {
+    @get:NativeName("GetParent")
+    val parent: BaseNPC
+}

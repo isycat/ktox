@@ -8,6 +8,8 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.resolvesToListType
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -97,13 +99,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     ) {
                         return "$left .. $right"
                     }
-                    // Handle collection/map addition via ktox helpers.
+                    // Handle collection/map addition via ktox helpers. Both the syntactic
+                    // constructor shapes (listOf(...) + x) and TYPE-resolved operands
+                    // (playerUnits + opponentUnits on List-typed properties) must route here —
+                    // a raw `+` on tables is a Lua arithmetic error (#79).
                     when {
-                        e.left.isMapConstructor -> {
+                        e.left.isMapConstructor || e.left?.resolvesToMapType() == true -> {
                             return "ktox_mapPlus($left, $right)"
                         }
 
-                        e.left.isListConstructor || e.right.isListConstructor -> {
+                        e.left.isListConstructor || e.right.isListConstructor ||
+                            e.left?.resolvesToListType() == true ||
+                            e.right?.resolvesToListType() == true -> {
                             return "ktox_plus($left, $right)"
                         }
                     }
@@ -111,7 +118,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.MINUS -> {
-                    if (e.left.isListConstructor || e.left.isMapConstructor) {
+                    if (e.left.isListConstructor || e.left.isMapConstructor ||
+                        e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true
+                    ) {
                         return "ktox_minus($left, $right)"
                     }
                     "-"
