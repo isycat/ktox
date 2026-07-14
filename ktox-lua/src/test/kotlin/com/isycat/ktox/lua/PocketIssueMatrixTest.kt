@@ -1252,6 +1252,38 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 90 - statement elvis-jump on a safe-call chain parenthesizes the nil guard`() {
+        // pocket2 GameMode shape: `configs[name]?.evoLevel?.takeIf { ... } ?: return` in
+        // STATEMENT position. Safe-call chains render as `guard and value or nil`, and Lua's
+        // `==` binds TIGHTER than `and`/`or` — the unparenthesized guard emitted
+        // `... or nil == nil`, i.e. `... or true`: an always-true condition that jumped
+        // unconditionally (evolution never fired).
+        val lua = transpileSource(
+            """
+            class Cfg {
+                var evoLevel: Int? = null
+            }
+
+            val configs = mutableMapOf<String, Cfg>()
+
+            fun gate(name: String, level: Int) {
+                configs[name]?.evoLevel?.takeIf { it <= level } ?: return
+                println("evolving")
+            }
+            """,
+        )
+        assertFalse(
+            lua.contains("or nil == nil"),
+            "#90: unparenthesized guard parses as `chain or (nil == nil)` — always jumps:\n$lua",
+        )
+        assertContains(
+            lua,
+            ") == nil then",
+            message = "#90: the lowered chain must be parenthesized before `== nil`:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 80 - lambda-tail if with fallible multi-statement branches takes the closure form`() {
         // pocket2 GameMode shape: a forEach-tail if/else emitted as `cond and IIFE1() or IIFE2()`
         // — when IIFE1 returns nil (a Unit branch), BOTH branches ran; when the condition was

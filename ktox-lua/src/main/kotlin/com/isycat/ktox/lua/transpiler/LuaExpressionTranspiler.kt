@@ -976,7 +976,12 @@ class LuaExpressionTranspiler(
     /**
      * Lowers `lhs ?: <jump>` (elvis with a return/throw/break/continue RHS) in statement position to
      * a Lua null-guard, since the jump is a statement and cannot be an argument to `ktox_elvis`.
-     * Example: `foo() ?: return` -> `if foo() == nil then return end`.
+     * Example: `foo() ?: return` -> `if (foo()) == nil then return end`.
+     *
+     * The LHS MUST be parenthesized: safe-call chains render as `guard and value or nil`
+     * forms, and Lua's `==` binds TIGHTER than `and`/`or` — the unparenthesized
+     * `... or nil == nil` parses as `... or (nil == nil)`, an always-true condition that
+     * made every such guard jump unconditionally (pocket2: evolution never fired).
      */
     override fun tryTranspileJumpElvisStatement(
         element: KtExpression,
@@ -984,7 +989,7 @@ class LuaExpressionTranspiler(
     ): Boolean {
         val parts = element.asElvisWithJump() ?: return false
         val (lhs, jump) = parts
-        writer.beginBlock("if ${transpileExpression(lhs, context)} == nil then")
+        writer.beginBlock("if (${transpileExpression(lhs, context)}) == nil then")
         transpile(jump, context)
         writer.endBlock()
         return true
