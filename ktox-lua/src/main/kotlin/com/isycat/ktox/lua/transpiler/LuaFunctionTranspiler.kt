@@ -149,6 +149,11 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                 // Resolved ONCE by the lowering (DECLARED_RECEIVER_NATIVE stamp); the source name is
                 // correct for plain Kotlin receivers.
                 val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
+                val guarded = baseType != baseTypeRaw
+                // A NATIVE class table only exists in the VM that owns the class (engines run
+                // several VMs; a class bound in one is a nil global in another) — installing
+                // the method unguarded crashed every foreign-VM load of the file (pocket2 #86).
+                if (guarded) writer.beginBlock("if $baseType ~= nil then")
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
@@ -166,6 +171,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                         writer.endBlock()
                     }
                 }
+                if (guarded) writer.endBlock()
             }
         } else if (element.isLocal) {
             // Local (nested) function: must be `local function` to stay block-scoped in Lua

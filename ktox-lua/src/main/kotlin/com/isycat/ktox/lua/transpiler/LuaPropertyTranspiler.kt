@@ -105,9 +105,12 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     // Class receiver: emit as `function ClassName:name()` (colon style). The lowering
                     // stamp carries the receiver's @NativeName (and resolves type-parameter receivers
                     // through their bound) — same contract as LuaFunctionTranspiler's extension path.
-                    val baseType =
-                        element.declaredReceiverNativeType()
-                            ?: receiverText.substringBefore("<").substringBefore("?").trim()
+                    val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
+                    val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
+                    // A NATIVE class table only exists in the VM that owns the class — see the
+                    // matching guard in LuaFunctionTranspiler (pocket2 #86).
+                    val guarded = baseType != baseTypeRaw
+                    if (guarded) writer.beginBlock("if $baseType ~= nil then")
                     when {
                         getter != null && getter.bodyExpression != null -> {
                             val body = getter.bodyExpression!!
@@ -150,6 +153,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             writer.line("function $baseType:$kotlinName() end")
                         }
                     }
+                    if (guarded) writer.endBlock()
                 }
                 writer.line()
                 return

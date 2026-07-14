@@ -10,6 +10,7 @@ import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtExpression
@@ -220,6 +221,13 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Members (methods, properties, companion objects, etc.)
         transpileBodyDeclarations(cls, context)
 
+        // Interface DEFAULT methods: interfaces emit no lua of their own, so an implementing
+        // class must MATERIALIZE every default-bodied interface method it does not override —
+        // otherwise the method is nil on instances (`listener:onBattleEnd(e)` on a listener
+        // that only overrides part of BattleEventListener — pocket2 #87). A default provided
+        // by the class itself or an ancestor SOURCE class wins.
+        emitInterfaceDefaultMethods(cls, name, context)
+
         // Data class: auto-generate equals(), toString(), copy(), componentN()
         if (cls.isData()) {
             emitDataClassMethods(cls, name, ctorParams, context)
@@ -249,6 +257,84 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         writer.line()
+    }
+
+    /**
+     * Emits every default-bodied method of the class's SOURCE interface closure that neither
+     * the class nor its source superclass chain provides, as a method of [className]. The body
+     * transpiles with the INTERFACE as owner scope (its members resolve against `self`, which
+     * dispatches dynamically at runtime).
+     */
+    private fun emitInterfaceDefaultMethods(
+        cls: KtClass,
+        className: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
+        fun resolveClass(name: String): KtClass? =
+            context.expressionTranspiler.resolveSourceSymbol(name) as? KtClass
+
+        val provided = mutableSetOf<String>()
+        val interfaces = mutableListOf<KtClass>()
+        val seen = mutableSetOf<String>()
+        fun collect(
+            node: KtClass,
+            providesMethods: Boolean,
+        ) {
+            if (providesMethods) {
+                node.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.mapNotNullTo(provided) { it.name }
+            }
+            for (entry in node.superTypeListEntries) {
+                val superName =
+                    entry.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.substringBefore('(')
+                        ?.trim() ?: continue
+                if (!seen.add(superName)) continue
+                val superCls = resolveClass(superName) ?: continue
+                if (superCls.isInterface()) {
+                    interfaces.add(superCls)
+                    collect(superCls, providesMethods = false)
+                } else {
+                    collect(superCls, providesMethods = true)
+                }
+            }
+        }
+        collect(cls, providesMethods = true)
+
+        for (iface in interfaces) {
+            val defaults =
+                iface.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.filter { it.bodyExpression != null } ?: continue
+            for (fn in defaults) {
+                val sourceName = fn.name ?: continue
+                if (!provided.add(sourceName)) continue
+                val fnName = resolveNativeName(fn, sourceName) ?: sourceName
+                val ft = luaContext.fileTranspiler
+                val params = ft.buildParamList(fn)
+                val ifaceExpr = ft.makeExpression(iface)
+                val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
+                val paramDefaults = ft.buildParamDefaults(fn, ifaceContext)
+                writer.beginBlock("function $className:$fnName($params)")
+                if (paramDefaults.isNotEmpty()) {
+                    for (line in paramDefaults.lines()) writer.line(line)
+                }
+                when (val body = fn.bodyExpression) {
+                    is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
+                    null -> {}
+                    else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
+                }
+                writer.endBlock()
+                writer.line()
+            }
+        }
     }
 
     private fun emitOperatorMetamethods(

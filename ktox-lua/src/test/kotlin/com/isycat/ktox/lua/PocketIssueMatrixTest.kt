@@ -1129,6 +1129,60 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 86 - extensions on native class tables guard against the table's absence`() {
+        // The lib installs `function CDOTA_BaseNPC:valid()` — the class table only exists in
+        // the VM that owns the class (the CLIENT VM has none), so an unguarded install crashed
+        // every client-side load of the file and poisoned its whole require graph.
+        val lua = transpileSource(
+            """
+            val RenamedNPC.tag: String
+                get() = this.unitName
+
+            fun RenamedNPC.poke() {
+                removeSelf()
+            }
+            """,
+        )
+        assertContains(lua, "if CFixtureNPC ~= nil then", message = "#86: native-table installs must be guarded:\n$lua")
+        assertContains(lua, "function CFixtureNPC:poke()", message = "#86: the method still lands on the table:\n$lua")
+    }
+
+    @Test
+    fun `issue 87 - interface default methods materialize on implementing classes`() {
+        // pocket2 BattleEventListener shape: default no-op methods on the interface; a listener
+        // overriding only SOME of them left the rest nil on instances — `listener:onBattleEnd(e)`
+        // crashed the battle-end dispatch loop. Interfaces emit nothing, so the class must
+        // materialize un-overridden defaults.
+        val lua = transpileSource(
+            """
+            class TurnEvent(val turn: Int)
+
+            interface Listener {
+                fun onTurnStart(event: TurnEvent) {}
+
+                fun onBattleEnd(event: TurnEvent) {}
+            }
+
+            class HalfListener : Listener {
+                override fun onTurnStart(event: TurnEvent) {
+                    println(event.turn)
+                }
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "function HalfListener:onBattleEnd(event)",
+            message = "#87: un-overridden interface default must materialize:\n$lua",
+        )
+        assertFalse(
+            Regex("""function HalfListener:onTurnStart[\s\S]{0,400}function HalfListener:onTurnStart""")
+                .containsMatchIn(lua),
+            "#87: the class's own override must not be duplicated:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 83 - a classpath extension property reads as a getter call, not a field`() {
         // ktox-dota-lib's `val BaseNPC.valid get() = …` compiles to a static `getValid(R)` on
         // a `<File>Kt` facade; the shipped library lua declares `function <Native>:valid()`.

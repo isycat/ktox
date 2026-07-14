@@ -22,3 +22,12 @@ interface ModifierFixture {
     @get:NativeName("GetParent")
     val parent: BaseNPC
 }
+
+@NativeName("CFixtureNPC")
+interface RenamedNPC {
+    @get:NativeName("GetUnitName")
+    val unitName: String
+
+    @NativeName("RemoveSelf")
+    fun removeSelf()
+}
