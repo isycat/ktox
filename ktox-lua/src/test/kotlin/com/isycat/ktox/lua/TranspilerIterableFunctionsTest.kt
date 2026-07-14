@@ -710,6 +710,17 @@ class TranspilerIterableFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
+    fun `rangeTo as expression emits ktox_range with all elements`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<String> = (0..5).map { "bench_" + it }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_map((ktox_range(0, 5))")
+        assertFalse(lua.contains("{0, 5}"), "a..b must not emit as a two-element endpoint table")
+    }
+
+    @Test
     fun `until as expression emits ktox_rangeUntil not keyword`() {
         val lua = transpileSource(
             """

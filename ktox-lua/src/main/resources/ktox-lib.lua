@@ -91,16 +91,18 @@ end
 -- Kotlin.
 local _ktox_require_stack = {}
 local _ktox_cycle_warned = {}
+local _ktox_cycle_names = {}
 function ktox_require(path)
     local state = _ktox_required[path]
     if state == true then return end
     if state == "loading" then
         -- Valid Kotlin: symbols resolve through globals at call time, so continuing
-        -- half-loaded is safe (see the note above). One short line per module, once —
-        -- the full chain would print dozens of long lines in every VM at boot.
+        -- half-loaded is safe (see the note above). Cycle edges are COLLECTED and printed
+        -- as ONE summary line when the root require finishes -- a line per module was a
+        -- wall of boot noise in every VM.
         if not _ktox_cycle_warned[path] then
             _ktox_cycle_warned[path] = true
-            print("[ktox] circular require: " .. path .. " (continuing half-loaded)")
+            table.insert(_ktox_cycle_names, path)
         end
         return
     end
@@ -113,6 +115,11 @@ function ktox_require(path)
         error(err, 0)
     end
     _ktox_required[path] = true
+    if #_ktox_require_stack == 0 and #_ktox_cycle_names > 0 then
+        print("[ktox] " .. #_ktox_cycle_names .. " circular require(s), continuing half-loaded: "
+            .. table.concat(_ktox_cycle_names, ", "))
+        _ktox_cycle_names = {}
+    end
 end
 
 -- -------------------------------------------------------------------------
@@ -296,6 +303,14 @@ end
 -- -------------------------------------------------------------------------
 -- Range constructors
 -- -------------------------------------------------------------------------
+
+-- ktox_range: builds an array of integers [start, stop] (inclusive both ends).
+-- Equivalent to Kotlin's `start..stop` in expression position.
+function ktox_range(start, stop)
+    local t, n = {}, 0
+    for i = start, stop do n = n + 1; t[n] = i end
+    return t
+end
 
 -- ktox_rangeUntil: builds an array of integers [start, stop) (exclusive upper bound).
 -- Equivalent to Kotlin's `start until stop`.

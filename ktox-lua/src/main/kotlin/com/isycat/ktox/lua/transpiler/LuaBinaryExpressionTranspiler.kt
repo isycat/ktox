@@ -241,10 +241,13 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
+                    // Expression-position ranges are Iterables: `(0..5).map {…}` must see ALL six
+                    // elements. For-loop headers and `x in a..b` never reach here (dedicated
+                    // lowerings), so a pair-literal `{lo, hi}` shape is always wrong in this arm.
                     return if (methodName ==
                         KotlinInfix.RANGE_TO
                     ) {
-                        "{$left, $right}"
+                        "ktox_range($left, $right)"
                     } else {
                         "ktox_rangeUntil($left, $right)"
                     }
