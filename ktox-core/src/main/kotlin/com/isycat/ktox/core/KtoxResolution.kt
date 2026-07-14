@@ -1185,13 +1185,25 @@ class KtoxResolution(
             } else {
                 receiverFqn
             }
-        // An IMPORTED classpath EXTENSION PROPERTY (compiled `val R.name get() = …`, e.g.
-        // ktox-dota-lib's `BaseNPC.valid`) reads as a METHOD CALL on the receiver — the
-        // shipped library lua declares `function <ReceiverNative>:<name>()`. Members and
-        // source symbols keep first claim; a plain field read of the name would be nil.
+        // An EXTENSION PROPERTY on a NATIVE-class receiver reads as a FREE getter call —
+        // `<Native>_<name>(recv)`. Host class tables cannot carry the method: they may never
+        // exist as globals in the running VM, so both the declaration and every read go
+        // through the free function (#86). Source-declared first (recomputed from the
+        // declaration — the index tree carries no lowering stamps):
+        if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null) {
+            resolved.extensionReceiverClasspathNative()?.let { native ->
+                // The property's own @NativeName renames the free function's suffix, matching
+                // the declaration emission.
+                val luaName = resolved.declaredNativeName() ?: propName
+                return PropertyAccessInfo("${native}_$luaName", isFunctionCall = true, isFreeFunction = true)
+            }
+        }
+        // …then the IMPORTED classpath face (compiled `val R.name get() = …`, e.g.
+        // ktox-dota-lib's `BaseNPC.valid`). Members and source symbols keep first claim; a
+        // plain field read of the name would be nil.
         if (resolved == null && !isSetter && effectiveFqn != null) {
-            resolveImportedExtensionPropertyGetter(file, propName, effectiveFqn)?.let {
-                return PropertyAccessInfo(it, true)
+            resolveImportedExtensionPropertyGetterInfo(file, propName, effectiveFqn)?.let { (_, freeName) ->
+                return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
             }
         }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)

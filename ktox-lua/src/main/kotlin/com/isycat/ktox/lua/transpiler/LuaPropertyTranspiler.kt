@@ -102,23 +102,25 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
                     }
                 } else {
-                    // Class receiver: emit as `function ClassName:name()` (colon style). The lowering
-                    // stamp carries the receiver's @NativeName (and resolves type-parameter receivers
-                    // through their bound) — same contract as LuaFunctionTranspiler's extension path.
+                    // Class receiver. The lowering stamp carries the receiver's @NativeName (and
+                    // resolves type-parameter receivers through their bound). A NATIVE receiver
+                    // emits a FREE getter (`function <Native>_<name>(self)`) — host class tables
+                    // may never exist as globals in the running VM, so a method install can
+                    // never be relied on (#86); reads call the free form. A plain Kotlin-class
+                    // receiver keeps the colon-method style on its own table.
                     val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
-                    val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
-                    // Install-or-defer on NATIVE class tables — see the matching emission in
-                    // LuaFunctionTranspiler (pocket2 #86).
-                    val guarded = baseType != baseTypeRaw
-                    if (guarded) {
-                        writer.beginBlock("do")
-                        writer.beginBlock("local function __ktox_install()")
-                    }
+                    val stamped = element.declaredReceiverNativeType()
+                    val header =
+                        if (stamped != null) {
+                            "function ${stamped}_$kotlinName(self)"
+                        } else {
+                            "function $baseTypeRaw:$kotlinName()"
+                        }
                     when {
                         getter != null && getter.bodyExpression != null -> {
                             val body = getter.bodyExpression!!
                             if (body is KtBlockExpression) {
-                                writer.beginBlock("function $baseType:$kotlinName()")
+                                writer.beginBlock(header)
                                 transpileBodyWithField(
                                     body,
                                     kotlinName,
@@ -128,7 +130,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                                 )
                                 writer.endBlock()
                             } else {
-                                writer.beginBlock("function $baseType:$kotlinName()")
+                                writer.beginBlock(header)
                                 writer.line(
                                     "return ${
                                         asExpressionWithField(
@@ -145,7 +147,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
 
                         element.initializer != null -> {
-                            writer.beginBlock("function $baseType:$kotlinName()")
+                            writer.beginBlock(header)
                             writer.line(
                                 "return ${expressionTranspiler.asExpression(element.initializer!!, context)}",
                             )
@@ -153,16 +155,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
 
                         else -> {
-                            writer.line("function $baseType:$kotlinName() end")
+                            writer.line("$header end")
                         }
-                    }
-                    if (guarded) {
-                        writer.endBlock()
-                        writer.line(
-                            "if $baseType ~= nil then __ktox_install() " +
-                                "else ktox_defer_global_install(\"$baseType\", __ktox_install) end",
-                        )
-                        writer.endBlock()
                     }
                 }
                 writer.line()

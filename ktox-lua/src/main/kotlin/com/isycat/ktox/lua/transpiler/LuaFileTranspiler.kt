@@ -18,6 +18,7 @@ import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.classpathExtensionFunctions
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.extensionReceiverClasspathNative
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -389,11 +390,11 @@ class LuaFileTranspiler(
     // -------------------------------------------------------------------------
 
     /**
-     * Emit `require("â€¦")` lines for every non-wildcard import directive that is
+     * Emit `require("…")` lines for every non-wildcard import directive that is
      * not covered by [skipRequirePackages].
      *
      * Resolution order for each import FQN:
-     * 1. Look up [symbolIndex] â€” this maps any top-level declaration (including
+     * 1. Look up [symbolIndex] — this maps any top-level declaration (including
      *    functions and properties) to the require path of the file that contains
      *    it, so `import com.example.features.demoControlFlow` correctly resolves
      *    to `require("features/ControlFlowDemo")` rather than the non-existent
@@ -525,7 +526,7 @@ class LuaFileTranspiler(
      * Consecutive Lua lines that map to the same Kotlin line are collapsed into
      * a single range entry, e.g. `["1-5"]=1`.  A run of exactly one line is
      * stored as `["N"]=K` (no dash).  Keys are quoted strings to match the
-     * string captures produced by `gsub("â€¦%.lua:(%d+)")`.
+     * string captures produced by `gsub("…%.lua:(%d+)")`.
      *
      * Example output: `{["1-5"]=1,["6"]=2,["7-9"]=3}`
      */
@@ -699,9 +700,15 @@ class LuaFileTranspiler(
             val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
             val prefix = luaExtensionPrefix(receiverText)
             val luaName = decl.declaredNativeName() ?: kotlinName
+            // A NATIVE-class receiver routes like a primitive: the declaration emits a FREE
+            // getter (`<Native>_<name>(recv)`) because host class tables may never exist as
+            // globals in the running VM (#86) — colon dispatch could never resolve.
+            val nativeReceiver = if (prefix == null && decl is KtProperty) decl.extensionReceiverClasspathNative() else null
             val candidate =
                 when {
                     prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isPrimitiveReceiver = true)
+                    nativeReceiver != null ->
+                        LuaExtensionCandidate(baseType, "${nativeReceiver}_$luaName", isPrimitiveReceiver = true)
                     else -> LuaExtensionCandidate(baseType, luaName, isPrimitiveReceiver = false)
                 }
             when (decl) {

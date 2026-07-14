@@ -1,4 +1,4 @@
-﻿package com.isycat.ktox.lua
+package com.isycat.ktox.lua
 
 import org.junit.After
 import org.junit.Before
@@ -48,7 +48,7 @@ class PocketIssueMatrixTest {
     fun `issue 71 - a same-named top-level fun cannot satisfy a qualified member call`() {
         // A KV script entry point (top-level fun removeModifierByName) shares its name with an
         // extern MEMBER. A QUALIFIED call `unit.removeModifierByName(x)` must still rename on
-        // the receiver's classpath root â€” a top-level non-extension function is only callable
+        // the receiver's classpath root — a top-level non-extension function is only callable
         // BARE, so accepting it left the member call unrenamed (nil method at runtime).
         val lua = transpileTwo(
             "Globals.kt" to
@@ -76,7 +76,7 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 74 - explicit this inside a singleton object renders as the object table`() {
-        // Object members are DOT-emitted with no self parameter â€” an explicit `this.member`
+        // Object members are DOT-emitted with no self parameter — an explicit `this.member`
         // must render `Object.member`; a literal `self` is a nil global (the shop's unit
         // pool cache crashed on first roll).
         val lua = transpileSource(
@@ -102,7 +102,7 @@ class PocketIssueMatrixTest {
         // Kotlin scoping: inside a class, a bare call resolves to the class's OWN member
         // function before any same-named top-level class constructor. A move ability
         // `class refresh` hijacked PocketShop's `refresh("free")` into a silent ability
-        // CONSTRUCTION â€” the shop never sent an update and every card stayed blank.
+        // CONSTRUCTION — the shop never sent an update and every card stayed blank.
         val lua = transpileTwo(
             "Ability.kt" to
                 """
@@ -132,7 +132,7 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 72 - for over indices emits a numeric range, not a property read`() {
-        // Kotlin `for (i in list.indices)` â€” `.indices` is not a lua table field; the raw
+        // Kotlin `for (i in list.indices)` — `.indices` is not a lua table field; the raw
         // property read emitted nil and ipairs(nil) crashed. Lower to a numeric 0-based loop.
         val lua = transpileSource(
             """
@@ -152,7 +152,7 @@ class PocketIssueMatrixTest {
     @Test
     fun `issue 70 - inherited source-base member reads qualify with self`() {
         // A property inherited from a SOURCE base class (ctor-param val AND body var) read
-        // from a subclass method must emit `self.<name>` â€” the bare name is a nil GLOBAL at
+        // from a subclass method must emit `self.<name>` — the bare name is a nil GLOBAL at
         // runtime. This silently broke every status condition (bare `condition`), battle
         // listener deregistration (bare `registration`), and the transform ability (bare
         // `originalTarget`); reads of the subclass's OWN members were always correct.
@@ -413,7 +413,7 @@ class PocketIssueMatrixTest {
         )
         assertFalse(
             Regex("""end\)\(\)\s*\n\s*\(function""").containsMatchIn(lua),
-            "#33: adjacent IIFEs â€” Lua 5.1 'ambiguous syntax' at load:\n$lua",
+            "#33: adjacent IIFEs — Lua 5.1 'ambiguous syntax' at load:\n$lua",
         )
     }
 
@@ -506,7 +506,7 @@ class PocketIssueMatrixTest {
             """,
         )
         // either the emission destructures via the (k, v) helpers, or the entries records
-        // carry .key/.value â€” a bare positional-pair + .key read mismatch is the bug
+        // carry .key/.value — a bare positional-pair + .key read mismatch is the bug
         val usesEntriesHelper = lua.contains("ktox_entries")
         val readsProperties = lua.contains(".key") || lua.contains(".value")
         assertFalse(
@@ -745,7 +745,7 @@ class PocketIssueMatrixTest {
     fun `issue 57 - classpath extern accessors on a typed receiver emit engine calls`() {
         // pocket2 live-game shape: `unit` is typed as a CLASSPATH extern (BaseNPC on the test
         // classpath, @get:NativeName accessors), and NO source file declares the accessed names.
-        // Reads must emit engine method CALLS, writes must resolve the SETTER name â€” a classpath
+        // Reads must emit engine method CALLS, writes must resolve the SETTER name — a classpath
         // MOCK declaration must never pass the "plain source property" tests (its annotations
         // live in the compiled class, so its PSI is unannotated).
         val lua = transpileSource(
@@ -801,7 +801,7 @@ class PocketIssueMatrixTest {
         // helper to a SOURCE interface that refines a CLASSPATH extern; the accessed member
         // lives on the classpath supertype, and an unrelated source class declares a plain
         // property with the same name. Only the K1 oracle can see the narrowing, and the
-        // member must resolve on the classpath supertype ROOT â€” never the unrelated source
+        // member must resolve on the classpath supertype ROOT — never the unrelated source
         // property, never a plain field write.
         val lua = transpileTwo(
             "Bench.kt" to
@@ -908,9 +908,9 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(lua, "Board.consensusMatch(name, self.id)", message = "#58: instanceâ†’companion call unqualified:\n$lua")
-        assertContains(lua, "Board.near(root, 0)", message = "#58: companionâ†’companion call unqualified:\n$lua")
-        assertContains(lua, "Board.allRoots()", message = "#58: companionâ†’companion call unqualified:\n$lua")
+        assertContains(lua, "Board.consensusMatch(name, self.id)", message = "#58: instance→companion call unqualified:\n$lua")
+        assertContains(lua, "Board.near(root, 0)", message = "#58: companion→companion call unqualified:\n$lua")
+        assertContains(lua, "Board.allRoots()", message = "#58: companion→companion call unqualified:\n$lua")
     }
 
     @Test
@@ -966,7 +966,7 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 60 - elvis with a side-effecting RHS evaluates lazily`() {
-        // `x ?: error("missing")` â€” lua evaluates call arguments EAGERLY, so plain
+        // `x ?: error("missing")` — lua evaluates call arguments EAGERLY, so plain
         // `ktox_elvis(x, error(...))` threw ALWAYS, even when x was present (pocket2:
         // every BoardLocations construction died on a fail-fast that should never fire).
         val lua = transpileSource(
@@ -991,7 +991,7 @@ class PocketIssueMatrixTest {
     @Test
     fun `issue 61 - locals named like imported stdlib functions are not hijacked`() {
         // pocket2 BoardLocations shape: `import kotlin.math.min` + a LOCAL named `min` holding
-        // an object. Name-reference mapping sent every bare `min` to ktox_math.min â€” so `min.x`
+        // an object. Name-reference mapping sent every bare `min` to ktox_math.min — so `min.x`
         // emitted `ktox_math.min.x` ("attempt to index field 'min' (a function value)"). A bare
         // reference to an imported stdlib FUNCTION is not valid Kotlin (that needs `::`), so
         // only CONSTANTS (PI, E) may map in value position; function mappings stay call-only.
@@ -1023,7 +1023,7 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 64 - string indexing emits sub, never table indexing`() {
-        // Lua strings are not indexable tables â€” `s[i]` on a string is silently nil. pocket2's
+        // Lua strings are not indexable tables — `s[i]` on a string is silently nil. pocket2's
         // generateId built "nil"x16 from CHARSET[randomInt(...)], so EVERY timer shared one
         // name and each CreateTimer clobbered the previous: the whole game's timing collapsed.
         val lua = transpileSource(
@@ -1080,10 +1080,10 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 84 - self-shadowing local initializer reads the outer binding, not the new local`() {
-        // pocket2 modifier gate shape: `val parent = parent.valid ?: return` â€” the RHS `parent`
+        // pocket2 modifier gate shape: `val parent = parent.valid ?: return` — the RHS `parent`
         // is the MEMBER accessor (the local is not yet in scope inside its own initializer),
         // but the shadow walkers matched the being-declared local and emitted a bare
-        // `parent.valid` â€” an untyped nil read.
+        // `parent.valid` — an untyped nil read.
         val lua = transpileSource(
             """
             class ValidGateHolder(private val unit: BaseNPC) {
@@ -1129,10 +1129,11 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 86 - extensions on native class tables guard against the table's absence`() {
-        // The lib installs `function CDOTA_BaseNPC:valid()` — the class table only exists in
-        // the VM that owns the class (the CLIENT VM has none), so an unguarded install crashed
-        // every client-side load of the file and poisoned its whole require graph.
+    fun `issue 86 - extensions on native receivers avoid or tolerate the class table`() {
+        // Host class tables may not exist as globals AT ALL (dota entity classes never do) —
+        // an unguarded install crashed foreign VMs and a guarded one silently skipped.
+        // Extension PROPERTIES emit a FREE getter (no table dependency); extension FUNCTIONS
+        // still land on the table but install-or-defer until the host defines it.
         val lua = transpileSource(
             """
             val RenamedNPC.tag: String
@@ -1145,9 +1146,14 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
+            "function CFixtureNPC_tag(self)",
+            message = "#86: native-receiver extension property must be a FREE getter:\n$lua",
+        )
+        assertContains(
+            lua,
             "if CFixtureNPC ~= nil then __ktox_install() " +
                 "else ktox_defer_global_install(\"CFixtureNPC\", __ktox_install) end",
-            message = "#86: native-table installs must install-or-defer:\n$lua",
+            message = "#86: native-table function installs must install-or-defer:\n$lua",
         )
         assertContains(lua, "function CFixtureNPC:poke()", message = "#86: the method still lands on the table:\n$lua")
     }
@@ -1188,37 +1194,40 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 83 - a classpath extension property reads as a getter call, not a field`() {
-        // ktox-dota-lib's `val BaseNPC.valid get() = …` compiles to a static `getValid(R)` on
-        // a `<File>Kt` facade; the shipped library lua declares `function <Native>:valid()`.
-        // The property-read resolution only knew SOURCE extension properties, so call sites
-        // emitted a FIELD read (`parent.valid` — nil) against the method declaration.
-        val lua = transpileSource(
-            """
-            import fixtures.FxNPC
-            import fixtures.valid
-
-            fun gate(u: FxNPC): FxNPC? {
-                val unit = u.valid ?: return null
-                return unit
-            }
-            """,
+    fun `issue 83 - a cross-file native-receiver extension property reads as a FREE getter`() {
+        // ktox-dota-lib's `val BaseNPC.valid get() = …` shape: the extension lives in another
+        // file/module and the receiver is a NATIVE class. Reads emitted a FIELD access
+        // (`parent.valid` — nil) or a colon method on a class table the host never defines;
+        // both faces must be the FREE getter (`CFixtureNPC_valid(recv)`).
+        val lua = transpileTwo(
+            "Lib.kt" to
+                """
+                val RenamedNPC.valid: RenamedNPC?
+                    get() = this
+                """,
+            "Test.kt" to
+                """
+                fun gate(u: RenamedNPC): RenamedNPC? {
+                    val unit = u.valid ?: return null
+                    return unit
+                }
+                """,
         )
         assertContains(
             lua,
-            "local unit = u:valid()",
-            message = "#83: classpath extension property must read as a getter CALL:\n$lua",
+            "local unit = CFixtureNPC_valid(u)",
+            message = "#83: native-receiver extension property must read as a FREE getter call:\n$lua",
         )
         assertFalse(
-            lua.contains("u.valid"),
-            "#83: field read of a classpath extension property is nil at runtime:\n$lua",
+            lua.contains("u.valid") || lua.contains("u:valid"),
+            "#83: field/method read of a native-receiver extension property is nil at runtime:\n$lua",
         )
     }
 
     @Test
     fun `issue 82 - generic-bound extension property emits on the bound's native class table`() {
         // ktox-dota-lib `val <T : BaseNPC> T.valid: T?` shape: the type-parameter receiver must
-        // resolve through its extends-bound â€” the raw parameter name leaked into the emission
+        // resolve through its extends-bound — the raw parameter name leaked into the emission
         // (`function T:valid()`, a method on a nonexistent global `T`).
         val lua = transpileSource(
             """
@@ -1235,17 +1244,17 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
-            "function BaseNPC:valid()",
+            "function BaseNPC_valid(self)",
             message = "#82: the declaration must land on the BOUND's class table:\n$lua",
         )
-        assertContains(lua, "local v = u:valid()", message = "#82: call site must be the method form:\n$lua")
+        assertContains(lua, "local v = BaseNPC_valid(u)", message = "#82: call site must be the free-call form:\n$lua")
         assertFalse(lua.contains("function T:"), "#82: the type parameter leaked into the emission:\n$lua")
     }
 
     @Test
     fun `issue 80 - lambda-tail if with fallible multi-statement branches takes the closure form`() {
         // pocket2 GameMode shape: a forEach-tail if/else emitted as `cond and IIFE1() or IIFE2()`
-        // â€” when IIFE1 returns nil (a Unit branch), BOTH branches ran; when the condition was
+        // — when IIFE1 returns nil (a Unit branch), BOTH branches ran; when the condition was
         // true-with-nil-then, NEITHER did. The closure form runs exactly one branch.
         val lua = transpileSource(
             """
@@ -1272,7 +1281,7 @@ class PocketIssueMatrixTest {
     @Test
     fun `issue 79 - list-typed property concatenation emits ktox_plus not arithmetic`() {
         // pocket2 PocketBattleImplV2 shape: `playerUnits + opponentUnits` on List-typed
-        // PROPERTIES emitted a raw Lua `+` â€” arithmetic on a table. The constructor-shape
+        // PROPERTIES emitted a raw Lua `+` — arithmetic on a table. The constructor-shape
         // checks (listOf(...) + x) never saw type-resolved operands.
         val lua = transpileSource(
             """
@@ -1302,7 +1311,7 @@ class PocketIssueMatrixTest {
         // argument typed as a SOURCE interface refining BaseNPC, the simple-name overload
         // matcher flagged a "known mismatch" (PocketNPC != BaseNPC), dropped the source symbol,
         // and the extern rename hijacked the call: `UnitUtil.IsAlive(u)` / bare `IsAlive(unit)`
-        // â€” nil at runtime. A subtype argument is CONFORMANT.
+        // — nil at runtime. A subtype argument is CONFORMANT.
         val lua = transpileSource(
             """
             interface PocketNPC : BaseNPC

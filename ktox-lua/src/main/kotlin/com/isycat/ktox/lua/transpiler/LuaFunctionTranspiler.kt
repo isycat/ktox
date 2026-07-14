@@ -31,7 +31,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
         // Handle special top-level functions (if no owner class)
         if (owner == null) {
-            // `fun defaultScript()` (no parameters) is the Lua script entry point â€”
+            // `fun defaultScript()` (no parameters) is the Lua script entry point —
             // emit its body as top-level Lua statements without a function wrapper.
             if (element.name == "defaultScript" && element.valueParameters.isEmpty()) {
                 val body = element.bodyExpression as? KtBlockExpression ?: return

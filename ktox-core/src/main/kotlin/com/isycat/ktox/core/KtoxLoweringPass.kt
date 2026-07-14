@@ -95,6 +95,15 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionPropertyCall")
 
         /**
+         * CLASSIFICATION tag: this qualified "call" is a FREE getter for an extension property on a
+         * NATIVE-class receiver (`u.valid` → `CDOTA_BaseNPC_valid(u)`). The receiver is the
+         * function's ARGUMENT, not a dispatch target — host class tables may never exist as globals
+         * in the running VM, so the method form could never resolve (pocket2 KTOX-ISSUES #86).
+         */
+        val FREE_FUNCTION_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.freeFunctionCall")
+
+        /**
          * The RESOLVED type FQN of a rewritten accessor expression (`recv.GetHealth()`), stamped at
          * lowering time because the source property name — the key type inference would have used — no
          * longer exists in the tree. Checked FIRST by receiver-type / initializer-type inference.
@@ -1038,6 +1047,7 @@ class KtoxLoweringPass(
         // rejects swapping a name reference for a call expression in some tree shapes.
         val newCall = factory.createExpression("$name()")
         e.node.replaceChild(selector.node, newCall.node)
+        if (access.isFreeFunction) e.putUserData(FREE_FUNCTION_CALL, true)
         return null
     }
 

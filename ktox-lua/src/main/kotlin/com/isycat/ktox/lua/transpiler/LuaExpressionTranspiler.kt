@@ -1925,7 +1925,12 @@ class LuaExpressionTranspiler(
                 val isStdlibReceiver =
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
-                if (receiver in staticReceivers || isStdlibReceiver) {
+                if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+                    // A FREE getter (extension property on a native-class receiver, #86): the
+                    // receiver is the ARGUMENT — the class table the colon form would dispatch
+                    // through may never exist as a global in the running VM.
+                    if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
+                } else if (receiver in staticReceivers || isStdlibReceiver) {
                     "$receiver.$nativeName($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the
@@ -2127,7 +2132,13 @@ class LuaExpressionTranspiler(
                 val isStdlibReceiver =
                     (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
                         receiver.startsWith("ktox_")
-                if (receiver in staticReceivers || isStdlibReceiver) {
+                if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+                    // A FREE getter (extension property on a native-class receiver, #86): the
+                    // receiver is the ARGUMENT — the class table the colon form would dispatch
+                    // through may never exist as a global in the running VM.
+                    val call = if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
+                    "$receiver ~= nil and $call or nil"
+                } else if (receiver in staticReceivers || isStdlibReceiver) {
                     if (selector.isBooleanResultCall()) {
                         // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
                         "ktox_safe_result($receiver, function() return $receiver.$nativeName($args) end)"
@@ -2186,6 +2197,15 @@ class LuaExpressionTranspiler(
             } else {
                 asExpression(qualified.receiverExpression, context)
             }
+        // A FREE getter (extension on a native-class receiver, #86) takes the receiver as
+        // its argument — the host class table the method form would need may not exist.
+        if (access.isFreeFunction) {
+            return if (qualified is KtSafeQualifiedExpression) {
+                "$receiver and ${access.name}($receiver)"
+            } else {
+                "${access.name}($receiver)"
+            }
+        }
         return if (qualified is KtSafeQualifiedExpression) {
             "$receiver and $receiver:${access.name}()"
         } else {

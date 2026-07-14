@@ -184,7 +184,7 @@ class TranspilerNativeNameExternalTest {
                 }
                 """.trimIndent(),
             )
-        // `label` is a String member, so Lua `..` concatenates it directly â€” no tostring() wrapper.
+        // `label` is a String member, so Lua `..` concatenates it directly — no tostring() wrapper.
         assertContains(lua, "Game.label .. \" done\"")
         assertFalse(lua.contains("tostring(Game.label)"), "String member must not be wrapped in tostring:\n$lua")
     }
@@ -201,7 +201,7 @@ class TranspilerNativeNameExternalTest {
                 }
                 """.trimIndent(),
             )
-        // The unqualified call targets the implicit receiver â€” must be `self:GetSpecialValueFor(...)`,
+        // The unqualified call targets the implicit receiver — must be `self:GetSpecialValueFor(...)`,
         // not a bare global `GetSpecialValueFor(...)` (nil at runtime).
         assertTrue(
             lua.contains("self:GetSpecialValueFor(\"radius\")"),
@@ -521,7 +521,7 @@ class TranspilerNativeNameExternalTest {
     @Test
     fun `NativeName metamethod method call renders as the Lua operator`() {
         // A call whose @NativeName is a Lua metamethod must render as the operator, never as a
-        // `:__eq()` / `:__len()` method call: __eq â†’ ==, __len â†’ #.
+        // `:__eq()` / `:__len()` method call: __eq → ==, __len → #.
         val lua = transpileSource(
             """
             fun test(a: Vec, b: Vec) {
@@ -555,7 +555,7 @@ class TranspilerNativeNameExternalTest {
 
     @Test
     fun `NativeName on property of inferred-type variable from bang-bang initializer`() {
-        // player0's type is NOT explicitly annotated â€” it must be inferred from
+        // player0's type is NOT explicitly annotated — it must be inferred from
         // PlayerResource.getPlayer(...)!! whose return type is PlayerController.
         val lua = transpileSource(
             """
@@ -571,8 +571,8 @@ class TranspilerNativeNameExternalTest {
 
     @Test
     fun `bare NativeName property assigns as a field while set-NativeName property calls the setter`() {
-        // `label` has a bare @NativeName (a plain rename) â†’ field assignment; `tag` has @set:NativeName
-        // (a real setter method) â†’ a setter call. A classpath property must distinguish the two.
+        // `label` has a bare @NativeName (a plain rename) → field assignment; `tag` has @set:NativeName
+        // (a real setter method) → a setter call. A classpath property must distinguish the two.
         val lua = transpileSource(
             """
             fun test(p: PlayerController) {
@@ -588,8 +588,8 @@ class TranspilerNativeNameExternalTest {
 
     @Test
     fun `KClass simpleName lowers to the injected class-name field`() {
-        // Lets a function body turn a class parameter into its registered name â€” e.g. a ktox-dota-lib
-        // overload `fun BaseNPC.addNewModifier(..., modifier: KClass<â€¦>, â€¦) = addNewModifier(...,
+        // Lets a function body turn a class parameter into its registered name — e.g. a ktox-dota-lib
+        // overload `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(...,
         // modifier.simpleName, ...)`. The field is written by class transpilers that opt in (@Dota2Class).
         val lua =
             transpileSource(
@@ -607,7 +607,7 @@ class TranspilerNativeNameExternalTest {
     fun `source extension overloads a same-named member binding by argument type`() {
         // PlayerController has a String member `ping` (@NativeName PingName). A source EXTENSION
         // `ping(PlayerController)` overloads it: `p.ping("x")` must pick the member (p:PingName), and
-        // `p.ping(q)` the extension (p:ping) â€” resolved by argument type, no separate name needed. This is
+        // `p.ping(q)` the extension (p:ping) — resolved by argument type, no separate name needed. This is
         // the mechanism behind ktox-dota-lib class-typed overloads (e.g. addNewModifier(KClass)).
         val lua =
             transpileSource(
@@ -625,7 +625,7 @@ class TranspilerNativeNameExternalTest {
 
     @Test
     fun `overloaded classpath method resolves by argument signature`() {
-        // `addThing(String)` â†’ AddByName; `addThing(PlayerController)` â†’ AddByController. The transpiler
+        // `addThing(String)` → AddByName; `addThing(PlayerController)` → AddByController. The transpiler
         // must pick the overload matching each argument's type, not merely the first method by name.
         val lua =
             transpileSource(
@@ -657,7 +657,7 @@ class TranspilerNativeNameExternalTest {
     @Test
     fun `set-NativeName resolves on a local inferred from a top-level call result`() {
         // `c`'s type is inferred from the receiver-less call `spawnController()` (return type
-        // PlayerController), so `c.tag = â€¦` must resolve to the SetTag setter â€” not a no-op field write.
+        // PlayerController), so `c.tag = …` must resolve to the SetTag setter — not a no-op field write.
         val lua =
             transpileSource(
                 """
@@ -791,7 +791,7 @@ class TranspilerNativeNameExternalTest {
     @Test
     fun `plain constructor parameter of classpath type used bare in class body is plain field access`() {
         // A plain `val hero: Base` with no @NativeName must transpile bare `hero` inside the
-        // class body to `self.hero` â€” not to `self:GetHero()` or any other function call.
+        // class body to `self.hero` — not to `self:GetHero()` or any other function call.
         val lua = transpileSource(
             """
             import lua.Base

@@ -517,6 +517,13 @@ private fun expandTypeAliasUncached(fqn: String): String? {
 data class PropertyAccessInfo(
     val name: String,
     val isFunctionCall: Boolean,
+    /**
+     * The access is a FREE function taking the receiver as its argument (`Name(recv)`), not a
+     * method on the receiver (`recv:Name()`). Used for extensions on NATIVE class receivers:
+     * host class tables may not exist as globals (dota's entity classes never do), so the
+     * declaration emits `function <Native>_<name>(self)` and reads call it directly (#86).
+     */
+    val isFreeFunction: Boolean = false,
 )
 
 /**
@@ -2059,7 +2066,18 @@ fun resolveImportedExtensionPropertyGetter(
     file: org.jetbrains.kotlin.psi.KtFile,
     propName: String,
     receiverFqn: String,
-): String? {
+): String? = resolveImportedExtensionPropertyGetterInfo(file, propName, receiverFqn)?.second
+
+/**
+ * [resolveImportedExtensionPropertyGetter]'s full face: (receiverNativeName, freeFunctionName).
+ * The free name is `<ReceiverNative>_<propName>` — the same composition the declaration emitter
+ * uses — unless the compiled getter carries its own `@NativeName`, which wins verbatim.
+ */
+fun resolveImportedExtensionPropertyGetterInfo(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    propName: String,
+    receiverFqn: String,
+): Pair<String, String>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
     val urlClassLoader = enumerableClassLoader(cl) ?: return null
     val receiverClass = forName(receiverFqn.trimEnd('?')) ?: return null
@@ -2104,7 +2122,15 @@ fun resolveImportedExtensionPropertyGetter(
                         m.parameterCount == 1 &&
                         m.parameterTypes[0].isAssignableFrom(receiverClass)
                 } ?: continue
-            return method.nativeName(null) ?: propName
+            val paramType = method.parameterTypes[0]
+            val receiverNative =
+                paramType.annotations
+                    .firstOrNull { it.annotationClass.java.name.endsWith(".NativeName") }
+                    ?.let { anno ->
+                        runCatching { anno.javaClass.getMethod("value").invoke(anno) as? String }.getOrNull()
+                    } ?: paramType.simpleName
+            val freeName = method.nativeName(null) ?: "${receiverNative}_$propName"
+            return receiverNative to freeName
         }
     }
     return null

@@ -647,7 +647,10 @@ end
 -- -------------------------------------------------------------------------
 
 -- find / firstOrNull: returns the first element where fn(value) is truthy, or nil.
+-- Kotlin's no-predicate `firstOrNull()` is the first element (nil fn — every other member
+-- of the family already tolerated it; ktox_find crashed the caller instead).
 function ktox_find(t, fn)
+    if fn == nil then return t[1] end
     for i = 1, #t do
         local v = t[i]
         if fn(v) then return v end
