@@ -1185,6 +1185,15 @@ class KtoxResolution(
             } else {
                 receiverFqn
             }
+        // An IMPORTED classpath EXTENSION PROPERTY (compiled `val R.name get() = …`, e.g.
+        // ktox-dota-lib's `BaseNPC.valid`) reads as a METHOD CALL on the receiver — the
+        // shipped library lua declares `function <ReceiverNative>:<name>()`. Members and
+        // source symbols keep first claim; a plain field read of the name would be nil.
+        if (resolved == null && !isSetter && effectiveFqn != null) {
+            resolveImportedExtensionPropertyGetter(file, propName, effectiveFqn)?.let {
+                return PropertyAccessInfo(it, true)
+            }
+        }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
     }
 

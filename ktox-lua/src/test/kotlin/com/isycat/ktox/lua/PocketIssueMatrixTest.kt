@@ -1129,6 +1129,34 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 83 - a classpath extension property reads as a getter call, not a field`() {
+        // ktox-dota-lib's `val BaseNPC.valid get() = …` compiles to a static `getValid(R)` on
+        // a `<File>Kt` facade; the shipped library lua declares `function <Native>:valid()`.
+        // The property-read resolution only knew SOURCE extension properties, so call sites
+        // emitted a FIELD read (`parent.valid` — nil) against the method declaration.
+        val lua = transpileSource(
+            """
+            import fixtures.FxNPC
+            import fixtures.valid
+
+            fun gate(u: FxNPC): FxNPC? {
+                val unit = u.valid ?: return null
+                return unit
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "local unit = u:valid()",
+            message = "#83: classpath extension property must read as a getter CALL:\n$lua",
+        )
+        assertFalse(
+            lua.contains("u.valid"),
+            "#83: field read of a classpath extension property is nil at runtime:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 82 - generic-bound extension property emits on the bound's native class table`() {
         // ktox-dota-lib `val <T : BaseNPC> T.valid: T?` shape: the type-parameter receiver must
         // resolve through its extends-bound â€” the raw parameter name leaked into the emission

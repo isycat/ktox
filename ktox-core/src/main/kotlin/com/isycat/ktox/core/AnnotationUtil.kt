@@ -2047,6 +2047,69 @@ fun resolveImportedExtensionNativeName(
     return null
 }
 
+/**
+ * Resolves `receiver.propName` against an IMPORTED classpath EXTENSION PROPERTY: a compiled
+ * `val R.name get() = …` is a static `get<Name>(R)` (or `is<Name>` for booleans) on a
+ * `<File>Kt` facade class (ktox-dota-lib's `BaseNPC.valid`). Only consulted when no member of
+ * the receiver claims the name. Returns the name the access must CALL — the getter's
+ * `@NativeName` when present, else the SOURCE property name (the shipped library lua declares
+ * `function <ReceiverNative>:<name>()`).
+ */
+fun resolveImportedExtensionPropertyGetter(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    propName: String,
+    receiverFqn: String,
+): String? {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
+    val urlClassLoader = enumerableClassLoader(cl) ?: return null
+    val receiverClass = forName(receiverFqn.trimEnd('?')) ?: return null
+    val cap = propName.replaceFirstChar { it.uppercaseChar() }
+    val getterNames =
+        if (propName.startsWith("is") && propName.getOrNull(2)?.isUpperCase() == true) {
+            listOf(propName)
+        } else {
+            listOf("get$cap", "is$cap")
+        }
+    // A member of the receiver claims the name (Kotlin semantics) — never hijack it.
+    if (receiverClass.methods.any { it.name in getterNames || it.name == propName }) return null
+
+    val candidatePackages =
+        buildList {
+            file.importDirectives
+                .mapNotNull { it.importedFqName?.asString() }
+                .firstOrNull { it.substringAfterLast('.') == propName }
+                ?.substringBeforeLast('.', "")
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            file.packageFqName
+                .asString()
+                .takeIf { it.isNotEmpty() }
+                ?.let { add(it) }
+            file.importDirectives
+                .filter { it.isAllUnder }
+                .mapNotNull { it.importedFqName?.asString() }
+                .forEach { add(it) }
+        }.distinct()
+
+    for (pkg in candidatePackages) {
+        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+            // Extension properties live only on `<File>Kt` facade classes.
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            val method =
+                candidate.methods.firstOrNull { m ->
+                    java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                        m.name in getterNames &&
+                        // The compiled extension getter's SOLE parameter is the receiver.
+                        m.parameterCount == 1 &&
+                        m.parameterTypes[0].isAssignableFrom(receiverClass)
+                } ?: continue
+            return method.nativeName(null) ?: propName
+        }
+    }
+    return null
+}
+
 /** True when [m]'s parameters from index [offset] on are each assignable from the corresponding known arg. */
 private fun methodParamsMatchArgs(
     m: java.lang.reflect.Method,
