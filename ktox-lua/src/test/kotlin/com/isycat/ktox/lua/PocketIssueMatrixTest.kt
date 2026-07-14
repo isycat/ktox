@@ -1252,6 +1252,43 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 92 - extension members on a VALUE-CLASS receiver emit as free functions`() {
+        // pocket2 wants `val PlayerID.pocketPlayer` / `EntityIndex.toEntity` sugar. A value
+        // class is IDENTITY at runtime (a raw number/string) — no class table can ever carry
+        // a colon method, so both the declaration and every read must take the free-call
+        // route, keyed by the value class's simple name.
+        val lua = transpileSource(
+            """
+            @JvmInline
+            value class PlayerID(val value: Int)
+
+            val registry = mutableMapOf<Int, String>()
+
+            val PlayerID.playerName: String?
+                get() = registry[this.value]
+
+            fun greet(id: PlayerID): String {
+                return id.playerName ?: "unknown"
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "function PlayerID_playerName(self)",
+            message = "#92: the declaration must be a free function keyed by the value-class name:\n$lua",
+        )
+        assertContains(
+            lua,
+            "PlayerID_playerName(id)",
+            message = "#92: reads must call the free getter (no class table exists at runtime):\n$lua",
+        )
+        assertFalse(
+            lua.contains("id:playerName") || lua.contains("function PlayerID:playerName"),
+            "#92: colon dispatch on a value-class receiver can never resolve:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 91 - entry chains keep coherent representations across lambda styles`() {
         // pocket2 AbilityUtil.whitelistedMoves: a destructured entries-filter (map-routed,
         // MAP-represented result) followed by a NON-destructured record map. The plain

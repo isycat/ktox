@@ -2106,12 +2106,15 @@ fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPas
 fun KtCallableDeclaration.declaredReceiverNativeType(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_NATIVE)
 
 /**
- * CORE classifier: the receiver's classpath `@NativeName` for extension [this] (type-parameter
- * receivers resolve through their extends-bound), recomputed from the declaration — works on
- * UNLOWERED (index) trees where [declaredReceiverNativeType]'s stamp is absent. Null for plain
- * Kotlin receivers: those keep dispatching on their own (always existing) class tables, while a
- * NATIVE receiver's extensions must emit/route as FREE functions — host class tables may never
- * exist as globals in the running VM (#86).
+ * CORE classifier: the receiver's free-call prefix for extension [this] when NO class table can
+ * carry the member at runtime, recomputed from the declaration — works on UNLOWERED (index)
+ * trees where [declaredReceiverNativeType]'s stamp is absent. Three faces:
+ *  - a classpath `@NativeName` receiver → the native class name (host tables may never exist as
+ *    globals in the running VM, #86);
+ *  - a TYPE-PARAMETER receiver resolves through its extends-bound;
+ *  - a VALUE-CLASS receiver → its own simple name (the instance is IDENTITY — a raw
+ *    number/string — so colon dispatch can never resolve, #92).
+ * Null for plain Kotlin receivers: those keep dispatching on their own class tables.
  */
 fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
     val receiverText = receiverTypeReference?.text ?: return null
@@ -2127,8 +2130,23 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
             ?: originalBase
     val native =
         resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) } ?: base
-    return native.takeIf { it != originalBase }
+    if (native != originalBase) return native
+    if (isValueClassOrTypealias(base, containingKtFile) || isSameFileValueClass(base, containingKtFile)) {
+        return base
+    }
+    return null
 }
+
+/** Whether [name] is a `value class` declared in [file] (the classpath face is
+ * [isValueClassOrTypealias]; cross-file SOURCE value classes resolve via the symbol index
+ * at the call-site face instead). */
+private fun isSameFileValueClass(
+    name: String,
+    file: KtFile,
+): Boolean =
+    PsiTreeUtil
+        .findChildrenOfType(file, KtClass::class.java)
+        .any { it.name == name && it.hasModifier(KtTokens.VALUE_KEYWORD) }
 
 /**
  * The FINAL native name of a token-operator's synthesized method (`+=` → a `@NativeName`d

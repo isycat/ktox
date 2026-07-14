@@ -741,25 +741,13 @@ class KtoxLoweringPass(
 
     /**
      * Stamps an extension declaration (function OR property) with its receiver type's native class
-     * name (resolved from the classpath `@NativeName`) so declaration emitters render the stamp
-     * instead of resolving. A TYPE-PARAMETER receiver (`val <T : BaseNPC> T.valid`) resolves through
-     * its extends-bound — the parameter name itself would leak into the emission (`function T:valid()`).
+     * name so declaration emitters render the stamp instead of resolving. Delegates to the shared
+     * [extensionReceiverClasspathNative] classifier: classpath `@NativeName` renames, TYPE-PARAMETER
+     * receivers through their extends-bound, and VALUE-CLASS receivers (identity at runtime — no
+     * class table exists, so their simple name becomes the free-call prefix, #92).
      */
     private fun stampExtensionReceiver(decl: org.jetbrains.kotlin.psi.KtCallableDeclaration) {
-        val receiverText = decl.receiverTypeReference?.text ?: return
-        val originalBase = receiverText.substringBefore("<").substringBefore("?").trim()
-        val base =
-            decl.typeParameters
-                .firstOrNull { it.name == originalBase }
-                ?.extendsBound
-                ?.text
-                ?.substringBefore("<")
-                ?.substringBefore("?")
-                ?.trim()
-                ?: originalBase
-        val native =
-            resolveFqn(base, decl.containingKtFile)?.let { resolveNativeNameFromClasspath(it) } ?: base
-        if (native != originalBase) decl.putUserData(DECLARED_RECEIVER_NATIVE, native)
+        decl.extensionReceiverClasspathNative()?.let { decl.putUserData(DECLARED_RECEIVER_NATIVE, it) }
     }
 
     /**
