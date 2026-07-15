@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.KtoxLibrarySources
-import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
@@ -93,64 +92,49 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                     )
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
 
-                // filesToProcess is already filtered by includePackages (step 2.6 in runner)
-                val perFileMs = mutableListOf<Pair<Long, String>>()
-                filesToProcess.forEach { sourceFile ->
-                    val fileStarted = System.nanoTime()
-                    try {
-                        val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
+                // The system property overrides the Gradle config for CI environments
+                // where annotations should be disabled globally without editing build scripts.
+                val effectiveEmitAnnotations =
+                    System.getProperty("ktox.lua.emitLuaLsAnnotations")?.let { it != "false" }
+                        ?: p.emitLuaLsAnnotations.get()
+
+                // filesToProcess is already filtered by includePackages (step 2.6 in runner).
+                // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
+                // Two-phase batch: serial K1 prime + lowering, PARALLEL emission — see
+                // [KotlinToLuaTranspiler.transpileBatchWithMapping].
+                val batchInputs =
+                    filesToProcess.mapNotNull { sourceFile ->
+                        val ktFile = parsedFiles[sourceFile] ?: return@mapNotNull null
                         val relativePath =
                             KtoxTranspileTask.resolveRelativePath(
                                 sourceFile,
                                 sourceDirs,
                                 rootPkg,
                             )
-                        // The system property overrides the Gradle config for CI environments
-                        // where annotations should be disabled globally without editing build scripts.
-                        val effectiveEmitAnnotations =
-                            System.getProperty("ktox.lua.emitLuaLsAnnotations")?.let { it != "false" }
-                                ?: p.emitLuaLsAnnotations.get()
-                        val result =
-                            transpiler.transpileWithMapping(
-                                ktFile,
-                                skipPackages,
-                                rootPkg,
-                                symbolIndex,
-                                relativePath,
-                                allParsedList,
-                                effectiveEmitAnnotations,
-                            )
-                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
-                        val outFile = File(outDir, luaRelative)
-                        if (result.content.isNotBlank()) {
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeText(result.content)
-                            allMappings[luaRelative] = relativePath to result.mapping
-                        } else if (outFile.exists()) {
-                            // The source now emits nothing - its previous output is stale.
-                            outFile.delete()
-                        }
-                    } catch (e: KtoxUnsupportedException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // A file that fails to transpile MUST fail the build: warning and continuing
-                        // deploys an output with the file silently MISSING - every class in it is
-                        // nil at runtime with no error pointing here.
-                        throw RuntimeException("Failed to transpile ${sourceFile.absolutePath}: ${e.message}", e)
-                    } finally {
-                        if (com.isycat.ktox.core.KtoxTiming.enabled) {
-                            perFileMs += (System.nanoTime() - fileStarted) / 1_000_000 to sourceFile.name
-                        }
+                        ktFile to relativePath
+                    }
+                val results =
+                    transpiler.transpileBatchWithMapping(
+                        files = batchInputs,
+                        skipRequirePackages = skipPackages,
+                        rootNamespace = rootPkg,
+                        symbolIndex = symbolIndex,
+                        allParsedFiles = allParsedList,
+                        emitLuaLsAnnotations = effectiveEmitAnnotations,
+                    )
+                results.forEach { (relativePath, result) ->
+                    val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+                    val outFile = File(outDir, luaRelative)
+                    if (result.content.isNotBlank()) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeText(result.content)
+                        allMappings[luaRelative] = relativePath to result.mapping
+                    } else if (outFile.exists()) {
+                        // The source now emits nothing - its previous output is stale.
+                        outFile.delete()
                     }
                 }
-                if (com.isycat.ktox.core.KtoxTiming.enabled && perFileMs.isNotEmpty()) {
-                    val slowest =
-                        perFileMs
-                            .sortedByDescending { it.first }
-                            .take(8)
-                            .joinToString(", ") { (ms, name) -> "$name=${ms}ms" }
-                    System.err.println("[ktox-timing] lua per-file total=${perFileMs.sumOf { it.first }}ms slowest: $slowest")
+                if (com.isycat.ktox.core.KtoxTiming.enabled) {
                     com.isycat.ktox.core.KtoxTiming.dumpCounters("lua")
                 }
             }

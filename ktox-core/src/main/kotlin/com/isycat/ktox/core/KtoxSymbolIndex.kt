@@ -66,7 +66,9 @@ class KtoxSymbolIndex private constructor(
 
         fun current(): KtoxSymbolIndex? = currentByThread.get()
 
-        internal fun pinToThread(index: KtoxSymbolIndex) = currentByThread.set(index)
+        /** Public for language modules' PARALLEL emission phases: every worker thread must
+         * pin the run's index before emitting (the inference helpers read [current]). */
+        fun pinToThread(index: KtoxSymbolIndex) = currentByThread.set(index)
 
         private fun build(allFiles: List<KtFile>): KtoxSymbolIndex {
             val short = HashMap<String, MutableList<KtNamedDeclaration>>()

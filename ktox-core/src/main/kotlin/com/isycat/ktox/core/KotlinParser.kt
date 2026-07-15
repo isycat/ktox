@@ -229,6 +229,12 @@ open class KotlinParser(
                 .filterIsInstance<org.jetbrains.kotlin.psi.KtDeclaration>()
                 .lastOrNull { it.parent is KtFile }
                 ?: return session.trace.bindingContext
+        // A declaration OUTSIDE the analysis set (@file:KtoxDataFile) can never resolve —
+        // analyzeDeclarations throws NoDescriptorForDeclarationException per declaration
+        // (the dev watcher's warning storm) and pays real time doing it.
+        val inAnalysisSet =
+            synchronized(analysisFiles) { analysisFiles.containsKey(topLevel.containingKtFile.name) }
+        if (!inAnalysisSet) return session.trace.bindingContext
         if (session.analyzedDeclarations.add(topLevel)) {
             val started = System.nanoTime()
             try {

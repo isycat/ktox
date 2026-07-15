@@ -166,6 +166,116 @@ class KotlinToLuaTranspiler(
         }
 
     /**
+     * Batch transpile with a SERIAL lowering phase and a PARALLEL emission phase.
+     *
+     * Constructing a [LuaFileTranspiler] runs the PSI lowering, which MUTATES trees and
+     * resolves ACROSS files — that never runs concurrently. Before it, every parsed
+     * declaration's K1 analysis is primed so the binding trace is READ-ONLY afterwards.
+     * Emission then only reads (pristine-lowered trees, the primed trace, concurrent
+     * classpath caches), so files emit independently on [parallelism] workers, each with
+     * the transpiler classloader and the run's symbol index pinned.
+     *
+     * `-Dktox.parallel=false` (or [parallelism] <= 1) keeps everything on the calling
+     * thread; `-Dktox.parallel=N` forces a worker count.
+     *
+     * @param files (pre-parsed file, kotlin-relative path) pairs to transpile.
+     * @return (kotlin-relative path, result) in the same order as [files].
+     */
+    fun transpileBatchWithMapping(
+        files: List<Pair<KtFile, String>>,
+        skipRequirePackages: Set<String> = LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+        allParsedFiles: Collection<KtFile>,
+        emitLuaLsAnnotations: Boolean = true,
+        parallelism: Int = defaultTranspileParallelism(),
+    ): List<Pair<String, TranspileResult>> =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val allParsedList = allParsedFiles.toList()
+
+            // Pre-resolve EVERY parsed declaration (resolution sources included): emission
+            // queries types across files, and only a fully-primed trace is read-only.
+            // Data files (@file:KtoxDataFile) are outside the analysis set and no-op.
+            val primeStarted = System.nanoTime()
+            allParsedList.forEach { parsed ->
+                parsed.declarations.forEach { com.isycat.ktox.core.KtoxAnalysis.prime(it) }
+            }
+            com.isycat.ktox.core.KtoxTiming.log(primeStarted, "K1 prime (${allParsedList.size} files)")
+
+            // Phase 1 — SERIAL lowering (constructor side effect).
+            val lowerStarted = System.nanoTime()
+            val lowered =
+                files.map { (ktFile, relativePath) ->
+                    relativePath to
+                        LuaFileTranspiler(
+                            ktFile,
+                            skipRequirePackages,
+                            rootNamespace,
+                            symbolIndex,
+                            relativePath,
+                            allParsedList,
+                            emitLuaLsAnnotations = emitLuaLsAnnotations,
+                            failOnUnsupported = failOnUnsupported,
+                            luaVersion = luaVersion,
+                        )
+                }
+            com.isycat.ktox.core.KtoxTiming.log(lowerStarted, "lowering (${files.size} files, serial)")
+
+            // Phase 2 — PARALLEL emission.
+            val emitStarted = System.nanoTime()
+            val results =
+                if (parallelism <= 1) {
+                    lowered.map { (relativePath, fileTranspiler) ->
+                        relativePath to transpileGuarded(relativePath) { fileTranspiler.transpileWithMapping() }
+                    }
+                } else {
+                    // Same-content index for every file of this run — pin it on each worker.
+                    val pinnedIndex = com.isycat.ktox.core.KtoxSymbolIndex.current()
+                    val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism)
+                    try {
+                        lowered
+                            .map { (relativePath, fileTranspiler) ->
+                                relativePath to
+                                    pool.submit<TranspileResult> {
+                                        withTranspilerClassLoader(classpathClassLoader) {
+                                            pinnedIndex?.let { com.isycat.ktox.core.KtoxSymbolIndex.pinToThread(it) }
+                                            transpileGuarded(relativePath) { fileTranspiler.transpileWithMapping() }
+                                        }
+                                    }
+                            }.map { (relativePath, future) ->
+                                relativePath to
+                                    try {
+                                        future.get()
+                                    } catch (e: java.util.concurrent.ExecutionException) {
+                                        throw e.cause ?: e
+                                    }
+                            }
+                    } finally {
+                        pool.shutdown()
+                    }
+                }
+            com.isycat.ktox.core.KtoxTiming.log(
+                emitStarted,
+                "emission (${files.size} files, ${if (parallelism <= 1) "serial" else "$parallelism workers"})",
+            )
+            results
+        }
+
+    /** Failing files MUST fail the build with the file named — a silently missing output
+     * makes every class in it nil at runtime with no error pointing anywhere. */
+    private inline fun transpileGuarded(
+        relativePath: String,
+        block: () -> TranspileResult,
+    ): TranspileResult =
+        try {
+            block()
+        } catch (e: com.isycat.ktox.core.KtoxUnsupportedException) {
+            throw e
+        } catch (e: Exception) {
+            throw RuntimeException("Failed to transpile $relativePath: ${e.message}", e)
+        }
+
+    /**
      * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random, kotlin.uuid,
      * or kotlin.time and return the set of ktox_ Lua library names that are needed
      * (e.g. `"ktox_math"`, `"ktox_random"`).
@@ -198,6 +308,21 @@ class KotlinToLuaTranspiler(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
                 "ORIGINAL_FILE",
             )
+
+        /**
+         * Worker count for the parallel emission phase: `-Dktox.parallel=false` → 1
+         * (fully serial, the debugging escape hatch), `-Dktox.parallel=N` → N, otherwise
+         * `cores - 1` capped at 12 (emission is CPU-bound string building; the K1 oracle
+         * behind it serializes on its own monitor anyway).
+         */
+        fun defaultTranspileParallelism(): Int {
+            val prop = System.getProperty("ktox.parallel")
+            return when {
+                prop == "false" -> 1
+                prop?.toIntOrNull() != null -> prop.toInt().coerceAtLeast(1)
+                else -> (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 12)
+            }
+        }
 
         /**
          * Like [KotlinToLuaTranspiler.detectStdlibLibs] but callable without a transpiler
