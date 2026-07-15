@@ -712,7 +712,16 @@ class JsExpressionTranspiler(
                 var first = true
                 for (clause in expression.catchClauses) {
                     val paramName = clause.catchParameter?.name ?: "e"
-                    val typeName = clause.catchParameter?.typeReference?.text ?: "Error"
+                    // Kotlin stdlib exception types have no JS runtime class — they match the
+                    // platform Error (custom classes extend it, JsClassTranspiler).
+                    val rawType =
+                        clause.catchParameter
+                            ?.typeReference
+                            ?.text
+                            ?.substringBefore('<')
+                            ?.trimEnd('?')
+                            ?.trim() ?: "Error"
+                    val typeName = if (rawType in KOTLIN_EXCEPTION_TYPES) "Error" else rawType
                     val keyword = if (first) "if" else "else if"
                     writer.beginBlock("$keyword (__e instanceof $typeName)")
                     writer.line("const $paramName = __e;")

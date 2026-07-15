@@ -700,10 +700,13 @@ class LuaFileTranspiler(
             val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
             val prefix = luaExtensionPrefix(receiverText)
             val luaName = decl.declaredNativeName() ?: kotlinName
-            // A NATIVE-class receiver routes like a primitive: the declaration emits a FREE
-            // getter (`<Native>_<name>(recv)`) because host class tables may never exist as
-            // globals in the running VM (#86) — colon dispatch could never resolve.
-            val nativeReceiver = if (prefix == null && decl is KtProperty) decl.extensionReceiverClasspathNative() else null
+            // A NATIVE-class (or value-class) receiver routes like a primitive: the declaration
+            // emits a FREE function (`<Native>_<name>(recv)`) because host class tables may never
+            // exist as globals in the running VM (#86) and value-class instances are raw
+            // numbers/strings (#92) — colon dispatch could never resolve. Applies to extension
+            // PROPERTIES and FUNCTIONS alike (#95: the colon-install face load-crashed the module
+            // when the engine class global didn't exist).
+            val nativeReceiver = if (prefix == null) decl.extensionReceiverClasspathNative() else null
             val candidate =
                 when {
                     prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isPrimitiveReceiver = true)
@@ -712,9 +715,11 @@ class LuaFileTranspiler(
                     else -> LuaExtensionCandidate(baseType, luaName, isPrimitiveReceiver = false)
                 }
             when (decl) {
-                // Class-receiver extension FUNCTIONS dispatch as colon methods by their (native)
-                // name at the call site — no routing map needed.
-                is KtNamedFunction -> if (prefix != null) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+                // SOURCE-class-receiver extension FUNCTIONS dispatch as colon methods by their
+                // (native) name at the call site — no routing map needed. Primitive/native/value
+                // receivers route to the free form.
+                is KtNamedFunction ->
+                    if (candidate.isPrimitiveReceiver) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
                 is KtProperty -> propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
             }
         }

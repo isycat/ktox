@@ -239,6 +239,12 @@ function ktox_takeIf(obj, fn)
     return nil
 end
 
+-- Kotlin `takeUnless`: returns obj when fn(obj) is falsy, otherwise nil.
+function ktox_takeUnless(obj, fn)
+    if fn(obj) then return nil end
+    return obj
+end
+
 -- Kotlin `apply`: calls fn(obj) with obj as the receiver (`self`), then returns obj.
 function ktox_apply(obj, fn)
     fn(obj)

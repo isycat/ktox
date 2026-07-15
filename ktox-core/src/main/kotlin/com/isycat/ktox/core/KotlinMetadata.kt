@@ -47,7 +47,7 @@ object KotlinInfix {
  */
 object KotlinMetadata {
     /** Kotlin scope functions. */
-    val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+    val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf", "takeUnless")
 
     /** Types that use bitwise operators for infix `and`, `or` */
     val BITWISE_AND_OR_TYPES = setOf("Int", "Long", "Short", "Byte")

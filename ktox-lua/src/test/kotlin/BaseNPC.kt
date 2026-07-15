@@ -38,6 +38,13 @@ data class FixtureWireEvent(
     val playerId: FixtureWireID = FixtureWireID(-1),
 )
 
+/** #95 fixture: a native whose @NativeName EQUALS its source name (the CBaseEntity shape). */
+@NativeName("SameNameNPC")
+interface SameNameNPC {
+    @NativeName("RemoveSelf")
+    fun removeSelf()
+}
+
 @NativeName("CFixtureNPC")
 interface RenamedNPC {
     @get:NativeName("GetUnitName")

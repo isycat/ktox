@@ -1129,11 +1129,12 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 86 - extensions on native receivers avoid or tolerate the class table`() {
+    fun `issue 86 - extensions on native receivers avoid the class table entirely`() {
         // Host class tables may not exist as globals AT ALL (dota entity classes never do) —
-        // an unguarded install crashed foreign VMs and a guarded one silently skipped.
-        // Extension PROPERTIES emit a FREE getter (no table dependency); extension FUNCTIONS
-        // still land on the table but install-or-defer until the host defines it.
+        // an unguarded install crashed foreign VMs, a guarded one silently skipped, and a
+        // deferred one left the method nil until the host defined the global (never, for
+        // engine classes). Extension PROPERTIES and FUNCTIONS both emit the FREE face (#95
+        // finished the function side).
         val lua = transpileSource(
             """
             val RenamedNPC.tag: String
@@ -1141,6 +1142,10 @@ class PocketIssueMatrixTest {
 
             fun RenamedNPC.poke() {
                 removeSelf()
+            }
+
+            fun use(u: RenamedNPC) {
+                u.poke()
             }
             """,
         )
@@ -1151,11 +1156,109 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
-            "if CFixtureNPC ~= nil then __ktox_install() " +
-                "else ktox_defer_global_install(\"CFixtureNPC\", __ktox_install) end",
-            message = "#86: native-table function installs must install-or-defer:\n$lua",
+            "function CFixtureNPC_poke(self)",
+            message = "#86/#95: native-receiver extension function must be a FREE function:\n$lua",
         )
-        assertContains(lua, "function CFixtureNPC:poke()", message = "#86: the method still lands on the table:\n$lua")
+        assertContains(
+            lua,
+            "CFixtureNPC_poke(u)",
+            message = "#86/#95: the call site must route to the free function:\n$lua",
+        )
+        assertFalse(
+            lua.contains("function CFixtureNPC:") || lua.contains("u:poke"),
+            "#86/#95: nothing may land on or dispatch via the host class table:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 95 - identically-named native receiver still classifies as table-less`() {
+        // pocket2 PocketUnit.kt: `fun CBaseEntity?.isPocketUnit()` — CBaseEntity's @NativeName
+        // EQUALS its source name, so the old `native != originalBase` classifier saw a plain
+        // Kotlin receiver and emitted `function CBaseEntity:isPocketUnit()`, indexing a nil
+        // global AT LOAD — which killed the whole require graph (battle modifiers, generic.lua,
+        // the client VM entry). Nullable receivers are the common shape for validity helpers.
+        val lua = transpileSource(
+            """
+            fun SameNameNPC?.gone(): Boolean {
+                return this == null
+            }
+
+            fun use(u: SameNameNPC?): Boolean = u.gone()
+            """,
+        )
+        assertContains(
+            lua,
+            "function SameNameNPC_gone(self)",
+            message = "#95: same-named native receiver must emit the FREE face:\n$lua",
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_gone(u)",
+            message = "#95: the call site must route to the free function:\n$lua",
+        )
+        assertFalse(
+            lua.contains("function SameNameNPC:"),
+            "#95: a colon install indexes a nil global at load:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 95 - a member FIELD shadows a same-named extension at its own call site`() {
+        // pocket2 GameMode: `event.entity.entity` — the request class's FIELD `entity`
+        // (typed EntityIndex) and the extension `val EntityIndex.entity` share a simple
+        // name; the name-keyed routing map rewrote the FIELD read too, emitting
+        // `EntityIndex_entity(EntityIndex_entity(event))` (EntIndexToHScript fed the wire
+        // TABLE). A receiver whose own type declares the name keeps member access.
+        val lua = transpileTwo(
+            "Lib.kt" to
+                """
+                @JvmInline
+                value class FixtureIdx(val v: Int)
+
+                val FixtureIdx.entity: Int
+                    get() = this.v * 2
+                """,
+            "Test.kt" to
+                """
+                class PositionRequest(val entity: FixtureIdx)
+
+                fun use(r: PositionRequest): Int {
+                    return r.entity.entity
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "FixtureIdx_entity(r.entity)",
+            message = "#95(shadow): the FIELD read stays a field; only the OUTER read routes:\n$lua",
+        )
+        assertFalse(
+            lua.contains("FixtureIdx_entity(FixtureIdx_entity(r))") || lua.contains("FixtureIdx_entity(r)"),
+            "#95(shadow): the member field was hijacked by the same-named extension:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 96 - takeUnless routes to the ktox helper like takeIf`() {
+        // GameMode evolution gate: `unit.unitName.takeUnless { it == "" }` emitted a raw
+        // `:takeUnless(...)` method call on a STRING — nil-method error inside the
+        // CreatureLevelUp path every level-up.
+        val lua = transpileSource(
+            """
+            fun species(name: String): String? {
+                return name.takeUnless { it == "" }
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "ktox_takeUnless(",
+            message = "#96: takeUnless must route to the runtime helper:\n$lua",
+        )
+        assertFalse(
+            lua.contains(":takeUnless"),
+            "#96: a method-form takeUnless is a nil call at runtime:\n$lua",
+        )
     }
 
     @Test

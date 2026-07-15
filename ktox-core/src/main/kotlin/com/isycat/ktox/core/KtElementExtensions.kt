@@ -2128,9 +2128,15 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
             ?.substringBefore('?')
             ?.trim()
             ?: originalBase
-    val native =
-        resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) } ?: base
-    if (native != originalBase) return native
+    // Keyed on the classpath @NativeName EXISTING, not on it differing from the source name:
+    // an identically-named native (`@NativeName("CBaseEntity") interface CBaseEntity`) is just
+    // as table-less at runtime — the old `!= originalBase` test classified it as a plain Kotlin
+    // receiver and emitted a colon install that indexed a nil global at load (#95).
+    val classpathNative = resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) }
+    if (classpathNative != null) return classpathNative
+    // TYPE-PARAMETER receiver whose bound carried no classpath @NativeName: keep the bound's
+    // simple name as the free-call prefix (the historic #82 behavior).
+    if (base != originalBase) return base
     if (isValueClassOrTypealias(base, containingKtFile) || isSameFileValueClass(base, containingKtFile)) {
         return base
     }

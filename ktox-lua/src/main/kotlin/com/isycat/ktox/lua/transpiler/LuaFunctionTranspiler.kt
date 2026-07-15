@@ -119,9 +119,15 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // Extension function: dispatch on receiver type.
             val receiverText = receiverTypeRef.text
             val prefix = LuaFileTranspiler.luaExtensionPrefix(receiverText)
-            if (prefix != null) {
-                // Primitive receiver: emit as `function prefix_name(self, ...)`
-                val luaName = "${prefix}_$kotlinName"
+            // NATIVE-class and value-class receivers emit the same FREE form as primitives
+            // (`function <Native>_<name>(self, ...)`): host class tables may never exist as
+            // globals (an install onto one load-crashed the module when the global was nil,
+            // pocket2 #95; a deferred install left the method nil in foreign VMs, #86) and
+            // value-class instances are raw numbers/strings (#92). Call sites route through
+            // the extension routing map exactly like extension properties.
+            val nativeReceiver = if (prefix == null) element.declaredReceiverNativeType() else null
+            if (prefix != null || nativeReceiver != null) {
+                val luaName = "${prefix ?: nativeReceiver}_$kotlinName"
                 val extParams = fileTranspiler.buildExtensionParamList(element)
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
@@ -141,23 +147,10 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     }
                 }
             } else {
-                // Class receiver: emit as `function ClassName:name(...)` (colon style). Use the receiver
-                // type's @NativeName so the method lands on the engine class table
-                // that instances actually use — calls emit `inst:name(...)` and resolve via that metatable.
-                // Falls back to the source name for plain Kotlin classes (no @NativeName).
-                val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
-                // Resolved ONCE by the lowering (DECLARED_RECEIVER_NATIVE stamp); the source name is
-                // correct for plain Kotlin receivers.
-                val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
-                val guarded = baseType != baseTypeRaw
-                // A NATIVE class table may not exist yet (hosts create class globals at their
-                // own time) or ever (foreign VMs). Install immediately when present, else
-                // defer to ktox_flush_global_installs — an unguarded install crashed foreign
-                // VMs, and a silent skip left the method permanently nil (pocket2 #86).
-                if (guarded) {
-                    writer.beginBlock("do")
-                    writer.beginBlock("local function __ktox_install()")
-                }
+                // SOURCE-class receiver: emit as `function ClassName:name(...)` (colon style) —
+                // ktox class tables always exist, so the install is safe and calls dispatch
+                // via the instance metatable.
+                val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")
@@ -174,14 +167,6 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                         emitExpressionBody(body)
                         writer.endBlock()
                     }
-                }
-                if (guarded) {
-                    writer.endBlock()
-                    writer.line(
-                        "if $baseType ~= nil then __ktox_install() " +
-                            "else ktox_defer_global_install(\"$baseType\", __ktox_install) end",
-                    )
-                    writer.endBlock()
                 }
             }
         } else if (element.isLocal) {

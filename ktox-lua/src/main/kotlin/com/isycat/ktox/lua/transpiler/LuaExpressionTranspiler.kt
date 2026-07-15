@@ -474,6 +474,23 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * True when [name] on [receiverExpr] must stay a MEMBER access: the receiver's inferred
+     * SOURCE type itself declares a property/function named [name], so a same-named top-level
+     * extension (routed by simple name) must not hijack the read (pocket2 #95:
+     * `event.entity.entity` — the request's FIELD `entity` was rewritten to
+     * `EntityIndex_entity(event)`, feeding the wire TABLE to EntIndexToHScript).
+     */
+    private fun receiverMemberShadowsExtension(
+        receiverExpr: KtExpression,
+        name: String,
+    ): Boolean {
+        val base = inferredReceiverBaseType(receiverExpr) ?: return false
+        val cls = resolveSourceSymbol(base) as? KtClassOrObject ?: return false
+        return cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == name } == true ||
+            cls.body?.declarations?.any { (it as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.name == name } == true
+    }
+
+    /**
      * The receiver's base type name (generics/nullability/package stripped) when statically
      * knowable: a typed local/param/member, a string/char/number/boolean literal, or `this`.
      */
@@ -1942,9 +1959,10 @@ class LuaExpressionTranspiler(
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
                 // Resolved-backed: populated from USER source extension functions (plus kotlin.math
-                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate.
+                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
+                // own type declares the name keeps MEMBER dispatch (#95).
                 val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null) {
+                if (extLuaName != null && !receiverMemberShadowsExtension(e.receiverExpression, funcName)) {
                     val args = transpileArgs(selector, context)
                     return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                 }
@@ -2018,13 +2036,16 @@ class LuaExpressionTranspiler(
                         "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
                     }
 
-                    // Primitive extension property: receiver.propName → luaName(receiver)
-                    extensionProperties[propName] != null -> {
+                    // Primitive extension property: receiver.propName → luaName(receiver).
+                    // A receiver whose own type declares the name keeps MEMBER access (#95).
+                    extensionProperties[propName] != null &&
+                        !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
                         "${extensionProperties[propName]}($receiver)"
                     }
 
                     // Class extension property: receiver.kotlinName → receiver:luaName()
-                    classExtensionProperties[propName] != null -> {
+                    classExtensionProperties[propName] != null &&
+                        !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
                         "$receiver:${classExtensionProperties[propName]}()"
                     }
 
@@ -2163,9 +2184,10 @@ class LuaExpressionTranspiler(
                 }
                 // Primitive extension function: emit as luaName(receiver, args)
                 // Resolved-backed: populated from USER source extension functions (plus kotlin.math
-                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate.
+                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
+                // own type declares the name keeps MEMBER dispatch (#95).
                 val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null) {
+                if (extLuaName != null && !receiverMemberShadowsExtension(e.receiverExpression, funcName)) {
                     val args = transpileArgs(selector, context)
                     val call =
                         if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"

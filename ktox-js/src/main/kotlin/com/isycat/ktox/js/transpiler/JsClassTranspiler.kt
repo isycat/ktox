@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -44,6 +45,11 @@ object JsClassTranspiler : KtClassTranspiler {
                 ?.typeReference
                 ?.text
                 ?.substringBefore("(")
+                // Kotlin stdlib exception bases have no JS runtime class — a custom
+                // `class AppError(message: String) : Exception(message)` extends the
+                // platform Error (whose constructor takes the message, so the emitted
+                // super(message) call carries through).
+                ?.let { if (it in KotlinMetadata.EXCEPTION_SUPERTYPES) "Error" else it }
 
         val superCtorArgs =
             cls.superTypeListEntries
