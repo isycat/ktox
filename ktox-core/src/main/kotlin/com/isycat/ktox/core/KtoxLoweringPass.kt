@@ -370,31 +370,64 @@ class KtoxLoweringPass(
     ): PsiElement {
         var effective: PsiElement = node
         if (node is KtQualifiedExpression) {
-            rewriteSelectorCallee(node, owner)
-            rewriteReadAccessor(node, owner)?.let { effective = it }
+            KtoxTiming.count("lower.rewriteSelectorCallee") { rewriteSelectorCallee(node, owner) }
+            KtoxTiming.count("lower.rewriteReadAccessor") { rewriteReadAccessor(node, owner) }?.let { effective = it }
         }
         if (node is KtBinaryExpression) {
-            val replaced = rewriteSetterAssignment(node, owner)
+            val replaced = KtoxTiming.count("lower.rewriteSetterAssignment") { rewriteSetterAssignment(node, owner) }
             if (replaced != null) {
                 effective = replaced
             } else {
-                rewriteInfixCallee(node, owner)
-                classifyOperatorOverload(node, owner)
+                KtoxTiming.count("lower.rewriteInfixCallee") { rewriteInfixCallee(node, owner) }
+                KtoxTiming.count("lower.classifyOperatorOverload") { classifyOperatorOverload(node, owner) }
             }
         }
-        if (node is KtCallExpression) rewriteBareCallee(node, owner)
-        if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) classifySafeCast(node)
+        if (node is KtCallExpression) {
+            KtoxTiming.count("lower.rewriteBareCallee") { rewriteBareCallee(node, owner) }
+        }
+        if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
+            KtoxTiming.count("lower.classifySafeCast") { classifySafeCast(node) }
+        }
         if (node is KtNameReferenceExpression) {
-            rewriteBareAccessorRead(node, owner)?.let { effective = it }
+            KtoxTiming.count("lower.rewriteBareAccessorRead") { rewriteBareAccessorRead(node, owner) }
+                ?.let { effective = it }
         }
         if (node is KtNamedFunction || node is KtProperty) {
-            stampExtensionReceiver(node as org.jetbrains.kotlin.psi.KtCallableDeclaration)
+            KtoxTiming.count("lower.stampExtensionReceiver") {
+                stampExtensionReceiver(node as org.jetbrains.kotlin.psi.KtCallableDeclaration)
+            }
         }
-        if (node is KtNamedDeclaration) stampDeclaredNatives(node)
+        if (node is KtNamedDeclaration) {
+            KtoxTiming.count("lower.stampDeclaredNatives") { stampDeclaredNatives(node) }
+        }
         if (node is KtUnaryExpression) {
-            rewriteIncDec(node, owner)?.let { effective = it }
+            KtoxTiming.count("lower.rewriteIncDec") { rewriteIncDec(node, owner) }?.let { effective = it }
+        }
+        if (node is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) {
+            KtoxTiming.count("lower.rewriteCallableReference") { rewriteCallableReference(node, owner) }
         }
         return effective
+    }
+
+    /**
+     * Rewrites the member name of a bound callable reference `recv::member` to its receiver-scoped
+     * `@NativeName` — the reference expands to a call on [recv] in every target (Lua
+     * `function(...) return recv:Member(...) end`), so an unrenamed native member there is exactly
+     * as broken as an unrenamed direct call (#102: `unit::hasAbility` emitted `unit:hasAbility`,
+     * a nil method in-engine). No argument list exists on a reference, so resolution is
+     * receiver+name only — same fallback resolveCallNativeName applies to a no-arg call.
+     */
+    private fun rewriteCallableReference(
+        e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
+        owner: KtClassOrObject?,
+    ) {
+        val receiver = e.receiverExpression ?: return
+        val source = e.callableReference.getReferencedName()
+        val final = resolution.resolveCallNativeName(source, receiver, null, owner) ?: return
+        if (final == source) return
+        // Accessor/call-form results (`GetX()`) can't be a reference's identifier leaf.
+        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        e.callableReference.replace(factory.createSimpleName(final))
     }
 
     /**
@@ -775,7 +808,7 @@ class KtoxLoweringPass(
             }
         if (receiverExpr == null) return
         val final =
-            resolution.resolveCallNativeName(methodName, receiverExpr, emptyList(), owner) ?: return
+            resolution.resolveCallNativeName(methodName, receiverExpr, null, owner) ?: return
         if (final == methodName || !isCleanIdentifier(final)) return
         bin.putUserData(OPERATOR_NATIVE, final)
     }
@@ -793,7 +826,7 @@ class KtoxLoweringPass(
         val opRef = e.operationReference
         if (opRef.operationSignTokenType != null) return // real operator token, not a named infix
         val source = opRef.getReferencedName()
-        val final = resolution.resolveCallNativeName(source, e.left, emptyList(), owner) ?: return
+        val final = resolution.resolveCallNativeName(source, e.left, null, owner) ?: return
         if (final == source) return
         if (final.any { it == '.' || it == '(' || it == ')' }) return
         if (!isCleanIdentifier(final)) return

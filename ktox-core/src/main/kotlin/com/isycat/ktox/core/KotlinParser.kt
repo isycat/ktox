@@ -3,7 +3,6 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.compiler.EnvironmentConfigFiles
 import org.jetbrains.kotlin.cli.jvm.compiler.KotlinCoreEnvironment
-import org.jetbrains.kotlin.cli.jvm.compiler.NoScopeRecordCliBindingTrace
 import org.jetbrains.kotlin.cli.jvm.compiler.TopDownAnalyzerFacadeForJVM
 import org.jetbrains.kotlin.cli.jvm.config.addJvmClasspathRoots
 import org.jetbrains.kotlin.com.intellij.openapi.util.Disposer
@@ -207,6 +206,61 @@ open class KotlinParser(
             java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
     }
 
+    /**
+     * [org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace] with (a) the NoScopeRecord
+     * slice filter (lexical-scope records are IDE-only bloat the CLI trace skips) and
+     * (b) SYNCHRONIZED access, so [primeAllDeclarations] can fan `analyzeDeclarations`
+     * over a thread pool — the serial whole-module body resolve was the dominant
+     * full-build cost (#44). Descriptor lazies still serialize on K1's own
+     * LockBasedStorageManager; body resolution (the bulk) parallelizes.
+     */
+    private class KtoxSynchronizedBindingTrace(
+        project: org.jetbrains.kotlin.com.intellij.openapi.project.Project,
+    ) : org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace(project) {
+        override fun <K, V> record(
+            slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, V>,
+            key: K,
+            value: V,
+        ) {
+            if (slice === org.jetbrains.kotlin.resolve.BindingContext.LEXICAL_SCOPE ||
+                slice === org.jetbrains.kotlin.resolve.BindingContext.DATA_FLOW_INFO_BEFORE
+            ) {
+                return
+            }
+            synchronized(this) { super.record(slice, key, value) }
+        }
+
+        override fun <K> record(
+            slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, Boolean>,
+            key: K,
+        ) {
+            synchronized(this) { super.record(slice, key) }
+        }
+
+        override fun <K, V> get(
+            slice: org.jetbrains.kotlin.util.slicedMap.ReadOnlySlice<K, V>,
+            key: K,
+        ): V? = synchronized(this) { super.get(slice, key) }
+
+        override fun <K, V> getKeys(
+            slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, V>,
+        ): Collection<K> = synchronized(this) { super.getKeys(slice) }
+
+        override fun getType(expression: org.jetbrains.kotlin.psi.KtExpression): org.jetbrains.kotlin.types.KotlinType? =
+            synchronized(this) { super.getType(expression) }
+
+        override fun recordType(
+            expression: org.jetbrains.kotlin.psi.KtExpression,
+            type: org.jetbrains.kotlin.types.KotlinType?,
+        ) {
+            synchronized(this) { super.recordType(expression, type) }
+        }
+
+        override fun report(diagnostic: org.jetbrains.kotlin.diagnostics.Diagnostic) {
+            synchronized(this) { super.report(diagnostic) }
+        }
+    }
+
     // The registry holds providers WEAKLY (a strong one would pin the project key via this
     // parser); this field is the strong reference keeping the wiring alive for our lifetime.
     private val analysisProvider: (org.jetbrains.kotlin.psi.KtElement) -> BindingContext? =
@@ -278,27 +332,44 @@ open class KotlinParser(
                 .filter { session.analyzedDeclarations.add(it) }
         if (declarations.isEmpty()) return
         val started = System.nanoTime()
-        try {
-            session.analyzer.analyzeDeclarations(
-                org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
-                declarations,
-            )
-        } catch (e: Throwable) {
-            System.err.println(
-                "[ktox] Warning: batched K1 analysis failed (${e.message}); retrying per declaration",
-            )
-            declarations.forEach { declaration ->
-                try {
-                    session.analyzer.analyzeDeclarations(
-                        org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
-                        listOf(declaration),
-                    )
-                } catch (e2: Throwable) {
+        // Fan the batch across a pool: the synchronized trace makes concurrent
+        // analyzeDeclarations safe, descriptor lazies serialize on K1's own storage lock,
+        // and BODY resolution — the bulk of the cost — runs concurrently.
+        // `-Dktox.parallelAnalysis=false` forces the single-pass path.
+        val workers =
+            if (System.getProperty("ktox.parallelAnalysis") == "false") {
+                1
+            } else {
+                (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6)
+            }
+        fun analyze(batch: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
+            try {
+                session.analyzer.analyzeDeclarations(
+                    org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
+                    batch,
+                )
+            } catch (e: Throwable) {
+                if (batch.size == 1) {
                     System.err.println(
-                        "[ktox] Warning: K1 analysis of '${(declaration as? KtNamedDeclaration)?.name}' " +
-                            "failed (${e2.message}); its types fall back to heuristics",
+                        "[ktox] Warning: K1 analysis of '${(batch[0] as? KtNamedDeclaration)?.name}' " +
+                            "failed (${e.message}); its types fall back to heuristics",
                     )
+                } else {
+                    batch.forEach { analyze(listOf(it)) }
                 }
+            }
+        }
+        if (workers <= 1 || declarations.size < 8) {
+            analyze(declarations)
+        } else {
+            val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
+            try {
+                declarations
+                    .chunked((declarations.size + workers - 1) / workers)
+                    .map { chunk -> pool.submit { analyze(chunk) } }
+                    .forEach { it.get() }
+            } finally {
+                pool.shutdown()
             }
         }
         KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
@@ -315,7 +386,7 @@ open class KotlinParser(
                     if (files.isEmpty()) {
                         null
                     } else {
-                        val trace = NoScopeRecordCliBindingTrace(env.project)
+                        val trace = KtoxSynchronizedBindingTrace(env.project)
                         val container =
                             TopDownAnalyzerFacadeForJVM.createContainer(
                                 env.project,
@@ -360,7 +431,14 @@ open class KotlinParser(
         psiFactory
             .createFile(
                 sourceFile.absolutePath,
-                sourceFile.readText().replace("\r\n", "\n").replace("\r", "\n"),
+                // A UTF-8 BOM attaches to the `package` keyword and silently breaks the
+                // package-directive parse (packageFqName = "") — same-package requires and
+                // FQN resolution then miss every symbol (pocket2 #101). Strip it, like CRLF.
+                sourceFile
+                    .readText()
+                    .removePrefix("﻿")
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n"),
             ).also { ktFile ->
                 // @file:KtoxDataFile marks declarative data — excluded from the K1 oracle's
                 // analysis set (full analysis pays tower call resolution PER STATEMENT; a

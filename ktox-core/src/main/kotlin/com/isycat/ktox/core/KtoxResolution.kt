@@ -70,8 +70,8 @@ class KtoxResolution(
         name: String,
         receiverFqn: String?,
     ): KtNamedDeclaration? {
-        val symbols = resolveSymbols(name)
-        if (symbols.isEmpty()) return resolveSymbol(name)
+        val symbols = KtoxTiming.count("rsfr.resolveSymbols") { resolveSymbols(name) }
+        if (symbols.isEmpty()) return KtoxTiming.count("rsfr.resolveSymbolFallback") { resolveSymbol(name) }
         if (receiverFqn == null) return symbols.first()
         val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
         symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
@@ -358,11 +358,12 @@ class KtoxResolution(
 
         // Third pass: Classpath fallback
         // If 'name' is already an FQN (contains a dot), use it; otherwise resolve via imports
-        val fqn = if (name.contains('.')) name else resolveFqn(name, file)
+        val fqn =
+            if (name.contains('.')) name else KtoxTiming.count("rsu.resolveFqn") { resolveFqn(name, file) }
         if (fqn != null) {
             val cls = forName(fqn)
             if (cls != null) {
-                return createKtClassMock(cls)
+                return KtoxTiming.count("rsu.createKtClassMock") { createKtClassMock(cls) }
             }
             // Maybe it's a top-level function in a Kt-file class
             val lastDot = fqn.lastIndexOf('.')
@@ -379,59 +380,8 @@ class KtoxResolution(
                         classpathClassesForPackage(urlClassLoader, pkg)
                             .filter { it.endsWith("Kt") }
                     } else {
-                        // Fallback: scan java.class.path entries directly (non-URLClassLoader daemon).
-                        val urls =
-                            System
-                                .getProperty("java.class.path")
-                                ?.split(JFile.pathSeparator)
-                                ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                                ?: emptyList()
-                        urls.flatMap { url ->
-                            val root =
-                                runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
-                            val pkgSlash = pkg.replace('.', '/') + "/"
-                            if (root.isFile) {
-                                runCatching {
-                                    JarFile(root).use { jar ->
-                                        jar
-                                            .entries()
-                                            .toList()
-                                            .filter {
-                                                it.name.startsWith(
-                                                    pkgSlash,
-                                                ) && it.name.endsWith("Kt.class") &&
-                                                    !it.name.removePrefix(pkgSlash).contains('/')
-                                            }.map {
-                                                if (pkg.isEmpty()) {
-                                                    it.name.removeSuffix(
-                                                        ".class",
-                                                    )
-                                                } else {
-                                                    "$pkg.${it.name.removePrefix(
-                                                        pkgSlash,
-                                                    ).removeSuffix(".class")}"
-                                                }
-                                            }
-                                    }
-                                }.getOrDefault(emptyList())
-                            } else if (root.isDirectory) {
-                                val pkgDir = JFile(root, pkg.replace('.', '/'))
-                                pkgDir
-                                    .listFiles { _, fileName -> fileName.endsWith("Kt.class") }
-                                    ?.map { f ->
-                                        if (pkg.isEmpty()) {
-                                            f.name.removeSuffix(
-                                                ".class",
-                                            )
-                                        } else {
-                                            "$pkg.${f.name.removeSuffix(".class")}"
-                                        }
-                                    }
-                                    ?: emptyList()
-                            } else {
-                                emptyList()
-                            }
-                        }
+                        // Fallback for a non-URLClassLoader daemon: the memoized process-classpath index.
+                        processClasspathClassesForPackage(pkg).filter { it.endsWith("Kt") }
                     }
 
                 for (fullKtClassName in ktClasses) {
@@ -914,20 +864,21 @@ class KtoxResolution(
         // previous local-variable shortcut here saw only DECLARED types, so a narrowed receiver
         // (`entIndexToHScript(...)` narrowed to PocketUnit) resolved member calls against the
         // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
-        val receiverFqn = getReceiverFqn(receiverExpr, ownerClass)
+        val receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
         // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
         // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
         // back to a name lookup only when there is no receiver (a top-level / same-object call).
-        val rawResolved = resolveSymbolForReceiver(funcName, receiverFqn)
+        val rawResolved =
+            KtoxTiming.count("rcnn.resolveSymbolForReceiver") { resolveSymbolForReceiver(funcName, receiverFqn) }
         // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
         // when several methods share the name); null when the caller didn't supply the arguments.
-        val argTypeFqns = args?.let { argumentTypeFqns(it, ownerClass) }
+        val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
         // Overload resolution across a source/imported function and a same-named classpath member: if the
         // resolved source symbol is a function whose parameter types do NOT match the call's arguments
         // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
         // classpath member. This lets a library extension overload (taking a KClass) and
         // the native binding (addNewModifier(String)) coexist under one name — the call picks by arg type.
-        val resolved =
+        val overloadResolved =
             if (rawResolved is KtNamedFunction && argTypeFqns != null) {
                 // Source overload resolution: among ALL same-named source functions, pick the one whose
                 // parameter types match the call's arguments (the source analog of the classpath overload
@@ -947,12 +898,54 @@ class KtoxResolution(
             } else {
                 rawResolved
             }
+        // The emission layer's `::class` gate, applied at RESOLUTION: an EXTENSION sharing a
+        // native member's name only claims the callee when the call passes a class literal —
+        // otherwise the member's rename must win. Without this, importing the KClass overload
+        // made `unit.findModifierByName("x")` emit the UN-renamed lowercase member (a nil
+        // method in-engine) because the extension mock's param types resolve as unknowable
+        // (#100 — the jar-face mock has no readable typeReference).
+        // A SOURCE extension with READABLE param types keeps normal arg-type overload
+        // resolution (a `ping(PlayerController)` overload legitimately beats the member for
+        // a PlayerController arg). The gate only covers candidates whose params CAN'T be
+        // inspected (classpath mocks) or that declare a KClass param — those are the
+        // KClass-overload pairs whose discrimination is the `::class` literal.
+        val gateApplies =
+            overloadResolved is KtNamedFunction &&
+                overloadResolved.enclosingClassSimpleName() == null &&
+                (
+                    // A jar-face mock's params are UNINSPECTABLE by construction —
+                    // createKtFunctionMock writes `Any?` placeholders — so its presence alone
+                    // can never out-argue the member's rename (#100).
+                    overloadResolved.getUserData(CLASSPATH_ORIGIN) != null ||
+                        overloadResolved.valueParameters.any { p ->
+                            val text = p.typeReference?.text
+                            text == null || text.substringBefore('<').substringAfterLast('.').trim() == "KClass"
+                        }
+                )
+        val resolved =
+            if (gateApplies &&
+                args?.none { it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression } == true &&
+                receiverFqn != null &&
+                classpathDeclaresMemberFunction(receiverFqn, funcName)
+            ) {
+                null
+            } else {
+                overloadResolved
+            }
         // Prefer an IMPORTED classpath extension overload (e.g. a library `fun Unit.addBehavior(
         // …, KClass<out ModifierLua>, …)`) when no member of the receiver matches the call's args — the
         // classpath analog of the source-extension overload resolution above (#4 covered only source). Safe
         // to try unconditionally: it returns null unless a member mismatches AND an extension positively
         // matches, so it never hijacks a normal member call.
-        if (resolved == null && argTypeFqns != null && receiverFqn != null) {
+        // Same `::class` gate for the imported-extension attempt: when the receiver's
+        // classpath type declares the member and the call passes no class literal, the
+        // member's rename wins — the facade-metadata matcher is too lenient to be trusted
+        // with the discrimination (#100).
+        val hasClassLiteralArg =
+            args?.any { it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression } == true
+        if (resolved == null && argTypeFqns != null && receiverFqn != null &&
+            (hasClassLiteralArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
+        ) {
             file.let { f ->
                 resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
             }
@@ -967,7 +960,28 @@ class KtoxResolution(
             } else {
                 receiverFqn
             }
-        return resolveNativeName(resolved, funcName, effectiveFqn, null, file, argTypeFqns)
+        return KtoxTiming.count("rcnn.resolveNativeName") {
+            resolveNativeName(resolved, funcName, effectiveFqn, null, file, argTypeFqns)
+        }
+    }
+
+    /**
+     * True when [receiverFqn]'s compiled class (or, for a source type, its classpath supertype
+     * root) declares a member function named [name] — the collision test behind the `::class`
+     * gate in [resolveCallNativeName] (#100). Mangled value-class getters match; `$annotations`
+     * carriers never do.
+     */
+    private fun classpathDeclaresMemberFunction(
+        receiverFqn: String,
+        name: String,
+    ): Boolean {
+        val cls =
+            forNameOrPropertyType(receiverFqn)
+                ?: classpathSupertypeRoot(receiverFqn)?.let { forNameOrPropertyType(it) }
+                ?: return false
+        return cls.methods.any {
+            !it.name.contains("\$annotations") && (it.name == name || it.name.startsWith("$name-"))
+        }
     }
 
     /**
@@ -1009,6 +1023,11 @@ class KtoxResolution(
         argTypeFqns: List<String?>,
     ): Boolean {
         val params = fn.valueParameters
+        // ARITY is a real mismatch too (defaults allow FEWER args, never more): a no-arg
+        // call can't be a one-param overload — leaving it resolved let an imported KClass
+        // overload claim `u.removeSelf()` and lose the native member's rename (#100).
+        val requiredParams = params.count { !it.hasDefaultValue() }
+        if (argTypeFqns.size < requiredParams || argTypeFqns.size > params.size) return true
         if (params.size != argTypeFqns.size) return false
         for (i in params.indices) {
             val argFqn = argTypeFqns[i] ?: continue

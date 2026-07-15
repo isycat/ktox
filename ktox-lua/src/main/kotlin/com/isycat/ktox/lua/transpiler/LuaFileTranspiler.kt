@@ -682,6 +682,14 @@ class LuaFileTranspiler(
         val primitiveProperties: Map<String, String>,
         val classProperties: Map<String, String>,
         val ambiguousProperties: Map<String, List<LuaExtensionCandidate>>,
+        /**
+         * Extension names that ALSO exist as a member on their receiver's compiled class —
+         * the lib's KClass overloads (`hasModifier(MyModifier::class)`) share the native
+         * member's name. Such a name only routes to the extension when the call passes a
+         * `::class` literal; a string call keeps native member dispatch (routing it would
+         * feed a plain string into `modifier.simpleName` — nil at runtime).
+         */
+        val classLiteralGatedFunctions: Set<String>,
     )
 
     private val extensionRouting by lazy { collectExtensionRouting() }
@@ -690,6 +698,8 @@ class LuaFileTranspiler(
         get() = extensionRouting.ambiguousFunctions
     internal val ambiguousExtensionProperties: Map<String, List<LuaExtensionCandidate>>
         get() = extensionRouting.ambiguousProperties
+    internal val classLiteralGatedExtensionFunctions: Set<String>
+        get() = extensionRouting.classLiteralGatedFunctions
 
     private fun collectExtensionRouting(): ExtensionRouting {
         val funcCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
@@ -725,13 +735,28 @@ class LuaFileTranspiler(
         }
         // CLASSPATH extensions (Maven-distributed ktox libraries bundle `string_<name>`-style
         // emitted functions in their transpiled lua): route imported jar extensions exactly
-        // like source ones (KTOX-ISSUES #16, jar parity).
+        // like source ones (KTOX-ISSUES #16, jar parity). NATIVE and VALUE-CLASS receivers
+        // route to the same FREE face their declarations emit (#95 jar face) — the classpath
+        // class-level @NativeName (or the value-class constructor-impl marker) names the
+        // prefix, exactly mirroring the source-face classifier.
+        val classLiteralGated = mutableSetOf<String>()
         for ((name, receiverFqn) in classpathExtensionFunctions(file)) {
             val receiverSimple = receiverFqn.substringAfterLast('.')
-            val prefix = luaExtensionPrefix(receiverSimple) ?: continue
+            val emittedPrefix =
+                luaExtensionPrefix(receiverSimple)
+                    ?: com.isycat.ktox.core.classpathExtensionReceiverPrefix(receiverFqn, file)
+                    ?: continue
+            // A same-named MEMBER on the compiled receiver marks a KClass-overload pair:
+            // gate the extension route on a `::class` argument (see [ExtensionRouting]).
+            val collidesWithMember =
+                com.isycat.ktox.core
+                    .forNameOrPropertyType(receiverFqn)
+                    ?.methods
+                    ?.any { !it.name.contains("\$annotations") && (it.name == name || it.name.startsWith("$name-")) } == true
+            if (collidesWithMember) classLiteralGated.add(name)
             funcCandidates
                 .getOrPut(name) { mutableListOf() }
-                .add(LuaExtensionCandidate(receiverSimple, "${prefix}_$name", isPrimitiveReceiver = true))
+                .add(LuaExtensionCandidate(receiverSimple, "${emittedPrefix}_$name", isPrimitiveReceiver = true))
         }
 
         fun unambiguous(candidates: List<LuaExtensionCandidate>): LuaExtensionCandidate? = candidates.distinct().singleOrNull()
@@ -753,7 +778,7 @@ class LuaFileTranspiler(
                 else -> classProperties[name] = single.emittedName
             }
         }
-        return ExtensionRouting(functions, ambiguousFunctions, primitiveProperties, classProperties, ambiguousProperties)
+        return ExtensionRouting(functions, ambiguousFunctions, primitiveProperties, classProperties, ambiguousProperties, classLiteralGated)
     }
 
     /**

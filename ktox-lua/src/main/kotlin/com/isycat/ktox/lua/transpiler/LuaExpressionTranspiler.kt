@@ -474,6 +474,39 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * True unless [funcName] is a CLASS-LITERAL-GATED extension (a lib KClass overload
+     * sharing a native member's name) called WITHOUT a `::class` argument — such a call is
+     * the native string member's and must keep member dispatch (the extension body would
+     * read `.simpleName` off a plain string).
+     */
+    private fun classLiteralGatePasses(
+        funcName: String,
+        call: KtCallExpression,
+    ): Boolean {
+        if (fileTranspiler?.classLiteralGatedExtensionFunctions?.contains(funcName) != true) return true
+        return call.valueArguments.any {
+            it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression
+        }
+    }
+
+    /**
+     * The SOURCE enum class name of [receiverExpr]'s static type, or null when the receiver
+     * isn't a resolvable source enum. Tries the cheap local/param inference first, then the
+     * K1 oracle for arbitrary expressions.
+     */
+    private fun resolvedEnumClassOf(receiverExpr: KtExpression): String? {
+        val base =
+            inferredReceiverBaseType(receiverExpr)
+                ?: com.isycat.ktox.core.KtoxAnalysis
+                    .typeFqnOf(receiverExpr)
+                    ?.removeSuffix("?")
+                    ?.substringAfterLast('.')
+                ?: return null
+        val cls = resolveSourceSymbol(base) as? org.jetbrains.kotlin.psi.KtClass ?: return null
+        return if (cls.isEnum()) cls.name else null
+    }
+
+    /**
      * True when [name] on [receiverExpr] must stay a MEMBER access: the receiver's inferred
      * SOURCE type itself declares a property/function named [name], so a same-named top-level
      * extension (routed by simple name) must not hijack the read (pocket2 #95:
@@ -1960,9 +1993,13 @@ class LuaExpressionTranspiler(
                 // Primitive extension function: emit as luaName(receiver, args)
                 // Resolved-backed: populated from USER source extension functions (plus kotlin.math
                 // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
-                // own type declares the name keeps MEMBER dispatch (#95).
+                // own type declares the name keeps MEMBER dispatch (#95); a KClass-overload pair
+                // (lib extension sharing a native member's name) routes ONLY on a ::class argument.
                 val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null && !receiverMemberShadowsExtension(e.receiverExpression, funcName)) {
+                if (extLuaName != null &&
+                    !receiverMemberShadowsExtension(e.receiverExpression, funcName) &&
+                    classLiteralGatePasses(funcName, selector)
+                ) {
                     val args = transpileArgs(selector, context)
                     return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
                 }
@@ -2034,6 +2071,12 @@ class LuaExpressionTranspiler(
                     // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
                     stdlibEligible && KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
                         "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
+                    }
+
+                    // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
+                    // the declaration index lives in the enum's __ktox_ordinal sidecar.
+                    propName == "ordinal" && resolvedEnumClassOf(e.receiverExpression) != null -> {
+                        "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
                     }
 
                     // Primitive extension property: receiver.propName → luaName(receiver).
@@ -2187,7 +2230,10 @@ class LuaExpressionTranspiler(
                 // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
                 // own type declares the name keeps MEMBER dispatch (#95).
                 val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null && !receiverMemberShadowsExtension(e.receiverExpression, funcName)) {
+                if (extLuaName != null &&
+                    !receiverMemberShadowsExtension(e.receiverExpression, funcName) &&
+                    classLiteralGatePasses(funcName, selector)
+                ) {
                     val args = transpileArgs(selector, context)
                     val call =
                         if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"

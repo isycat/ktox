@@ -196,8 +196,20 @@ fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     val cacheKey = loaderScopedKey(className)
     if (cacheKey in forNameNegativeCache) return null
+    // Resource probe BEFORE Class.forName: resolution tries thousands of GUESSED FQNs
+    // (resolveFqn's current-package fallback, top-level-getter candidates), and a miss pays
+    // a ClassNotFoundException walk of the whole parent chain (~35ms through a Gradle worker
+    // chain). getResource answers "is there a .class file" without the throw. `kotlin.String`
+    // and friends have no .class resource, but Class.forName would miss those anyway.
+    if (KtoxTiming.count("forName.resourceProbe") {
+            cl.getResource(className.replace('.', '/') + ".class")
+        } == null
+    ) {
+        forNameNegativeCache.add(cacheKey)
+        return null
+    }
     return try {
-        Class.forName(className, false, cl)
+        KtoxTiming.count("forName.load") { Class.forName(className, false, cl) }
     } catch (_: Throwable) {
         // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
         // dependency), and any other loading / verification failure.
@@ -393,54 +405,74 @@ private fun classpathClassesForPackageUncached(
     cl: URLClassLoader,
     pkg: String,
 ): List<String> {
-    val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
     val result = mutableListOf<String>()
     for (url in cl.urLs) {
         val file = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-        val names =
-            if (file.isFile) {
-                // ONE entries() pass per JAR ever, indexed by package. Symbol resolution probes
-                // hundreds of DISTINCT candidate packages, and the previous per-(jar, package) cache
-                // re-read the jar's whole entry list on every NEW package — jar scanning was ~20% of
-                // large-project transpile time.
-                val jarIndex =
-                    jarPackageIndexCache.getOrPut(file.absolutePath) {
-                        runCatching {
-                            JarFile(file).use { jar ->
-                                val byPkg = HashMap<String, MutableList<String>>()
-                                for (entry in jar.entries()) {
-                                    val n = entry.name
-                                    if (!n.endsWith(".class") || n.contains('$')) continue
-                                    val slash = n.lastIndexOf('/')
-                                    val entryPkg = if (slash >= 0) n.substring(0, slash + 1) else ""
-                                    byPkg.getOrPut(entryPkg) { mutableListOf() }.add(
-                                        n.substring(slash + 1).removeSuffix(".class"),
-                                    )
-                                }
-                                byPkg
-                            }
-                        }.getOrDefault(emptyMap())
-                    }
-                jarIndex[pkgSlash]?.map { if (pkg.isEmpty()) it else "$pkg.$it" } ?: emptyList()
-            } else {
-                jarPackageContentsCache.getOrPut("${file.absolutePath}#$pkgSlash") {
-                    if (file.isDirectory) {
-                        val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
-                        pkgDir
-                            .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                            ?.map { f ->
-                                val simpleName = f.name.removeSuffix(".class")
-                                if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                            }
-                            ?: emptyList()
-                    } else {
-                        emptyList()
-                    }
-                }
-            }
-        result.addAll(names)
+        result.addAll(classesInClasspathRoot(file, pkg))
     }
     return result
+}
+
+/**
+ * [classpathClassesForPackage] against the PROCESS classpath (`java.class.path`) — the
+ * fallback when the active loader is not a [URLClassLoader] (e.g. a Gradle worker/plugin
+ * chain). Memoized per package like the URL variant: the previous inline scans re-opened
+ * every jar on the classpath on EVERY probe (~25ms a call, thousands of probed FQNs).
+ */
+internal fun processClasspathClassesForPackage(pkg: String): List<String> =
+    classesForPackageCache.getOrPut("process:$pkg") {
+        KtoxTiming.count("processClasspathClassesForPackage(miss)") {
+            (System.getProperty("java.class.path")?.split(JFile.pathSeparator) ?: emptyList())
+                .flatMap { entry -> classesInClasspathRoot(JFile(entry), pkg) }
+        }
+    }
+
+/** Top-level (non-inner) class FQNs of [pkg] within one classpath root (jar or class dir). */
+private fun classesInClasspathRoot(
+    file: JFile,
+    pkg: String,
+): List<String> {
+    val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
+    return if (file.isFile) {
+        // ONE entries() pass per JAR ever, indexed by package. Symbol resolution probes
+        // hundreds of DISTINCT candidate packages, and the previous per-(jar, package) cache
+        // re-read the jar's whole entry list on every NEW package — jar scanning was ~20% of
+        // large-project transpile time.
+        val jarIndex =
+            jarPackageIndexCache.getOrPut(file.absolutePath) {
+                runCatching {
+                    JarFile(file).use { jar ->
+                        val byPkg = HashMap<String, MutableList<String>>()
+                        for (entry in jar.entries()) {
+                            val n = entry.name
+                            if (!n.endsWith(".class") || n.contains('$')) continue
+                            val slash = n.lastIndexOf('/')
+                            val entryPkg = if (slash >= 0) n.substring(0, slash + 1) else ""
+                            byPkg.getOrPut(entryPkg) { mutableListOf() }.add(
+                                n.substring(slash + 1).removeSuffix(".class"),
+                            )
+                        }
+                        byPkg
+                    }
+                }.getOrDefault(emptyMap())
+            }
+        jarIndex[pkgSlash]?.map { if (pkg.isEmpty()) it else "$pkg.$it" } ?: emptyList()
+    } else {
+        jarPackageContentsCache.getOrPut("${file.absolutePath}#$pkgSlash") {
+            if (file.isDirectory) {
+                val pkgDir = if (pkg.isEmpty()) file else JFile(file, pkg.replace('.', '/'))
+                pkgDir
+                    .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
+                    ?.map { f ->
+                        val simpleName = f.name.removeSuffix(".class")
+                        if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
+                    }
+                    ?: emptyList()
+            } else {
+                emptyList()
+            }
+        }
+    }
 }
 
 /**
@@ -1868,6 +1900,14 @@ fun classpathMemberCollectionElementType(
  */
 fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
     val cl = transpilerClassLoader.get() ?: return emptyList()
+    // Keyed by the file's IMPORT SIGNATURE: this runs per transpiled FILE and re-parsed
+    // jar facade @Metadata every time — O(files x packages) on a real project, a top
+    // build-time cost. Same imports → same answer for a fixed classpath.
+    val cacheKey =
+        loaderScopedKey(
+            file.importDirectives.joinToString(";") { it.importedFqName?.asString().orEmpty() + if (it.isAllUnder) ".*" else "" },
+        )
+    classpathExtensionFunctionsCache[cacheKey]?.let { return it }
     val urlClassLoader = enumerableClassLoader(cl) ?: return emptyList()
     val result = mutableListOf<Pair<String, String>>()
     val seen = mutableSetOf<Pair<String, String>>()
@@ -1923,8 +1963,13 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
             facadeExtensions(fqn.substringBeforeLast('.', ""), nameFilter = fqn.substringAfterLast('.'))
         }
     }
+    classpathExtensionFunctionsCache[cacheKey] = result
     return result
 }
+
+/** Cache for [classpathExtensionFunctions], keyed by classloader + the file's import signature. */
+private val classpathExtensionFunctionsCache: ConcurrentHashMap<String, List<Pair<String, String>>> =
+    ConcurrentHashMap()
 
 fun resolveTopLevelFunctionReturnType(
     file: org.jetbrains.kotlin.psi.KtFile,
@@ -2215,13 +2260,16 @@ fun resolveNativeName(
     }
 
     if (receiverFqn != null) {
-        resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypeFqns)?.let { return it }
+        KtoxTiming.count("rnn.classpathMember") {
+            resolveNativeNameFromClasspath(receiverFqn, name, useSiteTarget, argTypeFqns)
+        }?.let { return it }
 
         // Extension function fallback: the receiverFqn might resolve to a top-level property
         // type (a global engine object) and the `get`/`invoke` operator may be
         // defined as an extension in a *different* package (a library facade).
         // Scan *Kt classes in all packages imported by the consumer file.
         if (file != null) {
+            val extScanStarted = System.nanoTime()
             val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
             val receiverSimpleName = actualClass?.simpleName ?: receiverFqn.substringAfterLast('.')
             val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
@@ -2233,10 +2281,14 @@ fun resolveNativeName(
                     val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
                     for (ktClass in ktClasses) {
                         resolveExtensionNativeNameInKtClass(ktClass, name, receiverSimpleName, useSiteTarget)
-                            ?.let { return it }
+                            ?.let {
+                                KtoxTiming.add("rnn.extScan", System.nanoTime() - extScanStarted)
+                                return it
+                            }
                     }
                 }
             }
+            KtoxTiming.add("rnn.extScan", System.nanoTime() - extScanStarted)
         }
     } else if (file != null) {
         // Fallback for top-level functions without receiver: resolve FQN and check classpath.
@@ -2262,55 +2314,10 @@ fun resolveNativeName(
                     resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
                 }
             } else {
-                // Fallback for non-URLClassLoader: use class.path system property.
-                val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-                val urls =
-                    System
-                        .getProperty("java.class.path")
-                        ?.split(JFile.pathSeparator)
-                        ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                        ?: emptyList()
-                for (url in urls) {
-                    val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-                    val classFiles =
-                        if (root.isFile) {
-                            runCatching {
-                                JarFile(root).use { jar ->
-                                    jar
-                                        .entries()
-                                        .toList()
-                                        .filter {
-                                            it.name.startsWith(pkgSlash) &&
-                                                it.name.endsWith("Kt.class") &&
-                                                !it.name.removePrefix(pkgSlash).contains('/')
-                                        }.map { entry ->
-                                            val simpleName =
-                                                entry.name
-                                                    .removePrefix(
-                                                        pkgSlash,
-                                                    ).removeSuffix(".class")
-                                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                                        }
-                                }
-                            }.getOrDefault(emptyList())
-                        } else if (root.isDirectory) {
-                            val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                            pkgDir
-                                .listFiles { _, name -> name.endsWith("Kt.class") }
-                                ?.map { f ->
-                                    val simpleName = f.name.removeSuffix(".class")
-                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                                } ?: emptyList()
-                        } else {
-                            emptyList()
-                        }
-                    for (fullKtClassName in classFiles) {
-                        resolveNativeNameFromClasspath(
-                            fullKtClassName,
-                            member,
-                            useSiteTarget,
-                        )?.let { return it }
-                    }
+                // Fallback for non-URLClassLoader: the memoized process-classpath index.
+                val ktClasses = processClasspathClassesForPackage(pkg).filter { it.endsWith("Kt") }
+                for (fullKtClassName in ktClasses) {
+                    resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
                 }
             }
         }
@@ -2550,7 +2557,7 @@ fun resolveFqn(
 
 private fun existsOnClasspath(fqn: String): Boolean {
     existsOnClasspathCache[loaderScopedKey(fqn)]?.let { return it }
-    val result = existsOnClasspathUncached(fqn)
+    val result = KtoxTiming.count("existsOnClasspath(miss)") { existsOnClasspathUncached(fqn) }
     existsOnClasspathCache[loaderScopedKey(fqn)] = result
     return result
 }
@@ -2569,43 +2576,7 @@ private fun existsOnClasspathUncached(fqn: String): Boolean {
         if (cl is URLClassLoader) {
             classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
         } else {
-            val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-            val urls =
-                System
-                    .getProperty("java.class.path")
-                    ?.split(JFile.pathSeparator)
-                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                    ?: emptyList()
-            urls.flatMap { url ->
-                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: return@flatMap emptyList()
-                if (root.isFile) {
-                    runCatching {
-                        JarFile(root).use { jar ->
-                            jar
-                                .entries()
-                                .toList()
-                                .filter {
-                                    it.name.startsWith(pkgSlash) &&
-                                        it.name.endsWith("Kt.class") &&
-                                        !it.name.removePrefix(pkgSlash).contains('/')
-                                }.map { entry ->
-                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                    if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                                }
-                        }
-                    }.getOrDefault(emptyList())
-                } else if (root.isDirectory) {
-                    val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                    pkgDir
-                        .listFiles { _, name -> name.endsWith("Kt.class") }
-                        ?.map { f ->
-                            val simpleName = f.name.removeSuffix(".class")
-                            if (pkg.isEmpty()) simpleName else "$pkg.$simpleName"
-                        } ?: emptyList()
-                } else {
-                    emptyList()
-                }
-            }
+            processClasspathClassesForPackage(pkg).filter { it.endsWith("Kt") }
         }
 
     for (fullKtClassName in ktClasses) {

@@ -6,13 +6,12 @@ import com.isycat.ktox.js.JS
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
-import org.gradle.work.DisableCachingByDefault
 import org.gradle.workers.WorkQueue
 import java.io.File
 
-@DisableCachingByDefault(
-    because = "Transpilation depends on the Kotlin compiler environment and classpath, not just the declared inputs",
-)
+// CACHEABLE for the same reason as TranspileKotlinToLuaTask: deterministic emission,
+// so clean builds restore from the build cache.
+@org.gradle.api.tasks.CacheableTask
 abstract class TranspileKotlinToJsTask : KtoxTranspileTask() {
     override val languageType: LanguageType = LanguageType.JS
     override val outputFileExtension: String = "js"

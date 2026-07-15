@@ -43,6 +43,10 @@ data class FixtureWireEvent(
 interface SameNameNPC {
     @NativeName("RemoveSelf")
     fun removeSelf()
+
+    /** #100 fixture: STRING member colliding with a jar KClass-overload extension. */
+    @NativeName("MarkPocket")
+    fun markPocket(name: String)
 }
 
 @NativeName("CFixtureNPC")

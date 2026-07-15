@@ -313,11 +313,124 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
 }
 
 /**
+ * Per-file memo for [resolveLocalVariableType]: the walk re-runs its initializer-inference
+ * chain (classpath return types, alias hops) at ~7ms a call, and every routing/
+ * classification check re-asks for the SAME node — 22s of a 14s benchmark was this one
+ * helper. Keyed by QUERY-NODE IDENTITY + name: a lowering rewrite replaces nodes, so a
+ * stale entry can never be hit (new node = new key); the map dies with the file's PSI.
+ */
+private val LOCAL_VAR_TYPE_MEMO:
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key<
+        java.util.concurrent.ConcurrentHashMap<Pair<KtExpression, String>, java.util.Optional<String>>,
+    > =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.localVarTypeMemo")
+
+/**
  * Attempt to resolve the declared type of variable [varName] visible
  * at [context] by scanning enclosing blocks, function parameters, and class properties.
  */
 fun KtExpression.resolveLocalVariableType(varName: String): String? =
-    KtoxTiming.count("resolveLocalVariableType") { resolveLocalVariableTypeInner(varName) }
+    KtoxTiming.count("resolveLocalVariableType") {
+        val file = containingKtFile
+        val memo =
+            file.getUserData(LOCAL_VAR_TYPE_MEMO)
+                ?: java.util.concurrent.ConcurrentHashMap<Pair<KtExpression, String>, java.util.Optional<String>>()
+                    .also { file.putUserData(LOCAL_VAR_TYPE_MEMO, it) }
+        // Plain get/put (NOT computeIfAbsent): the alias-hop path recurses into this
+        // function, and CHM forbids recursive updates. The compute is idempotent, so a
+        // racing double-compute is harmless.
+        val key = this to varName
+        memo[key]?.let { return@count it.orElse(null) }
+        val computed = java.util.Optional.ofNullable(resolveLocalVariableTypeInner(varName))
+        memo[key] = computed
+        computed.orElse(null)
+    }
+
+/** Memo for [propertyInferredType], keyed by PROPERTY node identity (position-stable). */
+private val PROPERTY_TYPE_MEMO:
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key<
+        java.util.concurrent.ConcurrentHashMap<KtProperty, java.util.Optional<String>>,
+    > =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.propertyTypeMemo")
+
+/**
+ * The declared or initializer-inferred type of local [prop] — the full inference chain
+ * that used to run inline per QUERY, memoized per PROPERTY: the answer depends only on
+ * the property and what precedes IT, so every reader below it shares one compute
+ * (queries are mostly unique nodes, so query-keyed memoization missed).
+ */
+private fun KtExpression.propertyInferredType(
+    prop: KtProperty,
+    varName: String,
+): String? {
+    val file = prop.containingKtFile
+    val memo =
+        file.getUserData(PROPERTY_TYPE_MEMO)
+            ?: java.util.concurrent.ConcurrentHashMap<KtProperty, java.util.Optional<String>>()
+                .also { file.putUserData(PROPERTY_TYPE_MEMO, it) }
+    memo[prop]?.let { return it.orElse(null) }
+    val computed = java.util.Optional.ofNullable(computePropertyInferredType(prop, varName))
+    memo[prop] = computed
+    return computed.orElse(null)
+}
+
+private fun KtExpression.computePropertyInferredType(
+    prop: KtProperty,
+    varName: String,
+): String? {
+    // An explicit type annotation always wins.
+    prop.typeReference
+        ?.text
+        ?.cleanType()
+        ?.let { return it }
+    // A cast initializer `val x = expr as T` / `as? T` — the cast names the type authoritatively
+    // (e.g. `val u = entIndexToHScript(i) as? BaseNPC` → BaseNPC), so members/overloads on `x`
+    // resolve against T instead of degrading to a bare access.
+    (prop.initializer as? KtBinaryExpressionWithTypeRHS)?.let { cast ->
+        if (cast.operationReference.text in setOf("as", "as?")) {
+            cast.right
+                ?.text
+                ?.cleanType()
+                ?.let { return it }
+        }
+    }
+    // A `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` initializer names its own integer
+    // type authoritatively, regardless of the receiver's type (which the classpath step below may
+    // fail to resolve, e.g. an engine-typealias `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
+    // bitwise op without an explicit `: Int` hint.
+    integerConversionInitializerType(prop.initializer)?.let { return it }
+    // A `.toSet()` / `.toMutableSet()` initializer names its collection kind authoritatively —
+    // independent of whether the stdlib extension's return type resolves from the classpath.
+    setConversionInitializerType(prop.initializer)?.let { return it }
+    // The initializer's actual (classpath-resolved) return type must beat the constructor-name
+    // guess further down — otherwise `val x = foo()` is mistyped as a phantom type literally
+    // named `foo` (the callee), and every @NativeName member access on `x` silently degrades.
+    // Order: dot-qualified call/property, bare (receiver-less) call, elvis array, bare alias.
+    inferTypeFromDotQualifiedInitializer(prop, this)?.let { return it }
+    // Bare function-call initializer, e.g. `val x = spawnFoo()` → spawnFoo's return type.
+    inferTypeFromCallInitializer(prop, this)?.let { return it }
+    // Array-access initializer wrapped in Elvis, e.g. `val x = arr["key"] ?: throw`.
+    inferTypeFromElvisArrayAccess(prop, this)?.let { return it }
+    // Plain list-index initializer, e.g. `val spec = roster[i]` where `roster: List<Spec>` →
+    // element type `Spec`. Without this the local is untyped and a member access on it (e.g.
+    // `spec.unitName`) can't be resolved against the element type, so an unrelated same-named
+    // @NativeName accessor could hijack it.
+    inferTypeFromArrayAccessInitializer(prop)?.let { return it }
+    // Bare-name alias, e.g. `val x = y` where `y` is another local / parameter / member.
+    // (Enables value-class `.value` identity lowering and @NativeName resolution on an aliased
+    // local copied from a nullable field, e.g. `val current = item` for `item: EntityIndex?`.)
+    // The hop resolves from the PROPERTY's own position (not the query site) so the memoized
+    // answer is the same for every reader below it.
+    val aliasedInit = prop.initializer
+    val aliased = (aliasedInit as? KtNameReferenceExpression)?.getReferencedName()
+    if (aliased != null && aliased != varName) {
+        aliasedInit.resolveLocalVariableType(aliased)?.let { return it }
+    }
+    // Last resort: a constructor / collection-factory call names its type after the callee
+    // (`val x = Foo()` → Foo, `val xs = mutableListOf()` → MutableList). Only reached when the
+    // initializer's return type could not be resolved from the classpath above.
+    return resolveTypeFromProperty(prop)
+}
 
 private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String? {
     // 1. Scan enclosing blocks for local properties.
@@ -331,55 +444,7 @@ private fun KtExpression.resolveLocalVariableTypeInner(varName: String): String?
                 // The local is not in scope within its OWN initializer — the reference there
                 // reads the outer binding (member accessor / outer local), never this one.
                 if (prop.textRange.contains(textOffset)) continue
-                // An explicit type annotation always wins.
-                prop.typeReference
-                    ?.text
-                    ?.cleanType()
-                    ?.let { return it }
-                // A cast initializer `val x = expr as T` / `as? T` — the cast names the type authoritatively
-                // (e.g. `val u = entIndexToHScript(i) as? BaseNPC` → BaseNPC), so members/overloads on `x`
-                // resolve against T instead of degrading to a bare access.
-                (prop.initializer as? KtBinaryExpressionWithTypeRHS)?.let { cast ->
-                    if (cast.operationReference.text in setOf("as", "as?")) {
-                        cast.right
-                            ?.text
-                            ?.cleanType()
-                            ?.let { return it }
-                    }
-                }
-                // A `.toInt()` / `.toLong()` / `.toShort()` / `.toByte()` initializer names its own integer
-                // type authoritatively, regardless of the receiver's type (which the classpath step below may
-                // fail to resolve, e.g. an engine-typealias `Number`). Lets `val n = x.toInt(); n and MASK` lower to a
-                // bitwise op without an explicit `: Int` hint.
-                integerConversionInitializerType(prop.initializer)?.let { return it }
-                // A `.toSet()` / `.toMutableSet()` initializer names its collection kind authoritatively —
-                // independent of whether the stdlib extension's return type resolves from the classpath.
-                setConversionInitializerType(prop.initializer)?.let { return it }
-                // The initializer's actual (classpath-resolved) return type must beat the constructor-name
-                // guess further down — otherwise `val x = foo()` is mistyped as a phantom type literally
-                // named `foo` (the callee), and every @NativeName member access on `x` silently degrades.
-                // Order: dot-qualified call/property, bare (receiver-less) call, elvis array, bare alias.
-                inferTypeFromDotQualifiedInitializer(prop, this)?.let { return it }
-                // Bare function-call initializer, e.g. `val x = spawnFoo()` → spawnFoo's return type.
-                inferTypeFromCallInitializer(prop, this)?.let { return it }
-                // Array-access initializer wrapped in Elvis, e.g. `val x = arr["key"] ?: throw`.
-                inferTypeFromElvisArrayAccess(prop, this)?.let { return it }
-                // Plain list-index initializer, e.g. `val spec = roster[i]` where `roster: List<Spec>` →
-                // element type `Spec`. Without this the local is untyped and a member access on it (e.g.
-                // `spec.unitName`) can't be resolved against the element type, so an unrelated same-named
-                // @NativeName accessor could hijack it.
-                inferTypeFromArrayAccessInitializer(prop)?.let { return it }
-                // Bare-name alias, e.g. `val x = y` where `y` is another local / parameter / member.
-                // (Enables value-class `.value` identity lowering and @NativeName resolution on an aliased
-                // local copied from a nullable field, e.g. `val current = item` for `item: EntityIndex?`.)
-                val aliased = (prop.initializer as? KtNameReferenceExpression)?.getReferencedName()
-                if (aliased != null && aliased != varName) {
-                    resolveLocalVariableType(aliased)?.let { return it }
-                }
-                // Last resort: a constructor / collection-factory call names its type after the callee
-                // (`val x = Foo()` → Foo, `val xs = mutableListOf()` → MutableList). Only reached when the
-                // initializer's return type could not be resolved from the classpath above.
-                resolveTypeFromProperty(prop)?.let { return it }
+                propertyInferredType(prop, varName)?.let { return it }
             }
         } else if (current is KtFunctionLiteral) {
             // Explicitly typed lambda parameters: { hero: PlayerController -> hero.prop }
@@ -2142,6 +2207,19 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
     }
     return null
 }
+
+/**
+ * The FREE-call prefix for a CLASSPATH extension's receiver: the class-level `@NativeName`
+ * when the receiver is engine-native, the simple name when it is a value class, null for a
+ * plain receiver. The classpath analog of [extensionReceiverClasspathNative] — CORE
+ * resolves, language modules render (they route imported jar extensions through this).
+ */
+fun classpathExtensionReceiverPrefix(
+    receiverFqn: String,
+    file: KtFile,
+): String? =
+    resolveNativeNameFromClasspath(receiverFqn)
+        ?: receiverFqn.substringAfterLast('.').takeIf { isValueClassOrTypealias(receiverFqn, file) }
 
 /** Whether [name] is a `value class` declared in [file] (the classpath face is
  * [isValueClassOrTypealias]; cross-file SOURCE value classes resolve via the symbol index

@@ -1239,6 +1239,30 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 102 - bound callable references rename their native member`() {
+        // pocket2 GameMode: `ABILITIES.filter(unit::hasAbility).forEach(unit::removeAbility)` -
+        // the reference expands to `function(...) return unit:hasAbility(...) end` in Lua, so an
+        // unrenamed native member there is a nil method in-engine, exactly like an unrenamed
+        // direct call. Lowering must rewrite the reference name receiver-scoped.
+        val lua = transpileSource(
+            """
+            fun strip(u: RenamedNPC, names: List<String>) {
+                names.forEach(u::removeSelf)
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "u:RemoveSelf(...)",
+            message = "#102: a bound reference must carry the member's @NativeName:\n$lua",
+        )
+        assertFalse(
+            lua.contains("u:removeSelf"),
+            "#102: the un-renamed member is a nil method in-engine:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 98 - RANGE receivers route collection helpers like lists`() {
         // pocket2 killed its hand-rolled range()/shuffle() utils in favor of stdlib idioms:
         // `(1..7).shuffled().forEach { }` and `(0 until n).filter { }`. Expression-position
@@ -1259,6 +1283,128 @@ class PocketIssueMatrixTest {
             lua.contains(":shuffled") || lua.contains(":filter") || lua.contains(":forEach"),
             "#98: colon dispatch on a plain array is nil at runtime:\n$lua",
         )
+    }
+
+    @Test
+    fun `issue 100 - jar-face native-receiver extension functions route free, KClass overloads gate on class literals`() {
+        // ktox-dota-lib ships KClass overloads of the native modifier APIs
+        // (`hasModifier(MyModifier::class)`) — same NAME as the native string member. The
+        // jar face must (a) route plain jar extensions on native receivers to their free
+        // form, and (b) route a member-colliding name ONLY when the call passes a ::class
+        // literal — hijacking the STRING call would read `.simpleName` off a plain string.
+        val lua = transpileSource(
+            """
+            import fixture.lib.markPocket
+            import fixture.lib.pokeLib
+            import fixture.lib.removeSelf
+
+            class marker_thing
+
+            fun use(u: SameNameNPC) {
+                u.pokeLib()
+                u.removeSelf(marker_thing::class)
+                u.removeSelf()
+                u.markPocket(marker_thing::class)
+                u.markPocket("by_name")
+            }
+            """,
+        )
+        assertContains(lua, "SameNameNPC_pokeLib(u)", message = "#100: jar extension must route free:\n$lua")
+        assertContains(
+            lua,
+            "SameNameNPC_removeSelf(u, marker_thing)",
+            message = "#100: the ::class call routes to the KClass overload:\n$lua",
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, marker_thing)",
+            message = "#100: the ::class call routes to the KClass overload (same-arity pair):\n$lua",
+        )
+        // The no-::class calls keep NATIVE member dispatch WITH the member's rename — the
+        // imported KClass overload must not claim the callee (pocket2:
+        // `unit.findModifierByName("x")` emitted un-renamed lowercase once the KClass
+        // overload was imported, a nil method in-engine).
+        assertContains(
+            lua,
+            "u:RemoveSelf()",
+            message = "#100: the no-arg call keeps the RENAMED native member:\n$lua",
+        )
+        assertContains(
+            lua,
+            "u:MarkPocket(\"by_name\")",
+            message = "#100: the string call keeps the RENAMED native member:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 101 - a same-package OBJECT reference emits its require`() {
+        // pocket2 addon_game_mode: `GameMode.activate()` — GameMode is same-package (no
+        // import), and the entry emitted NO ktox_require("GameMode"), so the engine hit
+        // `attempt to index global 'GameMode' (a nil value)` at load. (It was masked for
+        // months by 22 modifier imports whose files transitively loaded it.)
+        val f1 =
+            File(tempDir, "Mode.kt").apply {
+                writeText(
+                    """
+                    package com.example
+
+                    object ModeThing {
+                        fun activate() {
+                            println("on")
+                        }
+                    }
+                    """.trimIndent(),
+                )
+            }
+        val f2 =
+            File(tempDir, "Entry.kt").apply {
+                writeText(
+                    """
+                    package com.example
+
+                    fun Activate() {
+                        ModeThing.activate()
+                    }
+                    """.trimIndent(),
+                )
+            }
+        // The real build always passes the project symbol index (the same-package require
+        // face routes through it) — mirror that.
+        val index = transpiler.buildSymbolIndex(listOf(f1, f2), listOf(tempDir))
+        val lua = transpiler.transpile(f2, symbolIndex = index, allSourceFiles = listOf(f1, f2))
+        assertContains(
+            lua,
+            "ktox_require(\"Mode\")",
+            message = "#101: the same-package object reference must emit its require:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 99 - enum ordinal reads route through the sidecar table`() {
+        // Enum entries are their wire strings at runtime (Type.FIRE == "FIRE"), so
+        // `.ordinal` cannot be a field read — it resolves through the declaration-indexed
+        // sidecar the enum emits (pocket2 TypeNumericIds: legacy panorama bundles want the
+        // TS numeric ids, which are the declaration order).
+        val lua = transpileSource(
+            """
+            enum class PocketType { NORMAL, FIRE, WATER }
+
+            fun numericId(t: PocketType): Int {
+                return t.ordinal
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "PocketType.__ktox_ordinal = { [PocketType.NORMAL] = 0, [PocketType.FIRE] = 1, [PocketType.WATER] = 2 }",
+            message = "#99: the enum must emit its ordinal sidecar:\n$lua",
+        )
+        assertContains(
+            lua,
+            "PocketType.__ktox_ordinal[t]",
+            message = "#99: the ordinal read must route through the sidecar:\n$lua",
+        )
+        assertFalse(lua.contains("t.ordinal"), "#99: a field read of .ordinal is nil at runtime:\n$lua")
     }
 
     @Test
