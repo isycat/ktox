@@ -193,13 +193,22 @@ class KotlinToLuaTranspiler(
         withTranspilerClassLoader(classpathClassLoader) {
             val allParsedList = allParsedFiles.toList()
 
-            // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
-            // batched analyzer pass: emission queries types across files, and only a
-            // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are outside
-            // the analysis set and are skipped.
-            val primeStarted = System.nanoTime()
-            com.isycat.ktox.core.KtoxAnalysis.primeAll(allParsedList)
-            com.isycat.ktox.core.KtoxTiming.log(primeStarted, "K1 prime (${allParsedList.size} files)")
+            // INCREMENTAL runs transpile a handful of changed files: the on-demand K1 path
+            // analyzes only those files' declarations (~150ms/file) — pre-priming the WHOLE
+            // module (~16s on a real project) would dwarf the build. The full prime is only
+            // worth it when a large batch amortizes it AND unlocks parallel emission (which
+            // NEEDS the read-only trace). Small batches run serially on demand.
+            val smallBatch = files.size <= SMALL_BATCH_SERIAL_LIMIT || parallelism <= 1
+
+            if (!smallBatch) {
+                // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
+                // batched analyzer pass: emission queries types across files, and only a
+                // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are
+                // outside the analysis set and are skipped.
+                val primeStarted = System.nanoTime()
+                com.isycat.ktox.core.KtoxAnalysis.primeAll(allParsedList)
+                com.isycat.ktox.core.KtoxTiming.log(primeStarted, "K1 prime (${allParsedList.size} files)")
+            }
 
             // Phase 1 — SERIAL lowering (constructor side effect).
             val lowerStarted = System.nanoTime()
@@ -220,10 +229,11 @@ class KotlinToLuaTranspiler(
                 }
             com.isycat.ktox.core.KtoxTiming.log(lowerStarted, "lowering (${files.size} files, serial)")
 
-            // Phase 2 — PARALLEL emission.
+            // Phase 2 — emission: PARALLEL only for primed large batches (an unprimed trace
+            // still takes K1 writes on demand, which is only safe single-threaded).
             val emitStarted = System.nanoTime()
             val results =
-                if (parallelism <= 1) {
+                if (smallBatch) {
                     lowered.map { (relativePath, fileTranspiler) ->
                         relativePath to transpileGuarded(relativePath) { fileTranspiler.transpileWithMapping() }
                     }
@@ -255,7 +265,7 @@ class KotlinToLuaTranspiler(
                 }
             com.isycat.ktox.core.KtoxTiming.log(
                 emitStarted,
-                "emission (${files.size} files, ${if (parallelism <= 1) "serial" else "$parallelism workers"})",
+                "emission (${files.size} files, ${if (smallBatch) "serial" else "$parallelism workers"})",
             )
             results
         }
@@ -307,6 +317,14 @@ class KotlinToLuaTranspiler(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
                 "ORIGINAL_FILE",
             )
+
+        /**
+         * Batches at or under this size skip the whole-module K1 prime and run serially:
+         * on-demand analysis of a few files costs far less than priming ~1000 declarations
+         * (~16s on a real project). Incremental gradle runs pass only the CHANGED files, so
+         * the everyday edit loop stays on this path.
+         */
+        const val SMALL_BATCH_SERIAL_LIMIT: Int = 8
 
         /**
          * Worker count for the parallel emission phase: `-Dktox.parallel=false` → 1
