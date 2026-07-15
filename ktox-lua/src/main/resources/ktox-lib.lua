@@ -389,9 +389,9 @@ function ktox_forEach(t, fn)
     for i = 1, #t do fn(t[i]) end
 end
 
--- forEachIndexed: calls fn(index, value) for each element.
+-- forEachIndexed: calls fn(index, value) for each element (KOTLIN 0-based index, #93).
 function ktox_forEachIndexed(t, fn)
-    for i = 1, #t do fn(i, t[i]) end
+    for i = 1, #t do fn(i - 1, t[i]) end
 end
 
 -- -------------------------------------------------------------------------
@@ -486,11 +486,11 @@ function ktox_map(t, fn)
     return r
 end
 
--- mapIndexed: like map but fn receives (index, value).
+-- mapIndexed: like map but fn receives (index, value) — KOTLIN 0-based index (#93).
 function ktox_mapIndexed(t, fn)
     local n = #t
     local r = {}
-    for i = 1, n do r[i] = fn(i, t[i]) end
+    for i = 1, n do r[i] = fn(i - 1, t[i]) end
     return r
 end
 
@@ -504,12 +504,12 @@ function ktox_filter(t, fn)
     return r
 end
 
--- filterIndexed: like filter but fn receives (index, value).
+-- filterIndexed: like filter but fn receives (index, value) — KOTLIN 0-based index (#93).
 function ktox_filterIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if fn(i, v) then n = n + 1; r[n] = v end
+        if fn(i - 1, v) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1154,7 +1154,7 @@ end
 function ktox_filterIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        if fn(i, t[i]) then n = n + 1; dst[n] = t[i] end
+        if fn(i - 1, t[i]) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end
@@ -1186,7 +1186,7 @@ end
 -- mapIndexedTo: like mapIndexed, appending results to dst, and returns dst.
 function ktox_mapIndexedTo(t, dst, fn)
     local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = fn(i, t[i]) end
+    for i = 1, #t do n = n + 1; dst[n] = fn(i - 1, t[i]) end
     return dst
 end
 
@@ -1204,7 +1204,7 @@ end
 function ktox_mapIndexedNotNull(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local v = fn(i, t[i])
+        local v = fn(i - 1, t[i])
         if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
@@ -1214,7 +1214,7 @@ end
 function ktox_mapIndexedNotNullTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local v = fn(i, t[i])
+        local v = fn(i - 1, t[i])
         if v ~= nil then n = n + 1; dst[n] = v end
     end
     return dst
@@ -1230,11 +1230,11 @@ function ktox_flatMapTo(t, dst, fn)
     return dst
 end
 
--- flatMapIndexed: flatMap with 1-based index argument.
+-- flatMapIndexed: flatMap with the KOTLIN 0-based index argument (#93).
 function ktox_flatMapIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local sub = fn(i, t[i])
+        local sub = fn(i - 1, t[i])
         for j = 1, #sub do n = n + 1; r[n] = sub[j] end
     end
     return r
@@ -1244,7 +1244,7 @@ end
 function ktox_flatMapIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local sub = fn(i, t[i])
+        local sub = fn(i - 1, t[i])
         for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
     end
     return dst
@@ -1254,10 +1254,10 @@ end
 -- Additional folding / scanning
 -- -------------------------------------------------------------------------
 
--- foldIndexed: fold with 1-based index passed as first lambda argument.
+-- foldIndexed: fold with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_foldIndexed(t, init, fn)
     local acc = init
-    for i = 1, #t do acc = fn(i, acc, t[i]) end
+    for i = 1, #t do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1269,12 +1269,12 @@ function ktox_reduceOrNull(t, fn)
     return acc
 end
 
--- reduceIndexed: reduce with 1-based index passed as first lambda argument.
+-- reduceIndexed: reduce with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_reduceIndexed(t, fn)
     local n = #t
     if n == 0 then error("ktox_reduceIndexed: empty collection cannot be reduced", 2) end
     local acc = t[1]
-    for i = 2, n do acc = fn(i, acc, t[i]) end
+    for i = 2, n do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1282,7 +1282,7 @@ end
 function ktox_reduceIndexedOrNull(t, fn)
     if #t == 0 then return nil end
     local acc = t[1]
-    for i = 2, #t do acc = fn(i, acc, t[i]) end
+    for i = 2, #t do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1294,11 +1294,11 @@ function ktox_runningFold(t, init, fn)
     return r
 end
 
--- runningFoldIndexed: runningFold with 1-based index passed as first lambda argument.
+-- runningFoldIndexed: runningFold with the KOTLIN 0-based index passed first (#93).
 function ktox_runningFoldIndexed(t, init, fn)
     local r = {init}
     local acc = init
-    for i = 1, #t do acc = fn(i, acc, t[i]); r[i + 1] = acc end
+    for i = 1, #t do acc = fn(i - 1, acc, t[i]); r[i + 1] = acc end
     return r
 end
 

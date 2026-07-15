@@ -1252,6 +1252,31 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 93 - Indexed helpers pass the KOTLIN 0-based index to the lambda`() {
+        // pocket2 sendInTheClones: `units.mapIndexed { i, u -> clone(u, locations[i]) }` —
+        // ktox_mapIndexed passed the LUA 1-based i while the emitted read `locations[(i)+1]`
+        // converts the KOTLIN 0-based contract: every clone landed one slot over and the
+        // last indexed past the list ("2nd unit's pokeball in an invalid bench slot").
+        // ktox_withIndex already used `i - 1` — the lambda-taking helpers must match.
+        val lib =
+            checkNotNull(javaClass.classLoader.getResourceAsStream("ktox-lib.lua")) { "ktox-lib.lua resource" }
+                .bufferedReader()
+                .readText()
+        for (helper in listOf(
+            "ktox_forEachIndexed", "ktox_mapIndexed", "ktox_filterIndexed", "ktox_filterIndexedTo",
+            "ktox_mapIndexedTo", "ktox_mapIndexedNotNull", "ktox_mapIndexedNotNullTo",
+            "ktox_flatMapIndexed", "ktox_flatMapIndexedTo", "ktox_foldIndexed",
+            "ktox_reduceIndexed", "ktox_reduceIndexedOrNull", "ktox_runningFoldIndexed",
+        )) {
+            val body = lib.substringAfter("function $helper(").substringBefore("\nend")
+            assertTrue(
+                body.contains("fn(i - 1"),
+                "#93: $helper must pass the KOTLIN 0-based index (fn(i - 1, …)):\n$body",
+            )
+        }
+    }
+
+    @Test
     fun `issue 92 - extension members on a VALUE-CLASS receiver emit as free functions`() {
         // pocket2 wants `val PlayerID.pocketPlayer` / `EntityIndex.toEntity` sugar. A value
         // class is IDENTITY at runtime (a raw number/string) — no class table can ever carry
