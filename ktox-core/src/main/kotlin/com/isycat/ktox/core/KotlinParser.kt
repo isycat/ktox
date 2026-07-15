@@ -212,8 +212,12 @@ open class KotlinParser(
     private val analysisProvider: (org.jetbrains.kotlin.psi.KtElement) -> BindingContext? =
         { element -> bindingContextFor(element) }
 
+    // Same strong-reference pattern for the batch-prime face (KtoxAnalysis.primeAll).
+    private val batchPrimer: (Collection<KtFile>) -> Unit = { files -> primeAllDeclarations(files) }
+
     init {
         KtoxAnalysis.registerProvider(env.project, analysisProvider)
+        KtoxAnalysis.registerBatchPrimer(env.project, batchPrimer)
     }
 
     /**
@@ -253,6 +257,51 @@ open class KotlinParser(
             KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
         }
         return session.trace.bindingContext
+    }
+
+    /**
+     * Analyze EVERY not-yet-analyzed top-level declaration of [files] in ONE analyzer pass.
+     * The per-declaration on-demand path ([bindingContextFor]) pays the full
+     * LazyTopDownAnalyzer machinery per call — ~12ms of overhead per declaration on a real
+     * project, dwarfing the actual body resolution. Batch pre-priming turns 1000+ tiny
+     * analyzer invocations into one. Files outside the analysis set (@file:KtoxDataFile)
+     * are skipped; a failing batch degrades to the per-declaration path so one broken
+     * declaration doesn't lose the rest.
+     */
+    @Synchronized
+    fun primeAllDeclarations(files: Collection<KtFile>) {
+        val session = ensureAnalysisSession() ?: return
+        val declarations =
+            files
+                .filter { file -> synchronized(analysisFiles) { analysisFiles.containsKey(file.name) } }
+                .flatMap { it.declarations }
+                .filter { session.analyzedDeclarations.add(it) }
+        if (declarations.isEmpty()) return
+        val started = System.nanoTime()
+        try {
+            session.analyzer.analyzeDeclarations(
+                org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
+                declarations,
+            )
+        } catch (e: Throwable) {
+            System.err.println(
+                "[ktox] Warning: batched K1 analysis failed (${e.message}); retrying per declaration",
+            )
+            declarations.forEach { declaration ->
+                try {
+                    session.analyzer.analyzeDeclarations(
+                        org.jetbrains.kotlin.resolve.TopDownAnalysisMode.TopLevelDeclarations,
+                        listOf(declaration),
+                    )
+                } catch (e2: Throwable) {
+                    System.err.println(
+                        "[ktox] Warning: K1 analysis of '${(declaration as? KtNamedDeclaration)?.name}' " +
+                            "failed (${e2.message}); its types fall back to heuristics",
+                    )
+                }
+            }
+        }
+        KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
     }
 
     @Synchronized

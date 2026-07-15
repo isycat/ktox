@@ -1239,6 +1239,29 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 98 - RANGE receivers route collection helpers like lists`() {
+        // pocket2 killed its hand-rolled range()/shuffle() utils in favor of stdlib idioms:
+        // `(1..7).shuffled().forEach { }` and `(0 until n).filter { }`. Expression-position
+        // ranges emit plain integer arrays (ktox_range/ktox_rangeUntil), so collection
+        // helpers must route on them exactly like on lists — a colon `:shuffled()` on a
+        // plain array is a nil method at runtime.
+        val lua = transpileSource(
+            """
+            fun pick(n: Int): List<Int> {
+                (1..7).shuffled().forEach { i -> println(i) }
+                return (0 until n).filter { it > 2 }
+            }
+            """,
+        )
+        assertContains(lua, "ktox_shuffled((ktox_range(1, 7)))", message = "#98: shuffled must route on a range:\n$lua")
+        assertContains(lua, "ktox_filter((ktox_rangeUntil(0, n))", message = "#98: filter must route on a range:\n$lua")
+        assertFalse(
+            lua.contains(":shuffled") || lua.contains(":filter") || lua.contains(":forEach"),
+            "#98: colon dispatch on a plain array is nil at runtime:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 96 - takeUnless routes to the ktox helper like takeIf`() {
         // GameMode evolution gate: `unit.unitName.takeUnless { it == "" }` emitted a raw
         // `:takeUnless(...)` method call on a STRING — nil-method error inside the

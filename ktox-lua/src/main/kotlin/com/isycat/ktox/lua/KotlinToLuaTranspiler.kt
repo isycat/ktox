@@ -193,13 +193,12 @@ class KotlinToLuaTranspiler(
         withTranspilerClassLoader(classpathClassLoader) {
             val allParsedList = allParsedFiles.toList()
 
-            // Pre-resolve EVERY parsed declaration (resolution sources included): emission
-            // queries types across files, and only a fully-primed trace is read-only.
-            // Data files (@file:KtoxDataFile) are outside the analysis set and no-op.
+            // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
+            // batched analyzer pass: emission queries types across files, and only a
+            // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are outside
+            // the analysis set and are skipped.
             val primeStarted = System.nanoTime()
-            allParsedList.forEach { parsed ->
-                parsed.declarations.forEach { com.isycat.ktox.core.KtoxAnalysis.prime(it) }
-            }
+            com.isycat.ktox.core.KtoxAnalysis.primeAll(allParsedList)
             com.isycat.ktox.core.KtoxTiming.log(primeStarted, "K1 prime (${allParsedList.size} files)")
 
             // Phase 1 — SERIAL lowering (constructor side effect).

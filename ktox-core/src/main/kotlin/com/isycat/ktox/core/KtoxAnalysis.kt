@@ -61,6 +61,35 @@ object KtoxAnalysis {
         providers[element.project]?.get()?.invoke(element)
     }
 
+    private val batchPrimers: MutableMap<Project, java.lang.ref.WeakReference<(Collection<org.jetbrains.kotlin.psi.KtFile>) -> Unit>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /** Registered by the parser alongside its provider — see [KotlinParser.primeAllDeclarations]. */
+    fun registerBatchPrimer(
+        project: Project,
+        primer: (Collection<org.jetbrains.kotlin.psi.KtFile>) -> Unit,
+    ) {
+        batchPrimers[project] = java.lang.ref.WeakReference(primer)
+    }
+
+    /**
+     * Force the analysis of EVERY top-level declaration of [files] in one batched analyzer
+     * pass on the parser that owns them (files parse under one [KotlinParser]'s project; a
+     * different transpiler instance can still prime them through this registry). The
+     * per-declaration on-demand path pays full analyzer machinery per call — batching a
+     * real project's 1000+ declarations is the difference between ~14s and one pass.
+     */
+    fun primeAll(files: Collection<org.jetbrains.kotlin.psi.KtFile>) {
+        files.groupBy { it.project }.forEach { (project, group) ->
+            val batch = batchPrimers[project]?.get()
+            if (batch != null) {
+                batch(group)
+            } else {
+                group.forEach { file -> file.declarations.forEach { prime(it) } }
+            }
+        }
+    }
+
     /** The analysis context owning [expr]'s tree, or null when its parser never registered. */
     fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke(expr)
 

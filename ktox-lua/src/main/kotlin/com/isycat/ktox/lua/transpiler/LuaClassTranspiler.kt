@@ -576,6 +576,19 @@ object LuaClassTranspiler : KtClassTranspiler {
 
             writer.line("$name.$kotlinName = $value")
         }
+
+        // `.ordinal` sidecar: entry values are their wire strings (identity at runtime),
+        // so the declaration index lives in a value-keyed table — `x.ordinal` reads emit
+        // `$name.__ktox_ordinal[x]` (LuaExpressionTranspiler routes on the receiver's
+        // resolved enum type).
+        val ordinalPairs =
+            enum.body?.enumEntries?.mapIndexedNotNull { index, entry ->
+                val kotlinName = entry.name ?: return@mapIndexedNotNull null
+                "[$name.$kotlinName] = $index"
+            } ?: emptyList()
+        if (ordinalPairs.isNotEmpty()) {
+            writer.line("$name.__ktox_ordinal = { ${ordinalPairs.joinToString(", ")} }")
+        }
         writer.line()
     }
 
