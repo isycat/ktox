@@ -23,6 +23,21 @@ interface ModifierFixture {
     val parent: BaseNPC
 }
 
+@JvmInline
+value class FixtureWireID(val value: Int)
+
+/**
+ * pocket2 shared-event shape (#94): the event class is compiled on the transpiler classpath
+ * (pocket2's :shared jar) AND present as source. The bare property-level `@NativeName` on a
+ * VALUE-CLASS-typed ctor val compiles to a synthetic carrier `getPlayerId-<hash>${'$'}annotations()`
+ * whose mangled name collides with the accessor-detection prefix match.
+ */
+data class FixtureWireEvent(
+    val index: Int,
+    @NativeName("PlayerID")
+    val playerId: FixtureWireID = FixtureWireID(-1),
+)
+
 @NativeName("CFixtureNPC")
 interface RenamedNPC {
     @get:NativeName("GetUnitName")

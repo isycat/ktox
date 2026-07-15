@@ -1490,7 +1490,13 @@ fun classpathPropertyHasAccessorNativeName(
         }
     return try {
         clazz.methods.any { m ->
-            accessorNames.any { m.name == it || m.name.startsWith("$it-") } && m.nativeName() != null
+            // The `-HASH` prefix match covers value-class mangling, but a VALUE-CLASS-typed
+            // bare rename's synthetic carrier is ALSO named `get<Name>-HASH$annotations` —
+            // and the carrier holding @NativeName is exactly the bare-rename (FIELD) marker,
+            // never an accessor (#94).
+            !m.name.contains("\$annotations") &&
+                accessorNames.any { m.name == it || m.name.startsWith("$it-") } &&
+                m.nativeName() != null
         }
     } catch (_: Throwable) {
         true

@@ -1252,6 +1252,93 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 94 - a bare NativeName on a cross-file ctor val renames the FIELD, not an accessor`() {
+        // pocket2 shared event classes: `@NativeName("PlayerID") val playerId: PlayerID = …`
+        // models the ENGINE-INJECTED wire key. The value arrives as a plain table field —
+        // reads must emit `data.PlayerID` (field rename); an accessor call
+        // (`data:PlayerID()`) indexes a function that never exists on a wire table.
+        val lua = transpileTwo(
+            "Events.kt" to
+                """
+                @JvmInline
+                value class PlayerID(val value: Int)
+
+                data class PurchaseRequest(
+                    val index: Int,
+                    @NativeName("PlayerID")
+                    val playerId: PlayerID = PlayerID(-1),
+                )
+                """,
+            "Test.kt" to
+                """
+                class EventKey<T>
+
+                val PURCHASE: EventKey<PurchaseRequest> = EventKey()
+
+                fun <T> listenTo(key: EventKey<T>, cb: (Int, T) -> Unit) {
+                }
+
+                fun handle(data: PurchaseRequest): Int {
+                    return data.playerId.value + data.index
+                }
+
+                fun wire() {
+                    listenTo(PURCHASE) { _, data ->
+                        println(data.playerId.value)
+                    }
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "data.PlayerID",
+            message = "#94: the bare rename must read the wire FIELD:\n$lua",
+        )
+        assertFalse(
+            lua.contains("data:PlayerID()") || lua.contains("data.PlayerID()"),
+            "#94: an accessor call can never resolve on a wire table (found the LAMBDA-typed " +
+                "read misclassified as an accessor):\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 94 - the bare rename stays a FIELD when the event class is ALSO compiled on the classpath`() {
+        // pocket2's REAL face: :shared events are in resolutionSources AND compiled on the
+        // transpiler classpath. The compiled class carries the bare @NativeName only on the
+        // synthetic `getPlayerId-<hash>${'$'}annotations()` carrier (mangled because the property
+        // type is a VALUE CLASS) — the accessor-detection prefix match `get<Name>-…` swallowed
+        // the carrier and reclassified the field rename as an accessor CALL (`data:PlayerID()`).
+        val lua = transpileTwo(
+            "Events.kt" to
+                """
+                @JvmInline
+                value class FixtureWireID(val value: Int)
+
+                data class FixtureWireEvent(
+                    val index: Int,
+                    @NativeName("PlayerID")
+                    val playerId: FixtureWireID = FixtureWireID(-1),
+                )
+                """,
+            "Test.kt" to
+                """
+                fun handle(data: FixtureWireEvent): Int {
+                    return data.playerId.value + data.index
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "data.PlayerID",
+            message = "#94(classpath): the bare rename must read the wire FIELD:\n$lua",
+        )
+        assertFalse(
+            lua.contains("data:PlayerID()") || lua.contains("data.PlayerID()"),
+            "#94(classpath): the compiled carrier method reclassified the rename as an accessor:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 93 - Indexed helpers pass the KOTLIN 0-based index to the lambda`() {
         // pocket2 sendInTheClones: `units.mapIndexed { i, u -> clone(u, locations[i]) }` —
         // ktox_mapIndexed passed the LUA 1-based i while the emitted read `locations[(i)+1]`
