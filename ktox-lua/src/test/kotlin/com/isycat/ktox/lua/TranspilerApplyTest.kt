@@ -72,7 +72,7 @@ class TranspilerApplyTest {
             """
             function test(c)
                 return ktox_apply(c, function(self)
-                    count = 0
+                    self.count = 0
                 end)
             end
             """.trimIndent(),

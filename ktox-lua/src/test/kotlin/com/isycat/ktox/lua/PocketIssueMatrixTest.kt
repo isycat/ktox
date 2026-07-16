@@ -14,6 +14,8 @@ import kotlin.test.assertTrue
  * fix status needed CONFIRMING before the consumer workaround is unwound. Each test is the
  * minimal repro from the issue write-up.
  */
+private const val NL = "\n"
+
 class PocketIssueMatrixTest {
     private lateinit var transpiler: KotlinToLuaTranspiler
     private lateinit var tempDir: File
@@ -1235,6 +1237,38 @@ class PocketIssueMatrixTest {
         assertFalse(
             lua.contains("FixtureIdx_entity(FixtureIdx_entity(r))") || lua.contains("FixtureIdx_entity(r)"),
             "#95(shadow): the member field was hijacked by the same-named extension:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 104 - bare member accesses inside apply target the scope receiver`() {
+        // pocket2 GameMode: `unit.addAbility(name).apply { abilityIndex = slot - 1; level = 1 }`
+        // emitted BARE GLOBAL writes (`abilityIndex = slot - 1` on _G) - implicit-this member
+        // accesses inside a receiver-binding scope lambda must resolve against the SCOPE
+        // receiver's type: writes through the @NativeName setter, reads through the getter.
+        val lua = transpileSource(
+            """
+            fun tune(m: ModifierFixture) {
+                m.parent.apply {
+                    health = 7
+                    health = health + 1
+                }
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "self:SetHealth(7)",
+            message = "#104: the bare write must route through the receiver's renamed setter:" + NL + lua,
+        )
+        assertContains(
+            lua,
+            "self:GetHealth()",
+            message = "#104: the bare read must route through the receiver's renamed getter:" + NL + lua,
+        )
+        assertFalse(
+            Regex("""^\s*health\s*=""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#104: a bare assignment writes a GLOBAL, silently:" + NL + lua,
         )
     }
 

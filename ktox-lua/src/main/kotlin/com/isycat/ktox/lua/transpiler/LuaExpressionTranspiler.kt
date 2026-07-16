@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
@@ -1532,7 +1533,12 @@ class LuaExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String = implicitReceiver
+    ): String =
+        // A RECEIVER-BINDING scope lambda rebinds `this` to its own receiver: every lua
+        // shape (`ktox_apply`/`ktox_safe_call`/inline run/with) binds it as the `self`
+        // param — the enclosing-object table name would target the WRONG object (#104:
+        // `abilityIndex = slot - 1` inside apply emitted `GameMode.SetAbilityIndex`).
+        if (e.rebindingScopeCall() != null) "self" else implicitReceiver
 
     /**
      * Transpiles a parenthesized expression.

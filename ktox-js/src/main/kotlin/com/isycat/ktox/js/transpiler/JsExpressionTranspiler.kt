@@ -1,6 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.KtArgumentReorderer
@@ -869,7 +870,11 @@ class JsExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String = receiverAlias ?: "this"
+    ): String =
+        // `x.apply { }` rebinds `this` to the IIFE's `self` binding (#104). The js
+        // receiver-`run`/`with` emissions do not bind a receiver at all (pre-existing
+        // gap) — `this` keeps its enclosing meaning there.
+        if (e.rebindingScopeCall()?.first == "apply") "self" else (receiverAlias ?: "this")
 
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,

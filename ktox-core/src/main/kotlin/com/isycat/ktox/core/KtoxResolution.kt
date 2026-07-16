@@ -587,6 +587,12 @@ class KtoxResolution(
                 // (`recordedBoards[randomInt(...)]` read lua index 0 — nil).
                 KtoxTiming.count("grf.crossFileCollection") { indexedCrossFileCollectionValueType(ref) }
             } ?: (receiver as? KtThisExpression)?.let {
+                // `this` inside a RECEIVER-BINDING scope lambda (`x.apply { … }`) is the
+                // SCOPE receiver, not the enclosing class — the oracle answers this for
+                // pristine nodes, but the lowering's SYNTHESIZED `this.<name>` nodes
+                // (#104: qualified bare member writes) only reach the heuristics.
+                scopeFunctionReceiverFqnAt(receiver, ownerClass)
+            } ?: (receiver as? KtThisExpression)?.let {
                 ownerClass?.name
             } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
                 // A bare reference to a TOP-LEVEL property (possibly in ANOTHER file): its declared/
@@ -624,6 +630,62 @@ class KtoxResolution(
     /** Diagnostic face of [isNarrowedTypeName] for guard messages. */
     fun narrowedTypeNameOf(expr: KtExpression?): String? =
         (expr as? KtNameReferenceExpression)?.let { isNarrowedTypeName(it) }
+
+    /**
+     * The FQN of the implicit `this` at [element], when the nearest RECEIVER-BINDING scope
+     * lambda rebinds it: `x.apply { <element> }` / `x.run { … }` type `this` as x's type,
+     * `with(x) { … }` as the argument's. It-binding scope functions (`let`/`also`/…) and
+     * plain lambdas pass `this` through — the walk continues past them. Stops (null) at a
+     * named function: `this` is then the member/extension receiver the existing fallbacks
+     * own. Only calls the lowering CLASSIFIED as scope functions count (a user `apply`
+     * member that claims the name never rebinds).
+     */
+    fun scopeFunctionReceiverFqnAt(
+        element: org.jetbrains.kotlin.psi.KtElement,
+        ownerClass: KtClassOrObject?,
+    ): String? {
+        val (scopeName, call) = element.rebindingScopeCall() ?: return null
+        return when (scopeName) {
+            "with" ->
+                call.valueArguments
+                    .firstOrNull()
+                    ?.getArgumentExpression()
+                    ?.let { getReceiverFqn(it, ownerClass) }
+            else ->
+                (call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
+                    ?.receiverExpression
+                    ?.let { getReceiverFqn(it, ownerClass) }
+        }
+    }
+
+    /**
+     * True when the type named by [receiverFqn] declares a member PROPERTY (or property
+     * accessors) named [name] — source supertype chain first, then the compiled class (or
+     * a source type's classpath supertype root) by accessor-shape reflection. The
+     * membership gate for qualifying bare member references inside scope lambdas (#104):
+     * a bare name that is NOT a receiver member must stay bare (top-level vals, globals).
+     */
+    fun receiverTypeDeclaresProperty(
+        receiverFqn: String,
+        name: String,
+    ): Boolean {
+        if (resolveMemberPropertyTypeDeep(receiverFqn, name) != null) return true
+        val normalized = receiverFqn.substringBefore('<').trimEnd('?')
+        val cls =
+            forNameOrPropertyType(normalized)
+                ?: classpathSupertypeRoot(normalized)?.let { forNameOrPropertyType(it) }
+                ?: return false
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        return cls.methods.any { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                (
+                    m.name == "get$cap" || m.name == "set$cap" || m.name == "is$cap" ||
+                        // Value-class-typed accessors compile to mangled names (`setX-hash`).
+                        m.name.startsWith("get$cap-") || m.name.startsWith("set$cap-")
+                )
+        } ||
+            runCatching { cls.getField(name) }.isSuccess
+    }
 
     /**
      * The VALUE type a local gets from indexing a CROSS-FILE top-level collection:

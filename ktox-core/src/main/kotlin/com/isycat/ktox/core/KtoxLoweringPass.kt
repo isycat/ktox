@@ -439,13 +439,35 @@ class KtoxLoweringPass(
      * assignments on a SAFE receiver, mixed accessor forms and cpp's generated-setter routing stay on
      * the emission hooks for now).
      */
+    /**
+     * Bare `name = rhs` (or `name OP= rhs`) inside a RECEIVER-BINDING scope lambda
+     * (`x.apply { … }` / `x.run { … }` / `with(x) { … }`): when `name` is a member
+     * property of the scope receiver's TYPE and not a local binding, the LHS is
+     * qualified to `this.name` in place so the ordinary qualified setter machinery
+     * (accessor rename, SetX-call synthesis) takes over. Without this, the bare
+     * assignment emitted a GLOBAL write (#104: `abilityIndex = slot - 1` inside
+     * `unit.addAbility(...).apply {}` wrote `_G.abilityIndex` and left the ability
+     * untouched — silently). Returns the new qualified LHS, or null when not applicable.
+     */
+    private fun qualifyBareScopeMemberWrite(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ): KtQualifiedExpression? {
+        val ref = bin.left as? KtNameReferenceExpression ?: return null
+        val name = ref.getReferencedName()
+        if (ref.isLocalVariableName(name)) return null
+        val receiverFqn = resolution.scopeFunctionReceiverFqnAt(ref, owner) ?: return null
+        if (!resolution.receiverTypeDeclaresProperty(receiverFqn, name)) return null
+        return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+    }
+
     private fun rewriteSetterAssignment(
         bin: KtBinaryExpression,
         owner: KtClassOrObject?,
     ): PsiElement? {
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
-        val lhs = bin.left as? KtQualifiedExpression ?: return null
+        val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareScopeMemberWrite(bin, owner) ?: return null
         val safe = lhs is KtSafeQualifiedExpression
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
@@ -889,7 +911,6 @@ class KtoxLoweringPass(
         ref: KtNameReferenceExpression,
         owner: KtClassOrObject?,
     ): PsiElement? {
-        if (owner == null) return null
         val parent = ref.parent
         // Only a truly BARE reference: not a qualified selector, not a callee, not a named
         // argument, not a declaration name. (A qualified RECEIVER position is fine.)
@@ -897,8 +918,28 @@ class KtoxLoweringPass(
         if (parent is KtCallExpression && parent.calleeExpression === ref) return null
         if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return null
         if (parent is org.jetbrains.kotlin.psi.KtImportDirective) return null
+        // An ASSIGNMENT TARGET is a write, owned by the setter path
+        // ([qualifyBareScopeMemberWrite] inside rewriteSetterAssignment).
+        if (parent is KtBinaryExpression && parent.left === ref &&
+            (
+                parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ ||
+                    COMPOUND_OPS.containsKey(parent.operationToken)
+            )
+        ) {
+            return null
+        }
         val name = ref.getReferencedName()
         if (ref.isLocalVariableName(name)) return null
+        // A bare READ of the SCOPE receiver's member (`health` inside `x.apply { … }`)
+        // reads the receiver's property under Kotlin's innermost-receiver rule, never a
+        // global — qualify to `this.name` and let the qualified read machinery convert
+        // accessors (#104's read half).
+        resolution.scopeFunctionReceiverFqnAt(ref, owner)?.let { receiverFqn ->
+            if (resolution.receiverTypeDeclaresProperty(receiverFqn, name)) {
+                return ref.replace(factory.createExpression("this.$name"))
+            }
+        }
+        if (owner == null) return null
         // The owner chain (across files) must declare the name as a custom-GETTER property.
         var cls: KtClassOrObject? = owner
         val seen = mutableSetOf<String>()

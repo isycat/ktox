@@ -346,6 +346,47 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? =
         computed.orElse(null)
     }
 
+/**
+ * The RECEIVER-BINDING scope-function call (`x.apply { }` / `x.run { }` / `with(x) { }`)
+ * whose lambda REBINDS the implicit `this` at this element, as (scope name, call) — or
+ * null when `this` is the member/extension receiver (named-function boundary) or only
+ * it-binding lambdas enclose it (those pass `this` through). Purely structural + the
+ * lowering's SCOPE_FUNCTION stamp — never resolves names, so emitters may use it.
+ */
+fun org.jetbrains.kotlin.psi.KtElement.rebindingScopeCall(): Pair<String, org.jetbrains.kotlin.psi.KtCallExpression>? {
+    var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (cur != null) {
+        if (cur is org.jetbrains.kotlin.psi.KtNamedFunction) return null
+        if (cur is org.jetbrains.kotlin.psi.KtFunctionLiteral) {
+            val lambdaExpr = cur.parent as? org.jetbrains.kotlin.psi.KtLambdaExpression
+            val call =
+                when (val lambdaParent = lambdaExpr?.parent) {
+                    is org.jetbrains.kotlin.psi.KtLambdaArgument ->
+                        lambdaParent.parent as? org.jetbrains.kotlin.psi.KtCallExpression
+                    is org.jetbrains.kotlin.psi.KtValueArgument ->
+                        lambdaParent.parent?.parent as? org.jetbrains.kotlin.psi.KtCallExpression
+                    else -> null
+                }
+            when (val scopeName = call?.getUserData(KtoxLoweringPass.SCOPE_FUNCTION)) {
+                "apply", "run" -> {
+                    // Only the QUALIFIED forms bind a receiver (bare `run { }` is a block).
+                    val qualified = call.parent as? org.jetbrains.kotlin.psi.KtQualifiedExpression
+                    if (qualified != null && qualified.selectorExpression === call) return scopeName to call
+                }
+                "with" -> {
+                    val receiverArg = call.valueArguments.firstOrNull()?.getArgumentExpression()
+                    if (receiverArg != null && receiverArg !is org.jetbrains.kotlin.psi.KtLambdaExpression) {
+                        return scopeName to call
+                    }
+                }
+            }
+            // It-binding scope call or plain lambda: `this` passes through — keep walking.
+        }
+        cur = cur.parent
+    }
+    return null
+}
+
 /** Memo for [propertyInferredType], keyed by PROPERTY node identity (position-stable). */
 private val PROPERTY_TYPE_MEMO:
     org.jetbrains.kotlin.com.intellij.openapi.util.Key<
