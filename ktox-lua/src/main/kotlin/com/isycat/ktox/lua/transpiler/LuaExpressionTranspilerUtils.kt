@@ -352,3 +352,10 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
     onFinalVar(finalVar)
     writer.endBlock()
 }
+
+/**
+ * A Kotlin parameter named `self` collides with Lua's implicit method receiver inside
+ * `:new()` (the emitted instance local) and method bodies — emitted locals mangle to
+ * `self_` (#106). Field names are untouched (`self.self = self_` stays a `self` field).
+ */
+internal fun luaSafeLocalName(name: String): String = if (name == "self") "self_" else name

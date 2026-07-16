@@ -1241,6 +1241,39 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 106 - a local named self is renamed away from the lua receiver`() {
+        // pocket2 GenericAbilityExecution: `val self = effect.self; processEffect(self, ...)`
+        // emitted `local self = effect.self; self:processEffect(self, ...)` - the local
+        // SHADOWED the method receiver and the intra-class call dispatched on the effect
+        // table (nil method in-engine). Kotlin has no implicit `self`, so locals/params
+        // named `self` rename to `self_` (members named `self` keep their name).
+        val lua = transpileSource(
+            """
+            class Payload(val self: String?)
+            class Runner {
+                fun go(payload: Payload) {
+                    val self = payload.self
+                    if (self != null) {
+                        use(self)
+                    }
+                }
+                fun use(s: String) {
+                    println(s)
+                }
+            }
+            """,
+        )
+        assertContains(lua, "local self_ = payload.self", message = "#106 declaration:" + NL + lua)
+        assertContains(lua, "self:use(self_)", message = "#106 intra-class call keeps the receiver:" + NL + lua)
+        assertFalse(
+            // The instance local `local self = setmetatable(...)` is the receiver itself;
+            // any OTHER `local self =` is a user binding shadowing it.
+            Regex("""local self = (?!setmetatable)""").containsMatchIn(lua),
+            "#106: a local named self shadows the lua receiver:" + NL + lua,
+        )
+    }
+
+    @Test
     fun `issue 104 - bare member accesses inside apply target the scope receiver`() {
         // pocket2 GameMode: `unit.addAbility(name).apply { abilityIndex = slot - 1; level = 1 }`
         // emitted BARE GLOBAL writes (`abilityIndex = slot - 1` on _G) - implicit-this member

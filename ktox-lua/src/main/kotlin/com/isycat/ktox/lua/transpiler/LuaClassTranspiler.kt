@@ -122,7 +122,10 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Constructor — emitted as ClassName:new(...)
         val ctor = cls.primaryConstructor
         val ctorParams = ctor?.valueParameters ?: emptyList()
-        val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
+        // A ctor param named `self` must not collide with the emitted instance local
+        // (`local self = setmetatable(...)`) — pocket2 #106: `self.self = self` stored the
+        // INSTANCE in the field.
+        val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
 
         writer.beginBlock("function $name:new($paramNames)")
         // Default-value expressions and super-call arguments run BEFORE `self` exists, so sibling
@@ -609,10 +612,11 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        val rhs = luaSafeLocalName(paramName)
         if (access.isFunctionCall) {
-            writer.line("self:${access.name}($paramName)")
+            writer.line("self:${access.name}($rhs)")
         } else {
-            writer.line("self.${access.name} = $paramName")
+            writer.line("self.${access.name} = $rhs")
         }
     }
 }

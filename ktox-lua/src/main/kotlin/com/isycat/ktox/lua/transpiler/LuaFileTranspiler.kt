@@ -604,11 +604,11 @@ class LuaFileTranspiler(
         for (param in params) {
             if (param.isVarArg) {
                 if (!emitVarargLocals) continue
-                val name = param.name ?: continue
+                val name = luaSafeLocalName(param.name ?: continue)
                 lines.add("local $name = {...}")
             } else {
                 val default = param.defaultValue ?: continue
-                val name = param.name ?: continue
+                val name = luaSafeLocalName(param.name ?: continue)
                 val defaultExpr = context.expression(default)
                 lines.add("if $name == nil then $name = $defaultExpr end")
             }

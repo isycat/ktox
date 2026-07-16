@@ -321,6 +321,9 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             KtoxAnalysis.prime(declaration)
         }
+        // A Kotlin local/param literally named `self` shadows Lua's method receiver
+        // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
+        renameSelfCollisions(file)
         lowerChildren(file, owner = null)
         file.putUserData(LOWERED, true)
     }
@@ -407,6 +410,38 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.rewriteCallableReference") { rewriteCallableReference(node, owner) }
         }
         return effective
+    }
+
+    /**
+     * A Kotlin LOCAL (or function/lambda parameter) literally named `self` SHADOWS Lua's
+     * implicit method receiver: `val self = effect.self; processEffect(self, ...)` emitted
+     * `local self = effect.self; self:processEffect(self, ...)` - the intra-class call
+     * dispatched on the EFFECT table, nil method in-engine (#106, pocket2
+     * GenericAbilityExecution). Kotlin has no implicit `self`, so every bare `self` is a
+     * USER binding - locals/params rename to `self_`, and bare references that resolve to
+     * a local follow. Members named `self` keep their name (their accesses are qualified).
+     */
+    private fun renameSelfCollisions(file: KtFile) {
+        // REFERENCES first: their local-resolution check needs the declarations still
+        // named `self`; then the declarations themselves.
+        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+            .findChildrenOfType(file, KtNameReferenceExpression::class.java)
+            .filter { ref ->
+                ref.getReferencedName() == "self" &&
+                    (ref.parent as? KtQualifiedExpression)?.selectorExpression !== ref &&
+                    ref.parent !is org.jetbrains.kotlin.psi.KtValueArgumentName &&
+                    ref.parent !is org.jetbrains.kotlin.psi.KtImportDirective &&
+                    ref.isLocalVariableName("self")
+            }.forEach { it.replace(factory.createSimpleName("self_")) }
+        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtNamedDeclaration::class.java)
+            .filter { decl ->
+                decl.name == "self" &&
+                    (
+                        (decl is KtProperty && decl.isLocal) ||
+                            (decl is org.jetbrains.kotlin.psi.KtParameter && !decl.hasValOrVar())
+                    )
+            }.forEach { it.nameIdentifier?.replace(factory.createNameIdentifier("self_")) }
     }
 
     /**
