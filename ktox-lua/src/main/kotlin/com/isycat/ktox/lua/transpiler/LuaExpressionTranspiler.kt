@@ -533,6 +533,12 @@ class LuaExpressionTranspiler(
             when (receiverExpr) {
                 is KtNameReferenceExpression ->
                     receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                        // A STATIC receiver (`UI.error(...)`): the object IS the type, and
+                        // its own members must shadow same-named extensions — the untyped
+                        // fallthrough routed `UI.error(id, msg)` to the PlayerID extension
+                        // free-face with the OBJECT in the receiver slot (pocket2 #107).
+                        ?: (resolveSourceSymbol(receiverExpr.getReferencedName()) as? KtClassOrObject)
+                            ?.name
                 is KtStringTemplateExpression -> "String"
                 is KtThisExpression -> ownerClass?.name
                 is KtConstantExpression -> {

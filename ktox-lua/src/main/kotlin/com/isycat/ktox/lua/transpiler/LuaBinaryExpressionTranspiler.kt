@@ -263,6 +263,25 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.ELVIS -> {
+                    // A JUMP RHS (`x ?: return` / `?: continue` / `?: break`) reaching
+                    // EXPRESSION position (an argument, a nested operand) has no lua
+                    // rendering — `ktox_elvis(x, return)` is a syntax error the engine
+                    // only reports at load. Reject at transpile time with the rewrite
+                    // (statement-position jump-elvis has its own dedicated lowering).
+                    val rhs = e.right
+                    // (`?: throw X` stays supported here — a throw lowers to an `error(...)`
+                    // CALL, which is expression-legal lua.)
+                    if (rhs is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                        rhs is org.jetbrains.kotlin.psi.KtContinueExpression ||
+                        rhs is org.jetbrains.kotlin.psi.KtBreakExpression
+                    ) {
+                        throw com.isycat.ktox.core.KtoxUnsupportedException(
+                            "Elvis with a jump RHS (`?: return`/`continue`/`break`) is only supported in " +
+                                "STATEMENT position; here it is nested inside an expression (an argument or " +
+                                "operand), which has no Lua rendering. Bind it first: " +
+                                "`val v = x ?: return` then use `v`. At: ${e.text.take(120)}",
+                        )
+                    }
                     // Kotlin's `?:` evaluates the RHS ONLY when the LHS is null. A plain
                     // `ktox_elvis(l, r)` call evaluates r EAGERLY (lua argument semantics) —
                     // fatal when r has side effects (`x ?: error("missing")` threw always).

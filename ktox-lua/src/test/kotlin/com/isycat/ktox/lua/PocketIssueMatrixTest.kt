@@ -1241,6 +1241,38 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 107 - a singleton object member shadows a same-named value-class extension`() {
+        // pocket2 UI.error(playerId, msg) vs `fun PlayerID.error(msg)`: the extension
+        // free-face hijacked the OBJECT member call, emitting
+        // `PlayerID_error(UI, playerId, errorMessage)` - the UI TABLE landed in the
+        // receiver slot and GetPlayer got an hscript. A static receiver's own members
+        // must shadow same-named extensions.
+        val lua = transpileSource(
+            """
+            @JvmInline
+            value class Wire(val value: Int)
+
+            fun Wire.report(message: String) = Console.report(this, message)
+
+            object Console {
+                fun report(id: Wire, message: String) {
+                    println(message)
+                }
+            }
+
+            fun run(id: Wire) {
+                Console.report(id, "hello")
+            }
+            """,
+        )
+        assertContains(lua, "Console.report(id, \"hello\")", message = "#107 member call kept:" + NL + lua)
+        assertFalse(
+            lua.contains("Wire_report(Console"),
+            "#107: the extension hijacked the object member call:" + NL + lua,
+        )
+    }
+
+    @Test
     fun `issue 106 - a local named self is renamed away from the lua receiver`() {
         // pocket2 GenericAbilityExecution: `val self = effect.self; processEffect(self, ...)`
         // emitted `local self = effect.self; self:processEffect(self, ...)` - the local

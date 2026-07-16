@@ -109,7 +109,11 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         // Class table setup — global (no local) so the class can be required from other files
         if (superClass != null) {
-            writer.line("$name = setmetatable({}, {__index = $superClass})")
+            // __ktox_base_name lets the runtime SELF-HEAL a nil link: under tolerated require
+            // cycles this line can run while the base module is half-loaded (base global still
+            // nil), leaving __index = nil forever (pocket2 #108: BaseCondition was nil when the
+            // status classes wired on the CLIENT VM). ktox_flatten_class re-resolves by name.
+            writer.line("$name = setmetatable({}, {__index = $superClass, __ktox_base_name = \"$superClass\"})")
         } else {
             writer.line("$name = {}")
         }

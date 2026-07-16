@@ -100,7 +100,7 @@ class TranspilerClassTest {
         )
         assertContains(
             lua, """
-            Dog = setmetatable({}, {__index = Animal})
+            Dog = setmetatable({}, {__index = Animal, __ktox_base_name = "Animal"})
             Dog.__index = Dog
 
             function Dog:new(name)

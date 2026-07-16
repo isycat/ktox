@@ -955,20 +955,23 @@ class TranspilerControlFlowTest {
     }
 
     @Test
-    fun `elvis-return inline as a function argument guards then passes the value`() {
-        val lua =
-            transpileSource(
-                """
-                external fun sink(x: String)
-                fun g(x: String?) {
-                    sink(x ?: return)
-                }
-                """.trimIndent(),
-            )
-        // `sink(x ?: return)`: if x is nil, return; else pass x. Must NOT pass a bare `return` into the
-        // call, nor drop the guard.
-        assertContains(lua, "return")
-        assertContains(lua, "sink(")
-        assertFalse(lua.contains("sink(return"), "must not pass the `return` jump as the argument:\n$lua")
+    fun `elvis-jump nested in an argument is rejected loudly with the rewrite`() {
+        // The jump RHS has no expression-position Lua rendering: the previous emission
+        // was `sink(ktox_elvis(x, return))` — INVALID LUA that only the consumer's
+        // load-check caught (this test's old assertions passed AROUND it). The
+        // transpiler now rejects at build time with the statement-form rewrite.
+        val message =
+            kotlin.test.assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    external fun sink(x: String)
+                    fun g(x: String?) {
+                        sink(x ?: return)
+                    }
+                    """.trimIndent(),
+                )
+            }.message ?: ""
+        assertContains(message, "STATEMENT position")
+        assertContains(message, "val v = x ?: return")
     }
 }

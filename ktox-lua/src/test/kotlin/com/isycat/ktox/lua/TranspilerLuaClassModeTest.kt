@@ -158,7 +158,7 @@ class TranspilerLuaClassModeTest {
             Animal.__tostring = function(a) return a:toString() end
 
             ---@class Dog : Animal
-            Dog = setmetatable({}, {__index = Animal})
+            Dog = setmetatable({}, {__index = Animal, __ktox_base_name = "Animal"})
             Dog.__index = Dog
 
             function Dog:new(name)
@@ -260,7 +260,7 @@ class TranspilerLuaClassModeTest {
             Animal.__tostring = function(a) return a:toString() end
 
             ---@class Dog : Animal
-            Dog = setmetatable({}, {__index = Animal})
+            Dog = setmetatable({}, {__index = Animal, __ktox_base_name = "Animal"})
             Dog.__index = Dog
 
             function Dog:new(name, age)
