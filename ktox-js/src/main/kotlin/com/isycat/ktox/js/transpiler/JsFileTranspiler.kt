@@ -56,6 +56,16 @@ open class JsFileTranspiler(
 
     override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
 
+    /** True when the file imports kotlin.random - gates the Random -> Math.random mapping. */
+    val usesKotlinRandom: Boolean by lazy {
+        file.importDirectives.any { it.importedFqName?.asString()?.startsWith("kotlin.random") == true }
+    }
+
+    /** True when the file imports kotlin.math - gates receiver-extension math mappings (pow, roundToInt). */
+    val usesKotlinMath: Boolean by lazy {
+        file.importDirectives.any { it.importedFqName?.asString()?.startsWith("kotlin.math") == true }
+    }
+
     // Convenience accessors so expression transpiler code can read these directly.
     val printlnFunctionName: String get() = envConfig.printlnFunctionName
     val printFunctionName: String get() = envConfig.printFunctionName

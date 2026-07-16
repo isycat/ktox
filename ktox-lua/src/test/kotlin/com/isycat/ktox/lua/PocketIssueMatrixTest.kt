@@ -1316,6 +1316,29 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `kotlin random maps to ktox_random in lua (shared-source parity with js)`() {
+        // ONE shared IdGenerator (pocket2 :shared) uses kotlin.random.Random in both
+        // targets; the lua side rides ktox_random.
+        val lua = transpileSource(
+            """
+            import kotlin.random.Random
+
+            private const val CHARSET = "abc123"
+
+            fun generateId(length: Int): String {
+                var id = ""
+                repeat(length) {
+                    id += CHARSET[Random.nextInt(CHARSET.length)]
+                }
+                return id
+            }
+            """,
+        )
+        assertContains(lua, "ktox_random.nextInt(", message = "Random maps to ktox_random:" + NL + lua)
+        assertContains(lua, "ktox_charAt(CHARSET, ktox_random.nextInt(", message = "single-eval char pick:" + NL + lua)
+    }
+
+    @Test
     fun `issue 110 - a side-effecting string index evaluates exactly once`() {
         // pocket2 generateId: `ID_CHARSET[randomInt(...)]` inlined the index expression
         // into BOTH string.sub bounds, re-running the random draw - ids came out as

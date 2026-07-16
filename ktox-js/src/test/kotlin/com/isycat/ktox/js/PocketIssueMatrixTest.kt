@@ -35,6 +35,34 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `kotlin random maps to Math_random in js (import-gated, single-eval args)`() {
+        // Parity with ktox-lua's ktox_random: ONE shared source (pocket2's IdGenerator)
+        // must transpile to both targets from kotlin.random.Random.
+        val js = transpileSource(
+            """
+            import kotlin.random.Random
+
+            fun roll(sides: Int): Int {
+                return Random.nextInt(sides)
+            }
+
+            fun rollBetween(from: Int, until: Int): Int {
+                return Random.nextInt(from, until)
+            }
+
+            fun coin(): Boolean {
+                return Random.nextBoolean()
+            }
+            """,
+        )
+        assertContains(js, "Math.floor(Math.random() * (sides))", message = "one-arg nextInt: $js")
+        assertContains(js, "(Math.random() < 0.5)", message = "nextBoolean: $js")
+        // Two-arg form binds its arguments once (a side-effecting arg must not re-roll).
+        assertContains(js, "((from, until) => from + Math.floor(Math.random() * (until - from)))(from, until)", message = "two-arg nextInt: $js")
+        assertFalse(js.contains("Random.nextInt"), "Random receiver must not survive: $js")
+    }
+
+    @Test
     fun `issue 24 - deferred val declaration emits let, not const`() {
         val js = transpileSource(
             """

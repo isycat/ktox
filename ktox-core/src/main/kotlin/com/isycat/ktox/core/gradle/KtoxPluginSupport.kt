@@ -201,9 +201,11 @@ object KtoxPluginSupport {
         if (sourceSets != null) {
             val mainSourceSet = sourceSets.findByName("main")
             if (mainSourceSet != null) {
-                val kotlinSrcDirs =
-                    (mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet)?.srcDirs
-                task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
+                val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+                // Generated-sources convention: src/generated/kotlin compiles + transpiles
+                // like any other source dir (registered unconditionally; absent dir is inert).
+                kotlinSourceSet?.srcDir(project.layout.projectDirectory.dir("src/generated/kotlin"))
+                task.sourceDirectories.from(kotlinSourceSet?.srcDirs ?: mainSourceSet.allSource.srcDirs)
                 if (includeClassesOutput) {
                     task.classpath.from(mainSourceSet.output.classesDirs)
                 }

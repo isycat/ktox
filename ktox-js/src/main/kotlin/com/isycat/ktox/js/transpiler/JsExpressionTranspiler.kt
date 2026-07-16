@@ -1192,6 +1192,14 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
+                // kotlin.random.Random -> Math.random forms (import-gated) - parity with
+                // ktox-lua's ktox_random. Arrow-IIFE where a parameter is used twice so
+                // side-effecting arguments evaluate exactly once (#110's lesson).
+                if (fileTranspiler.usesKotlinRandom &&
+                    (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() == "Random"
+                ) {
+                    transpileKotlinRandomCall(funcName, selector, context)?.let { return it }
+                }
                 // If this is a visible extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val jsName = fileTranspiler.extensionFunctions[funcName] ?: funcName
@@ -1217,6 +1225,35 @@ class JsExpressionTranspiler(
             else -> {
                 "$receiver.${selector?.text ?: ""}"
             }
+        }
+    }
+
+    /**
+     * `Random.<fn>(...)` (kotlin.random.Random.Default) as a plain Math.random expression,
+     * or null when the member has no JS mapping (falls through to the normal dot call and
+     * fails loudly downstream). Seeded `Random(seed)` instances are not supported in JS.
+     */
+    private fun transpileKotlinRandomCall(
+        funcName: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String? {
+        val args = call.valueArguments.mapNotNull { it.getArgumentExpression()?.let { a -> asExpression(a, context) } }
+        return when (funcName) {
+            "nextInt" ->
+                when (args.size) {
+                    0 -> "(Math.floor(Math.random() * 4294967296) - 2147483648)"
+                    1 -> "Math.floor(Math.random() * (${args[0]}))"
+                    else -> "((from, until) => from + Math.floor(Math.random() * (until - from)))(${args[0]}, ${args[1]})"
+                }
+            "nextDouble", "nextFloat" ->
+                when (args.size) {
+                    0 -> "Math.random()"
+                    1 -> "(Math.random() * (${args[0]}))"
+                    else -> "((from, until) => from + Math.random() * (until - from))(${args[0]}, ${args[1]})"
+                }
+            "nextBoolean" -> "(Math.random() < 0.5)"
+            else -> null
         }
     }
 
@@ -1317,6 +1354,17 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
     ): String {
+        // kotlin.math receiver EXTENSIONS (import-gated, parity with ktox-lua's
+        // extFnMappings): x.pow(y) -> Math.pow(x, y), x.roundToInt() -> Math.round(x).
+        if (fileTranspiler.usesKotlinMath) {
+            when (funcName) {
+                "pow" ->
+                    call.valueArguments.firstOrNull()?.getArgumentExpression()?.let { exp ->
+                        return "Math.pow($receiver, ${asExpression(exp, context)})"
+                    }
+                "roundToInt", "roundToLong" -> if (call.valueArguments.isEmpty()) return "Math.round($receiver)"
+            }
+        }
         // Individual-argument transpile for lowerings that place args in distinct slots. NEVER
         // split the joined `args` string on commas - an argument containing a call with its own
         // commas (e.g. `parseInt(x, 10)` from a nested .toInt()) shatters into fragments.
