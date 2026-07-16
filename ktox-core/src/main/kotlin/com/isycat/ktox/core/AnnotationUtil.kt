@@ -1749,15 +1749,26 @@ fun hasStaticExtensionMethodInPackage(
  */
 private fun enumerableClassLoader(cl: ClassLoader): URLClassLoader? {
     if (cl is URLClassLoader) return cl
-    val cp = System.getProperty("java.class.path")?.takeIf { it.isNotEmpty() } ?: return null
-    val urls =
-        cp
-            .split(JFile.pathSeparator)
-            .filter { it.isNotEmpty() }
-            .mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-            .toTypedArray()
-    return runCatching { URLClassLoader(urls, cl) }.getOrNull()
+    // MEMOIZED per base loader: a fresh URLClassLoader per call gave every downstream
+    // loader-scoped cache key a NEW identityHashCode — topLevelFunctionReturnTypeCache,
+    // classpathClassesForPackage etc. could never hit, so package scans re-ran per call
+    // (10s+ of a single data-file lowering) and loaders leaked. The map strongly pins its
+    // (1-2) base loaders, which are JVM-lifetime loaders on this path anyway (the JDK 9+
+    // AppClassLoader / Gradle worker loader — a real URLClassLoader returns above).
+    return enumerableLoaderCache.computeIfAbsent(cl) {
+        val cp = System.getProperty("java.class.path")?.takeIf { it.isNotEmpty() } ?: return@computeIfAbsent Optional.empty()
+        val urls =
+            cp
+                .split(JFile.pathSeparator)
+                .filter { it.isNotEmpty() }
+                .mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
+                .toTypedArray()
+        Optional.ofNullable(runCatching { URLClassLoader(urls, cl) }.getOrNull())
+    }.orElse(null)
 }
+
+private val enumerableLoaderCache: ConcurrentHashMap<ClassLoader, Optional<URLClassLoader>> =
+    ConcurrentHashMap()
 
 /**
  * Resolves the canonical FQN of the return type of a bare (receiver-less) function call

@@ -430,12 +430,24 @@ abstract class KtFileTranspiler(
      *
      * Returns the resolved [KtClassTranspiler] if one is found, otherwise `null`.
      */
+    // Memoized per callee NAME: this runs for EVERY call expression during emission, and
+    // the uncached lookup walks project declarations — a generated data file's tens of
+    // thousands of ctor calls made this the single hottest emission frame (JFR: ~9% of a
+    // full pocket2 build). Per-instance map: each file's emission runs on one worker.
+    private val classTranspilerOverrideCache = HashMap<String, java.util.Optional<KtClassTranspiler>>()
+
+    fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
+        classTranspilerOverrideCache
+            .getOrPut(callee) { java.util.Optional.ofNullable(findClassTranspilerOverrideUncached(callee)) }
+            .orElse(null)
+
     @Suppress("UNCHECKED_CAST")
-    fun findClassTranspilerOverride(callee: String): KtClassTranspiler? {
-        // 1. Search in current project's source files (same-project case).
+    private fun findClassTranspilerOverrideUncached(callee: String): KtClassTranspiler? {
+        // 1. Search in current project's source files (same-project case) — via the shared
+        // project symbol index, not a per-call scan of every file's declaration list.
         val targetClass =
-            allFiles
-                .flatMap { it.declarations }
+            resolution
+                .resolveSymbols(callee)
                 .filterIsInstance<KtClass>()
                 .firstOrNull { it.name == callee }
 

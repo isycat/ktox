@@ -35,6 +35,12 @@ class KtoxResolution(
          */
         val CLASSPATH_ORIGIN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathOrigin")
+
+        private val IS_CHECKED_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.isCheckedNames")
+
+        private val ARRAY_ACCESS_LOCAL_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.arrayAccessLocalNames")
     }
 
     /**
@@ -515,7 +521,7 @@ class KtoxResolution(
         // and reports the DECLARED type (`mod: Buff` inside `if (mod is modifier_pocketstats)`)
         // — a non-null wrong answer no fallback ordering can recover from.
         (receiver as? KtNameReferenceExpression)?.let { ref ->
-            isNarrowedTypeName(ref)?.let { narrowed ->
+            KtoxTiming.count("grf.isNarrowedTypeName") { isNarrowedTypeName(ref) }?.let { narrowed ->
                 return resolveFqn(narrowed.substringBefore('<').trimEnd('?'), file) ?: narrowed
             }
         }
@@ -547,7 +553,7 @@ class KtoxResolution(
                 // SOURCE class member first: `h.flags` where the inner type is a source class —
                 // the classpath reflection below cannot see source declarations, which left
                 // property-chain receivers untyped (and e.g. `flags?.get(k)` unrouted).
-                return resolveMemberPropertyTypeDeep(innerFqn, propName)
+                return KtoxTiming.count("grf.memberPropTypeDeep") { resolveMemberPropertyTypeDeep(innerFqn, propName) }
             }
             // Method call: resolve the return type of the called method on the inner type.
             if (selector is KtCallExpression) {
@@ -567,7 +573,7 @@ class KtoxResolution(
                 receiver.sourceCalleeName()
                     ?: return null
             // (file is always available in this context)
-            return resolveTopLevelFunctionReturnType(file, funcName)
+            return KtoxTiming.count("grf.topLevelFnReturnType") { resolveTopLevelFunctionReturnType(file, funcName) }
         }
 
         val receiverType =
@@ -579,7 +585,7 @@ class KtoxResolution(
                 // lives in another file): the same-file walkers cannot see the declaration, so
                 // the local stayed untyped and list-index conversion (0→1) silently skipped
                 // (`recordedBoards[randomInt(...)]` read lua index 0 — nil).
-                indexedCrossFileCollectionValueType(ref)
+                KtoxTiming.count("grf.crossFileCollection") { indexedCrossFileCollectionValueType(ref) }
             } ?: (receiver as? KtThisExpression)?.let {
                 ownerClass?.name
             } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
@@ -596,7 +602,7 @@ class KtoxResolution(
                 // declarations, so member renames on inherited-property receivers silently
                 // failed (pocket2 KTOX-ISSUES #8 family: `originalTarget.forcePlayActivityOnce`
                 // where `originalTarget: BaseNPC?` lives on the base ability class).
-                inheritedMemberPropertyType(ref.getReferencedName(), ownerClass)
+                KtoxTiming.count("grf.inheritedMemberProp") { inheritedMemberPropertyType(ref.getReferencedName(), ownerClass) }
             } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
 
         if (receiverType == null) return null
@@ -626,6 +632,11 @@ class KtoxResolution(
      * Null for any other shape — same-file cases are the walkers' job.
      */
     private fun indexedCrossFileCollectionValueType(ref: KtNameReferenceExpression): String? {
+        // Once-per-file gate: this helper only ever fires for an UNTYPED local initialized by
+        // an ARRAY ACCESS, and finding the declaring property is a linear scan of the
+        // enclosing block PER QUERY — O(n²) on a generated data file's multi-thousand-line
+        // builder (which contains no such local at all).
+        if (ref.getReferencedName() !in arrayAccessLocalNames(ref.containingKtFile)) return null
         val local = findDeclaringProperty(ref, ref.getReferencedName()) ?: return null
         if (local.typeReference != null) return null // annotated locals are already handled
         val access =
@@ -647,6 +658,41 @@ class KtoxResolution(
                 args.size == 1 -> args[0]
             else -> null
         }
+    }
+
+    /**
+     * Names appearing as the LHS of any `is`/`!is` check in [file] — the once-per-file gate
+     * for [isNarrowedTypeName]. Computed lazily on first query and kept for the file's
+     * lifetime: an OVER-approximation stays safe across lowering mutations (rewrites never
+     * synthesize new `is` checks), and a miss only skips the per-query sibling scan.
+     */
+    private fun isCheckedNames(file: KtFile): Set<String> {
+        file.getUserData(IS_CHECKED_NAMES)?.let { return it }
+        val names =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtIsExpression::class.java)
+                .mapNotNullTo(mutableSetOf()) { (it.leftHandSide as? KtNameReferenceExpression)?.getReferencedName() }
+        file.putUserData(IS_CHECKED_NAMES, names)
+        return names
+    }
+
+    /**
+     * Names of UNTYPED locals initialized by an array access (`val x = coll[k]`) in [file] —
+     * the once-per-file gate for [indexedCrossFileCollectionValueType]. Same lifetime and
+     * safety reasoning as [isCheckedNames].
+     */
+    private fun arrayAccessLocalNames(file: KtFile): Set<String> {
+        file.getUserData(ARRAY_ACCESS_LOCAL_NAMES)?.let { return it }
+        val names =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(file, KtProperty::class.java)
+                .mapNotNullTo(mutableSetOf()) { prop ->
+                    if (prop.typeReference != null) return@mapNotNullTo null
+                    val init = stripNotNullAssertions(prop.initializer)
+                    if (init is org.jetbrains.kotlin.psi.KtArrayAccessExpression) prop.name else null
+                }
+        file.putUserData(ARRAY_ACCESS_LOCAL_NAMES, names)
+        return names
     }
 
     /** Top-level generic arguments of a type text, nesting-aware: `Map<String, List<T>>` → [String, List<T>]. */
@@ -684,6 +730,11 @@ class KtoxResolution(
      */
     private fun isNarrowedTypeName(ref: KtNameReferenceExpression): String? {
         val name = ref.getReferencedName()
+        // Once-per-file gate for the SIBLING-GUARD scan (shape 2): each query walks every
+        // preceding statement of every enclosing block — O(n²) on a generated data file's
+        // multi-thousand-line builder. A name never used in ANY `is` check in this file can't
+        // be narrowed; shape 1 (enclosing if-then) is covered by the same set.
+        if (name !in isCheckedNames(ref.containingKtFile)) return null
 
         fun narrowingType(
             cond: org.jetbrains.kotlin.psi.KtExpression?,

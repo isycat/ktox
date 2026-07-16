@@ -49,6 +49,10 @@ tasks.named<Test>("test") {
     for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
         System.getProperty(knob)?.let { systemProperty(knob, it) }
     }
+    // `-Dktox.jfr=/path/out.jfr` profiles the test JVM (throughput/emission hot spots).
+    System.getProperty("ktox.jfr")?.let {
+        jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile,dumponexit=true")
+    }
 }
 
 tasks.register<Exec>("docs") {
