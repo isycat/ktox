@@ -2973,9 +2973,11 @@ class LuaExpressionTranspiler(
         // Kotlin `String[i]` (CharSequence.get) — lua strings are NOT indexable tables; a
         // table-index on a string is silently nil (pocket2 #64: generateId built "nil"×16,
         // every timer shared ONE name and each CreateTimer clobbered the previous — the
-        // whole game's timing collapsed). One char = one-char string in lua.
+        // whole game's timing collapsed). One char = one-char string in lua. The helper
+        // evaluates the index ONCE - inlining it into both string.sub bounds re-ran a
+        // side-effecting index (`s[random()]` returned multi-char runs, #110).
         if ((simple == "String" || simple == "CharSequence") && e.indexExpressions.size == 1) {
-            return "string.sub($arr, ($indexText) + 1, ($indexText) + 1)"
+            return "ktox_charAt($arr, $indexText)"
         }
         if (simple in LIST_INDEX_TYPES && e.indexExpressions.size == 1) {
             return "$arr[($indexText) + 1]"

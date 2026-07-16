@@ -223,6 +223,11 @@ else
 end
 
 -- Kotlin `also`: calls fn(obj), then returns obj.
+-- Kotlin `String[i]` (0-based): one char = one-char string. Single evaluation of i.
+function ktox_charAt(s, i)
+    return string.sub(s, i + 1, i + 1)
+end
+
 function ktox_also(obj, fn)
     fn(obj)
     return obj

@@ -1045,10 +1045,10 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
-            "string.sub(CHARSET, (i % #(CHARSET)) + 1, (i % #(CHARSET)) + 1)",
-            message = "#64: string index must emit string.sub:\n$lua",
+            "ktox_charAt(CHARSET, i % #(CHARSET))",
+            message = "#64: string index must emit the char helper:\n$lua",
         )
-        assertContains(lua, "string.sub(s, (0) + 1, (0) + 1)", message = "#64: param string index must emit string.sub:\n$lua")
+        assertContains(lua, "ktox_charAt(s, 0)", message = "#64: param string index must emit the char helper:\n$lua")
         assertFalse(
             Regex("""CHARSET\[""").containsMatchIn(lua),
             "#64: string emitted as an indexed table:\n$lua",
@@ -1266,6 +1266,71 @@ class PocketIssueMatrixTest {
         assertFalse(
             Regex("""send\(breakStreak\)""").containsMatchIn(lua),
             "#109: the wire value leaked as a bare global:" + NL + lua,
+        )
+    }
+
+    @Test
+    fun `issue 111 - a NativeName top-level fun never renames a same-named object member call`() {
+        // pocket2 addon_game_mode: `@NativeName("Activate") fun activate()` (the engine
+        // hook) made the unrelated `GameMode.activate()` MEMBER call emit
+        // `GameMode.Activate()` - nil at runtime. Receiver members win over same-named
+        // top-level functions.
+        val lua = transpileTwo(
+            "GameMode.kt" to
+                """
+                package com.example
+
+                object GameMode {
+                    var activated: Boolean = false
+
+                    fun activate() {
+                        activated = true
+                    }
+                }
+                """,
+            "addon_game_mode.kt" to
+                """
+                package com.example
+
+                @NativeName("Warm")
+                fun warm() {
+                }
+
+                @NativeName("Activate")
+                fun activate() {
+                    GameMode.activate()
+                }
+
+                fun main() {
+                    if (GameMode.activated) {
+                        println("again")
+                    }
+                }
+                """,
+        )
+        assertContains(lua, "GameMode.activate()", message = "#111 member call kept its source name:" + NL + lua)
+        assertFalse(
+            Regex("""GameMode[.:]Activate\(""").containsMatchIn(lua),
+            "#111: the top-level rename hijacked the member call:" + NL + lua,
+        )
+    }
+
+    @Test
+    fun `issue 110 - a side-effecting string index evaluates exactly once`() {
+        // pocket2 generateId: `ID_CHARSET[randomInt(...)]` inlined the index expression
+        // into BOTH string.sub bounds, re-running the random draw - ids came out as
+        // multi-char alphabet runs (or empty). Char indexing must evaluate its index once.
+        val lua = transpileSource(
+            """
+            fun pick(charset: String, roll: () -> Int): Char {
+                return charset[roll()]
+            }
+            """,
+        )
+        assertContains(lua, "ktox_charAt(charset, ", message = "#110 single-eval char index:" + NL + lua)
+        assertFalse(
+            Regex("""string\.sub\([^)]*roll[^)]*roll""").containsMatchIn(lua),
+            "#110: the index expression is duplicated into both sub() bounds:" + NL + lua,
         )
     }
 
