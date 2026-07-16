@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.psi.KtAnnotated
 import org.jetbrains.kotlin.psi.KtAnnotationEntry
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
+import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -1276,8 +1277,14 @@ fun resolveEnumEntryNativeName(
     return try {
         val field = clazz.getDeclaredField(entryName)
         if (!field.isEnumConstant) return null
-        field.nativeName(null)?.let { return it }
-        if (clazz.nativeName(null) != null) entryName else null
+        // The native-constant path applies ONLY to @NativeName-annotated enum TYPES
+        // (engine enums exposed as target globals/objects). A ktox-transpiled enum
+        // renders as a TABLE keyed by SOURCE entry names — an entry-level @NativeName
+        // there is the entry's WIRE VALUE, not a global (#109: `EventLogEventType
+        // .BREAK_STREAK` emitted a bare `breakStreak` identifier in BOTH targets —
+        // an undefined js ReferenceError, a silent nil on the lua wire).
+        if (clazz.nativeName(null) == null) return null
+        field.nativeName(null) ?: entryName
     } catch (_: Throwable) {
         null
     }
@@ -2451,6 +2458,20 @@ fun resolvePropertyAccess(
             }
     if (sourcePlainField) {
         return PropertyAccessInfo(name, false)
+    }
+
+    // A transpiled SOURCE enum renders as a table/object keyed by SOURCE entry names; an
+    // entry-level @NativeName there is the entry's WIRE VALUE, not a member rename. Only
+    // entries of a @NativeName-annotated enum TYPE (an engine enum surfaced as a native
+    // global/object) resolve reads through the native name (#109).
+    if (resolved is KtEnumEntry) {
+        val enumClassHasNativeName =
+            resolved.containingClassOrObject
+                ?.annotationEntries
+                ?.any { it.shortName?.asString() == NATIVE_NAME } == true
+        if (!enumClassHasNativeName) {
+            return PropertyAccessInfo(name, false)
+        }
     }
 
     val nativeName = resolveNativeName(resolved, name, receiverFqn, target, file)

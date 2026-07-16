@@ -1241,6 +1241,35 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 109 - a source enum entry with a wire NativeName stays a table access`() {
+        // `EventLogEventType.BREAK_STREAK` (source enum, entries carry their WIRE string
+        // as @NativeName) emitted a bare `breakStreak` identifier in BOTH targets: an
+        // undefined ReferenceError in js, a silent nil on the lua wire. The
+        // native-constant path applies only to @NativeName-annotated enum TYPES.
+        val lua = transpileSource(
+            """
+            enum class LogKind {
+                @NativeName("breakStreak")
+                BREAK_STREAK,
+                @NativeName("taunt")
+                TAUNT,
+            }
+
+            fun send(kind: LogKind) {}
+
+            fun go() {
+                send(LogKind.BREAK_STREAK)
+            }
+            """,
+        )
+        assertContains(lua, "send(LogKind.BREAK_STREAK)", message = "#109 table access kept:" + NL + lua)
+        assertFalse(
+            Regex("""send\(breakStreak\)""").containsMatchIn(lua),
+            "#109: the wire value leaked as a bare global:" + NL + lua,
+        )
+    }
+
+    @Test
     fun `issue 107 - a singleton object member shadows a same-named value-class extension`() {
         // pocket2 UI.error(playerId, msg) vs `fun PlayerID.error(msg)`: the extension
         // free-face hijacked the OBJECT member call, emitting
