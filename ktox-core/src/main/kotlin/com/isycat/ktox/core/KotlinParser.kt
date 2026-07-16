@@ -94,7 +94,34 @@ open class KotlinParser(
             registerPomModel(it.project)
         }
 
-    private companion object {
+    companion object {
+        /**
+         * Line-ending + BOM normalization applied to every parsed source. The Kotlin PSI
+         * lexer drops a declaration's leading annotations when the source uses Windows
+         * `\r\n` endings (the `\r` detaches the annotation from the following declaration's
+         * modifier list), silently breaking @NativeName resolution; a UTF-8 BOM attaches to
+         * the `package` keyword and empties packageFqName (pocket2 #101). Line numbers are
+         * preserved (same count of `\n`), so source maps are unaffected.
+         */
+        fun normalizeSource(text: String): String =
+            text
+                .removePrefix("﻿")
+                .replace("\r\n", "\n")
+                .replace("\r", "\n")
+
+        /** FNV-1a hash of normalized source text — the [parsedSnapshot] content key. */
+        fun sourceTextHash(normalizedText: String): Long {
+            var h = -0x340d631b7bdddcdbL
+            for (c in normalizedText) {
+                h = h xor c.code.toLong()
+                h *= 0x100000001b3L
+            }
+            return h
+        }
+
+        /** [sourceTextHash] of [file]'s current on-disk content, normalized like a parse. */
+        fun sourceFileHash(file: File): Long = sourceTextHash(normalizeSource(file.readText()))
+
         /**
          * PSI MUTATION support: `PsiElement.replace()` (used by [KtoxLoweringPass] to rewrite the tree)
          * routes through ChangeUtil, which requires the `treeCopyHandler` application extension point —
@@ -489,24 +516,30 @@ open class KotlinParser(
      * The file is read from disk on each call.  Callers that need to parse
      * the same file multiple times should cache the result themselves.
      */
-    fun parseFile(sourceFile: File): KtFile =
-        // Normalize line endings to `\n`. The Kotlin PSI lexer drops a declaration's leading
-        // annotations when the source uses Windows `\r\n` endings (the `\r` detaches the annotation
-        // from the following declaration's modifier list), which silently breaks @NativeName /
-        // annotation resolution for any CRLF source file. Line numbers are preserved (same count of
-        // `\n`), so source maps are unaffected.
+    fun parseFile(sourceFile: File): KtFile {
+        val text = normalizeSource(sourceFile.readText())
+        val hash = sourceTextHash(text)
+        val path = sourceFile.absolutePath
+        // Content-hash memo: an UNCHANGED file returns its existing KtFile — stable PSI
+        // identity is what lets a warm parser ([KtoxWarmPool]) share a completed analysis
+        // session across task runs (a re-parse would orphan the whole binding trace), and
+        // it stops a same-content re-parse from gratuitously invalidating the session.
+        // `compute` gives per-path exclusive parsing, so two tasks sharing this parser can
+        // never race the same file into two PSI trees.
+        val entry =
+            parseMemo.compute(path) { _, old ->
+                if (old != null && old.contentHash == hash) old else ParsedSource(hash, createAndRegister(path, text))
+            }
+        return entry!!.ktFile
+    }
+
+    private fun createAndRegister(
+        path: String,
+        normalizedText: String,
+    ): KtFile =
         psiFactory
-            .createFile(
-                sourceFile.absolutePath,
-                // A UTF-8 BOM attaches to the `package` keyword and silently breaks the
-                // package-directive parse (packageFqName = "") — same-package requires and
-                // FQN resolution then miss every symbol (pocket2 #101). Strip it, like CRLF.
-                sourceFile
-                    .readText()
-                    .removePrefix("﻿")
-                    .replace("\r\n", "\n")
-                    .replace("\r", "\n"),
-            ).also { ktFile ->
+            .createFile(path, normalizedText)
+            .also { ktFile ->
                 // @file:KtoxDataFile marks declarative data — excluded from the K1 oracle's
                 // analysis set (full analysis pays tower call resolution PER STATEMENT; a
                 // generated 10k-line data table costs tens of seconds for zero resolution
@@ -519,13 +552,23 @@ open class KotlinParser(
                         ?.any { it.shortName?.asString() == "KtoxDataFile" } == true
                 synchronized(analysisFiles) {
                     if (isDataFile) {
-                        analysisFiles.remove(sourceFile.absolutePath)
+                        analysisFiles.remove(path)
                     } else {
-                        analysisFiles[sourceFile.absolutePath] = ktFile
+                        analysisFiles[path] = ktFile
                         analysisDirty = true
                     }
                 }
             }
+
+    private class ParsedSource(
+        val contentHash: Long,
+        val ktFile: KtFile,
+    )
+
+    private val parseMemo = java.util.concurrent.ConcurrentHashMap<String, ParsedSource>()
+
+    /** (absolute path → normalized-content hash) of every file this parser has parsed. */
+    fun parsedSnapshot(): Map<String, Long> = parseMemo.mapValues { it.value.contentHash }
 
     /**
      * Return the Kotlin package name declared at the top of [sourceFile],

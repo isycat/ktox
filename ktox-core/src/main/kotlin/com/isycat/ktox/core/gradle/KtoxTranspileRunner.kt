@@ -195,17 +195,32 @@ object KtoxTranspileRunner {
             }
         }
 
-        KotlinParser(params.classpath).use { parser ->
+        val resolutionKtFiles =
+            params.resolutionOnlySources
+                .flatMap { root -> if (root.isDirectory) root.walkTopDown().toList() else listOf(root) }
+                .filter { it.isFile && it.extension == "kt" }
+                .toSet() - allKtFiles
+        val snapshotFiles = allKtFiles + resolutionKtFiles
+
+        // WARM SESSION (#44): the parser — with its parsed PSI, lowered trees, and the K1
+        // analysis session — is pooled per classpath and reused while every previously
+        // parsed source is unchanged on disk. A repeat run over unchanged sources then
+        // skips parsing, the K1 prime, and lowering entirely; the shared module's second
+        // language rides the first one's session. Any source drift builds a fresh parser
+        // (all-or-nothing — see KtoxWarmPool's correctness notes).
+        val parserKey = "runner|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(params.classpath)}"
+        val parser =
+            com.isycat.ktox.core.KtoxWarmPool.acquire(parserKey, snapshotFiles) {
+                // Stable jar copies: a pooled parser must never pin a dependency project's
+                // build/libs jar (its clean would fail on Windows).
+                KotlinParser(com.isycat.ktox.core.KtoxWarmPool.stableClasspath(params.classpath))
+            }
+        try {
             // Parse every source file up-front so later steps can reuse the same
             // KtFile instances without redundant disk I/O or repeated parsing.
-            val resolutionKtFiles =
-                params.resolutionOnlySources
-                    .flatMap { root -> if (root.isDirectory) root.walkTopDown().toList() else listOf(root) }
-                    .filter { it.isFile && it.extension == "kt" }
-                    .toSet() - allKtFiles
             val parsedFiles =
                 com.isycat.ktox.core.KtoxTiming.measure("parse (${allKtFiles.size}+${resolutionKtFiles.size} files)") {
-                    (allKtFiles + resolutionKtFiles).associateWith { parser.parseFile(it) }
+                    snapshotFiles.associateWith { parser.parseFile(it) }
                 }
 
             // Step 0.5 — Companion stdlib libs copy.
@@ -382,6 +397,8 @@ object KtoxTranspileRunner {
                 keep += relativeOutputPath(file, params)
             }
             sweepStaleOutputs(outDir, ext, keep)
+        } finally {
+            com.isycat.ktox.core.KtoxWarmPool.release(parser)
         }
     }
 

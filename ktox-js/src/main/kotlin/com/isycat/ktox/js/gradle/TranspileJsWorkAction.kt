@@ -58,16 +58,36 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
-            val allKtFiles = parsedFiles.keys.toList()
             val allParsedList = parsedFiles.values.toList()
-            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig, failOnUnsupported = p.failOnUnsupported.get())
-            transpiler.use {
-                // Build the symbol index from ALL source files so that cross-file
-                // import paths in the transpiled output remain correct even when only
-                // a subset of files is being re-transpiled incrementally.
-                // Merge the library symbol index so that library imports resolve to the
-                // correct path even when the file name differs from the FQN default.
-                val projectSymbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+            // The language transpiler never parses (it operates on the runner's PSI) — a
+            // stateless environment + classpath loader, pooled per configuration (#44).
+            val transpilerKey =
+                "js|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(p.classpath.files)}|" +
+                    "$v8|${p.failOnUnsupported.get()}|$envConfig"
+            val transpiler =
+                com.isycat.ktox.core.KtoxWarmPool.acquire(transpilerKey, emptyList()) {
+                    // Stable jar copies: a pooled transpiler must never pin a dependency
+                    // project's build/libs jar (its clean would fail on Windows).
+                    KotlinToJsTranspiler(
+                        com.isycat.ktox.core.KtoxWarmPool.stableClasspath(p.classpath.files),
+                        useV8 = v8,
+                        envConfig = envConfig,
+                        failOnUnsupported = p.failOnUnsupported.get(),
+                    )
+                }
+            try {
+                // Build the symbol index from ALL source files (the runner's PSI — the
+                // File-based overload would re-parse the whole module into THIS parser) so
+                // cross-file import paths stay correct even when only a subset of files is
+                // being re-transpiled incrementally. Merge the library symbol index so that
+                // library imports resolve to the correct path even when the file name
+                // differs from the FQN default.
+                val projectSymbolIndex =
+                    transpiler.buildSymbolIndexFromParsed(
+                        parsedFiles.entries.map { (f, ktf) -> f to ktf },
+                        sourceDirs,
+                        rootPkg,
+                    )
                 val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
                     LanguageType(p.languageId.get()),
                     p.classpath.files,
@@ -103,6 +123,8 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                 if (com.isycat.ktox.core.KtoxTiming.enabled) {
                     com.isycat.ktox.core.KtoxTiming.dumpCounters("js")
                 }
+            } finally {
+                com.isycat.ktox.core.KtoxWarmPool.release(transpiler)
             }
         }
     }

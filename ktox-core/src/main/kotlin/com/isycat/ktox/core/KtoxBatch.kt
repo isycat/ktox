@@ -65,82 +65,121 @@ object KtoxBatch {
         // trace). Small batches run serially on demand.
         val smallBatch = files.size <= SMALL_BATCH_SERIAL_LIMIT || parallelism <= 1
 
-        if (!smallBatch) {
-            // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
-            // batched analyzer pass: emission queries types across files, and only a
-            // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are
-            // outside the analysis set and are skipped.
-            val primeStarted = System.nanoTime()
-            KtoxAnalysis.primeAll(allParsedFiles)
-            KtoxTiming.log(primeStarted, "K1 prime (${allParsedFiles.size} files)")
-        }
+        // CROSS-TASK phase barrier: two tasks can share one warm parser's PSI
+        // ([KtoxWarmPool] — the shared module's lua and js transpiles run concurrently
+        // over the same trees). Lowering MUTATES trees and resolution reads across files,
+        // so no task may emit (read) while another still lowers (writes). Per-project
+        // write-for-lowering / read-for-emission. Single-task runs pay one uncontended
+        // lock pair.
+        val phaseLock =
+            files.firstOrNull()?.first?.project?.let {
+                phaseLocks.computeIfAbsent(it) { java.util.concurrent.locks.ReentrantReadWriteLock() }
+            }
 
-        // Phase 1 — SERIAL lowering (constructor side effect).
-        val lowerStarted = System.nanoTime()
-        val lowerCosts = if (KtoxTiming.enabled) java.util.concurrent.ConcurrentHashMap<String, Long>() else null
+        phaseLock?.writeLock()?.lock()
         val lowered =
-            files.map { (ktFile, relativePath) ->
-                val t0 = System.nanoTime()
-                val built = construct(ktFile, relativePath)
-                lowerCosts?.put(relativePath, System.nanoTime() - t0)
-                relativePath to built
-            }
-        KtoxTiming.log(lowerStarted, "lowering (${files.size} files, serial)")
-        lowerCosts?.let { logSlowest("lowering", it) }
+            try {
+                if (!smallBatch) {
+                    // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
+                    // batched analyzer pass: emission queries types across files, and only a
+                    // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are
+                    // outside the analysis set and are skipped. On a warm session this is a
+                    // no-op (every declaration is already in the analyzed set).
+                    val primeStarted = System.nanoTime()
+                    KtoxAnalysis.primeAll(allParsedFiles)
+                    KtoxTiming.log(primeStarted, "K1 prime (${allParsedFiles.size} files)")
+                }
 
-        // Phase 2 — emission: PARALLEL only for primed large batches (an unprimed trace
-        // still takes K1 writes on demand, which is only safe single-threaded).
-        val emitStarted = System.nanoTime()
-        val emitCosts = if (KtoxTiming.enabled) java.util.concurrent.ConcurrentHashMap<String, Long>() else null
-        val results =
-            if (smallBatch) {
-                lowered.map { (relativePath, fileTranspiler) ->
-                    relativePath to transpileGuarded(relativePath) { emit(fileTranspiler) }
-                }
-            } else {
-                // Same-content index for every file of this run — pin it on each worker.
-                val pinnedIndex = KtoxSymbolIndex.current()
-                val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism)
-                try {
-                    // Submit LARGEST source first: the phase's wall clock is its tail, and a
-                    // multi-thousand-line generated data file scheduled last runs alone at the
-                    // end while every worker idles. (Results keep the caller's order below.)
-                    val bySize =
-                        files
-                            .withIndex()
-                            .sortedByDescending { (_, pair) -> pair.first.textLength }
-                    val futuresByPath = HashMap<String, java.util.concurrent.Future<TranspileResult>>()
-                    for ((index, _) in bySize) {
-                        val (relativePath, fileTranspiler) = lowered[index]
-                        futuresByPath[relativePath] =
-                            pool.submit<TranspileResult> {
-                                withTranspilerClassLoader(classpathClassLoader) {
-                                    pinnedIndex?.let { KtoxSymbolIndex.pinToThread(it) }
-                                    val t0 = System.nanoTime()
-                                    transpileGuarded(relativePath) { emit(fileTranspiler) }
-                                        .also { emitCosts?.put(relativePath, System.nanoTime() - t0) }
-                                }
-                            }
+                // Phase 1 — SERIAL lowering (constructor side effect); already-LOWERED trees
+                // (warm session) are skipped inside the constructor.
+                val lowerStarted = System.nanoTime()
+                val lowerCosts =
+                    if (KtoxTiming.enabled) java.util.concurrent.ConcurrentHashMap<String, Long>() else null
+                val built =
+                    files.map { (ktFile, relativePath) ->
+                        val t0 = System.nanoTime()
+                        val fileTranspiler = construct(ktFile, relativePath)
+                        lowerCosts?.put(relativePath, System.nanoTime() - t0)
+                        relativePath to fileTranspiler
                     }
-                    lowered.map { (relativePath, _) ->
-                        relativePath to
-                            try {
-                                futuresByPath.getValue(relativePath).get()
-                            } catch (e: java.util.concurrent.ExecutionException) {
-                                throw e.cause ?: e
-                            }
-                    }
-                } finally {
-                    pool.shutdown()
-                }
+                KtoxTiming.log(lowerStarted, "lowering (${files.size} files, serial)")
+                lowerCosts?.let { logSlowest("lowering", it) }
+                built
+            } finally {
+                phaseLock?.writeLock()?.unlock()
             }
-        KtoxTiming.log(
-            emitStarted,
-            "emission (${files.size} files, ${if (smallBatch) "serial" else "$parallelism workers"})",
-        )
-        emitCosts?.let { logSlowest("emission", it) }
-        return results
+
+        phaseLock?.readLock()?.lock()
+        try {
+
+            // Phase 2 — emission: PARALLEL only for primed large batches (an unprimed trace
+            // still takes K1 writes on demand, which is only safe single-threaded).
+            val emitStarted = System.nanoTime()
+            val emitCosts = if (KtoxTiming.enabled) java.util.concurrent.ConcurrentHashMap<String, Long>() else null
+            val results =
+                if (smallBatch) {
+                    lowered.map { (relativePath, fileTranspiler) ->
+                        relativePath to transpileGuarded(relativePath) { emit(fileTranspiler) }
+                    }
+                } else {
+                    // Same-content index for every file of this run — pin it on each worker.
+                    val pinnedIndex = KtoxSymbolIndex.current()
+                    val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism)
+                    try {
+                        // Submit LARGEST source first: the phase's wall clock is its tail, and a
+                        // multi-thousand-line generated data file scheduled last runs alone at the
+                        // end while every worker idles. (Results keep the caller's order below.)
+                        val bySize =
+                            files
+                                .withIndex()
+                                .sortedByDescending { (_, pair) -> pair.first.textLength }
+                        val futuresByPath = HashMap<String, java.util.concurrent.Future<TranspileResult>>()
+                        for ((index, _) in bySize) {
+                            val (relativePath, fileTranspiler) = lowered[index]
+                            futuresByPath[relativePath] =
+                                pool.submit<TranspileResult> {
+                                    withTranspilerClassLoader(classpathClassLoader) {
+                                        pinnedIndex?.let { KtoxSymbolIndex.pinToThread(it) }
+                                        val t0 = System.nanoTime()
+                                        transpileGuarded(relativePath) { emit(fileTranspiler) }
+                                            .also { emitCosts?.put(relativePath, System.nanoTime() - t0) }
+                                    }
+                                }
+                        }
+                        lowered.map { (relativePath, _) ->
+                            relativePath to
+                            try {
+                                    futuresByPath.getValue(relativePath).get()
+                                } catch (e: java.util.concurrent.ExecutionException) {
+                                    throw e.cause ?: e
+                                }
+                        }
+                    } finally {
+                        pool.shutdown()
+                    }
+                }
+            KtoxTiming.log(
+                emitStarted,
+                "emission (${files.size} files, ${if (smallBatch) "serial" else "$parallelism workers"})",
+            )
+            emitCosts?.let { logSlowest("emission", it) }
+            return results
+        } finally {
+            phaseLock?.readLock()?.unlock()
+        }
     }
+
+    /**
+     * Per-PSI-project phase locks for warm-parser sharing (weak keys: a project dies with
+     * its parser, and a retired parser's lock must not pin it).
+     */
+    private val phaseLocks =
+        java.util.Collections.synchronizedMap(
+            java.util.WeakHashMap<
+                org.jetbrains.kotlin.com.intellij.openapi.project.Project,
+                java.util.concurrent.locks.ReentrantReadWriteLock,
+            >(),
+        )
 
     /** Prints the three slowest files of a phase — a batch phase's wall clock is its TAIL. */
     private fun logSlowest(

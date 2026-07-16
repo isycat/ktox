@@ -611,11 +611,22 @@ abstract class KtFileTranspiler(
             KtoxTiming.count("KtoxSymbolIndex.forFiles") {
                 KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
             }
-            // Materialize the K1 type oracle BEFORE the first mutation: analysis must see the
-            // PRISTINE tree (a lazy trigger mid-lowering would analyze half-rewritten Kotlin).
-            KtoxAnalysis.prime(file)
-            KtoxTiming.count("KtoxLoweringPass.lower") {
-                KtoxLoweringPass(resolution).lower(file)
+            // An ALREADY-LOWERED tree is never re-lowered or re-primed: the core lowering is
+            // target-agnostic (it runs once for every language), so a warm parser
+            // ([KtoxWarmPool]) serves the same lowered PSI to a second task (e.g. the shared
+            // module's JS transpile after its Lua transpile) or a repeat build. The check and
+            // the pass are atomic per FILE — a concurrent task must never emit a tree that
+            // another task is still mid-lowering.
+            synchronized(file) {
+                if (file.getUserData(KtoxLoweringPass.LOWERED) != true) {
+                    // Materialize the K1 type oracle BEFORE the first mutation: analysis must
+                    // see the PRISTINE tree (a lazy trigger mid-lowering would analyze
+                    // half-rewritten Kotlin).
+                    KtoxAnalysis.prime(file)
+                    KtoxTiming.count("KtoxLoweringPass.lower") {
+                        KtoxLoweringPass(resolution).lower(file)
+                    }
+                }
             }
         }
     }

@@ -55,22 +55,28 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 },
             ),
         ) { parsedFiles, filesToProcess ->
-            val transpiler =
-                KotlinToLuaTranspiler(
-                    p.classpath.files,
-                    failOnUnsupported = p.failOnUnsupported.get(),
-                    luaVersion = p.luaVersion.get(),
-                )
+            if (filesToProcess.isEmpty()) return@run
 
-            if (filesToProcess.isEmpty()) {
-                transpiler.close()
-                return@run
-            }
+            // The language transpiler never parses (it operates on the runner's PSI) — a
+            // stateless environment + classpath loader, pooled per configuration (#44).
+            val transpilerKey =
+                "lua|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(p.classpath.files)}|" +
+                    "${p.failOnUnsupported.get()}|${p.luaVersion.get()}"
+            val transpiler =
+                com.isycat.ktox.core.KtoxWarmPool.acquire(transpilerKey, emptyList()) {
+                    // Stable jar copies: a pooled transpiler must never pin a dependency
+                    // project's build/libs jar (its clean would fail on Windows).
+                    KotlinToLuaTranspiler(
+                        com.isycat.ktox.core.KtoxWarmPool.stableClasspath(p.classpath.files),
+                        failOnUnsupported = p.failOnUnsupported.get(),
+                        luaVersion = p.luaVersion.get(),
+                    )
+                }
 
             // luaRelativePath → (kotlinRelativePath, dense line-mapping list)
             val allMappings = mutableMapOf<String, Pair<String, List<Pair<Int, Int>>>>()
 
-            transpiler.use {
+            try {
                 val allParsedList = parsedFiles.values.toList()
 
                 // Build the cross-file symbol index from ALL parsed files so that
@@ -137,6 +143,8 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 if (com.isycat.ktox.core.KtoxTiming.enabled) {
                     com.isycat.ktox.core.KtoxTiming.dumpCounters("lua")
                 }
+            } finally {
+                com.isycat.ktox.core.KtoxWarmPool.release(transpiler)
             }
 
             // Write the consolidated YAML source map only on full builds (an
