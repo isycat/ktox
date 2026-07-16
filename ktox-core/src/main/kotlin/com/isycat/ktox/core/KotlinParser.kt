@@ -196,27 +196,57 @@ open class KotlinParser(
 
     @Volatile
     private var analysisDirty = true
+
+    @Volatile
     private var analysisSession: AnalysisSession? = null
 
     private class AnalysisSession(
         val trace: org.jetbrains.kotlin.resolve.BindingTrace,
         val analyzer: org.jetbrains.kotlin.resolve.LazyTopDownAnalyzer,
     ) {
+        // Concurrent (PsiElement equality IS identity): the oracle fast path reads this
+        // set lock-free from every emission worker while the serial phases write it.
         val analyzedDeclarations: MutableSet<org.jetbrains.kotlin.psi.KtDeclaration> =
-            java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+            java.util.concurrent.ConcurrentHashMap.newKeySet()
     }
 
     /**
      * [org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace] with (a) the NoScopeRecord
      * slice filter (lexical-scope records are IDE-only bloat the CLI trace skips) and
-     * (b) SYNCHRONIZED access, so [primeAllDeclarations] can fan `analyzeDeclarations`
+     * (b) READ-WRITE-locked access, so [primeAllDeclarations] can fan `analyzeDeclarations`
      * over a thread pool — the serial whole-module body resolve was the dominant
-     * full-build cost (#44). Descriptor lazies still serialize on K1's own
+     * full-build cost (#44) — and the parallel emission workers' type queries never
+     * serialize against each other. Descriptor lazies still serialize on K1's own
      * LockBasedStorageManager; body resolution (the bulk) parallelizes.
      */
     private class KtoxSynchronizedBindingTrace(
         project: org.jetbrains.kotlin.com.intellij.openapi.project.Project,
     ) : org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace(project) {
+        // READ-WRITE lock, not a monitor: after the batch prime the trace is read-only,
+        // and the parallel emission workers issue hundreds of thousands of type queries —
+        // exclusive locking on reads serialized the whole emission phase. The underlying
+        // SlicedMap does plain map reads (no mutate-on-read), so concurrent readers under
+        // the read lock are safe; writes (resolution recording) stay exclusive.
+        private val lock = java.util.concurrent.locks.ReentrantReadWriteLock()
+
+        private inline fun <T> read(block: () -> T): T {
+            lock.readLock().lock()
+            try {
+                return block()
+            } finally {
+                lock.readLock().unlock()
+            }
+        }
+
+        private inline fun <T> write(block: () -> T): T {
+            lock.writeLock().lock()
+            try {
+                return block()
+            } finally {
+                lock.writeLock().unlock()
+            }
+        }
+
         override fun <K, V> record(
             slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, V>,
             key: K,
@@ -227,37 +257,50 @@ open class KotlinParser(
             ) {
                 return
             }
-            synchronized(this) { super.record(slice, key, value) }
+            write { super.record(slice, key, value) }
         }
 
         override fun <K> record(
             slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, Boolean>,
             key: K,
         ) {
-            synchronized(this) { super.record(slice, key) }
+            write { super.record(slice, key) }
         }
 
         override fun <K, V> get(
             slice: org.jetbrains.kotlin.util.slicedMap.ReadOnlySlice<K, V>,
             key: K,
-        ): V? = synchronized(this) { super.get(slice, key) }
+        ): V? =
+            // CliBindingTrace.get LAZILY RESOLVES the descriptor (i.e. WRITES) on a null
+            // hit of the declaration-descriptor slices — those must hold the write lock
+            // (reentrant with record); a read lock could never upgrade. The hot emission
+            // queries (expression types) stay on the shared read path.
+            if (slice === org.jetbrains.kotlin.resolve.BindingContext.CLASS ||
+                slice === org.jetbrains.kotlin.resolve.BindingContext.FUNCTION ||
+                slice === org.jetbrains.kotlin.resolve.BindingContext.CONSTRUCTOR ||
+                slice === org.jetbrains.kotlin.resolve.BindingContext.VARIABLE
+            ) {
+                write { super.get(slice, key) }
+            } else {
+                read { super.get(slice, key) }
+            }
 
         override fun <K, V> getKeys(
             slice: org.jetbrains.kotlin.util.slicedMap.WritableSlice<K, V>,
-        ): Collection<K> = synchronized(this) { super.getKeys(slice) }
+        ): Collection<K> = read { super.getKeys(slice) }
 
         override fun getType(expression: org.jetbrains.kotlin.psi.KtExpression): org.jetbrains.kotlin.types.KotlinType? =
-            synchronized(this) { super.getType(expression) }
+            read { super.getType(expression) }
 
         override fun recordType(
             expression: org.jetbrains.kotlin.psi.KtExpression,
             type: org.jetbrains.kotlin.types.KotlinType?,
         ) {
-            synchronized(this) { super.recordType(expression, type) }
+            write { super.recordType(expression, type) }
         }
 
         override fun report(diagnostic: org.jetbrains.kotlin.diagnostics.Diagnostic) {
-            synchronized(this) { super.report(diagnostic) }
+            write { super.report(diagnostic) }
         }
     }
 
@@ -278,14 +321,33 @@ open class KotlinParser(
      * The K1 [BindingContext] with [element]'s containing top-level declaration resolved,
      * or null when analysis is unavailable (the oracle then degrades to heuristic
      * resolution). Declaration bodies are analyzed on first demand and cached.
+     *
+     * The ALREADY-ANALYZED path takes no lock: after a batch prime, every one of the
+     * (hundreds of thousands of) oracle queries from the parallel emission workers used
+     * to serialize on this parser's monitor — the reason emission barely scaled.
      */
-    @Synchronized
     fun bindingContextFor(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? {
+        if (!analysisDirty) {
+            analysisSession?.let { session ->
+                val topLevel = topLevelDeclarationOf(element) ?: return session.trace.bindingContext
+                if (topLevel in session.analyzedDeclarations) return session.trace.bindingContext
+            }
+        }
+        return bindingContextForSlow(element)
+    }
+
+    private fun topLevelDeclarationOf(
+        element: org.jetbrains.kotlin.psi.KtElement,
+    ): org.jetbrains.kotlin.psi.KtDeclaration? =
+        generateSequence(element as? org.jetbrains.kotlin.com.intellij.psi.PsiElement) { it.parent }
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtDeclaration>()
+            .lastOrNull { it.parent is KtFile }
+
+    @Synchronized
+    private fun bindingContextForSlow(element: org.jetbrains.kotlin.psi.KtElement): BindingContext? {
         val session = ensureAnalysisSession() ?: return null
         val topLevel =
-            generateSequence(element as? org.jetbrains.kotlin.com.intellij.psi.PsiElement) { it.parent }
-                .filterIsInstance<org.jetbrains.kotlin.psi.KtDeclaration>()
-                .lastOrNull { it.parent is KtFile }
+            topLevelDeclarationOf(element)
                 ?: return session.trace.bindingContext
         // A declaration OUTSIDE the analysis set (@file:KtoxDataFile) can never resolve —
         // analyzeDeclarations throws NoDescriptorForDeclarationException per declaration
@@ -335,12 +397,13 @@ open class KotlinParser(
         // Fan the batch across a pool: the synchronized trace makes concurrent
         // analyzeDeclarations safe, descriptor lazies serialize on K1's own storage lock,
         // and BODY resolution — the bulk of the cost — runs concurrently.
-        // `-Dktox.parallelAnalysis=false` forces the single-pass path.
+        // `-Dktox.parallelAnalysis=false` forces the single-pass path; `=N` forces N workers.
+        val parallelProp = System.getProperty("ktox.parallelAnalysis")
         val workers =
-            if (System.getProperty("ktox.parallelAnalysis") == "false") {
-                1
-            } else {
-                (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6)
+            when {
+                parallelProp == "false" -> 1
+                parallelProp?.toIntOrNull() != null -> parallelProp.toInt().coerceAtLeast(1)
+                else -> (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6)
             }
         fun analyze(batch: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
             try {
@@ -362,10 +425,14 @@ open class KotlinParser(
         if (workers <= 1 || declarations.size < 8) {
             analyze(declarations)
         } else {
+            // SMALL chunks, MANY tasks: declaration bodies vary wildly in size, so
+            // one-big-chunk-per-worker left the pool idling behind the heaviest chunk
+            // (the pool's shared queue is the load balancer).
+            val chunkSize = (declarations.size / (workers * 4)).coerceIn(1, 16)
             val pool = java.util.concurrent.Executors.newFixedThreadPool(workers)
             try {
                 declarations
-                    .chunked((declarations.size + workers - 1) / workers)
+                    .chunked(chunkSize)
                     .map { chunk -> pool.submit { analyze(chunk) } }
                     .forEach { it.get() }
             } finally {

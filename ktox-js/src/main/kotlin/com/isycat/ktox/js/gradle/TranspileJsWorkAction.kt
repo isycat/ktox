@@ -1,6 +1,5 @@
 package com.isycat.ktox.js.gradle
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
@@ -74,35 +73,35 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
                     p.classpath.files,
                 )
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
-                filesToProcess.forEach { ktFile ->
-                    try {
-                        val parsedKtFile = parsedFiles[ktFile] ?: return@forEach
-                        val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
-                        val result =
-                            transpiler.transpileWithMapping(
-                                parsedKtFile,
-                                skipPackages,
-                                rootPkg,
-                                symbolIndex,
-                                allParsedList,
-                            )
-                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
-                        val outFile = File(outDir, jsRelative)
-                        if (result.content.isNotBlank()) {
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeText(result.content)
-                        } else if (outFile.exists()) {
-                            // The source now emits nothing - its previous output is stale.
-                            outFile.delete()
-                        }
-                    } catch (e: KtoxUnsupportedException) {
-                        throw e
-                    } catch (e: Exception) {
-                        // A file that fails to transpile MUST fail the build: warning and continuing
-                        // deploys an output with the file silently MISSING - every class in it is
-                        // nil at runtime with no error pointing here.
-                        throw RuntimeException("Failed to transpile ${ktFile.absolutePath}: ${e.message}", e)
+                // Two-phase batch: serial K1 prime + lowering, PARALLEL emission — see
+                // [KotlinToJsTranspiler.transpileBatchWithMapping]. (Failure handling lives
+                // in the batch: a failing file fails the build with the file named.)
+                val batchInputs =
+                    filesToProcess.mapNotNull { ktFile ->
+                        val parsedKtFile = parsedFiles[ktFile] ?: return@mapNotNull null
+                        parsedKtFile to KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
                     }
+                val results =
+                    transpiler.transpileBatchWithMapping(
+                        files = batchInputs,
+                        skipImportPackages = skipPackages,
+                        rootNamespace = rootPkg,
+                        symbolIndex = symbolIndex,
+                        allParsedFiles = allParsedList,
+                    )
+                results.forEach { (relativePath, result) ->
+                    val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                    val outFile = File(outDir, jsRelative)
+                    if (result.content.isNotBlank()) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeText(result.content)
+                    } else if (outFile.exists()) {
+                        // The source now emits nothing - its previous output is stale.
+                        outFile.delete()
+                    }
+                }
+                if (com.isycat.ktox.core.KtoxTiming.enabled) {
+                    com.isycat.ktox.core.KtoxTiming.dumpCounters("js")
                 }
             }
         }

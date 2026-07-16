@@ -45,6 +45,10 @@ tasks.named<Test>("test") {
     // Every transpiler test instance runs a K1 analysis (the KtoxAnalysis type oracle)
     // over the test classpath — transient but peaky.
     maxHeapSize = "3g"
+    // Forward the ktox tuning/diagnostic knobs into the test JVM (throughput guard runs).
+    for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
+        System.getProperty(knob)?.let { systemProperty(knob, it) }
+    }
 }
 
 tasks.register<Exec>("docs") {

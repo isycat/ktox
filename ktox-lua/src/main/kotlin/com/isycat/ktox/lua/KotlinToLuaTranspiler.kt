@@ -192,96 +192,26 @@ class KotlinToLuaTranspiler(
     ): List<Pair<String, TranspileResult>> =
         withTranspilerClassLoader(classpathClassLoader) {
             val allParsedList = allParsedFiles.toList()
-
-            // INCREMENTAL runs transpile a handful of changed files: the on-demand K1 path
-            // analyzes only those files' declarations (~150ms/file) — pre-priming the WHOLE
-            // module (~16s on a real project) would dwarf the build. The full prime is only
-            // worth it when a large batch amortizes it AND unlocks parallel emission (which
-            // NEEDS the read-only trace). Small batches run serially on demand.
-            val smallBatch = files.size <= SMALL_BATCH_SERIAL_LIMIT || parallelism <= 1
-
-            if (!smallBatch) {
-                // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
-                // batched analyzer pass: emission queries types across files, and only a
-                // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are
-                // outside the analysis set and are skipped.
-                val primeStarted = System.nanoTime()
-                com.isycat.ktox.core.KtoxAnalysis.primeAll(allParsedList)
-                com.isycat.ktox.core.KtoxTiming.log(primeStarted, "K1 prime (${allParsedList.size} files)")
-            }
-
-            // Phase 1 — SERIAL lowering (constructor side effect).
-            val lowerStarted = System.nanoTime()
-            val lowered =
-                files.map { (ktFile, relativePath) ->
-                    relativePath to
-                        LuaFileTranspiler(
-                            ktFile,
-                            skipRequirePackages,
-                            rootNamespace,
-                            symbolIndex,
-                            relativePath,
-                            allParsedList,
-                            emitLuaLsAnnotations = emitLuaLsAnnotations,
-                            failOnUnsupported = failOnUnsupported,
-                            luaVersion = luaVersion,
-                        )
-                }
-            com.isycat.ktox.core.KtoxTiming.log(lowerStarted, "lowering (${files.size} files, serial)")
-
-            // Phase 2 — emission: PARALLEL only for primed large batches (an unprimed trace
-            // still takes K1 writes on demand, which is only safe single-threaded).
-            val emitStarted = System.nanoTime()
-            val results =
-                if (smallBatch) {
-                    lowered.map { (relativePath, fileTranspiler) ->
-                        relativePath to transpileGuarded(relativePath) { fileTranspiler.transpileWithMapping() }
-                    }
-                } else {
-                    // Same-content index for every file of this run — pin it on each worker.
-                    val pinnedIndex = com.isycat.ktox.core.KtoxSymbolIndex.current()
-                    val pool = java.util.concurrent.Executors.newFixedThreadPool(parallelism)
-                    try {
-                        lowered
-                            .map { (relativePath, fileTranspiler) ->
-                                relativePath to
-                                    pool.submit<TranspileResult> {
-                                        withTranspilerClassLoader(classpathClassLoader) {
-                                            pinnedIndex?.let { com.isycat.ktox.core.KtoxSymbolIndex.pinToThread(it) }
-                                            transpileGuarded(relativePath) { fileTranspiler.transpileWithMapping() }
-                                        }
-                                    }
-                            }.map { (relativePath, future) ->
-                                relativePath to
-                                    try {
-                                        future.get()
-                                    } catch (e: java.util.concurrent.ExecutionException) {
-                                        throw e.cause ?: e
-                                    }
-                            }
-                    } finally {
-                        pool.shutdown()
-                    }
-                }
-            com.isycat.ktox.core.KtoxTiming.log(
-                emitStarted,
-                "emission (${files.size} files, ${if (smallBatch) "serial" else "$parallelism workers"})",
+            com.isycat.ktox.core.KtoxBatch.transpileBatch(
+                files = files,
+                allParsedFiles = allParsedList,
+                classpathClassLoader = classpathClassLoader,
+                parallelism = parallelism,
+                construct = { ktFile, relativePath ->
+                    LuaFileTranspiler(
+                        ktFile,
+                        skipRequirePackages,
+                        rootNamespace,
+                        symbolIndex,
+                        relativePath,
+                        allParsedList,
+                        emitLuaLsAnnotations = emitLuaLsAnnotations,
+                        failOnUnsupported = failOnUnsupported,
+                        luaVersion = luaVersion,
+                    )
+                },
+                emit = { fileTranspiler -> fileTranspiler.transpileWithMapping() },
             )
-            results
-        }
-
-    /** Failing files MUST fail the build with the file named — a silently missing output
-     * makes every class in it nil at runtime with no error pointing anywhere. */
-    private inline fun transpileGuarded(
-        relativePath: String,
-        block: () -> TranspileResult,
-    ): TranspileResult =
-        try {
-            block()
-        } catch (e: com.isycat.ktox.core.KtoxUnsupportedException) {
-            throw e
-        } catch (e: Exception) {
-            throw RuntimeException("Failed to transpile $relativePath: ${e.message}", e)
         }
 
     /**
@@ -318,28 +248,11 @@ class KotlinToLuaTranspiler(
                 "ORIGINAL_FILE",
             )
 
-        /**
-         * Batches at or under this size skip the whole-module K1 prime and run serially:
-         * on-demand analysis of a few files costs far less than priming ~1000 declarations
-         * (~16s on a real project). Incremental gradle runs pass only the CHANGED files, so
-         * the everyday edit loop stays on this path.
-         */
-        const val SMALL_BATCH_SERIAL_LIMIT: Int = 8
+        /** See [com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT]. */
+        const val SMALL_BATCH_SERIAL_LIMIT: Int = com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT
 
-        /**
-         * Worker count for the parallel emission phase: `-Dktox.parallel=false` → 1
-         * (fully serial, the debugging escape hatch), `-Dktox.parallel=N` → N, otherwise
-         * `cores - 1` capped at 12 (emission is CPU-bound string building; the K1 oracle
-         * behind it serializes on its own monitor anyway).
-         */
-        fun defaultTranspileParallelism(): Int {
-            val prop = System.getProperty("ktox.parallel")
-            return when {
-                prop == "false" -> 1
-                prop?.toIntOrNull() != null -> prop.toInt().coerceAtLeast(1)
-                else -> (Runtime.getRuntime().availableProcessors() - 1).coerceIn(1, 12)
-            }
-        }
+        /** See [com.isycat.ktox.core.KtoxBatch.defaultTranspileParallelism]. */
+        fun defaultTranspileParallelism(): Int = com.isycat.ktox.core.KtoxBatch.defaultTranspileParallelism()
 
         /**
          * Like [KotlinToLuaTranspiler.detectStdlibLibs] but callable without a transpiler

@@ -40,6 +40,15 @@ private const val KTOX_LIBRARY_SOURCE = "KtoxLibrarySource"
  */
 private val forNameNegativeCache: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
+/** Loader-scoped names [forName] has loaded at least once — skips the resource probe. */
+private val forNameKnownLoadable: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+/**
+ * Memo for [resolveNativeName]'s imported-package extension scan, keyed by
+ * (loader, imported packages, receiver FQN, member name, use-site target) — hit AND miss.
+ */
+private val extensionScanCache: ConcurrentHashMap<String, Optional<String>> = ConcurrentHashMap()
+
 /**
  * Global cache mapping `"<jar absolute path>#<package/slash/>"` to the list of
  * top-level (non-inner) class names (FQN strings) in that package inside that JAR.
@@ -196,20 +205,27 @@ fun forName(className: String): Class<*>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
     val cacheKey = loaderScopedKey(className)
     if (cacheKey in forNameNegativeCache) return null
-    // Resource probe BEFORE Class.forName: resolution tries thousands of GUESSED FQNs
-    // (resolveFqn's current-package fallback, top-level-getter candidates), and a miss pays
-    // a ClassNotFoundException walk of the whole parent chain (~35ms through a Gradle worker
-    // chain). getResource answers "is there a .class file" without the throw. `kotlin.String`
-    // and friends have no .class resource, but Class.forName would miss those anyway.
-    if (KtoxTiming.count("forName.resourceProbe") {
-            cl.getResource(className.replace('.', '/') + ".class")
-        } == null
-    ) {
-        forNameNegativeCache.add(cacheKey)
-        return null
+    // Resource probe BEFORE Class.forName, but only for NEVER-LOADED names: resolution
+    // tries thousands of GUESSED FQNs (resolveFqn's current-package fallback,
+    // top-level-getter candidates), and a miss pays a ClassNotFoundException walk of the
+    // whole parent chain (~35ms through a Gradle worker chain) — getResource answers
+    // "is there a .class file" without the throw. A KNOWN hit skips the probe: re-probing
+    // per call made getResource itself a hotspot (~50k calls on pocket2), while
+    // Class.forName on an already-loaded class is a cheap loader-map hit. The positive
+    // cache holds STRINGS only — caching Class objects JVM-globally pins classloaders
+    // (the metaspace-death lesson).
+    if (cacheKey !in forNameKnownLoadable) {
+        if (KtoxTiming.count("forName.resourceProbe") {
+                cl.getResource(className.replace('.', '/') + ".class")
+            } == null
+        ) {
+            forNameNegativeCache.add(cacheKey)
+            return null
+        }
     }
     return try {
         KtoxTiming.count("forName.load") { Class.forName(className, false, cl) }
+            .also { forNameKnownLoadable.add(cacheKey) }
     } catch (_: Throwable) {
         // Catches ClassNotFoundException, NoClassDefFoundError (missing transitive
         // dependency), and any other loading / verification failure.
@@ -2267,28 +2283,50 @@ fun resolveNativeName(
         // Extension function fallback: the receiverFqn might resolve to a top-level property
         // type (a global engine object) and the `get`/`invoke` operator may be
         // defined as an extension in a *different* package (a library facade).
-        // Scan *Kt classes in all packages imported by the consumer file.
+        // Scan *Kt classes in all packages imported by the consumer file. The scan depends
+        // only on (loader, file's imported packages, receiver type, name, target) — memoized
+        // per that key, hit or MISS: the miss is the common case, and the un-memoized scan
+        // re-reflected the same facade classes thousands of times per module (~1.7s).
         if (file != null) {
-            val extScanStarted = System.nanoTime()
-            val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
-            val receiverSimpleName = actualClass?.simpleName ?: receiverFqn.substringAfterLast('.')
-            val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-            if (cl is URLClassLoader) {
-                for (importDir in file.importDirectives) {
-                    val importFqn = importDir.importedFqName?.asString() ?: continue
-                    val pkg =
+            val importedPkgs =
+                file.importDirectives
+                    .mapNotNullTo(sortedSetOf()) { importDir ->
+                        val importFqn = importDir.importedFqName?.asString() ?: return@mapNotNullTo null
                         if (importDir.isAllUnder) importFqn else importFqn.substringBeforeLast('.')
-                    val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
-                    for (ktClass in ktClasses) {
-                        resolveExtensionNativeNameInKtClass(ktClass, name, receiverSimpleName, useSiteTarget)
-                            ?.let {
-                                KtoxTiming.add("rnn.extScan", System.nanoTime() - extScanStarted)
-                                return it
-                            }
                     }
+            val extKey =
+                loaderScopedKey("extScan:${importedPkgs.joinToString(",")}|$receiverFqn|$name|$useSiteTarget")
+            val cachedScan = extensionScanCache[extKey]
+            val scanned: String? =
+                if (cachedScan != null) {
+                    cachedScan.orElse(null)
+                } else {
+                    val extScanStarted = System.nanoTime()
+                    val fresh: String? =
+                        run {
+                            val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
+                            val receiverSimpleName = actualClass?.simpleName ?: receiverFqn.substringAfterLast('.')
+                            val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
+                            if (cl is URLClassLoader) {
+                                for (pkg in importedPkgs) {
+                                    val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+                                    for (ktClass in ktClasses) {
+                                        resolveExtensionNativeNameInKtClass(
+                                            ktClass,
+                                            name,
+                                            receiverSimpleName,
+                                            useSiteTarget,
+                                        )?.let { return@run it }
+                                    }
+                                }
+                            }
+                            null
+                        }
+                    KtoxTiming.add("rnn.extScan", System.nanoTime() - extScanStarted)
+                    extensionScanCache[extKey] = Optional.ofNullable(fresh)
+                    fresh
                 }
-            }
-            KtoxTiming.add("rnn.extScan", System.nanoTime() - extScanStarted)
+            scanned?.let { return it }
         }
     } else if (file != null) {
         // Fallback for top-level functions without receiver: resolve FQN and check classpath.
