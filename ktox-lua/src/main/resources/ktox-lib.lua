@@ -65,6 +65,25 @@ function ktox_exception_wrap(err)
     return ktox_exception("Exception", tostring(err), {Throwable = true})
 end
 
+-- Base classes for TRANSPILED user exception types. `throw IllegalStateException(msg)` lowers
+-- to a ktox_exception VALUE (above), but a user `class FooError(msg) : Exception(msg)` transpiles
+-- as a REGULAR class whose emitted `setmetatable({}, {__index = Exception})` and `Exception:new()`
+-- need these stdlib bases to exist as globals — without them the subclass ctor indexes a nil
+-- `Exception` at load (pocket2 shared/Errors.lua). Throwable/RuntimeException alias the same root
+-- so any of the common Kotlin bases resolves; subclasses override :new/:toString as usual.
+Exception = {}
+Exception.__index = Exception
+function Exception:new(message)
+    return setmetatable({message = message}, self)
+end
+function Exception:toString()
+    return (self.__ktox_exception or "Exception") .. ": " .. tostring(self.message)
+end
+Exception.__tostring = function(e) return e:toString() end
+
+Throwable = Exception
+RuntimeException = Exception
+
 -- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
 -- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
 -- mismatch, matching Kotlin's safe-cast semantics.
