@@ -1094,6 +1094,11 @@ function ktox_elementAtOrNull(t, index)
     return t[index + 1]
 end
 
+-- getOrNull: returns the element at 0-based index, or nil if out of bounds.
+function ktox_getOrNull(t, index)
+    return t[index + 1]
+end
+
 -- indexOfFirst: returns the 0-based index of the first element matching fn, or -1.
 function ktox_indexOfFirst(t, fn)
     for i = 1, #t do

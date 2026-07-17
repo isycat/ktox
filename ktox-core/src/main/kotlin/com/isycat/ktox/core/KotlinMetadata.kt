@@ -260,6 +260,7 @@ object KotlinMetadata {
             "elementAt",
             "elementAtOrElse",
             "elementAtOrNull",
+            "getOrNull",
             "indexOfFirst",
             "indexOfLast",
             "minOrNull",

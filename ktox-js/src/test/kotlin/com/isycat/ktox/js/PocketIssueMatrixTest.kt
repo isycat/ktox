@@ -359,4 +359,32 @@ class PocketIssueMatrixTest {
             "#49: comparator param read borrowed an unrelated class's custom getter: " + js,
         )
     }
+
+    @Test
+    fun `issue 114 - OrNull collection terminals lower to JS instead of passing through verbatim`() {
+        // firstOrNull() on a JS array emitted `arr.firstOrNull()` — a TypeError at runtime
+        // (pocket2 inventory geometry probe). The whole OrNull family must lower.
+        val js = transpileSource(
+            """
+            fun f(items: List<Int>): Int? = items.firstOrNull()
+
+            fun g(items: List<Int>): Int? = items.firstOrNull { it > 1 }
+
+            fun h(items: List<Int>): Int? = items.lastOrNull()
+
+            fun i(items: List<Int>): Int? = items.lastOrNull { it > 1 }
+
+            fun j(items: List<Int>, idx: Int): Int? = items.getOrNull(idx)
+            """.trimIndent(),
+        )
+        assertFalse(
+            js.contains(".firstOrNull") || js.contains(".lastOrNull") || js.contains(".getOrNull"),
+            "#114: an OrNull terminal passed through verbatim (runtime TypeError): " + js,
+        )
+        assertContains(js, "__a.length > 0 ? __a[0] : null", false, "#114 firstOrNull(): " + js)
+        assertContains(js, ".find(", false, "#114 firstOrNull(predicate) should use Array.find: " + js)
+        assertContains(js, "__a[__a.length - 1]", false, "#114 lastOrNull(): " + js)
+        assertContains(js, ".findLast(", false, "#114 lastOrNull(predicate) should use findLast: " + js)
+        assertContains(js, "__i >= 0 && __i < __a.length", false, "#114 getOrNull(): " + js)
+    }
 }

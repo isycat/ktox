@@ -1591,6 +1591,28 @@ class JsExpressionTranspiler(
                 "$receiver.findLast(${funcExpr("it")})"
             }
 
+            // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
+            // arrow-IIFE so the receiver expression is evaluated exactly once.
+            "firstOrNull" -> {
+                if (trailingLambda != null || hasFuncArg) {
+                    "((__r) => __r === undefined ? null : __r)($receiver.find(${funcExpr("it")}))"
+                } else {
+                    "((__a) => __a.length > 0 ? __a[0] : null)($receiver)"
+                }
+            }
+
+            "lastOrNull" -> {
+                if (trailingLambda != null || hasFuncArg) {
+                    "((__r) => __r === undefined ? null : __r)($receiver.findLast(${funcExpr("it")}))"
+                } else {
+                    "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($receiver)"
+                }
+            }
+
+            "getOrNull" -> {
+                "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($receiver, $args)"
+            }
+
             "sorted" -> {
                 // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
                 // [10,2,3]. Kotlin's sorted() is natural order — a `< / >` comparator gives that for numbers
