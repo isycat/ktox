@@ -215,6 +215,39 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 112 - a custom-getter val read in a ctor-arg property initializer calls the getter`() {
+        // pocket2 State.kt: `val a = Consumer(PocketGame.upgradeTemplate)` — a CROSS-FILE object's
+        // custom-getter val read as a CONSTRUCTOR ARGUMENT inside a class PROPERTY INITIALIZER must
+        // emit the getter call (`Holder.getTemplate()`), not a raw nil field read. The same read in
+        // statement position always converted; this guards the initializer/argument path.
+        val lua = transpileTwo(
+            "Holder.kt" to
+                """
+                object Holder {
+                    private var t: Int = 0
+                    val template: Int get() { val e = t; return e }
+                }
+                """,
+            "User.kt" to
+                """
+                class Consumer(val x: Int)
+                class User {
+                    val a = Consumer(Holder.template)
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "Consumer:new(Holder.getTemplate())",
+            message = "#112: custom-getter val in a ctor-arg initializer must call the getter:\n$lua",
+        )
+        assertFalse(
+            Regex("""Consumer:new\(Holder\.template\)""").containsMatchIn(lua),
+            "#112: raw field read of a custom-getter val leaked in the initializer:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 7 - intra-class call to an overridden renamed hook uses the native name`() {
         val lua = transpileSource(
             """
