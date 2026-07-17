@@ -994,14 +994,15 @@ class KtoxLoweringPass(
                 }
         }
         if (found) return ref.replace(factory.createExpression("this.$name"))
-        // The source walk above sees only SOURCE supertypes; a property INHERITED from a
+        // The source walk above sees only SOURCE supertypes; a GETTER accessor INHERITED from a
         // COMPILED supertype (e.g. dota-lua-types' `Buff.name` → `@NativeName("GetName")`) is
         // invisible to it, so a bare read leaked out as a nil Lua GLOBAL — the reason call sites
-        // needed an explicit `this.` (`this.name` → `self:GetName()`). The classpath-aware
-        // membership gate (source chain + accessor-shape reflection over the classpath supertype
-        // root, #104) sees the inherited engine accessor and qualifies it here instead.
+        // needed an explicit `this.` (`this.name` → `self:GetName()`). classpathInheritedGetter
+        // qualifies exactly that case; it deliberately does NOT match source members or plain
+        // fields (those keep flowing through the ordinary lowering — qualifying `currentId` here
+        // would collide with the `return currentId++` increment path).
         owner.fqName?.asString()?.let { ownerFqn ->
-            if (resolution.receiverTypeDeclaresProperty(ownerFqn, name)) {
+            if (resolution.classpathInheritedGetter(ownerFqn, name)) {
                 return ref.replace(factory.createExpression("this.$name"))
             }
         }

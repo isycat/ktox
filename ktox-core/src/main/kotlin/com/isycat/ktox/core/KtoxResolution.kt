@@ -688,6 +688,29 @@ class KtoxResolution(
     }
 
     /**
+     * True when [name] is an instance GETTER accessor reachable ONLY through a COMPILED
+     * supertype of the source type [ownerFqn] — the narrow gate for qualifying a bare
+     * implicit-`this` read of an inherited engine accessor (#115: `Buff.name` → `GetName`,
+     * read bare in a `modifier_bench : ModifierLua` method). Deliberately does NOT match
+     * source members or plain fields: [classpathSupertypeRoot] returns null for a type with no
+     * compiled supertype (a plain object, a source-only base chain), so those keep flowing
+     * through the ordinary lowering — qualifying them here would collide with the increment/
+     * assignment paths (`return currentId++` → `return X = X + 1`).
+     */
+    fun classpathInheritedGetter(
+        ownerFqn: String,
+        name: String,
+    ): Boolean {
+        val root = classpathSupertypeRoot(ownerFqn.substringBefore('<').trimEnd('?')) ?: return false
+        val cls = forNameOrPropertyType(root) ?: return false
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        return cls.methods.any { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                (m.name == "get$cap" || m.name == "is$cap" || m.name.startsWith("get$cap-"))
+        }
+    }
+
+    /**
      * The VALUE type a local gets from indexing a CROSS-FILE top-level collection:
      * [ref] names a local whose initializer is `X[key]`, `X` resolves through the symbol index
      * to a top-level property declared `Map<K, V>` (→ V) or `List<T>`/`Array<T>` (→ T).
