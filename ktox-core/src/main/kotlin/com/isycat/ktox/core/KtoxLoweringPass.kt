@@ -993,8 +993,19 @@ class KtoxLoweringPass(
                         .firstOrNull()
                 }
         }
-        if (!found) return null
-        return ref.replace(factory.createExpression("this.$name"))
+        if (found) return ref.replace(factory.createExpression("this.$name"))
+        // The source walk above sees only SOURCE supertypes; a property INHERITED from a
+        // COMPILED supertype (e.g. dota-lua-types' `Buff.name` → `@NativeName("GetName")`) is
+        // invisible to it, so a bare read leaked out as a nil Lua GLOBAL — the reason call sites
+        // needed an explicit `this.` (`this.name` → `self:GetName()`). The classpath-aware
+        // membership gate (source chain + accessor-shape reflection over the classpath supertype
+        // root, #104) sees the inherited engine accessor and qualifies it here instead.
+        owner.fqName?.asString()?.let { ownerFqn ->
+            if (resolution.receiverTypeDeclaresProperty(ownerFqn, name)) {
+                return ref.replace(factory.createExpression("this.$name"))
+            }
+        }
+        return null
     }
 
     /** Whether a claiming declaration is in scope for a BARE (receiver-less) reference at a call

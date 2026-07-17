@@ -23,6 +23,20 @@ interface ModifierFixture {
     val parent: BaseNPC
 }
 
+/**
+ * The modifier shape (#NNN): a classpath base with a CONCRETE `@NativeName` getter property,
+ * inherited (never overridden) by a source subclass — mirrors dota-lua-types' `Buff.name`
+ * (`@get:NativeName("GetName")`) reached through `ModifierLua`. A bare implicit-`this` read of
+ * such an inherited engine accessor must resolve `self:GetName()`, not a nil Lua global.
+ */
+interface BuffFixture {
+    @get:NativeName("GetName")
+    val name: String
+        get() = ""
+}
+
+interface ModifierLuaFixture : BuffFixture
+
 @JvmInline
 value class FixtureWireID(val value: Int)
 

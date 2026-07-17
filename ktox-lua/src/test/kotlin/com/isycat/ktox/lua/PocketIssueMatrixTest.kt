@@ -185,6 +185,36 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 115 - bare read of a CLASSPATH-inherited accessor qualifies with self`() {
+        // pocket2 modifier_bench: `class modifier_bench : ModifierLua` reads bare `name`,
+        // inherited from the CLASSPATH `Buff` (`@get:NativeName("GetName")`). The source-only
+        // supertype walk cannot see a compiled supertype, so the bare read leaked out as a nil
+        // Lua GLOBAL — the reason call sites needed an explicit `this.` (`this.name`). The
+        // classpath-aware membership gate must qualify it to `self:GetName()`. BuffFixture /
+        // ModifierLuaFixture (BaseNPC.kt) are the compiled-classpath modifier shape.
+        val lua = transpileSource(
+            """
+            external fun hasModifier(n: String): Boolean
+
+            class MyModifier : ModifierLuaFixture {
+                fun probe(): Boolean {
+                    return hasModifier(name)
+                }
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "self:GetName()",
+            message = "#115: bare classpath-inherited accessor read must qualify to self:GetName():\n$lua",
+        )
+        assertFalse(
+            Regex("""hasModifier\(name\)""").containsMatchIn(lua),
+            "#115: bare nil-global read of the inherited engine accessor leaked:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 7 - intra-class call to an overridden renamed hook uses the native name`() {
         val lua = transpileSource(
             """
