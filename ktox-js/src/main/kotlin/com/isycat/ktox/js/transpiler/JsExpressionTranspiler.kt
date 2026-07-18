@@ -1398,11 +1398,12 @@ class JsExpressionTranspiler(
         fun lambdaStr(
             paramOverride: String? = null,
             implicitReturn: Boolean = false,
+            jsParamsOverride: String? = null,
         ): String {
             if (trailingLambda == null) return ""
             val params = trailingLambda.valueParameters
             val jsParams =
-                when {
+                jsParamsOverride ?: when {
                     params.isNotEmpty() -> params.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
                     paramOverride != null -> paramOverride
                     trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
@@ -1438,6 +1439,17 @@ class JsExpressionTranspiler(
             paramOverride: String? = "it",
             implicitReturn: Boolean = true,
         ): String = if (trailingLambda != null) lambdaStr(paramOverride, implicitReturn) else args
+
+        // JS param list for the *Indexed family. Kotlin's lambda is `(index, element)`, but a JS
+        // Array callback (forEach/map) passes `(element, index)` — so the emitted arrow lists the
+        // element name FIRST and the index name SECOND, binding each Kotlin param to the JS slot
+        // that actually carries its value.
+        fun indexedJsParams(): String {
+            val params = trailingLambda?.valueParameters ?: emptyList()
+            val indexName = params.getOrNull(0)?.let { jsParamName(it.name, 0) } ?: "__i"
+            val elementName = params.getOrNull(1)?.let { jsParamName(it.name, 1) } ?: "__e"
+            return "$elementName, $indexName"
+        }
 
         // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
         // classified this call as NOT stdlib-eligible (a user symbol claims the name).
@@ -1515,8 +1527,23 @@ class JsExpressionTranspiler(
                 "$receiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
+            "forEachIndexed" -> {
+                "$receiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+            }
+
             "map" -> {
                 "$receiver.map(${funcExpr("it")})"
+            }
+
+            "mapIndexed" -> {
+                "$receiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+            }
+
+            "withIndex" -> {
+                // IndexedValue entries as `[index, value]` arrays so `(i, x)` destructuring keeps
+                // working, with `.index`/`.value` attached so property reads resolve — mirroring the
+                // `entries` lowering for Map.Entry.
+                "Array.from($receiver, function (v, i) { const e = [i, v]; e.index = i; e.value = v; return e; })"
             }
 
             "filter" -> {

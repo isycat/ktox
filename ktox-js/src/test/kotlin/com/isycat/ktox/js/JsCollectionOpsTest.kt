@@ -295,4 +295,56 @@ class JsCollectionOpsTest {
         )
         assertContains(js, """.push("x")""")
     }
+
+    // --- The *Indexed family + withIndex ---------------------------------------
+    // Kotlin's indexed lambda is (index, element); a JS Array callback passes (element, index),
+    // so the emitted arrow must SWAP the param names, and the method must be the plain JS
+    // .forEach/.map — never a bare `.forEachIndexed(...)` (not a function at runtime).
+
+    @Test
+    fun `forEachIndexed lowers to forEach with swapped params`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<String>) {
+                    xs.forEachIndexed { i, s -> println(s + i) }
+                }
+                """.trimIndent(),
+            )
+        // element name (s) first, index name (i) second — the JS callback order.
+        assertContains(js, ".forEach((s, i) =>")
+        assertFalse(js.contains(".forEachIndexed("), "must not emit a bare .forEachIndexed call:\n$js")
+    }
+
+    @Test
+    fun `mapIndexed lowers to map with swapped params`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<Int>): List<Int> = xs.mapIndexed { i, v -> v * i }
+                """.trimIndent(),
+            )
+        assertContains(js, ".map((v, i) =>")
+        assertFalse(js.contains(".mapIndexed("), "must not emit a bare .mapIndexed call:\n$js")
+    }
+
+    @Test
+    fun `withIndex emits index-value entry arrays with named props`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<String>) {
+                    for ((i, s) in xs.withIndex()) {
+                        println(s + i)
+                    }
+                }
+                """.trimIndent(),
+            )
+        // [index, value] array so `(i, s)` array-destructuring binds i=index, s=value,
+        // plus .index/.value attached for property reads.
+        assertContains(js, "Array.from(")
+        assertContains(js, "e.index = i")
+        assertContains(js, "e.value = v")
+        assertFalse(js.contains(".withIndex("), "must not emit a bare .withIndex call:\n$js")
+    }
 }
