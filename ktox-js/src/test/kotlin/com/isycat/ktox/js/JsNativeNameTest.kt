@@ -638,4 +638,52 @@ class JsNativeNameTest {
         assertContains(js, "it.GetCatName()")
         assertContains(js, ".every(")
     }
+
+    @Test
+    fun `a compiled plain var is not hijacked by a same-stemmed getX(arg) method`() {
+        // js.Positioned is a COMPILED fixture with a plain `var position` AND a one-arg
+        // `@NativeName("GetPosition") fun getPosition(Boolean)`. The read and the write of the
+        // property must stay plain field access — the arg-taking method is not an accessor.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Positioned
+                fun f(p: Positioned, x: String) {
+                    p.position = x
+                    val y = p.position
+                }
+                """.trimIndent(),
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "p.position = x")
+        assertContains(js, "const y = p.position")
+        assertFalse(js.contains("GetPosition"), "a var read/write must not borrow getPosition(arg):\n$js")
+    }
+
+    @Test
+    fun `a plain var write is not hijacked by a same-stemmed getX method on another type`() {
+        // pocket2: `card.style.position = "..."` emitted `card.style.GetPosition = "..."` — a WRITE
+        // to a plain `var position` was renamed with the @NativeName of an unrelated `getPosition`
+        // METHOD (which even takes an argument, so it is not a getter) on a DIFFERENT type.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Sty {
+                var position: String? = null
+            }
+            class Pnl {
+                val style: Sty = Sty()
+                @NativeName("GetPosition")
+                fun getPosition(arg: Boolean): Int = 0
+            }
+            fun f(p: Pnl, x: String) {
+                p.style.position = x
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "p.style.position = x")
+        assertFalse(js.contains("GetPosition = "), "a var write must not use a getX method name:\n$js")
+    }
 }

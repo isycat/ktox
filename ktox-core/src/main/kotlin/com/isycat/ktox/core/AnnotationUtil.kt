@@ -1173,10 +1173,15 @@ private fun resolveNativeNameFromClasspathUncached(
         // "-HASH": a getter returning — or a setter taking — a Kotlin value class is name-mangled
         // (e.g. `val entityIndex: EntityIndex` → `getEntityIndex-A9Ka7jM()`), so an exact match alone
         // misses it and the property falls back to a bare (undefined) field access.
+        // A REAL property accessor has a fixed arity: a getter takes NO parameters (`getX()`), a
+        // setter takes EXACTLY ONE (`setX(v)`). A same-stemmed method with a different arity is a
+        // plain method, NOT this property's accessor, and must never lend its @NativeName to a
+        // property read/write — e.g. `Panel.getPosition(Boolean)` is an ordinary method, so
+        // `style.position = x` must stay a field write, not borrow its @NativeName("GetPosition").
         if (useSiteTarget == "get") {
             val getterName = "get" + memberName.replaceFirstChar { it.uppercase() }
             clazz.methods
-                .find { it.name == getterName || it.name.startsWith("$getterName-") }
+                .find { (it.name == getterName || it.name.startsWith("$getterName-")) && it.parameterCount == 0 }
                 ?.nativeName(useSiteTarget)
                 ?.let { return it }
             // Kotlin Boolean properties use `isXxx()` not `getXxx()` as the JVM getter name.
@@ -1191,7 +1196,7 @@ private fun resolveNativeNameFromClasspathUncached(
                     "is" + memberName.replaceFirstChar { it.uppercase() }
                 }
             clazz.methods
-                .find { it.name == isGetterName || it.name.startsWith("$isGetterName-") }
+                .find { (it.name == isGetterName || it.name.startsWith("$isGetterName-")) && it.parameterCount == 0 }
                 ?.nativeName(useSiteTarget)
                 ?.let { return it }
         } else if (useSiteTarget == "set") {
@@ -1204,7 +1209,7 @@ private fun resolveNativeNameFromClasspathUncached(
             }
             for (setterName in setterNames) {
                 clazz.methods
-                    .find { it.name == setterName || it.name.startsWith("$setterName-") }
+                    .find { (it.name == setterName || it.name.startsWith("$setterName-")) && it.parameterCount == 1 }
                     ?.nativeName(useSiteTarget)
                     ?.let { return it }
             }
