@@ -1336,6 +1336,20 @@ class CppExpressionTranspiler(
                 "ktox::filterIndexed($receiver, $lambda)"
             }
 
+            "indexOfFirst" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::indexOfFirst($receiver, $lambda)"
+            }
+
+            "indexOfLast" -> {
+                val lambda = lambdaStr("auto& it", implicitReturn = true)
+                "ktox::indexOfLast($receiver, $lambda)"
+            }
+
+            "subList" -> {
+                "ktox::subList($receiver, $args)"
+            }
+
             "groupBy" -> {
                 val lambda = lambdaStr("auto& it", implicitReturn = true)
                 "ktox::groupBy($receiver, $lambda)"

@@ -347,4 +347,160 @@ class JsCollectionOpsTest {
         assertContains(js, "e.value = v")
         assertFalse(js.contains(".withIndex("), "must not emit a bare .withIndex call:\n$js")
     }
+
+    @Test
+    fun `filterIndexed lowers to filter with swapped params`() {
+        val js = transpileSource("fun f(xs: List<Int>): List<Int> = xs.filterIndexed { i, v -> i != v }")
+        assertContains(js, ".filter((v, i) =>")
+        assertFalse(js.contains(".filterIndexed("), "must not emit a bare .filterIndexed call:\n$js")
+    }
+
+    // --- Index lookups and slicing ---------------------------------------------
+
+    @Test
+    fun `indexOfFirst lowers to findIndex`() {
+        val js = transpileSource("fun f(xs: List<Int>) = xs.indexOfFirst { it > 2 }")
+        assertContains(js, ".findIndex(")
+        assertFalse(js.contains(".indexOfFirst("), "must not emit a bare .indexOfFirst call:\n$js")
+    }
+
+    @Test
+    fun `indexOfLast lowers to findLastIndex`() {
+        val js = transpileSource("fun f(xs: List<Int>) = xs.indexOfLast { it > 2 }")
+        assertContains(js, ".findLastIndex(")
+        assertFalse(js.contains(".indexOfLast("), "must not emit a bare .indexOfLast call:\n$js")
+    }
+
+    @Test
+    fun `subList lowers to slice`() {
+        val js = transpileSource("fun f(xs: List<Int>) = xs.subList(0, 2)")
+        assertContains(js, ".slice(0, 2)")
+        assertFalse(js.contains(".subList("), "must not emit a bare .subList call:\n$js")
+    }
+
+    // --- Collection + / - -------------------------------------------------------
+    // JS applies its NUMERIC/STRING operators to arrays and Maps, so a raw `+` silently
+    // yields a comma-joined string rather than a combined collection — and never throws.
+
+    @Test
+    fun `List plus element emits concat`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<Int>, x: Int): List<Int> = xs + x
+                """.trimIndent(),
+            )
+        assertContains(js, "xs.concat(x)")
+    }
+
+    @Test
+    fun `List plus List emits concat`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<Int>, ys: List<Int>): List<Int> = xs + ys
+                """.trimIndent(),
+            )
+        assertContains(js, "xs.concat(ys)")
+    }
+
+    @Test
+    fun `listOf constructor plus element emits concat`() {
+        val js = transpileSource("fun f(x: Int): List<Int> = listOf(1, 2) + x")
+        assertContains(js, "[1, 2].concat(x)")
+    }
+
+    @Test
+    fun `List plus-assign emits a concat reassignment`() {
+        val js =
+            transpileSource(
+                """
+                fun f(x: Int): List<Int> {
+                    var xs = listOf(1)
+                    xs += x
+                    return xs
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, "xs = xs.concat(x)")
+    }
+
+    @Test
+    fun `List minus element removes only the first occurrence`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<Int>, x: Int): List<Int> = xs - x
+                """.trimIndent(),
+            )
+        assertContains(js, ".indexOf(__b)")
+        assertFalse(js.contains("xs - x"), "list minus must not emit numeric subtraction:\n$js")
+    }
+
+    @Test
+    fun `List minus List removes every occurrence`() {
+        val js =
+            transpileSource(
+                """
+                fun f(xs: List<Int>, ys: List<Int>): List<Int> = xs - ys
+                """.trimIndent(),
+            )
+        assertContains(js, "!__b.includes(__e)")
+    }
+
+    @Test
+    fun `Map plus pair emits an entry-spread rebuild`() {
+        val js =
+            transpileSource(
+                """
+                fun f(m: Map<String, Int>): Map<String, Int> = m + ("a" to 1)
+                """.trimIndent(),
+            )
+        // The pair drops in as a single entry — NOT spread, which would splay "a" and 1 into
+        // two bogus entries. (Kotlin's precedence forces the parens, which survive harmlessly.)
+        assertContains(js, """new Map([...m, (["a", 1])])""")
+    }
+
+    @Test
+    fun `Map plus Map emits an entry-spread merge`() {
+        val js =
+            transpileSource(
+                """
+                fun f(a: Map<String, Int>, b: Map<String, Int>): Map<String, Int> = a + b
+                """.trimIndent(),
+            )
+        assertContains(js, "new Map([...a, ...b])")
+    }
+
+    // --- Infix `to` -------------------------------------------------------------
+    // A Pair is a two-element array here (`.first`/`.second` read `[0]`/`[1]`), and the `to`
+    // keyword surviving into the output is a JS SyntaxError rather than a silent mis-evaluation.
+
+    @Test
+    fun `to outside a map constructor emits a pair array`() {
+        val js = transpileSource("""fun f(): Pair<String, Int> = "a" to 1""")
+        assertContains(js, """["a", 1]""")
+        assertFalse(js.contains(" to "), "the `to` keyword must not survive into JS:\n$js")
+    }
+
+    @Test
+    fun `to inside listOf emits nested pair arrays`() {
+        val js = transpileSource("""fun f(): List<Pair<String, Int>> = listOf("a" to 1, "b" to 2)""")
+        assertContains(js, """[["a", 1], ["b", 2]]""")
+        assertFalse(js.contains(" to "), "the `to` keyword must not survive into JS:\n$js")
+    }
+
+    @Test
+    fun `Int plus Int stays a bare addition`() {
+        val js = transpileSource("fun f(a: Int, b: Int): Int = a + b")
+        assertContains(js, "a + b")
+        assertFalse(js.contains(".concat("), "numeric addition must not route through concat:\n$js")
+    }
+
+    @Test
+    fun `String plus String stays a bare addition`() {
+        val js = transpileSource("fun f(a: String, b: String): String = a + b")
+        assertContains(js, "a + b")
+        assertFalse(js.contains(".concat("), "string concatenation must not route through Array concat:\n$js")
+    }
 }

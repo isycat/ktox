@@ -4,7 +4,11 @@ import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isListConstructor
+import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolvesToListType
+import com.isycat.ktox.core.resolvesToMapType
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -53,7 +57,14 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "$left $op $right"
             }
 
-            "+", "-", "*", "/", "%" -> {
+            "+", "-" -> {
+                // Kotlin overloads `+`/`-` on List and Map, but `std::vector`/`std::unordered_map`
+                // define no such operators — a raw `a + b` is a COMPILE error, so these must route
+                // to the ktox helpers (mirroring the Lua backend's ktox_plus/ktox_minus, #79).
+                collectionOperator(e, op, left, right) ?: "$left $op $right"
+            }
+
+            "*", "/", "%" -> {
                 "$left $op $right"
             }
 
@@ -61,7 +72,12 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 "$left $op $right"
             }
 
-            "=", "+=", "-=", "*=", "/=", "%=" -> {
+            "+=", "-=" -> {
+                collectionOperator(e, op.dropLast(1), left, right)?.let { "$left = $it" }
+                    ?: "$left $op $right"
+            }
+
+            "=", "*=", "/=", "%=" -> {
                 "$left $op $right"
             }
 
@@ -167,5 +183,35 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
         }
+    }
+
+    /**
+     * Renders `+`/`-` when an operand is a List or a Map, or null when neither is — leaving
+     * numeric and string operands (where C++ `+` already means the right thing) alone.
+     *
+     * The List helpers are overloaded in ktox-lib.hpp on container-vs-element, so the emitted
+     * call is the same either way and C++ partial ordering picks the right one. Maps need a
+     * distinct helper name because a `std::unordered_map` has no `push_back` for the generic
+     * overload to fall back on.
+     */
+    private fun collectionOperator(
+        e: KtBinaryExpression,
+        op: String,
+        left: String,
+        right: String,
+    ): String? {
+        val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
+        val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
+        val rightIsList = e.right.isListConstructor || e.right?.resolvesToListType() == true
+        if (!leftIsMap && !leftIsList && !rightIsList) return null
+
+        val helper =
+            when {
+                leftIsMap && op == "+" -> "mapPlus"
+                leftIsMap -> "mapMinus"
+                op == "+" -> "plus"
+                else -> "minus"
+            }
+        return "ktox::$helper($left, $right)"
     }
 }

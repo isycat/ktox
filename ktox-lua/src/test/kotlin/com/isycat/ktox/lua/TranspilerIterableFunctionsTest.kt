@@ -1596,4 +1596,22 @@ class TranspilerIterableFunctionsTest {
             """.trimIndent().trim()
         )
     }
+
+    @Test
+    fun `subList emits ktox_subList`() {
+        // Kotlin's bounds are 0-based and end-exclusive; the helper maps them onto Lua's
+        // 1-based inclusive indexing, so the ARGUMENTS pass through unshifted.
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.subList(0, 2)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_subList(t, 0, 2)
+            end
+            """.trimIndent().trim()
+        )
+    }
 }

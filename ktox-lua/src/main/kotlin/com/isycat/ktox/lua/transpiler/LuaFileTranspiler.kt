@@ -332,12 +332,21 @@ class LuaFileTranspiler(
         // global at require time (KTOX-ISSUES #21). When any property precedes a function,
         // hoist ALL named functions above the rest (side-effect-free definitions, stable sort);
         // files without that shape keep exact source order.
+        // EXCEPT an extension on a class declared in THIS file: `fun CoolCat.printName()` emits
+        // `function CoolCat:printName()`, which INDEXES the class table — hoisting it above
+        // `CoolCat = {}` indexes a nil global and the whole file fails to load. Those stay put.
         val declarations = file.declarations
+        val localClassNames =
+            declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.name }.toSet()
+        fun KtNamedFunction.extendsLocalClass(): Boolean {
+            val receiver = receiverTypeReference?.text ?: return false
+            return receiver.substringBefore('<').trim().removeSuffix("?") in localClassNames
+        }
         val firstPropIdx = declarations.indexOfFirst { it is KtProperty }
         val lastFunIdx = declarations.indexOfLast { it is KtNamedFunction }
         val orderedDeclarations =
             if (firstPropIdx in 0 until lastFunIdx) {
-                declarations.sortedBy { if (it is KtNamedFunction) 0 else 1 }
+                declarations.sortedBy { if (it is KtNamedFunction && !it.extendsLocalClass()) 0 else 1 }
             } else {
                 declarations
             }

@@ -111,6 +111,14 @@ end
 local _ktox_require_stack = {}
 local _ktox_cycle_warned = {}
 local _ktox_cycle_names = {}
+
+-- ktox_current_module: the module path currently being loaded by ktox_require, or nil outside
+-- one. This is the only way to learn a chunk's own path in a VM with no debug library (Dota's
+-- CLIENT vscript VM), where `debug.getinfo(n, "S").source` is unavailable.
+function ktox_current_module()
+    return _ktox_require_stack[#_ktox_require_stack]
+end
+
 function ktox_require(path)
     local state = _ktox_required[path]
     if state == true then return end
@@ -154,15 +162,71 @@ end
 -- sourceMap:   range-keyed table {["N"]=K, ["N-M"]=K, ...} where N/M are Lua
 --              line numbers and K is the corresponding Kotlin line number.
 -- Called once per module, at module load time.
+-- Message-only stand-in for debug.traceback, for VMs that ship no debug library (Dota's CLIENT
+-- vscript VM is one). It cannot produce a stack, but it MUST honour the real signature: an error
+-- handler that calls debug.traceback and gets nil back raises "error in error handling", which
+-- replaces the actual error message with nothing at all.
+local function ktox_fallbackTraceback(...)
+    local message = ...
+    -- The real signature takes an optional leading coroutine.
+    if type(message) == "thread" then message = select(2, ...) end
+    local noStack = "stack traceback:\n\t[unavailable: this VM has no debug library]"
+    if message == nil then return noStack end
+    -- Non-string, non-number messages are returned untouched, as the real one does.
+    if type(message) ~= "string" and type(message) ~= "number" then return message end
+    return tostring(message) .. "\n" .. noStack
+end
+
+-- Chunk names reach us in several shapes: a full `@D:/.../scripts/vscripts/pocket/Board.lua`
+-- from debug.getinfo, a bare `Board.lua`, or a ktox_require module path. Normalising both the
+-- registration key and the lookup to one form ("pocket/Board.lua") is what lets a traceback in
+-- ANY of those shapes still resolve to its Kotlin file.
+function ktox_normalise_chunk(name)
+    if name == nil then return "" end
+    local s = tostring(name)
+    s = s:gsub("^@", "")
+    s = s:gsub("\\", "/")
+    -- No leading slash required: the chunk name may already be relative ("scripts/vscripts/x.lua").
+    s = s:gsub(".*scripts/vscripts/", "")
+    return s
+end
+
 function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
+    -- A VM with no debug library cannot name its own chunk, so `fileName` arrives EMPTY and
+    -- every module would overwrite one blank key, losing the whole registry. ktox_require knows
+    -- the path there, so production keeps full file→Kotlin mapping for error messages.
+    local key = ktox_normalise_chunk(fileName)
+    if key == "" then
+        local current = ktox_current_module()
+        if current then key = current .. ".lua" end
+    end
     _G.ktox_sourcemap = _G.ktox_sourcemap or {}
-    _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap, ktPkg = kotlinPkg}
+    _G.ktox_sourcemap[key] = {ktFile = kotlinFile, map = sourceMap, ktPkg = kotlinPkg}
     if _G.ktox_originalTraceback == nil then
-        if not (debug and debug.traceback) then
-            print("WARNING: debug.traceback is not defined in this environment. Source traceback will not function.")
-            return nil
+        if debug ~= nil and debug.traceback then
+            -- The normal path (server VM, tools mode): wrap the REAL traceback, so stacks keep
+            -- their frames and every frame gets Kotlin line mapping. Untouched by the below.
+            _G.ktox_originalTraceback = debug.traceback
+        else
+            -- Dota's CLIENT vscript VM in PRODUCTION ships no debug library. Installing a
+            -- message-only fallback (rather than bailing out) keeps the host's error handler
+            -- working, so a real error still reports its MESSAGE — which carries `file.lua:line`
+            -- and so still gets Kotlin-mapped by the wrapper below. Only the STACK is lost.
+            if debug == nil then
+                -- Creating the table is a trade: code testing `if debug then debug.sethook(…)`
+                -- would now reach a nil call. Nothing in ktox does that (every site tests the
+                -- FUNCTION), and without it the host's handler fails and the error is replaced
+                -- by "error in error handling" — no message at all.
+                print("ktox: this VM has no debug library - installing a message-only traceback"
+                    .. " (error messages keep Kotlin line mapping; stacks are unavailable).")
+                _G.debug = {}
+            else
+                print("ktox: this VM has no debug.traceback - installing a message-only fallback"
+                    .. " (error messages keep Kotlin line mapping; stacks are unavailable).")
+            end
+            debug.traceback = ktox_fallbackTraceback
+            _G.ktox_originalTraceback = ktox_fallbackTraceback
         end
-        _G.ktox_originalTraceback = debug.traceback
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
@@ -177,7 +241,9 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
 
             -- Rewrite stack trace lines: FileName.lua:Line: in ... -> pkg(FileName.kt:Line): in ...
             return (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-                local entry = _G.ktox_sourcemap[tostring(file) .. ".lua"]
+                -- Normalised the same way as the registration key, so a chunk named by an
+                -- absolute path still finds the entry a module path registered (and vice versa).
+                local entry = _G.ktox_sourcemap[ktox_normalise_chunk(tostring(file) .. ".lua")]
                 if entry then
                     local n = tonumber(line)
                     for key, val in pairs(entry.map) do
@@ -1000,6 +1066,14 @@ end
 function ktox_drop(t, n)
     local r, j = {}, 0
     for i = n + 1, #t do j = j + 1; r[j] = t[i] end
+    return r
+end
+
+-- subList: the [from, to) slice, with Kotlin's 0-based/end-exclusive bounds mapped
+-- onto Lua's 1-based inclusive indexing.
+function ktox_subList(t, from, to)
+    local r, j = {}, 0
+    for i = from + 1, math.min(to, #t) do j = j + 1; r[j] = t[i] end
     return r
 end
 

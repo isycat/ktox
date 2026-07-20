@@ -620,4 +620,70 @@ class TranspilerAdvancedCollectionsTest {
         )
         assertFalse(cpp.contains("Triple(a, b, c)"), "Triple constructor must be replaced with std::make_tuple")
     }
+
+    // ------------------------------------------------------------------
+    // Index lookups and slicing
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `indexOfFirst maps to ktox-indexOfFirst with implicit return`() {
+        val cpp = transpileSource("fun test(xs: List<Int>): Int = xs.indexOfFirst { it > 2 }")
+        assertContains(cpp, "ktox::indexOfFirst(xs, [&](auto& it) {")
+        // A bare member call also loses the lambda's implicit return, so the predicate is void.
+        assertContains(cpp, "return it > 2;")
+        assertFalse(cpp.contains("xs.indexOfFirst("), "must not emit a bare member call:\n$cpp")
+    }
+
+    @Test
+    fun `indexOfLast maps to ktox-indexOfLast`() {
+        val cpp = transpileSource("fun test(xs: List<Int>): Int = xs.indexOfLast { it > 2 }")
+        assertContains(cpp, "ktox::indexOfLast(xs, [&](auto& it) {")
+        assertFalse(cpp.contains("xs.indexOfLast("), "must not emit a bare member call:\n$cpp")
+    }
+
+    @Test
+    fun `subList maps to ktox-subList`() {
+        val cpp = transpileSource("fun test(xs: List<Int>): List<Int> = xs.subList(0, 2)")
+        assertContains(cpp, "ktox::subList(xs, 0, 2)")
+        assertFalse(cpp.contains("xs.subList("), "must not emit a bare member call:\n$cpp")
+    }
+
+    // ------------------------------------------------------------------
+    // Collection + / - : std::vector and std::unordered_map define no such
+    // operators, so a raw `a + b` is a COMPILE error.
+    // ------------------------------------------------------------------
+
+    @Test
+    fun `List plus element maps to ktox-plus`() {
+        val cpp = transpileSource("fun test(xs: List<Int>, x: Int): List<Int> = xs + x")
+        assertContains(cpp, "ktox::plus(xs, x)")
+    }
+
+    @Test
+    fun `List plus List maps to ktox-plus`() {
+        val cpp = transpileSource("fun test(xs: List<Int>, ys: List<Int>): List<Int> = xs + ys")
+        assertContains(cpp, "ktox::plus(xs, ys)")
+    }
+
+    @Test
+    fun `List minus maps to ktox-minus`() {
+        val cpp = transpileSource("fun test(xs: List<Int>, ys: List<Int>): List<Int> = xs - ys")
+        assertContains(cpp, "ktox::minus(xs, ys)")
+    }
+
+    @Test
+    fun `Map plus pair maps to ktox-mapPlus`() {
+        val cpp =
+            transpileSource(
+                """fun test(m: Map<String, Int>): Map<String, Int> = m + ("a" to 1)""",
+            )
+        assertContains(cpp, "ktox::mapPlus(m, ")
+    }
+
+    @Test
+    fun `Int plus Int stays a bare addition`() {
+        val cpp = transpileSource("fun test(a: Int, b: Int): Int = a + b")
+        assertContains(cpp, "return a + b;")
+        assertFalse(cpp.contains("ktox::plus"), "numeric addition must not route through ktox::plus:\n$cpp")
+    }
 }

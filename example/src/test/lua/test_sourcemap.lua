@@ -110,3 +110,59 @@ end)
 ktox_test("ktox_lib_loaded global is set after require ktox-lib", function()
     ktox_assert_true(_G.ktox_lib_loaded == true, "ktox_lib_loaded must be true after loading ktox-lib")
 end)
+
+-- -------------------------------------------------------------------------
+-- ktox_current_module: the only way to learn a chunk's own path in a VM with
+-- no debug library (Dota's CLIENT vscript VM).
+-- -------------------------------------------------------------------------
+
+-- -------------------------------------------------------------------------
+-- Chunk-name normalisation. The DEV path (a real debug library naming the
+-- chunk by absolute path) and the PRODUCTION path (no debug library, so the
+-- ktox_require module path is used instead) must land on the SAME key, or a
+-- production error message would silently lose its Kotlin mapping.
+-- -------------------------------------------------------------------------
+
+ktox_test("ktox_normalise_chunk strips the @ prefix and the vscripts root", function()
+    ktox_assert_eq(ktox_normalise_chunk("@D:/dota/scripts/vscripts/pocket/Board.lua"), "pocket/Board.lua")
+    ktox_assert_eq(ktox_normalise_chunk("scripts\\vscripts\\pocket\\Board.lua"), "pocket/Board.lua")
+    ktox_assert_eq(ktox_normalise_chunk("pocket/Board.lua"), "pocket/Board.lua")
+    ktox_assert_eq(ktox_normalise_chunk("Board.lua"), "Board.lua")
+    ktox_assert_eq(ktox_normalise_chunk(nil), "")
+end)
+
+ktox_test("a chunk registered by absolute path is found by its bare module path", function()
+    ktox_sourcemap_traceback("@D:/dota/scripts/vscripts/norm/Deep.lua", "norm/Deep.kt", {["7"] = 42}, "com.norm")
+    ktox_assert_not_nil(_G.ktox_sourcemap["norm/Deep.lua"],
+        "the absolute chunk name must normalise to the module-path key")
+    local rewritten = debug.traceback("norm/Deep.lua:7: boom")
+    ktox_assert_true(rewritten:find("Deep.kt:42", 1, true) ~= nil,
+        "a traceback naming the file by module path must still map to Kotlin: " .. tostring(rewritten))
+end)
+
+ktox_test("a deep-path traceback maps even when registered by module path", function()
+    -- The PRODUCTION shape: registration key came from ktox_current_module (no leading path),
+    -- while the error message names the chunk by its on-disk path.
+    _G.ktox_sourcemap["prod/Mod.lua"] = {ktFile = "prod/Mod.kt", map = {["10-20"] = 5}, ktPkg = "com.prod"}
+    local rewritten = debug.traceback("scripts\\vscripts\\prod\\Mod.lua:12: kaboom")
+    ktox_assert_true(rewritten:find("Mod.kt:5", 1, true) ~= nil,
+        "an on-disk path in the message must resolve to the module-path key: " .. tostring(rewritten))
+end)
+
+ktox_test("ktox_current_module is nil outside a ktox_require", function()
+    ktox_assert_true(ktox_current_module() == nil,
+        "ktox_current_module must be nil when no module is loading")
+end)
+
+ktox_test("ktox_current_module reports the module being loaded", function()
+    -- CollectionDemo is already loaded, so require it under a fresh name to force a real load.
+    -- The probe runs from inside the loading chunk, which is exactly the caller shape
+    -- ktox_link_modifier has.
+    local seen = nil
+    _G.ktox_module_probe = function() seen = ktox_current_module() end
+    package.preload["ktox_probe_module"] = function() ktox_module_probe() end
+    ktox_require("ktox_probe_module")
+    _G.ktox_module_probe = nil
+    ktox_assert_eq(seen, "ktox_probe_module")
+    ktox_assert_true(ktox_current_module() == nil, "the stack must unwind after the require")
+end)

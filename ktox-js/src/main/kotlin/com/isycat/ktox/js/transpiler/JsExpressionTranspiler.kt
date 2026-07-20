@@ -1550,6 +1550,14 @@ class JsExpressionTranspiler(
                 "$receiver.filter(${funcExpr("it")})"
             }
 
+            "filterIndexed" -> {
+                "$receiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+            }
+
+            "subList" -> {
+                "$receiver.slice($args)"
+            }
+
             "filterNotNull" -> {
                 "$receiver.filter((it) => it != null)"
             }
@@ -1616,6 +1624,14 @@ class JsExpressionTranspiler(
 
             "findLast" -> {
                 "$receiver.findLast(${funcExpr("it")})"
+            }
+
+            "indexOfFirst" -> {
+                "$receiver.findIndex(${funcExpr("it")})"
+            }
+
+            "indexOfLast" -> {
+                "$receiver.findLastIndex(${funcExpr("it")})"
             }
 
             // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
