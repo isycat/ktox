@@ -418,7 +418,12 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?.mapNotNull { it.name }
                 ?.toSet()
                 ?: emptySet()
-        val fields = ctorParams.mapNotNull { it.name }
+        // A ctor param carrying @NativeName is STORED under its native key (the constructor writes
+        // `self.<native> = <param>`), so every synthesized member must READ that key too. Reading the
+        // SOURCE name yields nil: copy() silently dropped the field, componentN() returned nil, and
+        // equals() compared nil to nil so the field could never differ. Params/locals keep the
+        // source name — only the `self.` field access is renamed.
+        val fields = ctorParams.map { p -> resolveNativeName(p, p.name ?: "") ?: p.name ?: "_" }
 
         // equals()
         if (KotlinInfix.EQUALS !in definedMethods) {
@@ -450,9 +455,9 @@ object LuaClassTranspiler : KtClassTranspiler {
         if (KotlinInfix.COPY !in definedMethods) {
             val params = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.beginBlock("function $name:copy($params)")
-            for (param in ctorParams) {
+            for ((index, param) in ctorParams.withIndex()) {
                 val pName = param.name ?: "_"
-                writer.line("if $pName == nil then $pName = self.$pName end")
+                writer.line("if $pName == nil then $pName = self.${fields[index]} end")
             }
             val args = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.line("return $name:new($args)")
@@ -464,7 +469,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             val compName = "component${index + 1}"
             if (compName !in definedMethods) {
                 writer.beginBlock("function $name:$compName()")
-                writer.line("return self.${param.name}")
+                writer.line("return self.${fields[index]}")
                 writer.endBlock()
             }
         }
