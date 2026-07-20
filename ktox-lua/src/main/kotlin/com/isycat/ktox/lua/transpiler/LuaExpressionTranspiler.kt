@@ -2032,9 +2032,7 @@ class LuaExpressionTranspiler(
                 // Also use dot syntax when the receiver is a stdlib module (e.g.
                 // ktox_random, ktox_time.Duration) — detected by a ktox_ prefix
                 // or by the raw receiver name being in stdlibReceiverMappings.
-                val isStdlibReceiver =
-                    (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
-                        receiver.startsWith("ktox_")
+                val isStdlibReceiver = isStdlibModuleReceiver(rawReceiver, receiver)
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     // A FREE getter (extension property on a native-class receiver, #86): the
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
@@ -2270,9 +2268,7 @@ class LuaExpressionTranspiler(
                 val nativeName = funcName
                 // Static receivers (singletons / companion objects) use dot syntax.
                 // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
-                val isStdlibReceiver =
-                    (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
-                        receiver.startsWith("ktox_")
+                val isStdlibReceiver = isStdlibModuleReceiver(rawReceiver, receiver)
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     // A FREE getter (extension property on a native-class receiver, #86): the
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
@@ -2326,6 +2322,22 @@ class LuaExpressionTranspiler(
      * Called by core when @NativeName resolves to a function-call getter (e.g. `GetFoo()`).
      * For safe-qualified expressions (`?.`) emits the Lua nil-guard form.
      */
+    /**
+     * Whether [receiver] is a stdlib MODULE (dot dispatch) rather than an ordinary value (colon).
+     *
+     * A `ktox_` prefix marks a module such as `ktox_random` or `ktox_time.Duration`. It must NOT
+     * match a ktox HELPER CALL's result: `xs.first()` lowers to `ktox_first(xs)`, whose result is a
+     * plain object needing colon dispatch. Without the paren check, `xs.first().team` emitted
+     * `ktox_first(xs).GetTeam()` — the engine then reports "GetTeam called with 0 arguments" because
+     * dot dispatch never passes self.
+     */
+    private fun isStdlibModuleReceiver(
+        rawReceiver: String?,
+        receiver: String,
+    ): Boolean =
+        (rawReceiver != null && stdlibReceiverMappings.containsKey(rawReceiver)) ||
+            (receiver.startsWith("ktox_") && !receiver.contains("("))
+
     override fun transpileQualifiedPropertyRead(
         qualified: KtQualifiedExpression,
         access: PropertyAccessInfo,
