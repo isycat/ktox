@@ -2149,6 +2149,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         data class ObjectMember(
             val ownerName: String,
             val name: String,
+            /** Companion members emit as STATICS (no instance `this`) — detached refs are safe;
+             *  plain `object` members read `this` and need receiver-preserving wrapping. */
+            val isCompanion: Boolean,
         ) : CallableReferenceKind()
 
         /**
@@ -2196,7 +2199,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                             obj.name
                         }
                     if (ownerName != null) {
-                        return CallableReferenceKind.ObjectMember(ownerName, name)
+                        return CallableReferenceKind.ObjectMember(ownerName, name, obj.isCompanion())
                     }
                 }
             }
@@ -2214,7 +2217,7 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 val companionIdx = fqn.indexOf(".Companion.")
                 if (companionIdx >= 0) {
                     val className = fqn.substring(0, companionIdx).substringAfterLast('.')
-                    return CallableReferenceKind.ObjectMember(className, name)
+                    return CallableReferenceKind.ObjectMember(className, name, isCompanion = true)
                 }
                 // Top-level Kotlin function: owner class is a `*Kt` file facade
                 val ownerFqn = fqn.substringBeforeLast('.', missingDelimiterValue = "")
@@ -2239,8 +2242,6 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *
      * For [CallableReferenceKind.TopLevel], core emits the bare name directly (no
      * language-specific rendering needed — bare names are valid in all targets).
-     * For [CallableReferenceKind.ObjectMember], core emits `ownerName.memberName` —
-     * a language-agnostic qualified-name form that all three targets support.
      */
     fun transpileCallableReference(
         e: KtCallableReferenceExpression,
@@ -2253,12 +2254,32 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         } else {
             when (val kind = resolveCallableReferenceKind(name)) {
                 is CallableReferenceKind.TopLevel -> kind.name
-                is CallableReferenceKind.ObjectMember -> "${ kind.ownerName }.${ kind.name }"
+                is CallableReferenceKind.ObjectMember ->
+                    if (kind.isCompanion) {
+                        // Companion members are statics — the detached qualified form is safe.
+                        "${kind.ownerName}.${kind.name}"
+                    } else {
+                        transpileObjectMemberCallableReference(e, kind.ownerName, kind.name, context)
+                    }
                 is CallableReferenceKind.InstanceMethod ->
                     transpileBoundCallableReference(e, kind.name, context)
             }
         }
     }
+
+    /**
+     * Transpiles a bare `::objectFun` / `::companionFun` reference — a member of a Kotlin
+     * `object` or companion. The default emits the detached qualified name
+     * (`OwnerName.memberName`); languages whose detached method references lose the
+     * receiver binding (JS: `this` is undefined when the callback fires) MUST override
+     * with a wrapper that calls through the owner.
+     */
+    fun transpileObjectMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "$ownerName.$name"
 
     /**
      * Lowers a class literal `Foo::class` to a reference to the class itself. ktox targets have no

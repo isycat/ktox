@@ -779,6 +779,17 @@ class JsExpressionTranspiler(
         return "(..._args) => $thisRef.$name(..._args)"
     }
 
+    /**
+     * Detached `Owner.method` loses `this` when the callback fires (Subscribe invokes it
+     * bare, so `this.member` inside the method reads undefined) — call through the owner.
+     */
+    override fun transpileObjectMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "(..._args) => $ownerName.$name(..._args)"
+
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
         receiver: String,
@@ -1531,6 +1542,14 @@ class JsExpressionTranspiler(
                 "$receiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
             }
 
+            "onEachIndexed" -> {
+                // forEach + return the receiver, so the chain continues (Kotlin onEachIndexed).
+                "((__arr) => { __arr.forEach(${lambdaStr(
+                    implicitReturn = false,
+                    jsParamsOverride = indexedJsParams(),
+                )}); return __arr; })($receiver)"
+            }
+
             "map" -> {
                 "$receiver.map(${funcExpr("it")})"
             }
@@ -1678,6 +1697,19 @@ class JsExpressionTranspiler(
                 val key = funcExpr("it")
                 "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
                     "return __ka < __kb ? -1 : __ka > __kb ? 1 : 0; })"
+            }
+
+            "minByOrNull" -> {
+                // Repeated selector evaluation is fine for the UI-scale lists this serves.
+                "((__arr, __sel) => __arr.length === 0 ? null : " +
+                    "__arr.reduce((__a, __b) => (__sel(__b) < __sel(__a) ? __b : __a)))" +
+                    "($receiver, ${funcExpr("it")})"
+            }
+
+            "maxByOrNull" -> {
+                "((__arr, __sel) => __arr.length === 0 ? null : " +
+                    "__arr.reduce((__a, __b) => (__sel(__b) > __sel(__a) ? __b : __a)))" +
+                    "($receiver, ${funcExpr("it")})"
             }
 
             "sortedByDescending" -> {
@@ -1883,6 +1915,10 @@ class JsExpressionTranspiler(
                 "Math.abs($receiver)"
             }
 
+            "sign" -> {
+                "Math.sign($receiver)"
+            }
+
             "coerceIn" -> {
                 "Math.min(Math.max($receiver, ${argAt(0, "0")}), ${argAt(1, "0")})"
             }
@@ -1940,6 +1976,9 @@ class JsExpressionTranspiler(
             "first" -> "$receiver[0]"
             "second" -> "$receiver[1]"
             "third" -> "$receiver[2]"
+            // kotlin.math numeric extension properties.
+            "sign" -> "Math.sign($receiver)"
+            "absoluteValue" -> "Math.abs($receiver)"
             // Map view properties: a RAW `.keys`/`.values`/`.entries` read on a JS Map is the
             // built-in METHOD reference (pocket2 KTOX-ISSUES #44c/#47) — call it and materialize.
             "keys" -> "Array.from($receiver.keys())"
