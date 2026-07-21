@@ -283,6 +283,12 @@ open class JsFileTranspiler(
 
         override fun transpileDefault(element: KtElement) = fileTranspiler.transpileElement(element)
 
+        override var objectMembersEmitClassStyle: Boolean
+            get() = fileTranspiler.objectMembersEmitClassStyle
+            set(value) {
+                fileTranspiler.objectMembersEmitClassStyle = value
+            }
+
         override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
             fileTranspiler.getTranspiler(transpilerClass)
 

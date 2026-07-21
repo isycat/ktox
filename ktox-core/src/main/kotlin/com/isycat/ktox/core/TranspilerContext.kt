@@ -26,6 +26,18 @@ interface TranspilerContext {
     fun transpileDefault(element: KtElement)
 
     /**
+     * When `true`, members of a non-companion `object` emit CLASS-style (method shorthand
+     * without object-literal commas). Override transpilers that wrap an object's members in a
+     * class construct set this around their member delegation; the value is file-level state
+     * (see [KtFileTranspiler.objectMembersEmitClassStyle]) so it survives the fresh-context
+     * re-entry of `transpileDefault`. The default accessors make it a no-op for backends whose
+     * member syntax does not differ.
+     */
+    var objectMembersEmitClassStyle: Boolean
+        get() = false
+        set(value) {}
+
+    /**
      * Returns a transpiler instance for the given transpiler class.
      * Implementations should cache instances for efficiency.
      */

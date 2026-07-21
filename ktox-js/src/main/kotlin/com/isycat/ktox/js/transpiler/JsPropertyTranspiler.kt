@@ -43,7 +43,9 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             // Only emit static initializers for companion declarations, and key-value pairs for
             // non-companion object declarations.
             val objectParent = element.parent?.parent as? KtObjectDeclaration
-            val isInObject = objectParent != null && !objectParent.isCompanion()
+            val isInObject =
+                objectParent != null && !objectParent.isCompanion() &&
+                    !context.objectMembersEmitClassStyle
             val isInCompanion = objectParent?.isCompanion() == true
             if (isInObject && element.initializer != null) {
                 val name = element.declaredNativeName() ?: element.name ?: return

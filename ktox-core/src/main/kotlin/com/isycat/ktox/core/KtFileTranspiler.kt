@@ -141,6 +141,17 @@ abstract class KtFileTranspiler(
     open fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
 
     /**
+     * When `true`, members of a non-companion `object` emit CLASS-style — method shorthand
+     * without object-literal commas. Set (via [TranspilerContext.objectMembersEmitClassStyle])
+     * by override transpilers that re-house an object's members inside a class construct
+     * (e.g. a singleton view object emitted as a hidden impl class) around their
+     * `transpileDefault` member delegation. Lives here because member delegation re-enters
+     * through [transpileElement] with a FRESH per-element context — only file-level state
+     * survives the hop. Backends whose member syntax does not differ ignore it.
+     */
+    var objectMembersEmitClassStyle: Boolean = false
+
+    /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
     private val transpilerCache =

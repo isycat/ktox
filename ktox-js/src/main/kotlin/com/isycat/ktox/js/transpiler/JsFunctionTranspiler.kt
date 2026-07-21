@@ -37,7 +37,11 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
 
         val receiverTypeRef = element.receiverTypeReference
         val ownerClass = element.parent?.parent as? KtClass
-        val isInObject = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == false
+        val isInObjectDecl = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == false
+        // An override transpiler re-housing an object's members inside a class construct flips
+        // objectMembersEmitClassStyle — the member still emits method shorthand, but in CLASS
+        // syntax (no trailing object-literal comma).
+        val isInObject = isInObjectDecl && !fileTranspiler.objectMembersEmitClassStyle
         val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
         val isAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
 
@@ -53,7 +57,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             }
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
-        if (ownerClass != null || isInCompanion || isInObject) {
+        if (ownerClass != null || isInCompanion || isInObjectDecl) {
             // Inside a class or object literal: emit as method shorthand (no `function` keyword).
             // Companion object members get `static`; object-literal members get a trailing `,`.
             val params = buildParamList(element, bodyExpr, bodyCtx, isExtension = false)
