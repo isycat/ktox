@@ -136,3 +136,27 @@ function ktoxGraftClass(clazz, panel) {
         p = Object.getPrototypeOf(p);
     }
 }
+
+// ─── Kotlin range constructors ─────────────────────────────────────────────────────────────
+// The JS backend lowers `a..b`, `a until b` / `a..<b`, and `a downTo b` to these calls, so they
+// must be defined wherever emitted code runs — this lib is included first in every layout.
+// Ranges materialise as plain arrays: every consumer the transpiler emits (for-of, .includes,
+// .forEach) operates on arrays, matching the Lua backend's table-based ranges.
+
+function ktox_rangeTo(from, to) {
+    var r = [];
+    for (var i = from; i <= to; i++) r.push(i);
+    return r;
+}
+
+function ktox_rangeUntil(from, to) {
+    var r = [];
+    for (var i = from; i < to; i++) r.push(i);
+    return r;
+}
+
+function ktox_rangeDownTo(from, to) {
+    var r = [];
+    for (var i = from; i >= to; i--) r.push(i);
+    return r;
+}
