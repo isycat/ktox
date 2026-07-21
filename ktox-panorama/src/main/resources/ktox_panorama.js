@@ -160,3 +160,59 @@ function ktox_rangeDownTo(from, to) {
     for (var i = from; i >= to; i--) r.push(i);
     return r;
 }
+
+// ─── Singleton @PanoramaView object proxy ──────────────────────────────────────────────────
+// A `@PanoramaView object` emits a hidden impl class `<Name>__cls` (the full class pipeline —
+// bootstrap grafts onto the panel, `this` IS the panel in every method) plus
+// `const <Name> = ktoxViewObjectProxy(...)`: the object global is this lazy forwarding proxy.
+// The panel binds on first touch — a method call or property access resolves `defaultId` via
+// FindChildTraverse from the context root (one panel per JS context: the singleton contract),
+// an inline `onload="<Name>.bootstrap('<id>')"` binds a placed view eagerly, and Kotlin's
+// `bindTo(panel)` (emitted as `.bootstrap(panel)`) binds an out-of-context panel explicitly —
+// e.g. a script context whose context root does not CONTAIN the panel it borrows.
+function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
+    var proxy = {
+        __ktoxPanelCache: null,
+        __ktoxPanelId: defaultId,
+        bootstrap: function(panelOrId) {
+            var panel = panelOrId;
+            if (typeof panelOrId === "string") {
+                var ctx = $.GetContextPanel();
+                panel = ctx != null ? ctx.FindChildTraverse(panelOrId) : null;
+            }
+            if (panel == null) return null;
+            if (proxy.__ktoxPanelCache !== panel) {
+                proxy.__ktoxPanelCache = panel;
+                cls.bootstrap(panel);
+            }
+            return panel;
+        },
+        __resolvePanel: function() {
+            if (proxy.__ktoxPanelCache == null) {
+                var root = $.GetContextPanel();
+                var found = root != null ? root.FindChildTraverse(proxy.__ktoxPanelId) : null;
+                if (found != null) proxy.bootstrap(found);
+            }
+            return proxy.__ktoxPanelCache;
+        },
+    };
+    methodNames.forEach(function(m) {
+        proxy[m] = function() {
+            var p = proxy.__resolvePanel();
+            return p == null ? undefined : p[m].apply(p, arguments);
+        };
+    });
+    propNames.forEach(function(pr) {
+        Object.defineProperty(proxy, pr, {
+            get: function() {
+                var p = proxy.__resolvePanel();
+                return p == null ? undefined : p[pr];
+            },
+            set: function(v) {
+                var p = proxy.__resolvePanel();
+                if (p != null) p[pr] = v;
+            },
+        });
+    });
+    return proxy;
+}
