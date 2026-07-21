@@ -77,27 +77,111 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                 .filter { it.isFile && it.name.endsWith(".dota.xml.kts") }
                 .toList()
 
-        if (ktsFiles.isEmpty()) return
-
         outDir.mkdirs()
 
-        val scriptEvaluator = resolveXmlUtilsMethod(dslClasspath.files, scriptExtraClasspath.files)
+        if (ktsFiles.isNotEmpty()) {
+            val scriptEvaluator = resolveXmlUtilsMethod(dslClasspath.files, scriptExtraClasspath.files)
 
-        for (ktsFile in ktsFiles) {
-            val xmlString = scriptEvaluator(ktsFile)
+            for (ktsFile in ktsFiles) {
+                val xmlString = scriptEvaluator(ktsFile)
 
-            // Strip ".dota.xml.kts" → "<basename>.xml"
-            val outputName = ktsFile.name.removeSuffix(".dota.xml.kts") + ".xml"
-            val relParent = ktsFile.relativeTo(srcDir).parentFile
-            val outSubDir = if (relParent != null) File(outDir, relParent.path) else outDir
-            outSubDir.mkdirs()
-            File(outSubDir, outputName).writeText(xmlString)
+                // Strip ".dota.xml.kts" → "<basename>.xml"
+                val outputName = ktsFile.name.removeSuffix(".dota.xml.kts") + ".xml"
+                val relParent = ktsFile.relativeTo(srcDir).parentFile
+                val outSubDir = if (relParent != null) File(outDir, relParent.path) else outDir
+                outSubDir.mkdirs()
+                File(outSubDir, outputName).writeText(xmlString)
 
-            logger.lifecycle("[ktox panorama] Compiled ${ktsFile.name} → $outputName")
+                logger.lifecycle("[ktox panorama] Compiled ${ktsFile.name} → $outputName")
+            }
         }
+
+        generateStandaloneViewLayouts(dslClasspath.files, scriptExtraClasspath.files, outDir, logger)
     }
 
     companion object {
+        private const val PANORAMA_VIEW_ANNOTATION = "com.isycat.ktox.panorama.dsl.PanoramaView"
+        private const val XML_UTILS_CLASS = "com.isycat.ktox.panorama.dsl.XmlUtilsKt"
+        private const val CUSTOM_UI_ELEMENT_CLASS = "com.isycat.ktox.panorama.dsl.CustomUIElementKt"
+
+        /**
+         * Every class in [projectClasses] DIRECTORIES (compiled project output — jars are deps,
+         * never scanned) annotated `@PanoramaView(standalone = true)` is rendered as its own
+         * complete layout document and written to [outDir], named by the DSL's
+         * `standaloneLayoutFileName` contract — the same one `CustomUIElement(view)` uses to
+         * reference the file, so name and reference cannot drift.
+         *
+         * Everything DSL-side goes through reflection on the same URLClassLoader that script
+         * evaluation uses: this module has no compile-time dependency on the DSL library.
+         * Classes that fail to LOAD are skipped silently — a project's compiled output legitimately
+         * contains classes whose compileOnly deps are absent here (the ktox transpile target's
+         * types); only a class that IS a standalone view and fails to RENDER is an error.
+         */
+        fun generateStandaloneViewLayouts(
+            dslClasspath: Set<File>,
+            projectClasses: Set<File>,
+            outDir: File,
+            logger: org.gradle.api.logging.Logger,
+        ) {
+            val classDirs = projectClasses.filter { it.isDirectory }
+            if (classDirs.isEmpty()) return
+
+            val urls = (dslClasspath + projectClasses).filter { it.exists() }.map { it.toURI().toURL() }.toTypedArray()
+            val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
+            val prevCtxLoader = Thread.currentThread().contextClassLoader
+            Thread.currentThread().contextClassLoader = loader
+            try {
+                val xmlUtils = loader.loadClass(XML_UTILS_CLASS)
+                val render = xmlUtils.getMethod("renderStandaloneViewDocument", Class::class.java)
+                val fileNameFor =
+                    loader
+                        .loadClass(CUSTOM_UI_ELEMENT_CLASS)
+                        .getMethod("standaloneLayoutFileName", Class::class.java)
+
+                for (dir in classDirs) {
+                    dir
+                        .walkTopDown()
+                        .filter { it.isFile && it.extension == "class" && !it.name.contains('$') }
+                        .forEach { classFile ->
+                            val className =
+                                classFile
+                                    .relativeTo(dir)
+                                    .path
+                                    .removeSuffix(".class")
+                                    .replace(File.separatorChar, '.')
+                            val clazz =
+                                try {
+                                    Class.forName(className, false, loader)
+                                } catch (_: Throwable) {
+                                    return@forEach // absent compileOnly deps — not a view, skip
+                                }
+                            val ann =
+                                try {
+                                    clazz.annotations.firstOrNull {
+                                        it.annotationClass.java.name == PANORAMA_VIEW_ANNOTATION
+                                    }
+                                } catch (_: Throwable) {
+                                    return@forEach
+                                } ?: return@forEach
+                            val standalone =
+                                ann.annotationClass.java
+                                    .getMethod("standalone")
+                                    .invoke(ann) as? Boolean ?: false
+                            if (!standalone) return@forEach
+
+                            val xml = render.invoke(null, clazz) as String
+                            val outputName = fileNameFor.invoke(null, clazz) as String
+                            File(outDir, outputName).writeText(xml)
+                            logger.lifecycle(
+                                "[ktox panorama] Standalone view ${clazz.simpleName} → $outputName",
+                            )
+                        }
+                }
+            } finally {
+                Thread.currentThread().contextClassLoader = prevCtxLoader
+            }
+        }
+
         private const val SASS_EXECUTABLE_MISSING_PREFIX = "No (unique) executable file found in "
         private const val BUNDLED_PACKAGE_PROVIDER_SEGMENT =
             "de.larsgrefer.sass.embedded.connection.BundledPackageProvider"
