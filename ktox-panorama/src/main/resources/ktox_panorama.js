@@ -191,7 +191,13 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
             if (proxy.__ktoxPanelCache == null) {
                 var root = $.GetContextPanel();
                 var found = root != null ? root.FindChildTraverse(proxy.__ktoxPanelId) : null;
-                if (found != null) proxy.bootstrap(found);
+                if (found != null) {
+                    proxy.bootstrap(found);
+                } else {
+                    // Loud, not a silent no-op: a member touch on an unbound view object means the
+                    // call does NOTHING — say so once per touch so the misuse is findable in the log.
+                    $.Msg("[ktox] view object '" + proxy.__ktoxPanelId + "' touched but no panel with that id exists in this context — place the view in this document or bindTo(panel) first");
+                }
             }
             return proxy.__ktoxPanelCache;
         },

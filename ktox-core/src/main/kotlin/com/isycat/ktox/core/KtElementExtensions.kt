@@ -295,6 +295,9 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
                     ) {
                         return true
                     }
+                    if (stmt is KtDestructuringDeclaration && stmt.entries.any { it.name == name }) {
+                        return true
+                    }
                 }
             }
             is KtFunctionLiteral -> {
@@ -302,6 +305,18 @@ fun KtExpression.isLocalVariableName(name: String): Boolean {
             }
             is KtNamedFunction -> {
                 if (current.valueParameters.any { it.name == name }) return true
+            }
+            // A for-loop variable is a local binding for the whole loop (pocket2 KTOX-ISSUES #123:
+            // `for (id in 0 until 12)` inside a view extending Panel — this guard missed the loop
+            // parameter, so rewriteBareAccessorRead qualified the LOCAL into `this.id`, reading
+            // the panel's ID STRING every iteration).
+            is org.jetbrains.kotlin.psi.KtForExpression -> {
+                val loop = current.loopParameter
+                if (loop?.name == name) return true
+                if (loop?.destructuringDeclaration?.entries?.any { it.name == name } == true) return true
+            }
+            is org.jetbrains.kotlin.psi.KtCatchClause -> {
+                if (current.catchParameter?.name == name) return true
             }
             is KtClass -> {
                 if (current.primaryConstructorParameters.any { it.name == name }) return true

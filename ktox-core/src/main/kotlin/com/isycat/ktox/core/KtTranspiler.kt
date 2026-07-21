@@ -66,10 +66,10 @@ interface KtClassOrObjectTranspiler {
      * Transpile a class-or-object declaration.  Called by the default [transpile] after
      * suppression and `@NativeName` checks.
      *
-     * **Standalone implementations must override this method.**  The default is a no-op,
-     * so forgetting to override it will silently produce no output.  [KtClassTranspiler]
-     * and [KtObjectTranspiler] do not use this method — they override [transpile] directly
-     * and delegate to their own element-specific dispatch.
+     * **Standalone implementations must override this method.**  The default THROWS: a silent
+     * no-op here shipped declarations that produced no output at all, with no error anywhere.
+     * [KtClassTranspiler] and [KtObjectTranspiler] do not use this method — they override
+     * [transpile] directly and delegate to their own element-specific dispatch.
      *
      * [name] is the already-resolved target-language name (honoring `@NativeName`).
      */
@@ -77,7 +77,11 @@ interface KtClassOrObjectTranspiler {
         element: KtClassOrObject,
         name: String,
         context: TranspilerContext,
-    ) {}
+    ): Unit =
+        throw UnsupportedOperationException(
+            "${this::class.qualifiedName} handles ${element.name} but overrides neither " +
+                "transpile() nor transpileClassOrObject() — the declaration would silently emit nothing",
+        )
 
     /**
      * Traverse and transpile all eligible body declarations of [element] using the registry.

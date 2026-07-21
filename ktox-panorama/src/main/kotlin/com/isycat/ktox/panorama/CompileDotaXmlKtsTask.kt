@@ -212,7 +212,19 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                 scanPanoramaViews(projectClasses, loader)
                     .filter { (_, mode) -> mode == "FILE" }
                     .forEach { (clazz, _) ->
-                        val xml = render.invoke(null, clazz) as String
+                        // Reflective invocation wraps any render failure in InvocationTargetException —
+                        // surface the CAUSE (the actual error, e.g. a view constructor throwing during
+                        // layout capture) instead of an opaque wrapper that needs --stacktrace to read.
+                        val xml =
+                            try {
+                                render.invoke(null, clazz) as String
+                            } catch (e: java.lang.reflect.InvocationTargetException) {
+                                val cause = e.cause ?: e
+                                throw org.gradle.api.GradleException(
+                                    "Standalone view ${clazz.name} failed to render: ${cause.message}",
+                                    cause,
+                                )
+                            }
                         val outputName = fileNameFor.invoke(null, clazz) as String
                         File(outDir, outputName).writeText(xml)
                         logger.lifecycle(

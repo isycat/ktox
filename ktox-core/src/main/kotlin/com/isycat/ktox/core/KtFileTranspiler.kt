@@ -228,7 +228,20 @@ abstract class KtFileTranspiler(
         return try {
             transpilerClass.objectInstance ?: transpilerClass.java.getDeclaredConstructor().newInstance()
         } catch (e: Exception) {
-            null
+            // An INTERFACE reaching reflection just means no default is registered — callers
+            // decide (the dispatch path throws "No transpiler found"). A CONCRETE override class
+            // failing to instantiate is a declared override that cannot run: fail loudly here —
+            // returning null would silently fall back to DEFAULT emission and ship degraded
+            // output (no constructor/bootstrap on a view class) with no error anywhere.
+            if (transpilerClass.java.isInterface) {
+                null
+            } else {
+                throw IllegalStateException(
+                    "Transpiler override ${transpilerClass.qualifiedName} could not be instantiated — " +
+                        "the override is declared (via @KtTranspilerOverride) but cannot run",
+                    e,
+                )
+            }
         }
     }
 
