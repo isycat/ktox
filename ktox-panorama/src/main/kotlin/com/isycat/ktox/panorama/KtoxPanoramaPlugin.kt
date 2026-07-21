@@ -142,8 +142,11 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
             compileDotaXmlKts.configure { task ->
                 // Compiled classes from the project's main source set are needed so that
-                // the Kotlin script compiler can resolve imported symbols.
-                task.scriptExtraClasspath.from(mainSourceSet.output.classesDirs)
+                // the Kotlin script compiler can resolve imported symbols. The full compile
+                // classpath rides along because rendering CONSTRUCTS @PanoramaView classes
+                // (layout capture runs their constructors, including field initializers), so
+                // any project-dep class a view references must be loadable at render time.
+                task.scriptExtraClasspath.from(mainSourceSet.output.classesDirs, mainSourceSet.compileClasspath)
                 task.dependsOn("compileKotlin")
             }
         }

@@ -103,6 +103,74 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
         private const val PANORAMA_VIEW_ANNOTATION = "com.isycat.ktox.panorama.dsl.PanoramaView"
         private const val XML_UTILS_CLASS = "com.isycat.ktox.panorama.dsl.XmlUtilsKt"
         private const val CUSTOM_UI_ELEMENT_CLASS = "com.isycat.ktox.panorama.dsl.CustomUIElementKt"
+        private const val AUTO_INJECT_SNIPPETS_CLASS = "com.isycat.ktox.panorama.dsl.AutoInjectSnippetViews"
+
+        /**
+         * Walks [projectClasses] DIRECTORIES and yields every class annotated `@PanoramaView`,
+         * paired with its `mode` name — the one scan both the FILE-document generator and the
+         * snippet auto-inject registration filter from. Classes that fail to LOAD are skipped
+         * silently: a project's compiled output legitimately contains classes whose compileOnly
+         * deps are absent here (the ktox transpile target's types).
+         */
+        private fun scanPanoramaViews(
+            projectClasses: Set<File>,
+            loader: ClassLoader,
+        ): List<Pair<Class<*>, String>> =
+            projectClasses.filter { it.isDirectory }.flatMap { dir ->
+                dir
+                    .walkTopDown()
+                    .filter { it.isFile && it.extension == "class" && !it.name.contains('$') }
+                    .mapNotNull { classFile ->
+                        val className =
+                            classFile
+                                .relativeTo(dir)
+                                .path
+                                .removeSuffix(".class")
+                                .replace(File.separatorChar, '.')
+                        val clazz =
+                            try {
+                                Class.forName(className, false, loader)
+                            } catch (_: Throwable) {
+                                return@mapNotNull null
+                            }
+                        val ann =
+                            try {
+                                clazz.annotations.firstOrNull {
+                                    it.annotationClass.java.name == PANORAMA_VIEW_ANNOTATION
+                                }
+                            } catch (_: Throwable) {
+                                return@mapNotNull null
+                            } ?: return@mapNotNull null
+                        // mode read by NAME to keep this module free of a DSL compile dependency.
+                        val mode =
+                            ann.annotationClass.java
+                                .getMethod("mode")
+                                .invoke(ann)
+                                ?.toString() ?: return@mapNotNull null
+                        clazz to mode
+                    }.toList()
+            }
+
+        /**
+         * Registers every `@PanoramaView(mode = SNIPPET)` class with the DSL's
+         * [AutoInjectSnippetViews] registry IN [loader]'s copy of the DSL — each render classloader
+         * has its own statics, so registration is per-loader. Root document renders then inject
+         * these classes' `<snippet>` defs automatically: an annotated class only ever instantiated
+         * in code still resolves at runtime, with no hand-declaration anywhere.
+         */
+        private fun registerAutoInjectSnippetViews(
+            projectClasses: Set<File>,
+            loader: ClassLoader,
+        ) {
+            val snippetViews =
+                scanPanoramaViews(projectClasses, loader)
+                    .filter { (_, mode) -> mode == "SNIPPET" }
+                    .map { (clazz, _) -> clazz }
+            loader
+                .loadClass(AUTO_INJECT_SNIPPETS_CLASS)
+                .getMethod("set", List::class.java)
+                .invoke(null, snippetViews)
+        }
 
         /**
          * Every class in [projectClasses] DIRECTORIES (compiled project output — jars are deps,
@@ -138,48 +206,19 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         .loadClass(CUSTOM_UI_ELEMENT_CLASS)
                         .getMethod("standaloneLayoutFileName", Class::class.java)
 
-                for (dir in classDirs) {
-                    dir
-                        .walkTopDown()
-                        .filter { it.isFile && it.extension == "class" && !it.name.contains('$') }
-                        .forEach { classFile ->
-                            val className =
-                                classFile
-                                    .relativeTo(dir)
-                                    .path
-                                    .removeSuffix(".class")
-                                    .replace(File.separatorChar, '.')
-                            val clazz =
-                                try {
-                                    Class.forName(className, false, loader)
-                                } catch (_: Throwable) {
-                                    return@forEach // absent compileOnly deps — not a view, skip
-                                }
-                            val ann =
-                                try {
-                                    clazz.annotations.firstOrNull {
-                                        it.annotationClass.java.name == PANORAMA_VIEW_ANNOTATION
-                                    }
-                                } catch (_: Throwable) {
-                                    return@forEach
-                                } ?: return@forEach
-                            // mode = PanoramaViewMode.FILE marks a standalone-document view; read
-                            // by NAME to keep this module free of a DSL compile dependency.
-                            val mode =
-                                ann.annotationClass.java
-                                    .getMethod("mode")
-                                    .invoke(ann)
-                                    ?.toString()
-                            if (mode != "FILE") return@forEach
+                // Orphan snippet views must resolve in the standalone documents too.
+                registerAutoInjectSnippetViews(projectClasses, loader)
 
-                            val xml = render.invoke(null, clazz) as String
-                            val outputName = fileNameFor.invoke(null, clazz) as String
-                            File(outDir, outputName).writeText(xml)
-                            logger.lifecycle(
-                                "[ktox panorama] Standalone view ${clazz.simpleName} → $outputName",
-                            )
-                        }
-                }
+                scanPanoramaViews(projectClasses, loader)
+                    .filter { (_, mode) -> mode == "FILE" }
+                    .forEach { (clazz, _) ->
+                        val xml = render.invoke(null, clazz) as String
+                        val outputName = fileNameFor.invoke(null, clazz) as String
+                        File(outDir, outputName).writeText(xml)
+                        logger.lifecycle(
+                            "[ktox panorama] Standalone view ${clazz.simpleName} → $outputName",
+                        )
+                    }
             } finally {
                 Thread.currentThread().contextClassLoader = prevCtxLoader
             }
@@ -244,6 +283,10 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             // see the correct URLClassLoader rather than the Gradle build classloader.
             val prevCtxLoader = Thread.currentThread().contextClassLoader
             Thread.currentThread().contextClassLoader = loader
+
+            // Orphan snippet views (annotated, never placed) inject into every root document this
+            // evaluator renders — the manifest included. Registered into THIS loader's DSL statics.
+            registerAutoInjectSnippetViews(extraClasspath, loader)
 
             val host: Any
             val evalMethod: java.lang.reflect.Method
