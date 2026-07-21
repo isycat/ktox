@@ -163,11 +163,14 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                                 } catch (_: Throwable) {
                                     return@forEach
                                 } ?: return@forEach
-                            val standalone =
+                            // mode = PanoramaViewMode.FILE marks a standalone-document view; read
+                            // by NAME to keep this module free of a DSL compile dependency.
+                            val mode =
                                 ann.annotationClass.java
-                                    .getMethod("standalone")
-                                    .invoke(ann) as? Boolean ?: false
-                            if (!standalone) return@forEach
+                                    .getMethod("mode")
+                                    .invoke(ann)
+                                    ?.toString()
+                            if (mode != "FILE") return@forEach
 
                             val xml = render.invoke(null, clazz) as String
                             val outputName = fileNameFor.invoke(null, clazz) as String
