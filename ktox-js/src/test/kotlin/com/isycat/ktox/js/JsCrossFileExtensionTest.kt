@@ -42,6 +42,44 @@ class JsCrossFileExtensionTest {
     }
 
     @Test
+    fun `typealias receiver extensions declare AND route on the EXPANDED base type`() {
+        // #127: a lib extension on `typealias VectorWeak = List<Float>` emitted its
+        // definition as `VectorWeak_N_ext_*` while consumers (routing through the COMPILED
+        // signature, alias erased) called `List_N_ext_*` - an undefined function at runtime.
+        // Both faces must key on the alias EXPANSION.
+        val js =
+            transpile(
+                "Caller.kt",
+                mapOf(
+                    "Vec.kt" to
+                        """
+                        typealias Vec = List<Float>
+
+                        fun Vec.distanceSquared2d(other: Vec): Float {
+                            val dx = this[0] - other[0]
+                            val dy = this[1] - other[1]
+                            return dx * dx + dy * dy
+                        }
+                        """,
+                    "Caller.kt" to
+                        """
+                        fun far(a: List<Float>, b: List<Float>): Boolean {
+                            return a.distanceSquared2d(b) > 100f
+                        }
+                        """,
+                ),
+            )
+        assertTrue(
+            js.contains("List_N_ext_distanceSquared2d(a, b)"),
+            "#127: the call site must use the alias-EXPANDED face:\n$js",
+        )
+        assertTrue(
+            !js.contains("VectorWeak_N_ext_") && !js.contains("Vec_N_ext_"),
+            "#127: no alias-named face may survive anywhere:\n$js",
+        )
+    }
+
+    @Test
     fun `cross-file extension call emits the scoped free call`() {
         val js =
             transpile(

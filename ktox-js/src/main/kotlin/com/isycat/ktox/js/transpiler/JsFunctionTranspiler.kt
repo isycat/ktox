@@ -82,7 +82,11 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             //                        NORMAL extensions reach this point and emit with the native name.
             val jsName =
                 if (receiverTypeRef != null && element.declaredNativeName() == null) {
-                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeRef.text, element.name ?: name)
+                    // Alias-EXPANDED receiver (#127) — must match the consumer-side routing.
+                    JsFileTranspiler.scopedExtensionFunctionName(
+                        JsFileTranspiler.resolvedReceiverBaseText(receiverTypeRef),
+                        element.name ?: name,
+                    )
                 } else {
                     name
                 }

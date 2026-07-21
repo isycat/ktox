@@ -111,6 +111,21 @@ object KtoxAnalysis {
             fqnOf(type)
         }
 
+    /**
+     * The RESOLVED type of a TYPE REFERENCE as a base FQN, typealiases EXPANDED
+     * (`VectorWeak` → `kotlin.collections.List`). Compiled signatures erase aliases, so
+     * anything that must agree with a JAR-FACE view of a declaration — extension free-face
+     * naming, receiver routing — keys on this, never on the reference's source text (#127:
+     * the lib emitted `VectorWeak_N_ext_*` definitions while consumers called the
+     * classpath-derived `List_N_ext_*`).
+     */
+    fun typeFqnOfTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): String? =
+        KtoxTiming.count("KtoxAnalysis.typeFqnOfTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            fqnOf(type)
+        }
+
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null

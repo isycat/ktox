@@ -114,8 +114,11 @@ open class JsFileTranspiler(
             // @NativeName extension functions are excluded from the routing map regardless of
             // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
             if (func.declaredNativeName() != null) continue
-            val baseType = receiverTypeRef.text.substringBefore('<').substringBefore('?').trim()
-            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
+            // Alias-EXPANDED receiver text (#127): the face name and routing base must match
+            // what a consumer derives from the COMPILED signature.
+            val receiverText = resolvedReceiverBaseText(receiverTypeRef)
+            val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
+            val jsName = scopedExtensionFunctionName(receiverText, kotlinName)
             candidates.getOrPut(kotlinName) { mutableListOf() }.add(baseType to jsName)
         }
         // CLASSPATH extensions (Maven-distributed ktox libraries bundle their scoped
@@ -381,6 +384,21 @@ open class JsFileTranspiler(
                     .replace(Regex("[^A-Za-z0-9_]"), "_")
             return "${sanitizedReceiver}_N_ext_$kotlinName"
         }
+
+        /**
+         * The receiver base text to NAME an extension's free face with: the oracle-resolved
+         * type with typealiases EXPANDED (`VectorWeak` → `List`), falling back to the raw
+         * reference text when analysis is unavailable. Consumers route through the COMPILED
+         * receiver (aliases erased), so the declaration must be named from the expansion —
+         * naming it from the alias text left every call site pointing at a function that
+         * was never defined (#127).
+         */
+        fun resolvedReceiverBaseText(receiverTypeRef: org.jetbrains.kotlin.psi.KtTypeReference): String =
+            com.isycat.ktox.core.KtoxAnalysis
+                .typeFqnOfTypeReference(receiverTypeRef)
+                ?.removeSuffix("?")
+                ?.substringAfterLast('.')
+                ?: receiverTypeRef.text
     }
 }
 
