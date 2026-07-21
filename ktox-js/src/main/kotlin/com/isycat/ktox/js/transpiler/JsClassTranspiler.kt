@@ -226,6 +226,14 @@ object JsClassTranspiler : KtClassTranspiler {
                 }
             writer.line("    $entryName: $value,")
         }
+        // `values()`: the entries in declaration order — `Enum.values()` call sites emit
+        // verbatim, so the function must exist on the enum object (#130: BuffStat.values()
+        // was a nil call in the lua VM; JS had the same latent hole). The self-reference is
+        // resolved at CALL time, after the const binds.
+        val entryNames = entries.mapNotNull { it.name }
+        if (entryNames.isNotEmpty()) {
+            writer.line("    values: function() { return [${entryNames.joinToString(", ") { "$name.$it" }}]; },")
+        }
         writer.line("});")
         writer.line()
     }

@@ -145,6 +145,7 @@ class JsClassTest {
                 RED: "RED",
                 GREEN: "GREEN",
                 BLUE: "BLUE",
+                values: function() { return [Color.RED, Color.GREEN, Color.BLUE]; },
             });
             """.trimIndent(),
         )

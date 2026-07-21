@@ -601,6 +601,14 @@ object LuaClassTranspiler : KtClassTranspiler {
         if (ordinalPairs.isNotEmpty()) {
             writer.line("$name.__ktox_ordinal = { ${ordinalPairs.joinToString(", ")} }")
         }
+        // `values()`: the entries in declaration order — `Enum.values()` call sites emit
+        // verbatim, so the function must exist on the enum table (#130: BuffStat.values()
+        // was a nil call in-game; the load harness never constructs stats).
+        val entryRefs =
+            enum.body?.enumEntries?.mapNotNull { entry -> entry.name?.let { "$name.$it" } } ?: emptyList()
+        if (entryRefs.isNotEmpty()) {
+            writer.line("function $name.values() return { ${entryRefs.joinToString(", ")} } end")
+        }
         writer.line()
     }
 

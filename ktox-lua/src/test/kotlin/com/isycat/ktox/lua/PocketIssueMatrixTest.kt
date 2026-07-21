@@ -1758,6 +1758,25 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 130 - enums emit a values() function in declaration order`() {
+        // pocket2: BuffUtil.getBuffStats associates over BuffStat.values() - the call site
+        // emits verbatim, but the enum table declared NO values function: a nil call the
+        // moment the first unit spawned (the load harness constructs no stats).
+        val lua = transpileSource(
+            """
+            enum class BuffStat(val wire: String) { ATK("atk"), DEF("def") }
+
+            fun all(): List<BuffStat> = BuffStat.values().toList()
+            """,
+        )
+        assertContains(
+            lua,
+            "function BuffStat.values() return { BuffStat.ATK, BuffStat.DEF } end",
+            message = "#130: the enum must declare values() in declaration order:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 99 - enum ordinal reads route through the sidecar table`() {
         // Enum entries are their wire strings at runtime (Type.FIRE == "FIRE"), so
         // `.ordinal` cannot be a field read — it resolves through the declaration-indexed
