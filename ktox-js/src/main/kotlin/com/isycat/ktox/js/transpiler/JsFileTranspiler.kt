@@ -54,7 +54,8 @@ open class JsFileTranspiler(
      */
     protected open val defaultSkipImportPackages: Set<String> = DEFAULT_SKIP_IMPORT_PACKAGES
 
-    override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+    // Visibility-WIDE (#129): an operator class is usable from any file.
+    override val operatorOverloadClasses by lazy { visibleOperatorOverloadClasses() }
 
     /** True when the file imports kotlin.random - gates the Random -> Math.random mapping. */
     val usesKotlinRandom: Boolean by lazy {

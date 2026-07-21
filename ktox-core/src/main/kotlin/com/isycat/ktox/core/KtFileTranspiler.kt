@@ -713,6 +713,25 @@ abstract class KtFileTranspiler(
     }
 
     /**
+     * Operator-overload classes visible ACROSS the whole compilation, keyed by simple class
+     * name. [collectOperatorOverloadClasses] alone scans one file, so an operator class
+     * consumed from another file (or module — shared's StatBuffs `operator fun get` read by
+     * the lua module's StatCalculator) silently fell back to raw indexing (#129, the #16
+     * disease for operators). Own-file entries win on a simple-name collision (first-wins),
+     * matching the routing maps' convention.
+     */
+    fun visibleOperatorOverloadClasses(): Map<String, Set<String>> {
+        val result = file.collectOperatorOverloadClasses().toMutableMap()
+        for (f in allFiles) {
+            if (f.name == file.name) continue
+            for ((cls, ops) in f.collectOperatorOverloadClasses()) {
+                result.putIfAbsent(cls, ops)
+            }
+        }
+        return result
+    }
+
+    /**
      * Collect all simple names that are **Kotlin object singletons** (non-companion `object`
      * declarations) visible from the current [file].
      *

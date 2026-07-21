@@ -85,7 +85,8 @@ class LuaFileTranspiler(
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
-    override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+    // Visibility-WIDE (#129): an operator class is usable from any file.
+    override val operatorOverloadClasses by lazy { visibleOperatorOverloadClasses() }
 
     // Use the centralized core map instead of a local re-scan.
     private val replacements get() = replaceReferencesMap
