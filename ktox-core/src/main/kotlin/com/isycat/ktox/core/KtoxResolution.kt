@@ -41,6 +41,22 @@ class KtoxResolution(
 
         private val ARRAY_ACCESS_LOCAL_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.arrayAccessLocalNames")
+
+        /**
+         * True when the call's arguments PROVE it targets a KClass overload: a `::class`
+         * literal, or any argument whose RESOLVED type is kotlin.reflect.KClass — a
+         * KClass-typed local/param/call result (`hasModifier(statusModifierClass(code))`).
+         * The `::class` gate must use THIS, not the syntactic literal alone: kotlinc already
+         * resolved such calls to the KClass extension (the native binding takes String, so it
+         * could never apply), and re-routing them to the member feeds a class TABLE into the
+         * engine API (pocket2 #126).
+         */
+        fun callProvesKClassArgument(args: List<org.jetbrains.kotlin.psi.ValueArgument>?): Boolean =
+            args.orEmpty().any { arg ->
+                val e = arg.getArgumentExpression() ?: return@any false
+                e is org.jetbrains.kotlin.psi.KtClassLiteralExpression ||
+                    KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.reflect.KClass"
+            }
     }
 
     /**
@@ -1064,7 +1080,7 @@ class KtoxResolution(
                 )
         val resolved =
             if (gateApplies &&
-                args?.none { it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression } == true &&
+                args != null && !callProvesKClassArgument(args) &&
                 receiverFqn != null &&
                 classpathDeclaresMemberFunction(receiverFqn, funcName)
             ) {
@@ -1078,16 +1094,25 @@ class KtoxResolution(
         // to try unconditionally: it returns null unless a member mismatches AND an extension positively
         // matches, so it never hijacks a normal member call.
         // Same `::class` gate for the imported-extension attempt: when the receiver's
-        // classpath type declares the member and the call passes no class literal, the
+        // classpath type declares the member and the call proves no KClass argument, the
         // member's rename wins — the facade-metadata matcher is too lenient to be trusted
-        // with the discrimination (#100).
-        val hasClassLiteralArg =
-            args?.any { it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression } == true
+        // with the discrimination (#100, widened to resolved KClass types in #126).
+        val hasKClassArg = callProvesKClassArgument(args)
         if (resolved == null && argTypeFqns != null && receiverFqn != null &&
-            (hasClassLiteralArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
+            (hasKClassArg || !classpathDeclaresMemberFunction(receiverFqn, funcName))
         ) {
+            // A SOURCE receiver type grounds to its CLASSPATH supertype root for the jar-face
+            // match — forName can never load the source interface itself, so without the
+            // substitution every source-subtype receiver (PocketUnit : BaseNPCCreature) fell
+            // back to the native member rename here (#126).
+            val jarReceiverFqn =
+                if (forNameOrPropertyType(receiverFqn) == null) {
+                    classpathSupertypeRoot(receiverFqn) ?: receiverFqn
+                } else {
+                    receiverFqn
+                }
             file.let { f ->
-                resolveImportedExtensionNativeName(f, funcName, receiverFqn, argTypeFqns)?.let { return it }
+                resolveImportedExtensionNativeName(f, funcName, jarReceiverFqn, argTypeFqns)?.let { return it }
             }
         }
         // A SOURCE receiver type that declares no such member inherits it from its CLASSPATH

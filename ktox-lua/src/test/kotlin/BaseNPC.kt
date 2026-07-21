@@ -63,6 +63,10 @@ interface SameNameNPC {
     fun markPocket(name: String)
 }
 
+/** #126 fixture: an extern MIDDLE type between SameNameNPC and source subtypes. */
+@NativeName("SameNameNPCPlus")
+interface SameNameNPCPlus : SameNameNPC
+
 @NativeName("CFixtureNPC")
 interface RenamedNPC {
     @get:NativeName("GetUnitName")

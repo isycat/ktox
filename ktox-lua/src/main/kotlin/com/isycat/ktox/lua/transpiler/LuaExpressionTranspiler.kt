@@ -476,18 +476,18 @@ class LuaExpressionTranspiler(
 
     /**
      * True unless [funcName] is a CLASS-LITERAL-GATED extension (a lib KClass overload
-     * sharing a native member's name) called WITHOUT a `::class` argument — such a call is
+     * sharing a native member's name) called WITHOUT a KClass argument — such a call is
      * the native string member's and must keep member dispatch (the extension body would
-     * read `.simpleName` off a plain string).
+     * read `.simpleName` off a plain string). A KClass argument is proven by a `::class`
+     * literal OR a resolved kotlin.reflect.KClass type — a KClass-typed local/param/call
+     * result selects the overload exactly like the literal does (#126).
      */
     private fun classLiteralGatePasses(
         funcName: String,
         call: KtCallExpression,
     ): Boolean {
         if (fileTranspiler?.classLiteralGatedExtensionFunctions?.contains(funcName) != true) return true
-        return call.valueArguments.any {
-            it.getArgumentExpression() is org.jetbrains.kotlin.psi.KtClassLiteralExpression
-        }
+        return com.isycat.ktox.core.KtoxResolution.callProvesKClassArgument(call.valueArguments)
     }
 
     /**

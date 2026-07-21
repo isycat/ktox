@@ -1616,6 +1616,105 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 126 - KClass-TYPED arguments route to the KClass overload like class literals`() {
+        // pocket2: `statusModifierClass(code)` returns KClass<out BaseCondition>, and call
+        // sites pass the RESULT (or a KClass-typed local/param) instead of a literal. kotlinc
+        // resolved those calls to the lib overload (the native binding takes String — it could
+        // never apply), but the #100 gate only recognized the SYNTACTIC `::class` literal and
+        // re-routed them to the native member: `unit:HasModifier(classTable)` fed a class
+        // TABLE into the engine API. The gate must accept any argument whose RESOLVED type is
+        // kotlin.reflect.KClass.
+        val lua = transpileSource(
+            """
+            import fixture.lib.markPocket
+            import kotlin.reflect.KClass
+
+            class marker_thing
+
+            fun pick(other: Boolean): KClass<marker_thing> = marker_thing::class
+
+            fun use(u: SameNameNPC, cls: KClass<out Any>) {
+                u.markPocket(cls)
+                val chosen = pick(true)
+                u.markPocket(chosen)
+                u.markPocket(pick(false))
+                u.markPocket("by_name")
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, cls)",
+            message = "#126: a KClass-typed PARAM routes to the KClass overload:\n$lua",
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, chosen)",
+            message = "#126: a KClass-typed LOCAL routes to the KClass overload:\n$lua",
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, pick(false))",
+            message = "#126: a KClass-returning CALL RESULT routes to the KClass overload:\n$lua",
+        )
+        assertContains(
+            lua,
+            "u:MarkPocket(\"by_name\")",
+            message = "#126: the string call still keeps the RENAMED native member:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 126 - SOURCE-subtype receivers route the KClass overload despite a colliding KV global`() {
+        // The second #126 face: pocket declares TOP-LEVEL KV RunScript entry points named
+        // like the modifier APIs (GlobalFunctions.kt `fun removeModifierByName(params)`).
+        // The #71 guard rightly rejects those for a QUALIFIED call, which drops resolution
+        // into the imported-jar-extension attempt — and THAT attempt forName'd the receiver
+        // type directly, so a SOURCE subtype receiver (PocketUnit : BaseNPCCreature) could
+        // never load and every such site fell back to the native member rename:
+        // `caster:RemoveModifierByName(modifier_multiturn)` fed a class TABLE to the engine.
+        // The receiver must ground to its CLASSPATH supertype root for the jar-face match.
+        val lua = transpileTwo(
+            "Globals.kt" to
+                """
+                class ItemRunScript
+
+                fun markPocket(params: ItemRunScript) {
+                }
+                """,
+            "Test.kt" to
+                """
+                import fixture.lib.markPocket
+
+                class marker_thing
+
+                interface PU : SameNameNPCPlus
+
+                class Holder(val caster: PU) {
+                    fun go() {
+                        val c = caster
+                        c.markPocket(marker_thing::class)
+                    }
+                }
+
+                fun direct(u: PU) {
+                    u.markPocket(marker_thing::class)
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(c, marker_thing)",
+            message = "#126: a property-local SOURCE-subtype receiver routes to the KClass overload:\n$lua",
+        )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, marker_thing)",
+            message = "#126: a param SOURCE-subtype receiver routes to the KClass overload:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 101 - a same-package OBJECT reference emits its require`() {
         // pocket2 addon_game_mode: `GameMode.activate()` — GameMode is same-package (no
         // import), and the entry emitted NO ktox_require("GameMode"), so the engine hit
