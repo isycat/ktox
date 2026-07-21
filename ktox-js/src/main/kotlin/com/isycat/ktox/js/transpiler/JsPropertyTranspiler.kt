@@ -40,8 +40,12 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
 
         if (owner != null) {
             // Member properties: initialisation happens in the constructor (JsClassTranspiler).
-            // Only emit static initializers for companion declarations, and key-value pairs for
-            // non-companion object declarations.
+            // Companion declarations emit static initializers; non-companion object declarations
+            // emit key-value pairs; and ACCESSOR-BODIED properties emit getX()/setX() METHODS —
+            // the one emission shape across pipelines (JsClassTranspiler emits the same inline for
+            // the classes it renders itself; pipelines that DELEGATE member properties — a view
+            // transpiler's non-selector declarations — land here, where dropping the accessors
+            // silently shipped classes whose getter reads threw "not a function" at first use).
             val objectParent = element.parent?.parent as? KtObjectDeclaration
             val isInObject =
                 objectParent != null && !objectParent.isCompanion() &&
@@ -56,6 +60,32 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                 val name = element.declaredNativeName() ?: element.name ?: return
                 writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
+                return
+            }
+            val pName = element.declaredNativeName() ?: element.name ?: return
+            val capName = pName.replaceFirstChar { it.uppercaseChar() }
+            val getter = element.getter
+            val setter = element.setter
+            if (getter?.bodyExpression != null) {
+                writer.beginBlock("get$capName()")
+                val getterBody = getter.bodyExpression!!
+                if (getterBody is KtBlockExpression) {
+                    expr.transpileBlock(getterBody, context)
+                } else {
+                    writer.line("return ${expr.asExpression(getterBody, context)};")
+                }
+                writer.endBlock(if (isInObject) "," else "")
+            }
+            if (setter?.bodyExpression != null) {
+                val paramName = setter.parameter?.name ?: "value"
+                writer.beginBlock("set$capName($paramName)")
+                val setterBody = setter.bodyExpression!!
+                if (setterBody is KtBlockExpression) {
+                    expr.transpileBlock(setterBody, context)
+                } else {
+                    writer.line("${expr.asExpression(setterBody, context)};")
+                }
+                writer.endBlock(if (isInObject) "," else "")
             }
             return
         }
