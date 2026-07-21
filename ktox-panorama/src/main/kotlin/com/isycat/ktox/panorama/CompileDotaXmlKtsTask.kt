@@ -164,8 +164,16 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
         ) {
             val snippetViews =
                 scanPanoramaViews(projectClasses, loader)
-                    .filter { (_, mode) -> mode == "SNIPPET" }
-                    .map { (clazz, _) -> clazz }
+                    // DEFAULT infers snippet-ness from the instance (id-less -> snippet), so both
+                    // modes register; the injection constructs the view and skips non-snippets.
+                    // OBJECT declarations are excluded WITHOUT touching them (checking the static
+                    // INSTANCE field does not initialize): an object view is an id'd placed
+                    // singleton, never a snippet - and constructing it here would consume its
+                    // one-time DSL registration before its real placement.
+                    .filter { (clazz, mode) ->
+                        (mode == "SNIPPET" || mode == "DEFAULT") &&
+                            clazz.fields.none { it.name == "INSTANCE" }
+                    }.map { (clazz, _) -> clazz }
             loader
                 .loadClass(AUTO_INJECT_SNIPPETS_CLASS)
                 .getMethod("set", List::class.java)
