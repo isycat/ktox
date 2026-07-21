@@ -222,3 +222,12 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
     });
     return proxy;
 }
+
+// ─── Wire-boolean normalization ────────────────────────────────────────────────────────────
+// The engine mangles booleans on their way into Panorama: 0|1 NUMBERS (custom-event
+// payloads) or "0"/"1" STRINGS (KV/nettable paths). `wireBool(x)` (dota-panorama-types)
+// lowers here. Loose equality collapses every wire-false form — null, undefined, false,
+// 0, "0" (== 0 loosely) and "" — plain !! would wrongly pass "0".
+function ktox_wireBool(v) {
+    return !(v == null || v == false || v == 0 || v == "");
+}

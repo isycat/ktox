@@ -431,12 +431,17 @@ class KtoxResolution(
                 getKotlinFunction.invoke(null, method) as? kotlin.reflect.KFunction<*>
             }.getOrNull()
 
+        // Reflected names can be NON-IDENTIFIERS — an extension's receiver parameter is
+        // `${'$'}this${'$'}name` — and a `${'$'}` in the mock text makes KtPsiFactory throw its opaque
+        // "unexpected 2 declarations". Mock parameters are positional; sanitize the names.
+        fun identifier(raw: String): String = raw.replace(Regex("[^A-Za-z0-9_]"), "_")
+
         val params =
             if (kFunction != null) {
                 kFunction.parameters
                     .filter { it.kind == kotlin.reflect.KParameter.Kind.VALUE }
                     .joinToString(", ") { p ->
-                        val name = p.name ?: "arg"
+                        val name = identifier(p.name ?: "arg")
                         // Synthetic `= null` records default-PRESENCE only (same convention as
                         // createKtClassMock): slot alignment must keep an omitted defaulted
                         // MIDDLE parameter as an explicit placeholder so a trailing lambda
@@ -447,8 +452,7 @@ class KtoxResolution(
                     }
             } else {
                 method.parameters.joinToString(", ") { p ->
-                    val name = p.name
-                    "$name: Any?"
+                    "${identifier(p.name)}: Any?"
                 }
             }
 
@@ -465,7 +469,7 @@ class KtoxResolution(
                 ""
             }
 
-        val function = psiFactory.createFunction("${annotationPrefix}fun ${method.name}($params) {}")
+        val function = psiFactory.createFunction("${annotationPrefix}fun ${identifier(method.name)}($params) {}")
         function.putUserData(CLASSPATH_ORIGIN, method.declaringClass.name)
         return function
     }
