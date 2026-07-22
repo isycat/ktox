@@ -2034,8 +2034,15 @@ class JsExpressionTranspiler(
             when (receiverExpr) {
                 null -> return false
                 is KtNameReferenceExpression ->
+                    // Locals first (cheap), then the K1 oracle: an IMPORTED top-level val or a
+                    // MEMBER property receiver resolved to nothing here, so `ModelScales[id]`
+                    // emitted RAW brackets on a JS Map — silently undefined at every read
+                    // (#137: card portraits shrank on SetScale("NaN"), unstyled classes).
                     receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
-                else -> getReceiverFqn(receiverExpr)
+                        ?: com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(receiverExpr)
+                else ->
+                    getReceiverFqn(receiverExpr)
+                        ?: com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(receiverExpr)
             } ?: return false
         val simple =
             typeName
