@@ -1306,12 +1306,6 @@ class JsExpressionTranspiler(
         }
     }
 
-    /**
-     * Kotlin scope functions that [transpileDotCall] inlines (there is no JS method to call) and which a
-     * safe call must therefore also inline rather than emit as `receiver.fn(...)`.
-     */
-    private val jsInlinedScopeFunctions = setOf("let", "also", "run", "apply", "takeIf", "takeUnless")
-
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
@@ -1321,38 +1315,30 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                // Scope functions (let/also/run/apply/takeIf/takeUnless) have no JS method form — they must
-                // be INLINED (see the `when (funcName)` in transpileDotCall), even behind a safe call.
-                // `x?.let { … }` → `(x != null ? ((it) => …)(x) : null)`, NOT `x.let(...)` (TypeError on a
-                // value-class / primitive receiver, which is a bare number/string in JS).
-                // The SAME holds for every stdlib lowering (#140: `units?.forEachIndexed { }` kept the
-                // raw Kotlin name — a TypeError — and the indexed family's Kotlin param order; lua's
-                // safe chain already routes through the ktox lib functions).
-                if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) } ||
-                    selector.isStdlibEligibleCall()
-                ) {
-                    val inlined =
-                        transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
-                    if (inlined.isEmpty()) {
-                        // A statement-form lowering (add/remove/clear/…) already wrote its line
-                        // UNGUARDED — a null-guard here would guard nothing. Reject loudly.
-                        error(
-                            "ktox #140: `?.$funcName(...)` lowers to a STATEMENT and cannot be " +
-                                "null-guarded as an expression — restructure to " +
-                                "`if (x != null) { x.$funcName(...) }`",
-                        )
+                // ONE selector-rendering path (#140): the selector of a safe call renders exactly
+                // as it renders anywhere else — [transpileDotCall], which already covers stdlib
+                // lowerings, scope-function inlining, and plain (core-renamed) member calls —
+                // wrapped in the null guard. Keeping a SECOND raw path here meant safe-called
+                // stdlib kept its Kotlin name (`units?.forEachIndexed` was a TypeError, with the
+                // Kotlin (index, element) param order), while lua/cpp rendered the same construct
+                // correctly through their single paths.
+                val innerWriter = writer.createInnerWriter().also { it.indent() }
+                val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                val rendered =
+                    innerExpr.transpileDotCall(receiver, funcName, selector, innerCtx, e.receiverExpression)
+                val statements = "$innerWriter"
+                when {
+                    statements.isNotBlank() -> {
+                        // A statement-form lowering (add/remove/clear/…): the guard must cover
+                        // the statements too — render as a guarded IIFE.
+                        val indent = writer.indentOf(writer.currentIndent)
+                        val tail = if (rendered.isEmpty()) "" else "$indent    return $rendered;\n"
+                        "($receiver != null ? (() => {\n$statements$tail$indent})() : null)"
                     }
-                    "($receiver != null ? $inlined : null)"
-                } else {
-                    // The FINAL callee name, already resolved by CORE and passed in.
-                    val nativeName = funcName
-                    val args = buildCallArgList(selector, context)
-                    val callExpr = if (args.isEmpty()) "$nativeName()" else "$nativeName($args)"
-                    if (fileTranspiler.useOptionalChaining) {
-                        "$receiver?.$callExpr"
-                    } else {
-                        "($receiver != null ? $receiver.$callExpr : null)"
-                    }
+                    fileTranspiler.useOptionalChaining && rendered.startsWith("$receiver.") ->
+                        "$receiver?.${rendered.removePrefix("$receiver.")}"
+                    else -> "($receiver != null ? $rendered : null)"
                 }
             }
 
