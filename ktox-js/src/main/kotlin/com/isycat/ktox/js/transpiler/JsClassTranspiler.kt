@@ -234,6 +234,18 @@ object JsClassTranspiler : KtClassTranspiler {
         if (entryNames.isNotEmpty()) {
             writer.line("    values: function() { return [${entryNames.joinToString(", ") { "$name.$it" }}]; },")
         }
+        // Companion members join the literal (the object is FROZEN — no late statics):
+        // JsFunctionTranspiler emits enum-companion functions object-literal style (#131).
+        val companion =
+            enum.body
+                ?.declarations
+                ?.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+                ?.firstOrNull { it.isCompanion() }
+        if (companion != null) {
+            writer.indent()
+            context.transpileDefault(companion)
+            writer.dedent()
+        }
         writer.line("});")
         writer.line()
     }

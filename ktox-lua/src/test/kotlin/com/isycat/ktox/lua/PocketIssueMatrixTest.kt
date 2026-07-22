@@ -1764,7 +1764,14 @@ class PocketIssueMatrixTest {
         // moment the first unit spawned (the load harness constructs no stats).
         val lua = transpileSource(
             """
-            enum class BuffStat(val wire: String) { ATK("atk"), DEF("def") }
+            enum class BuffStat(val wire: String) {
+                ATK("atk"), DEF("def");
+
+                companion object {
+                    fun fromWire(wire: String): BuffStat =
+                        values().find { it == wire } ?: error("unknown " + wire)
+                }
+            }
 
             fun all(): List<BuffStat> = BuffStat.values().toList()
             """,
@@ -1773,6 +1780,11 @@ class PocketIssueMatrixTest {
             lua,
             "function BuffStat.values() return { BuffStat.ATK, BuffStat.DEF } end",
             message = "#130: the enum must declare values() in declaration order:\n$lua",
+        )
+        assertContains(
+            lua,
+            "function BuffStat.fromWire(wire)",
+            message = "#131: enum COMPANION members must emit as statics on the enum table:\n$lua",
         )
     }
 

@@ -134,7 +134,11 @@ class JsClassTest {
         val js = transpileSource(
             """
             enum class Color {
-                RED, GREEN, BLUE
+                RED, GREEN, BLUE;
+
+                companion object {
+                    fun first(): Color = Color.RED
+                }
             }
             """.trimIndent(),
         )
@@ -146,6 +150,9 @@ class JsClassTest {
                 GREEN: "GREEN",
                 BLUE: "BLUE",
                 values: function() { return [Color.RED, Color.GREEN, Color.BLUE]; },
+                first() {
+                    return Color.RED;
+                },
             });
             """.trimIndent(),
         )

@@ -1255,6 +1255,20 @@ class KtoxLoweringPass(
         if (owner == null) return null
         if (localCallableShadows(call, source)) return null
 
+        // The SYNTHETIC enum statics: a bare `values()`/`valueOf()` inside an enum's own
+        // scope (companion included) is Kotlin's enum-static call — no source declaration
+        // exists to find below, so qualify it onto the enum table directly (#131: bare
+        // `values()` in BuffStat.fromWire emitted an unqualified nil call).
+        if (source == "values" || source == "valueOf") {
+            var scope: KtClassOrObject? = owner
+            while (scope != null) {
+                if ((scope as? KtClass)?.isEnum() == true) {
+                    scope.name?.let { return "$it.$source" }
+                }
+                scope = scope.containingClassOrObject
+            }
+        }
+
         // Every enclosing class (a nested class sees its outers' companions too), each walked
         // up its SOURCE supertype chain — a base class's companion members are in scope for
         // subclasses and are emitted on the BASE class's table.

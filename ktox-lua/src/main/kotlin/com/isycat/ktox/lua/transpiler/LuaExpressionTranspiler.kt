@@ -495,6 +495,13 @@ class LuaExpressionTranspiler(
      * isn't a resolvable source enum. Tries the cheap local/param inference first, then the
      * K1 oracle for arbitrary expressions.
      */
+    /** True when source enum [enumName] declares `val [propName]` in its primary constructor. */
+    private fun enumDeclaresCtorProperty(enumName: String, propName: String): Boolean {
+        val cls = resolveSourceSymbol(enumName) as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        return cls.isEnum() &&
+            cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == propName } == true
+    }
+
     private fun resolvedEnumClassOf(receiverExpr: KtExpression): String? {
         val base =
             inferredReceiverBaseType(receiverExpr)
@@ -2083,10 +2090,19 @@ class LuaExpressionTranspiler(
                         "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
                     }
 
-                    // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
+    // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
                     // the declaration index lives in the enum's __ktox_ordinal sidecar.
                     propName == "ordinal" && resolvedEnumClassOf(e.receiverExpression) != null -> {
                         "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
+                    }
+
+                    // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire
+                    // string at runtime, so declared ctor vals live in per-property sidecars
+                    // exactly like ordinal (#131: `it.wire` in fromWire read nil off a string
+                    // and the find never matched).
+                    resolvedEnumClassOf(e.receiverExpression) != null &&
+                        enumDeclaresCtorProperty(resolvedEnumClassOf(e.receiverExpression)!!, propName) -> {
+                        "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_prop_$propName[$receiver]"
                     }
 
                     // Primitive extension property: receiver.propName → luaName(receiver).

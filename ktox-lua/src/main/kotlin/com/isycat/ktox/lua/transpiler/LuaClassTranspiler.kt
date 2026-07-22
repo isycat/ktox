@@ -601,6 +601,32 @@ object LuaClassTranspiler : KtClassTranspiler {
         if (ordinalPairs.isNotEmpty()) {
             writer.line("$name.__ktox_ordinal = { ${ordinalPairs.joinToString(", ")} }")
         }
+        // Ctor-property sidecars: `stat.wire` reads route through
+        // `$name.__ktox_prop_wire[stat]` — the entry itself is a raw wire string at
+        // runtime, so declared ctor vals live beside ordinal (#131: `it.wire` read nil
+        // off the string and fromWire's find never matched).
+        enum.primaryConstructor?.valueParameters?.forEachIndexed { pIdx, param ->
+            if (!param.hasValOrVar()) return@forEachIndexed
+            val pName = param.name ?: return@forEachIndexed
+            val pairs =
+                enum.body?.enumEntries?.mapNotNull { entry ->
+                    val entryName = entry.name ?: return@mapNotNull null
+                    val arg =
+                        PsiTreeUtil
+                            .getChildOfType(entry, KtInitializerList::class.java)
+                            ?.children
+                            ?.filterIsInstance<KtSuperTypeCallEntry>()
+                            ?.firstOrNull()
+                            ?.valueArgumentList
+                            ?.arguments
+                            ?.getOrNull(pIdx)
+                            ?.getArgumentExpression() ?: return@mapNotNull null
+                    "[$name.$entryName] = ${context.expression(arg)}"
+                } ?: emptyList()
+            if (pairs.isNotEmpty()) {
+                writer.line("$name.__ktox_prop_$pName = { ${pairs.joinToString(", ")} }")
+            }
+        }
         // `values()`: the entries in declaration order — `Enum.values()` call sites emit
         // verbatim, so the function must exist on the enum table (#130: BuffStat.values()
         // was a nil call in-game; the load harness never constructs stats).
@@ -610,6 +636,43 @@ object LuaClassTranspiler : KtClassTranspiler {
             writer.line("function $name.values() return { ${entryRefs.joinToString(", ")} } end")
         }
         writer.line()
+
+        // Companion members: statics on the enum table. The enum emitter previously stopped
+        // at entries+sidecars, so `BuffStat.fromWire(...)` call sites referenced a function
+        // that was never DEFINED (#131; the stats-flow sim caught it before a live run this
+        // time). Deliberately NOT transpileBodyDeclarations: enum ENTRIES are KtClass nodes
+        // in PSI and would emit as broken inner classes.
+        enum.body
+            ?.declarations
+            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+            ?.firstOrNull { it.isCompanion() }
+            ?.declarations
+            ?.filterIsInstance<KtNamedFunction>()
+            ?.forEach { fn ->
+                // Emitted HERE, not via transpileDefault: the registry path rebuilds a
+                // file-level context whose expression transpiler carries no owner class,
+                // so the function transpiler dropped the member face entirely.
+                val fnName = fn.declaredNativeName() ?: fn.name ?: return@forEach
+                if (fn.valueParameters.any { it.hasDefaultValue() }) {
+                    throw com.isycat.ktox.core.KtoxUnsupportedException(
+                        "enum companion function '$fnName' has default parameter values — not yet wired (#131)",
+                    )
+                }
+                val params = fn.valueParameters.mapNotNull { it.name }.joinToString(", ")
+                when (val body = fn.bodyExpression) {
+                    is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                        writer.beginBlock("function $name.$fnName($params)")
+                        (context.expressionTranspiler as LuaExpressionTranspiler).transpileBlock(body, context)
+                        writer.endBlock()
+                    }
+                    null -> writer.line("function $name.$fnName($params) end")
+                    else -> {
+                        writer.beginBlock("function $name.$fnName($params)")
+                        writer.line("return ${context.expression(body)}")
+                        writer.endBlock()
+                    }
+                }
+            }
     }
 
     override fun transpileConstructorCall(

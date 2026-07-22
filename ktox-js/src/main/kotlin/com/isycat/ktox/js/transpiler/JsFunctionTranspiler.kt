@@ -41,8 +41,13 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         // An override transpiler re-housing an object's members inside a class construct flips
         // objectMembersEmitClassStyle — the member still emits method shorthand, but in CLASS
         // syntax (no trailing object-literal comma).
-        val isInObject = isInObjectDecl && !fileTranspiler.objectMembersEmitClassStyle
-        val isInCompanion = (element.parent?.parent as? KtObjectDeclaration)?.isCompanion() == true
+        // An ENUM's companion emits into the enum's OBJECT LITERAL (enums are frozen object
+        // literals, not classes — `static` would be a syntax error there), so it takes the
+        // object-literal face: method shorthand + trailing comma (#131).
+        val companionOwner = (element.parent?.parent as? KtObjectDeclaration)?.takeIf { it.isCompanion() }
+        val isInEnumCompanion = (companionOwner?.parent?.parent as? KtClass)?.isEnum() == true
+        val isInObject = (isInObjectDecl && !fileTranspiler.objectMembersEmitClassStyle) || isInEnumCompanion
+        val isInCompanion = companionOwner != null && !isInEnumCompanion
         val isAbstract = element.hasModifier(KtTokens.ABSTRACT_KEYWORD)
 
         // Abstract methods have no body — skip them in JS (no runtime representation).
@@ -57,7 +62,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
             }
         val bodyCtx = if (receiverTypeRef != null) context.makeInner(writer, bodyExpr) else context
 
-        if (ownerClass != null || isInCompanion || isInObjectDecl) {
+        if (ownerClass != null || isInCompanion || isInObjectDecl || isInEnumCompanion) {
             // Inside a class or object literal: emit as method shorthand (no `function` keyword).
             // Companion object members get `static`; object-literal members get a trailing `,`.
             val params = buildParamList(element, bodyExpr, bodyCtx, isExtension = false)
