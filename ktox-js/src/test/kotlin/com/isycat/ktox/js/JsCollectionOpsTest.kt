@@ -241,6 +241,38 @@ class JsCollectionOpsTest {
         assertFalse(js.contains(".splice("), "member-set remove must not use the Array splice lowering:\n$js")
         assertFalse(js.contains(".includes("), "member-set contains must use .has():\n$js")
     }
+
+    @Test
+    fun `chain ops on a Set iterate an Array snapshot`() {
+        // JS Set has no .filter/.map — `set.filter(...)` is a TypeError at runtime.
+        val js = transpileSource(
+            """
+            class Bag {
+                private val seen = mutableSetOf<Int>()
+
+                fun evens(): List<Int> = seen.filter { it % 2 == 0 }
+
+                fun doubled(): List<Int> = seen.map { it * 2 }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, "Array.from(this.seen).filter(")
+        assertContains(js, "Array.from(this.seen).map(")
+    }
+
+    @Test
+    fun `isEmpty on Set and Map reads size, not length`() {
+        // `.length` is undefined on Set/Map, so `set.length === 0` is ALWAYS-false — a
+        // silent wrong, not even a TypeError.
+        val js = transpileSource(
+            """
+            fun f(s: Set<Int>, m: Map<String, Int>): Boolean = s.isEmpty() || m.isNotEmpty()
+            """.trimIndent()
+        )
+        assertContains(js, "s.size === 0")
+        assertContains(js, "m.size > 0")
+        assertFalse(js.contains(".length"), "Set/Map emptiness must read .size:\n$js")
+    }
     // -------------------------------------------------------------------------
     // Stdlib classification vs same-named user members (KTOX-ISSUES #55): a user
     // class declaring `add` must not poison collection `add` on receivers the

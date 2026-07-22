@@ -1537,6 +1537,15 @@ class JsExpressionTranspiler(
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
+        // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
+        // missing Array methods (`set.filter` is undefined — a TypeError) or read missing
+        // properties (`set.length` is undefined, so a length comparison is ALWAYS-false).
+        // Kotlin's chain ops on a Set return a List anyway, so those lowerings iterate an
+        // Array snapshot. Set-native lowerings (forEach/add/remove/clear/contains and the
+        // spread- or Array.from-based ones) keep the raw receiver.
+        val listReceiver =
+            if (receiverExpr?.resolvesToSetType() == true) "Array.from($receiver)" else receiver
+
         return when (funcName) {
             // Scope functions
             "let" -> {
@@ -1577,7 +1586,9 @@ class JsExpressionTranspiler(
             }
 
             "forEachIndexed" -> {
-                "$receiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+                // Set.forEach passes (value, value, set) — the index slot carries the VALUE —
+                // so the *Indexed family always iterates the Array snapshot.
+                "$listReceiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
             }
 
             "onEachIndexed" -> {
@@ -1585,15 +1596,15 @@ class JsExpressionTranspiler(
                 "((__arr) => { __arr.forEach(${lambdaStr(
                     implicitReturn = false,
                     jsParamsOverride = indexedJsParams(),
-                )}); return __arr; })($receiver)"
+                )}); return __arr; })($listReceiver)"
             }
 
             "map" -> {
-                "$receiver.map(${funcExpr("it")})"
+                "$listReceiver.map(${funcExpr("it")})"
             }
 
             "mapIndexed" -> {
-                "$receiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                "$listReceiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
             }
 
             "withIndex" -> {
@@ -1604,11 +1615,11 @@ class JsExpressionTranspiler(
             }
 
             "filter" -> {
-                "$receiver.filter(${funcExpr("it")})"
+                "$listReceiver.filter(${funcExpr("it")})"
             }
 
             "filterIndexed" -> {
-                "$receiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                "$listReceiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
             }
 
             "subList" -> {
@@ -1616,101 +1627,103 @@ class JsExpressionTranspiler(
             }
 
             "filterNotNull" -> {
-                "$receiver.filter((it) => it != null)"
+                "$listReceiver.filter((it) => it != null)"
             }
 
             "mapNotNull" -> {
-                "$receiver.map(${funcExpr("it")}).filter((it) => it != null)"
+                "$listReceiver.map(${funcExpr("it")}).filter((it) => it != null)"
             }
 
             "any" -> {
                 when {
-                    trailingLambda != null -> "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    hasFuncArg -> "$receiver.some($args)"
-                    else -> "$receiver.length > 0"
+                    trailingLambda != null -> "$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "$listReceiver.some($args)"
+                    else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
                 }
             }
 
             "all" -> {
-                "$receiver.every(${funcExpr("it")})"
+                "$listReceiver.every(${funcExpr("it")})"
             }
 
             "none" -> {
                 when {
-                    trailingLambda != null -> "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    hasFuncArg -> "!$receiver.some($args)"
-                    else -> "$receiver.length === 0"
+                    trailingLambda != null -> "!$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "!$listReceiver.some($args)"
+                    else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
                 }
             }
 
             "count" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.filter(${funcExpr("it")}).length"
+                    "$listReceiver.filter(${funcExpr("it")}).length"
                 } else {
-                    "$receiver.length"
+                    if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
                 }
             }
 
+            // Emptiness on a Map/Set must read `.size` — `.length` is undefined there, so the
+            // comparison would be ALWAYS-false (a silent wrong, not even a TypeError).
             "isEmpty" -> {
-                "$receiver.length === 0"
+                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
             }
 
             "isNotEmpty" -> {
-                "$receiver.length > 0"
+                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
             }
 
             "first" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.find(${funcExpr("it")})"
+                    "$listReceiver.find(${funcExpr("it")})"
                 } else {
-                    "$receiver[0]"
+                    "$listReceiver[0]"
                 }
             }
 
             "last" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.findLast(${funcExpr("it")})"
+                    "$listReceiver.findLast(${funcExpr("it")})"
                 } else {
-                    "$receiver[$receiver.length - 1]"
+                    "((__a) => __a[__a.length - 1])($listReceiver)"
                 }
             }
 
             "find" -> {
-                "$receiver.find(${funcExpr("it")})"
+                "$listReceiver.find(${funcExpr("it")})"
             }
 
             "findLast" -> {
-                "$receiver.findLast(${funcExpr("it")})"
+                "$listReceiver.findLast(${funcExpr("it")})"
             }
 
             "indexOfFirst" -> {
-                "$receiver.findIndex(${funcExpr("it")})"
+                "$listReceiver.findIndex(${funcExpr("it")})"
             }
 
             "indexOfLast" -> {
-                "$receiver.findLastIndex(${funcExpr("it")})"
+                "$listReceiver.findLastIndex(${funcExpr("it")})"
             }
 
             // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
             // arrow-IIFE so the receiver expression is evaluated exactly once.
             "firstOrNull" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "((__r) => __r === undefined ? null : __r)($receiver.find(${funcExpr("it")}))"
+                    "((__r) => __r === undefined ? null : __r)($listReceiver.find(${funcExpr("it")}))"
                 } else {
-                    "((__a) => __a.length > 0 ? __a[0] : null)($receiver)"
+                    "((__a) => __a.length > 0 ? __a[0] : null)($listReceiver)"
                 }
             }
 
             "lastOrNull" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "((__r) => __r === undefined ? null : __r)($receiver.findLast(${funcExpr("it")}))"
+                    "((__r) => __r === undefined ? null : __r)($listReceiver.findLast(${funcExpr("it")}))"
                 } else {
-                    "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($receiver)"
+                    "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($listReceiver)"
                 }
             }
 
             "getOrNull" -> {
-                "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($receiver, $args)"
+                "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
             }
 
             "sorted" -> {
@@ -1741,13 +1754,13 @@ class JsExpressionTranspiler(
                 // Repeated selector evaluation is fine for the UI-scale lists this serves.
                 "((__arr, __sel) => __arr.length === 0 ? null : " +
                     "__arr.reduce((__a, __b) => (__sel(__b) < __sel(__a) ? __b : __a)))" +
-                    "($receiver, ${funcExpr("it")})"
+                    "($listReceiver, ${funcExpr("it")})"
             }
 
             "maxByOrNull" -> {
                 "((__arr, __sel) => __arr.length === 0 ? null : " +
                     "__arr.reduce((__a, __b) => (__sel(__b) > __sel(__a) ? __b : __a)))" +
-                    "($receiver, ${funcExpr("it")})"
+                    "($listReceiver, ${funcExpr("it")})"
             }
 
             "sortedByDescending" -> {
@@ -1762,7 +1775,7 @@ class JsExpressionTranspiler(
 
             "joinToString" -> {
                 val sep = if (args.isNotEmpty()) args else "\", \""
-                "$receiver.join($sep)"
+                "$listReceiver.join($sep)"
             }
 
             // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence.
