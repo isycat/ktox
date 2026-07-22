@@ -965,6 +965,11 @@ class KtoxLoweringPass(
         }
         val name = ref.getReferencedName()
         if (ref.isLocalVariableName(name)) return null
+        // A bare CLASS/OBJECT/ENUM reference (`Type.values()`'s receiver, an object call
+        // target) is never a member read — qualifying it fabricates `this.Type` (#134: the
+        // classpath-getter matcher saw Panel's GetType behind the shared Type enum's name
+        // inside a panel-derived class).
+        if (resolution.resolveSymbols(name).any { it is KtClassOrObject }) return null
         // A bare READ of the SCOPE receiver's member (`health` inside `x.apply { … }`)
         // reads the receiver's property under Kotlin's innermost-receiver rule, never a
         // global — qualify to `this.name` and let the qualified read machinery convert
