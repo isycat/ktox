@@ -195,6 +195,52 @@ class JsCollectionOpsTest {
         )
         assertContains(js, ".splice(")
     }
+
+    @Test
+    fun `remove on a member-property MutableMap emits delete`() {
+        // The receiver is a class property with an INFERRED map type, called from a different
+        // method — the shape pocket2 KTOX-ISSUES #137 showed misclassifying (imported/member
+        // receivers resolved to nothing, so map ops fell back to the Array lowerings).
+        val js = transpileSource(
+            """
+            class Bag {
+                private val items = mutableMapOf<Int, String>()
+
+                fun drop(k: Int) {
+                    items.remove(k)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".delete(k)")
+        assertFalse(js.contains(".splice("), "member-map remove must not use the Array splice lowering:\n$js")
+    }
+
+    @Test
+    fun `member-property MutableSet lowers add, remove and contains to Set ops`() {
+        val js = transpileSource(
+            """
+            class Bag {
+                private val seen = mutableSetOf<Int>()
+
+                fun visit(k: Int) {
+                    if (seen.contains(k)) return
+                    seen.add(k)
+                }
+
+                fun forget(k: Int) {
+                    seen.remove(k)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".has(k)")
+        assertContains(js, ".add(k)")
+        assertContains(js, ".delete(k)")
+        assertFalse(js.contains(".push("), "member-set add must not use the Array push lowering:\n$js")
+        assertFalse(js.contains(".splice("), "member-set remove must not use the Array splice lowering:\n$js")
+        assertFalse(js.contains(".includes("), "member-set contains must use .has():\n$js")
+    }
     // -------------------------------------------------------------------------
     // Stdlib classification vs same-named user members (KTOX-ISSUES #55): a user
     // class declaring `add` must not poison collection `add` on receivers the
