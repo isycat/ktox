@@ -1325,9 +1325,23 @@ class JsExpressionTranspiler(
                 // be INLINED (see the `when (funcName)` in transpileDotCall), even behind a safe call.
                 // `x?.let { … }` → `(x != null ? ((it) => …)(x) : null)`, NOT `x.let(...)` (TypeError on a
                 // value-class / primitive receiver, which is a bare number/string in JS).
-                if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) }) {
+                // The SAME holds for every stdlib lowering (#140: `units?.forEachIndexed { }` kept the
+                // raw Kotlin name — a TypeError — and the indexed family's Kotlin param order; lua's
+                // safe chain already routes through the ktox lib functions).
+                if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) } ||
+                    selector.isStdlibEligibleCall()
+                ) {
                     val inlined =
                         transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
+                    if (inlined.isEmpty()) {
+                        // A statement-form lowering (add/remove/clear/…) already wrote its line
+                        // UNGUARDED — a null-guard here would guard nothing. Reject loudly.
+                        error(
+                            "ktox #140: `?.$funcName(...)` lowers to a STATEMENT and cannot be " +
+                                "null-guarded as an expression — restructure to " +
+                                "`if (x != null) { x.$funcName(...) }`",
+                        )
+                    }
                     "($receiver != null ? $inlined : null)"
                 } else {
                     // The FINAL callee name, already resolved by CORE and passed in.

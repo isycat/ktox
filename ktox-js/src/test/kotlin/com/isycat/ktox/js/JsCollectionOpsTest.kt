@@ -243,6 +243,32 @@ class JsCollectionOpsTest {
     }
 
     @Test
+    fun `stdlib lowerings apply behind safe calls`() {
+        // #140: `units?.forEachIndexed { i, u -> }` emitted the RAW Kotlin name (TypeError —
+        // JS arrays have no forEachIndexed) with the Kotlin (index, element) param order.
+        // Only the scope-function subset was routed through the lowering table.
+        val js = transpileSource(
+            """
+            class Frame {
+                private var units: List<String>? = null
+
+                fun show() {
+                    units?.forEachIndexed { i, unitId ->
+                        println(unitId + i)
+                    }
+                }
+
+                fun count(): Int? = units?.count { it.isNotEmpty() }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".forEach((unitId, i) =>")
+        assertFalse(js.contains("forEachIndexed"), "safe-call forEachIndexed must lower to forEach:\n$js")
+        assertContains(js, ".filter(")
+        assertFalse(Regex("""\.count\(\(""").containsMatchIn(js), "safe-call count must lower to filter().length:\n$js")
+    }
+
+    @Test
     fun `chain ops on a Set iterate an Array snapshot`() {
         // JS Set has no .filter/.map — `set.filter(...)` is a TypeError at runtime.
         val js = transpileSource(
