@@ -679,6 +679,22 @@ class KtoxResolution(
     }
 
     /**
+     * True when the type named by [receiverFqn] declares a member FUNCTION named [name] —
+     * source resolution scoped to the receiver first, then the compiled class by method
+     * reflection. The membership gate for qualifying bare member CALLS inside scope
+     * lambdas (#139, the call half of #104): a bare call that is NOT a receiver member
+     * must stay bare (top-level functions, stdlib lowerings).
+     */
+    fun receiverTypeDeclaresFunction(
+        receiverFqn: String,
+        name: String,
+    ): Boolean {
+        if (resolveSymbolForReceiver(name, receiverFqn) is KtNamedFunction) return true
+        val normalized = receiverFqn.substringBefore('<').trimEnd('?')
+        return classpathDeclaresMemberFunction(normalized, name)
+    }
+
+    /**
      * True when the type named by [receiverFqn] declares a member PROPERTY (or property
      * accessors) named [name] — source supertype chain first, then the compiled class (or
      * a source type's classpath supertype root) by accessor-shape reflection. The

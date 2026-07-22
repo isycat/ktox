@@ -387,6 +387,7 @@ class KtoxLoweringPass(
         }
         if (node is KtCallExpression) {
             KtoxTiming.count("lower.rewriteBareCallee") { rewriteBareCallee(node, owner) }
+                ?.let { effective = it }
         }
         if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
             KtoxTiming.count("lower.classifySafeCast") { classifySafeCast(node) }
@@ -1205,10 +1206,24 @@ class KtoxLoweringPass(
     private fun rewriteBareCallee(
         call: KtCallExpression,
         owner: KtClassOrObject?,
-    ) {
-        if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return
-        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
+    ): PsiElement? {
+        if ((call.parent as? KtQualifiedExpression)?.selectorExpression == call) return null
+        val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return null
         val source = calleeRef.getReferencedName()
+        // The CALL half of #104's innermost-receiver rule: a bare call inside a
+        // receiver-binding scope lambda (`label(...).apply { addClass("x") }`) binds the
+        // SCOPE receiver's member when the receiver's type declares it — qualify to
+        // `this.name(...)` in place so the qualified machinery renames it and the emitters
+        // rebind `this` to the scope binding. Without this, the bare form emitted a GLOBAL
+        // call from free functions (a TypeError killing every unit-frame update) or was
+        // claimed by the ENCLOSING class's member rewrite (`this.AddClass` stamped tooltip
+        // type-icon classes onto the player-frame ROOT) — pocket2 KTOX-ISSUES #139.
+        if (!localCallableShadows(call, source)) {
+            val scopeReceiverFqn = resolution.scopeFunctionReceiverFqnAt(call, owner)
+            if (scopeReceiverFqn != null && resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source)) {
+                return qualifyBareScopeMemberCall(call)
+            }
+        }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
         val final =
@@ -1217,21 +1232,21 @@ class KtoxLoweringPass(
             companionCalleeTarget(call, source, owner)?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
                 call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
-                return
+                return null
             }
             classifyStdlibBareCall(call, source, owner)
             classifyLocalInvoke(call, source)
-            return
+            return null
         }
-        if (final == source) return
+        if (final == source) return null
         if (final.contains('.') && final.none { it == '(' || it == ')' || it == '`' }) {
             // A dotted target (`A.b`) cannot replace the name-reference identifier — stamp it for
             // the language emitters to render directly (KTOX-ISSUES #35).
             call.putUserData(SOURCE_CALLEE_NAME, source)
             call.putUserData(DOTTED_NATIVE_CALLEE, final)
-            return
+            return null
         }
-        if (final.any { it == '.' || it == '(' || it == ')' }) return
+        if (final.any { it == '.' || it == '(' || it == ')' }) return null
         call.putUserData(SOURCE_CALLEE_NAME, source)
         val identifier =
             if (final.first().let { it.isLetter() || it == '_' } &&
@@ -1242,6 +1257,23 @@ class KtoxLoweringPass(
                 "`$final`"
             }
         calleeRef.replace(factory.createSimpleName(identifier))
+        return null
+    }
+
+    /**
+     * Wraps a bare scope-lambda member call in an explicit `this.` qualifier — the ORIGINAL
+     * call node is MOVED into the skeleton's selector slot (stamps/userData survive), and the
+     * returned qualified expression re-enters the dispatch so the selector machinery renames
+     * the member and each emitter rebinds `this` to its scope binding.
+     */
+    private fun qualifyBareScopeMemberCall(call: KtCallExpression): PsiElement {
+        val skeleton = factory.createExpression("this.__ktox_c()") as KtQualifiedExpression
+        val skeletonCall = skeleton.selectorExpression as KtCallExpression
+        val callNode = call.node
+        val holder = call.parent.node
+        holder.replaceChild(callNode, skeleton.node)
+        skeleton.node.replaceChild(skeletonCall.node, callNode)
+        return skeleton
     }
 
     /**

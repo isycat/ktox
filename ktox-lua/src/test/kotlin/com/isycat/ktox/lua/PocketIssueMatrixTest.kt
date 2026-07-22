@@ -1486,6 +1486,31 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 139 - bare member CALLS inside apply target the scope receiver`() {
+        // pocket2 Common.addDamageClassBadge: `label(...).apply { addClass("x") }` emitted a
+        // BARE GLOBAL call (nil at runtime) — and inside class members the enclosing class's
+        // rewrite claimed it instead of the scope receiver. The CALL half of #104.
+        val lua = transpileSource(
+            """
+            fun clean(m: ModifierFixture) {
+                m.parent.apply {
+                    removeSelf()
+                }
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "self:RemoveSelf()",
+            message = "#139: the bare call must route through the receiver's renamed member:" + NL + lua,
+        )
+        assertFalse(
+            Regex("""^\s*removeSelf\(""", RegexOption.MULTILINE).containsMatchIn(lua),
+            "#139: a bare call resolves a GLOBAL, nil at runtime:" + NL + lua,
+        )
+    }
+
+    @Test
     fun `issue 104 - bare member accesses inside apply target the scope receiver`() {
         // pocket2 GameMode: `unit.addAbility(name).apply { abilityIndex = slot - 1; level = 1 }`
         // emitted BARE GLOBAL writes (`abilityIndex = slot - 1` on _G) - implicit-this member

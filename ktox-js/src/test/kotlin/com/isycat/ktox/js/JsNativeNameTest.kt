@@ -30,6 +30,45 @@ class JsNativeNameTest {
     }
 
     @Test
+    fun `bare member calls inside apply target the scope receiver, not the enclosing this`() {
+        // pocket2 KTOX-ISSUES #139 (the CALL half of #104): `label(...).apply { addClass("x") }`
+        // emitted a BARE GLOBAL call in free functions (a TypeError that killed every
+        // unit-frame update) and hijacked the ENCLOSING class's `this` inside class members
+        // (tooltip type-icon classes stamped onto the player-frame ROOT panel).
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            interface Deco {
+                @NativeName("AddClass")
+                fun addClass(name: String)
+            }
+
+            fun decorate(d: Deco) {
+                d.apply {
+                    addClass("Badge")
+                }
+            }
+
+            class Frame {
+                fun tag(d: Deco) {
+                    d.apply {
+                        addClass("TypeIcon")
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, """self.AddClass("Badge")""")
+        assertContains(js, """self.AddClass("TypeIcon")""")
+        assertFalse(js.contains("this.AddClass"), "apply-member call must not hijack the enclosing this:\n$js")
+        assertFalse(
+            Regex("""(?<![.\w])AddClass\(""").containsMatchIn(js),
+            "apply-member call must not emit a bare global call:\n$js",
+        )
+    }
+
+    @Test
     fun `NativeName on function renames call sites`() {
         val js = transpileSource(
             """
