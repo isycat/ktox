@@ -2159,7 +2159,11 @@ class JsExpressionTranspiler(
             ownerDeclaresMemberFunction(e.sourceCalleeName() ?: calleeName) &&
             !calleeRef.isLocalVariableName(calleeName)
         ) {
-            val receiver = ownerObjectName() ?: "this"
+            // An object VIEW emits class-style and grafts onto a panel: the implicit
+            // receiver is the INSTANCE, never the object const (which is a lazy proxy
+            // without the panel's inherited methods — #136).
+            val receiver =
+                ownerObjectName().takeUnless { context.objectMembersEmitClassStyle } ?: "this"
             return if (args.isEmpty()) "$receiver.$resolvedCallee()" else "$receiver.$resolvedCallee($args)"
         }
 
@@ -2205,7 +2209,9 @@ class JsExpressionTranspiler(
         nativeName: String,
         context: TranspilerContext,
     ): String {
-        val receiver = ownerObjectName() ?: "this"
+        // Same instance-receiver rule as the call path (#136).
+        val receiver =
+            ownerObjectName().takeUnless { context.objectMembersEmitClassStyle } ?: "this"
         return "$receiver.$nativeName"
     }
 
