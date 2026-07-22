@@ -987,9 +987,47 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val expr = asExpression(e.leftHandSide, context)
-        val type = e.typeReference?.text ?: "Object"
         val neg = if (e.isNegated) "!" else ""
-        return "$neg($expr instanceof $type)"
+        return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object")}"
+    }
+
+    /**
+     * The JS runtime check proving `operand is <rawType>` — ONE implementation for both `is`
+     * expressions and `when` is-branches. Primitives and VALUE CLASSES (which erase to their
+     * underlying value) discriminate by typeof — `instanceof Int` / `instanceof Item`
+     * reference classes with no runtime representation (#132 sealed unions).
+     */
+    fun jsIsCheck(operand: String, rawType: String): String {
+        val type = rawType.substringBefore('<').trimEnd('?').trim()
+        val typeofName = KOTLIN_TYPE_TO_JS_TYPEOF[type] ?: valueClassUnderlyingJsTypeof(type)
+        if (typeofName != null) return "(typeof $operand === \"$typeofName\")"
+        if (type == "List" || type == "MutableList" || type == "Array") {
+            return "Array.isArray($operand)"
+        }
+        return "($operand instanceof $type)"
+    }
+
+    /**
+     * The JS typeof of a SOURCE value class's single underlying property, or null when
+     * [typeName] is not a resolvable source value class (#132 sealed unions).
+     */
+    private fun valueClassUnderlyingJsTypeof(typeName: String): String? {
+        val cls =
+            fileTranspiler
+                .resolveSymbols(typeName)
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                .firstOrNull() ?: return null
+        if (!cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) return null
+        val underlying =
+            cls.primaryConstructor
+                ?.valueParameters
+                ?.singleOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim() ?: return null
+        return KOTLIN_TYPE_TO_JS_TYPEOF[underlying]
     }
 
     override fun transpileCollectionLiteral(
@@ -2363,3 +2401,18 @@ class JsExpressionTranspiler(
     /** Emits a `functionName(args)` call. */
     private fun emitPrintCall(functionName: String, args: String): String = "$functionName($args)"
 }
+
+/** Kotlin primitive names → the JS `typeof` string that proves them at runtime (#132). */
+internal val KOTLIN_TYPE_TO_JS_TYPEOF: Map<String, String> =
+    mapOf(
+        "String" to "string",
+        "CharSequence" to "string",
+        "Int" to "number",
+        "Long" to "number",
+        "Short" to "number",
+        "Byte" to "number",
+        "Float" to "number",
+        "Double" to "number",
+        "Number" to "number",
+        "Boolean" to "boolean",
+    )

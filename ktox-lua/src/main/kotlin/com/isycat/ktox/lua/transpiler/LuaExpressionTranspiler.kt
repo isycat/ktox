@@ -495,6 +495,26 @@ class LuaExpressionTranspiler(
      * isn't a resolvable source enum. Tries the cheap local/param inference first, then the
      * K1 oracle for arbitrary expressions.
      */
+    /**
+     * The LUA runtime type of a SOURCE value class's single underlying property, or null when
+     * [typeName] is not a resolvable source value class (or its underlying type has no direct
+     * lua runtime type). Drives value-class `is` discrimination (#132 sealed unions).
+     */
+    private fun valueClassUnderlyingLuaType(typeName: String): String? {
+        val cls = resolveSourceSymbol(typeName) as? org.jetbrains.kotlin.psi.KtClass ?: return null
+        if (!cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) return null
+        val underlying =
+            cls.primaryConstructor
+                ?.valueParameters
+                ?.singleOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim() ?: return null
+        return KOTLIN_TYPE_TO_LUA_TYPE[underlying]
+    }
+
     /** True when source enum [enumName] declares `val [propName]` in its primary constructor. */
     private fun enumDeclaresCtorProperty(enumName: String, propName: String): Boolean {
         val cls = resolveSourceSymbol(enumName) as? org.jetbrains.kotlin.psi.KtClass ?: return false
@@ -3046,22 +3066,35 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val operand = transpileExpression(e.leftHandSide, context)
-        val rawTypeName = e.typeReference?.text ?: "?"
+        val check = luaIsCheck(operand, e.typeReference?.text ?: "?")
+        return if (e.isNegated) "not ($check)" else check
+    }
+
+    /**
+     * The lua runtime check proving `operand is <rawTypeName>` — ONE implementation for both
+     * `is` expressions and `when` is-branches (the when path previously emitted a silent
+     * always-true stub for non-primitive targets, #132).
+     */
+    fun luaIsCheck(operand: String, rawTypeName: String): String {
         // Generic arguments never survive into lua — `x is List<*>` emitted `List<*>` VERBATIM
         // (a syntax error; KTOX-ISSUES #23). Strip them; stdlib containers are plain tables.
         val typeName = rawTypeName.substringBefore('<').trimEnd('?').trim()
         val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
-        val check =
-            when {
-                luaType != null -> "type($operand) == \"$luaType\""
-                typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES ->
-                    // Lists/maps/sets/arrays are all plain tables at runtime — the most a
-                    // faithful lua check can say.
-                    "type($operand) == \"table\""
-                // User-defined type: use metatable chain check from ktox-lib.lua
-                else -> "ktox_isinstance($operand, $typeName)"
-            }
-        return if (e.isNegated) "not ($check)" else check
+        return when {
+            luaType != null -> "type($operand) == \"$luaType\""
+            typeName in KotlinMetadata.STDLIB_DISPATCH_TYPES ->
+                // Lists/maps/sets/arrays are all plain tables at runtime — the most a
+                // faithful lua check can say.
+                "type($operand) == \"table\""
+            // A VALUE CLASS erases to its underlying value, so `is` discriminates by the
+            // UNDERLYING runtime type — the sealed-union pattern (`Item("item") | Number(n)`
+            // serializing as "item" | number with exhaustive when). ktox_isinstance would
+            // walk a metatable that raw strings/numbers never have.
+            valueClassUnderlyingLuaType(typeName) != null ->
+                "type($operand) == \"${valueClassUnderlyingLuaType(typeName)}\""
+            // User-defined type: use metatable chain check from ktox-lib.lua
+            else -> "ktox_isinstance($operand, $typeName)"
+        }
     }
 
     /**

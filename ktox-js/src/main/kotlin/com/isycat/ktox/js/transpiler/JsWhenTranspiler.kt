@@ -87,9 +87,13 @@ object JsWhenTranspiler : KtWhenTranspiler {
                         }
 
                         is KtWhenConditionIsPattern -> {
-                            val type = cond.typeReference?.text ?: "Object"
+                            // The SAME check `is` expressions emit — bare instanceof is wrong
+                            // for primitives and erased value classes (#132).
                             val neg = if (cond.isNegated) "!" else ""
-                            if (subject != null) "$neg($subject instanceof $type)" else null
+                            val isCheck =
+                                (context.expressionTranspiler as? JsExpressionTranspiler)
+                                    ?.jsIsCheck(subject ?: "it", cond.typeReference?.text ?: "Object")
+                            if (subject != null && isCheck != null) "$neg$isCheck" else null
                         }
 
                         else -> {

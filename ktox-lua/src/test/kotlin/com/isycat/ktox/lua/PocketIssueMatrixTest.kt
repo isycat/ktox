@@ -1789,6 +1789,52 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 132 - sealed value-class unions erase and discriminate by runtime type`() {
+        // The typed replacement for every TS `Integer | "item"` union: a sealed interface
+        // with @JvmInline value-class implementors serializes as the raw wire values and
+        // `when` is exhaustive at COMPILE time. Emission contract: construction and .value
+        // reads erase to identity; `is` discriminates by the UNDERLYING runtime type
+        // (ktox_isinstance would walk a metatable raw strings/numbers never have).
+        val lua = transpileSource(
+            """
+            sealed interface Status
+
+            @JvmInline
+            value class Item(val value: String = "item") : Status
+
+            @JvmInline
+            value class Count(val value: Int) : Status
+
+            fun describe(s: Status): String =
+                when (s) {
+                    is Item -> "item:" + s.value
+                    is Count -> "count:" + (s.value + 1)
+                }
+
+            fun make(n: Int?): Status = if (n != null) Count(n) else Item()
+            """,
+        )
+        assertContains(
+            lua,
+            "type(s) == \"string\"",
+            message = "#132: `is Item` must discriminate by the underlying runtime type:\n$lua",
+        )
+        assertContains(
+            lua,
+            "type(s) == \"number\"",
+            message = "#132: `is Count` must discriminate by the underlying runtime type:\n$lua",
+        )
+        assertFalse(
+            lua.contains("ktox_isinstance"),
+            "#132: no metatable walk may survive on erased values:\n$lua",
+        )
+        assertFalse(
+            lua.contains("Count:new") || lua.contains("Item:new"),
+            "#132: value-class construction must erase to the raw value:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 99 - enum ordinal reads route through the sidecar table`() {
         // Enum entries are their wire strings at runtime (Type.FIRE == "FIRE"), so
         // `.ordinal` cannot be a field read — it resolves through the declaration-indexed

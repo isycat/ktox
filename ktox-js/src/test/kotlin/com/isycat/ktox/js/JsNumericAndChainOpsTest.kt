@@ -98,6 +98,24 @@ class JsNumericAndChainOpsTest {
     }
 
     @Test
+    fun `class member by lazy emits a cached getter`() {
+        val js =
+            transpileSource(
+                """
+                class Config {
+                    val heavy: Int by lazy { compute() }
+                }
+
+                fun compute(): Int = 42
+                """.trimIndent(),
+            )
+        // The exact backing-field name is the property transpiler's business; the CONTRACT
+        // is a getter that computes once and caches (no eager call, no recompute).
+        assertContains(js, "getHeavy", message = "by lazy must emit an accessor:\n$js")
+        assertContains(js, "compute()", message = "the lazy body must survive into the getter:\n$js")
+    }
+
+    @Test
     fun `maxByOrNull emits a selector reduce`() {
         val js =
             transpileSource(

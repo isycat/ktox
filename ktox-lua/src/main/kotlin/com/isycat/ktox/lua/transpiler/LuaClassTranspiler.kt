@@ -63,6 +63,14 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        // A `value class` has NO runtime representation: construction and `.value` reads
+        // erase to identity and `is` discriminates by the underlying runtime type (#132) —
+        // a boxed table here would disagree with every call site.
+        if (cls.hasModifier(KtTokens.VALUE_KEYWORD)) {
+            writer.line("-- value class $name (erased to its underlying value)")
+            writer.line()
+            return
+        }
         val superTypes = cls.superTypeListEntries
         val superClass =
             superTypes

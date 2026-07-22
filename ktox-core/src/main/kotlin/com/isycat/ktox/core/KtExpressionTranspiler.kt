@@ -1424,6 +1424,24 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                 }
             }
         }
+        // Zero-arg value-class construction takes the DEFAULT: `Item()` on
+        // `value class Item(val value: String = "item")` IS the default expression —
+        // the sealed-union idiom's unit-like member (#132). Source-only: bytecode
+        // retains no default expressions to recover.
+        if (callee != null && e.valueArguments.isEmpty()) {
+            val default =
+                resolution()
+                    ?.resolveSymbols(callee)
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                    ?.firstOrNull { it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) }
+                    ?.primaryConstructor
+                    ?.valueParameters
+                    ?.singleOrNull()
+                    ?.defaultValue
+            if (default != null) {
+                return asExpression(default, context)
+            }
+        }
 
         if (callee != null) {
             context.findClassTranspilerOverride(callee)?.let {

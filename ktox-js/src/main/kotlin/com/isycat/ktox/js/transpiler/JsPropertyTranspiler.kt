@@ -64,6 +64,32 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             }
             val pName = element.declaredNativeName() ?: element.name ?: return
             val capName = pName.replaceFirstChar { it.uppercaseChar() }
+            // Member `by lazy` → cached getter METHOD over an instance backing field. This
+            // branch previously matched nothing for a lazy member, so the property emitted
+            // NOTHING at all — the #124 hole's delegate-shaped sibling (#133).
+            val memberLazyBody =
+                element.delegate
+                    ?.expression
+                    ?.let { it as? KtCallExpression }
+                    ?.takeIf { it.calleeExpression?.text == "lazy" }
+                    ?.let { call ->
+                        call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                            ?: call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+                    }?.bodyExpression
+            if (memberLazyBody != null) {
+                writer.beginBlock("get$capName()")
+                writer.beginBlock("if (this.__${pName}_lazy === undefined)")
+                val stmts = memberLazyBody.statements
+                if (stmts.size == 1) {
+                    writer.line("this.__${pName}_lazy = ${expr.asExpression(stmts[0], context)};")
+                } else {
+                    writer.line("this.__${pName}_lazy = ${expr.asExpression(memberLazyBody, context)};")
+                }
+                writer.endBlock()
+                writer.line("return this.__${pName}_lazy;")
+                writer.endBlock(if (isInObject) "," else "")
+                return
+            }
             val getter = element.getter
             val setter = element.setter
             if (getter?.bodyExpression != null) {

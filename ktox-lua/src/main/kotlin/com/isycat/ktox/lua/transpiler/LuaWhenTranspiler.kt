@@ -184,14 +184,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
 
             is KtWhenConditionIsPattern -> {
                 val target = subject ?: "it"
-                val typeName = cond.typeReference?.text ?: "?"
-                val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+                // The SAME check `is` expressions emit — the old path stubbed non-primitive
+                // targets as a silent always-true comment, so the FIRST is-branch always won
+                // regardless of the subject's actual type (#132).
                 val check =
-                    if (luaType != null) {
-                        "type($target) == \"$luaType\""
-                    } else {
-                        "true --[[ is $typeName ]]"
-                    }
+                    (expressionTranspiler as LuaExpressionTranspiler)
+                        .luaIsCheck(target, cond.typeReference?.text ?: "?")
                 if (cond.isNegated) "not ($check)" else check
             }
 

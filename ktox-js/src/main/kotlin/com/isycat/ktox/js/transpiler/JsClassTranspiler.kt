@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 
@@ -37,6 +38,15 @@ object JsClassTranspiler : KtClassTranspiler {
     ) {
         val writer = context.writer as? JsWriter ?: return
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return
+
+        // A `value class` has NO runtime representation: construction and `.value` reads
+        // erase to identity and `is` discriminates by typeof (#132) — a boxed class here
+        // would disagree with every call site.
+        if (cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) {
+            writer.line("// value class $name (erased to its underlying value)")
+            writer.line()
+            return
+        }
 
         val superClass =
             cls.superTypeListEntries
@@ -144,6 +154,35 @@ object JsClassTranspiler : KtClassTranspiler {
                         // the call form — one emission shape across all targets.
                         val pName = decl.declaredNativeName() ?: decl.name ?: continue
                         val capName = pName.replaceFirstChar { it.uppercaseChar() }
+                        // Member `by lazy` → cached getter METHOD over an instance backing
+                        // field; this walk previously matched nothing for a lazy member, so
+                        // the property emitted NOTHING at all (#133).
+                        val lazyBody =
+                            decl.delegate
+                                ?.expression
+                                ?.let { it as? KtCallExpression }
+                                ?.takeIf { it.calleeExpression?.text == "lazy" }
+                                ?.let { call ->
+                                    call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                                        ?: call.valueArguments.firstOrNull()?.getArgumentExpression()
+                                        as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                                }?.bodyExpression
+                        if (lazyBody != null) {
+                            writer.beginBlock("get$capName()")
+                            writer.beginBlock("if (this.__${pName}_lazy === undefined)")
+                            val stmts = lazyBody.statements
+                            val valueExpr =
+                                if (stmts.size == 1) {
+                                    expr.asExpression(stmts[0], context)
+                                } else {
+                                    expr.asExpression(lazyBody, context)
+                                }
+                            writer.line("this.__${pName}_lazy = $valueExpr;")
+                            writer.endBlock()
+                            writer.line("return this.__${pName}_lazy;")
+                            writer.endBlock()
+                            continue
+                        }
                         val getter = decl.getter
                         val setter = decl.setter
                         if (getter?.bodyExpression != null) {
