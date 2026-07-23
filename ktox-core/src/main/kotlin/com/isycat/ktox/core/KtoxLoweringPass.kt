@@ -372,6 +372,11 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ): PsiElement {
         var effective: PsiElement = node
+        if (node is org.jetbrains.kotlin.psi.KtLambdaExpression) {
+            KtoxTiming.count("lower.rewriteComponentNDestructuredLambda") {
+                rewriteComponentNDestructuredLambda(node)
+            }
+        }
         if (node is KtQualifiedExpression) {
             KtoxTiming.count("lower.rewriteSelectorCallee") { rewriteSelectorCallee(node, owner) }
             KtoxTiming.count("lower.rewriteReadAccessor") { rewriteReadAccessor(node, owner) }?.let { effective = it }
@@ -513,6 +518,39 @@ class KtoxLoweringPass(
         condition.node.replaceChild(condition.left!!.node, lhs.node.also { bin.node.removeChild(it) })
         bin.parent.node.replaceChild(bin.node, skeleton.node)
         return skeleton
+    }
+
+    /**
+     * Rewrites a destructuring lambda over componentN-backed elements into what Kotlin DEFINES
+     * it as — a plain parameter plus `val x = __ktox_d.componentK()` locals — so every emitter
+     * renders ordinary member calls (#147: the parameter-list expansion emitted
+     * `function(a, b, c)` for a ONE-argument callback, and the record stamps unpack
+     * positionally — both wrong for a class instance).
+     *
+     * Gated on entry count > 2: a 2-ary destructuring stays on the Pair/entry RECORD routing
+     * (those runtime shapes have no componentN methods); 3+ entries can never be a
+     * pair/entry record, so componentN dispatch is the only valid reading.
+     */
+    private fun rewriteComponentNDestructuredLambda(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression) {
+        val param = lambda.valueParameters.singleOrNull() ?: return
+        val destructuring = param.destructuringDeclaration ?: return
+        val entries = destructuring.entries
+        if (entries.size <= 2) return
+        val body = lambda.functionLiteral.bodyExpression ?: return
+        val paramName = "__ktox_d"
+        // Locals first (insert BEFORE mutating the parameter list): one per entry, skipping
+        // Kotlin's `_` placeholders — componentK is still SKIPPED positionally, not renumbered.
+        val anchor = body.firstChild
+        entries.forEachIndexed { i, entry ->
+            val name = entry.name ?: return@forEachIndexed
+            if (name == "_") return@forEachIndexed
+            val local = factory.createProperty("val $name = $paramName.component${i + 1}()")
+            body.addBefore(local, anchor)
+            body.addBefore(factory.createNewLine(), anchor)
+        }
+        // Swap the destructuring parameter for the plain one.
+        val donor = factory.createExpression("{ $paramName -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
+        param.replace(donor.valueParameters.single())
     }
 
     private fun qualifyBareScopeMemberWrite(
@@ -1138,6 +1176,17 @@ class KtoxLoweringPass(
                 return null
             }
             if (resolution.resolveValueClassUnderlyingProperty(receiverFqn) == propName) {
+                // A SAFE read of the underlying property drops the SELECTOR entirely in the
+                // tree: `x?.value` IS `x` for an erased value class (nil propagates
+                // unchanged), and rewriting here makes every emitter path — including the
+                // temp-chain renderers that would index the raw primitive — correct by
+                // construction (#146). Plain-dot reads keep the IDENTITY tag for the hooks.
+                if (e is org.jetbrains.kotlin.psi.KtSafeQualifiedExpression) {
+                    val receiverNode = e.receiverExpression.node
+                    e.node.removeChild(receiverNode)
+                    e.parent.node.replaceChild(e.node, receiverNode)
+                    return receiverNode.psi
+                }
                 e.putUserData(IDENTITY, true)
                 return null
             }

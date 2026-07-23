@@ -2394,6 +2394,12 @@ class PocketIssueMatrixTest {
             lua.contains("ktox_as_instance"),
             "#143: ktox_as_instance on an elided value class is always-nil:\n$lua",
         )
+        // #146: the `.value` read through the cast must ELIDE to identity — the cast result
+        // IS the erased primitive, and indexing `.value` on a lua number is a runtime error.
+        assertFalse(
+            lua.contains(".value"),
+            "#146: value-class property read through the cast must elide:\n$lua",
+        )
     }
 
     @Test
@@ -2409,5 +2415,35 @@ class PocketIssueMatrixTest {
         )
         assertContains(lua, "ktox_getValue(m, \"k\")", message = "#144: getValue must route to the lib:\n$lua")
         assertFalse(lua.contains(":getValue("), "#144: no colon method call on a table:\n$lua")
+    }
+
+    @Test
+    fun `issue 147 - a 3-ary destructuring lambda dispatches through componentN`() {
+        // pocket2 MoveSelector: `.map { (ability, data, calc) -> … }` over a class declaring
+        // operator componentN. The parameter-list expansion emitted `function(a, b, c)` for a
+        // ONE-argument callback (b/c nil), and record stamps unpack positionally — a class
+        // instance is neither. Core rewrites to a plain param + componentK() locals.
+        val lua = transpileSource(
+            """
+            class Option(val name: String, val power: Int, val speed: Int) {
+                operator fun component1(): String = name
+                operator fun component2(): Int = power
+                operator fun component3(): Int = speed
+            }
+
+            fun f(options: List<Option>): List<Int> {
+                return options
+                    .asSequence()
+                    .map { (name, power, speed) -> power + speed + name.length }
+                    .toList()
+            }
+            """,
+        )
+        assertContains(lua, ":component1()", message = "#147: entries must read through componentN:\n$lua")
+        assertContains(lua, ":component3()", message = "#147: entries must read through componentN:\n$lua")
+        assertFalse(
+            lua.contains("function(name, power, speed)"),
+            "#147: a one-argument callback must not expand the entries into parameters:\n$lua",
+        )
     }
 }

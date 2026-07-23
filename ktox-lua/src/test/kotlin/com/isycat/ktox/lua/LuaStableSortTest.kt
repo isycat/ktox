@@ -15,6 +15,10 @@ class LuaStableSortTest {
         val globals = JsePlatform.standardGlobals()
         val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
         globals.load(lib.readText(), "ktox-lib.lua").call()
+        // Preload the sequence module (its loaded-flag guard makes ktox_asSequence skip the
+        // require, which has no lua path under LuaJ).
+        val seq = checkNotNull(javaClass.getResource("/ktox_sequence.lua")) { "ktox_sequence.lua not on classpath" }
+        globals.load(seq.readText(), "ktox_sequence.lua").call()
         return globals.load(script, "stable-sort-check.lua").call().tojstring()
     }
 
@@ -88,5 +92,43 @@ class LuaStableSortTest {
         )
         // p=2 first (d: 9,9,1 with c before e — source order among equal d), then p=1 (d: 7,5).
         assertEquals("cebda", out)
+    }
+
+    @Test
+    fun `sequence sortedByDescending is stable and chainable`() {
+        // The SEQUENCE path (KtoxSequence methods) sorts through the same stable core —
+        // pocket2's move selector sorts inside an asSequence chain.
+        val out = run(
+            """
+            local t = {
+                {p = 1, d = 5, tag = "a"}, {p = 2, d = 1, tag = "b"}, {p = 2, d = 9, tag = "c"},
+                {p = 1, d = 7, tag = "d"}, {p = 2, d = 9, tag = "e"},
+            }
+            local r = ktox_asSequence(t)
+                :sortedByDescending(function(x) return x.d end)
+                :sortedByDescending(function(x) return x.p end)
+                :toList()
+            local tags = {}
+            for i = 1, #r do tags[i] = r[i].tag end
+            return table.concat(tags)
+            """.trimIndent(),
+        )
+        assertEquals("cebda", out)
+    }
+
+    @Test
+    fun `sequence sortedWith takes a Kotlin three-way comparator`() {
+        // table.sort(t, cmp) treated ANY nonzero comparator return as "less" — a Kotlin
+        // 3-way comparator (negative/zero/positive) must convert to a boolean less-fn.
+        val out = run(
+            """
+            local t = { {k = 2, tag = "a"}, {k = 1, tag = "b"}, {k = 3, tag = "c"} }
+            local r = ktox_asSequence(t):sortedWith(function(a, b) return a.k - b.k end):toList()
+            local tags = {}
+            for i = 1, #r do tags[i] = r[i].tag end
+            return table.concat(tags)
+            """.trimIndent(),
+        )
+        assertEquals("bac", out)
     }
 }

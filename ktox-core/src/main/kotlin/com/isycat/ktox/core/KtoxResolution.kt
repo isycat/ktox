@@ -558,6 +558,19 @@ class KtoxResolution(
             return getReceiverFqn(receiver.baseExpression, ownerClass)
         }
 
+        // A parenthesized receiver resolves as its inner expression (`(x as? T)?.value`).
+        if (receiver is org.jetbrains.kotlin.psi.KtParenthesizedExpression) {
+            return getReceiverFqn(receiver.expression, ownerClass)
+        }
+
+        // A cast IS its target type: `(x as? AccuracyPercent)?.value` must classify the
+        // `.value` read against the VALUE CLASS so identity elision fires (#146 — the raw
+        // `.value` indexed the erased primitive at runtime).
+        if (receiver is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
+            val target = receiver.right?.text?.substringBefore('<')?.trimEnd('?')?.trim()
+            if (target != null) return resolveFqn(target, file) ?: target
+        }
+
         // Handle chained qualified access: `a.b` or `a?.b` — resolve FQN of `a`, then look
         // up the return type of `b`'s property getter on that type. This enables resolving
         // NativeName on the *next* level, e.g. `it.assignedHero.isAlive` where we need the
