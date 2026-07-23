@@ -2076,6 +2076,9 @@ class LuaExpressionTranspiler(
                     // A function-typed PROPERTY invocation: the colon form would inject the
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
                     "$receiver.$nativeName($args)"
+                } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                    // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
+                    "$receiver($args)"
                 } else {
                     "$receiver:$nativeName($args)"
                 }

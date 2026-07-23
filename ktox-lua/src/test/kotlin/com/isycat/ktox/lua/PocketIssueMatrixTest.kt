@@ -2534,4 +2534,24 @@ class PocketIssueMatrixTest {
             "#151: a colon install indexes a nil global at load:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 153 - removeFirst family and explicit invoke on function values`() {
+        // pocket2 FullTurn: `queue.removeFirst().invoke()` — removeFirst was unmapped
+        // (nil method) and `.invoke()` emitted a method call on a FUNCTION VALUE.
+        val lua = transpileSource(
+            """
+            fun drain(queue: MutableList<() -> String>): String {
+                if (queue.isEmpty()) return "done"
+                return queue.removeFirst().invoke()
+            }
+
+            fun tail(queue: MutableList<Int>): Int? = queue.removeLastOrNull()
+            """,
+        )
+        assertContains(lua, "ktox_removeFirst(queue)", message = "#153: removeFirst routes to the lib:\n$lua")
+        assertContains(lua, "ktox_removeFirst(queue)()", message = "#153: invoke IS the direct call:\n$lua")
+        assertContains(lua, "ktox_removeLastOrNull(queue)", message = "#153: OrNull variant routes:\n$lua")
+        assertFalse(lua.contains(":invoke("), "#153: no method-form invoke on a function value:\n$lua")
+    }
 }

@@ -228,6 +228,22 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
 // payloads) or "0"/"1" STRINGS (KV/nettable paths). `wireBool(x)` (dota-panorama-types)
 // lowers here. Loose equality collapses every wire-false form — null, undefined, false,
 // 0, "0" (== 0 loosely) and "" — plain !! would wrongly pass "0".
+// Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.
+function ktox_removeFirst(t) {
+    if (t.length === 0) throw new Error("ktox_removeFirst: list is empty");
+    return t.shift();
+}
+function ktox_removeFirstOrNull(t) {
+    return t.length === 0 ? null : t.shift();
+}
+function ktox_removeLast(t) {
+    if (t.length === 0) throw new Error("ktox_removeLast: list is empty");
+    return t.pop();
+}
+function ktox_removeLastOrNull(t) {
+    return t.length === 0 ? null : t.pop();
+}
+
 // Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
 function ktox_getValue(m, key) {
     var v = m.get(key);

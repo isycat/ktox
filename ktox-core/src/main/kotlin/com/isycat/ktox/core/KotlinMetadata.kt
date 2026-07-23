@@ -352,6 +352,10 @@ object KotlinMetadata {
             "addAll",
             "remove",
             "removeAt",
+            "removeFirst",
+            "removeFirstOrNull",
+            "removeLast",
+            "removeLastOrNull",
             "clear",
         )
 

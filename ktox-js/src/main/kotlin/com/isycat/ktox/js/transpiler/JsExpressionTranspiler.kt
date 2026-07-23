@@ -1830,6 +1830,21 @@ class JsExpressionTranspiler(
                 ""
             }
 
+            "removeFirst" -> "ktox_removeFirst($receiver)"
+            "removeFirstOrNull" -> "ktox_removeFirstOrNull($receiver)"
+            "removeLast" -> "ktox_removeLast($receiver)"
+            "removeLastOrNull" -> "ktox_removeLastOrNull($receiver)"
+
+            // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153);
+            // an operator-invoke class (untagged) keeps its method dispatch.
+            "invoke" -> {
+                if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                    "$receiver($args)"
+                } else {
+                    plainDotCall()
+                }
+            }
+
             "remove" -> {
                 if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
                     "$receiver.delete($args)"

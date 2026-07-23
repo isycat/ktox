@@ -550,6 +550,28 @@ function ktox_remove(t, value)
 end
 
 -- removeAt: removes the element at a 0-based index and returns it.
+-- removeFirst/removeLast: Kotlin THROWS NoSuchElementException on an empty list;
+-- the OrNull variants answer nil.
+function ktox_removeFirst(t)
+    if #t == 0 then error("ktox_removeFirst: list is empty") end
+    return table.remove(t, 1)
+end
+
+function ktox_removeFirstOrNull(t)
+    if #t == 0 then return nil end
+    return table.remove(t, 1)
+end
+
+function ktox_removeLast(t)
+    if #t == 0 then error("ktox_removeLast: list is empty") end
+    return table.remove(t)
+end
+
+function ktox_removeLastOrNull(t)
+    if #t == 0 then return nil end
+    return table.remove(t)
+end
+
 function ktox_removeAt(t, index)
     return table.remove(t, index + 1)
 end

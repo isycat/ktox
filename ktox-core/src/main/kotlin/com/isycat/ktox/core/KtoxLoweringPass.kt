@@ -95,6 +95,16 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionPropertyCall")
 
         /**
+         * CLASSIFICATION tag: this qualified call is an EXPLICIT `.invoke(...)` on a
+         * FUNCTION-TYPED receiver — the receiver IS the callable, so languages render a
+         * direct call `receiver(args)` (#153; a method-form emission is a nil method in
+         * lua and undefined in js). An operator-invoke class stays untagged and keeps
+         * its method dispatch.
+         */
+        val FUNCTION_VALUE_INVOKE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionValueInvoke")
+
+        /**
          * CLASSIFICATION tag: this qualified "call" is a FREE getter for an extension property on a
          * NATIVE-class receiver (`u.valid` → `CDOTA_BaseNPC_valid(u)`). The receiver is the
          * function's ARGUMENT, not a dispatch target — host class tables may never exist as globals
@@ -1528,6 +1538,26 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * Classifies `x.invoke(args)` where x is FUNCTION-TYPED (oracle-proven) — see
+     * [FUNCTION_VALUE_INVOKE]. Unresolvable receivers stay untagged (method dispatch),
+     * so operator-invoke classes are never hijacked.
+     */
+    private fun classifyExplicitInvoke(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+    ) {
+        if (source != "invoke" || receiverExpr == null) return
+        val fqn = KtoxAnalysis.typeFqnOf(receiverExpr)?.trimEnd('?') ?: return
+        if (fqn.startsWith("kotlin.Function") ||
+            fqn.startsWith("kotlin.reflect.KFunction") ||
+            fqn.startsWith("kotlin.coroutines.SuspendFunction")
+        ) {
+            call.putUserData(FUNCTION_VALUE_INVOKE, true)
+        }
+    }
+
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */
     /**
      * Classifies `receiver.name(args)` where `name` resolves to a FUNCTION-TYPED PROPERTY of the
@@ -1696,6 +1726,7 @@ class KtoxLoweringPass(
         val source = calleeRef.getReferencedName()
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
+        classifyExplicitInvoke(call, source, e.receiverExpression)
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
