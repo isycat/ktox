@@ -930,6 +930,23 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `when with a bound subject variable renders the binding as a local`() {
+        // #154: `when (val x = f())` — the subject is a KtProperty, not an expression;
+        // it binds as an ordinary local the branches then compare against.
+        val js = transpileSource(
+            """
+            fun label(x: Int): String =
+                when (val doubled = x * 2) {
+                    4 -> "four"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        )
+        assertContains(js, "const doubled = x * 2")
+        assertContains(js, "doubled === 4")
+    }
+
+    @Test
     fun `Map getValue routes through the loud helper`() {
         // #144: Kotlin Map.getValue throws on a missing key — a silent `.get()` (undefined)
         // or an unmapped method call would both be wrong.

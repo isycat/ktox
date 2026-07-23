@@ -31,7 +31,6 @@ object JsWhenTranspiler : KtWhenTranspiler {
     ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return ""
         val writer = context.writer as? JsWriter ?: return ""
-        val subject = e.subjectExpression?.let { expr.asExpression(it, context) }
 
         if (!inline.value) {
             // Expression context: wrap in IIFE
@@ -41,11 +40,14 @@ object JsWhenTranspiler : KtWhenTranspiler {
             val innerExpr = JsExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("(() =>")
+            // Subject renders inside the IIFE so a bound subject's declaration lands in scope.
+            val subject = transpileSubject(e, innerCtx)
             transpileWhenBody(e, innerCtx, subject, innerExpr, innerWriter, asReturn = true)
             innerWriter.endBlock(")()")
             return innerWriter.toString().trim()
         }
 
+        val subject = transpileSubject(e, context)
         transpileWhenBody(e, context, subject, expr, writer, asReturn = false)
         return ""
     }

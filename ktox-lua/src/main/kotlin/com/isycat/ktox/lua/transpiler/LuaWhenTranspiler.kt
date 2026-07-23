@@ -43,7 +43,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             return innerWriter.toString().trim()
         }
 
-        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+        val subject = transpileSubject(e, context)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return
@@ -106,7 +106,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
     ) {
         val expressionTranspiler = context.expressionTranspiler
         val writer = context.writer
-        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+        val subject = transpileSubject(e, context)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return

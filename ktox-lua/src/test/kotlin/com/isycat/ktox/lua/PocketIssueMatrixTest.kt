@@ -2554,4 +2554,33 @@ class PocketIssueMatrixTest {
         assertContains(lua, "ktox_removeLastOrNull(queue)", message = "#153: OrNull variant routes:\n$lua")
         assertFalse(lua.contains(":invoke("), "#153: no method-form invoke on a function value:\n$lua")
     }
+
+    @Test
+    fun `issue 154 - when with a bound subject variable`() {
+        // pocket2 FullTurn: `when (val delay = TURN_DELAYS[result])` — the subject is a
+        // KtProperty, not an expression, and died as an unsupported construct. The binding
+        // renders as an ordinary local; branches compare against the bound name.
+        val lua = transpileSource(
+            """
+            val DELAYS: Map<String, Float> = mapOf("cast" to 1.1f)
+
+            var seen: Float = 0f
+
+            fun delayFor(result: String): Float =
+                when (val delay = DELAYS[result]) {
+                    null -> 0f
+                    else -> delay
+                }
+
+            fun run(result: String) {
+                when (val delay = DELAYS[result]) {
+                    null -> seen = -1f
+                    else -> seen = delay
+                }
+            }
+            """,
+        )
+        assertContains(lua, "local delay = ", message = "#154: the subject binds as a local:\n$lua")
+        assertContains(lua, "delay == nil", message = "#154: branches compare the bound name:\n$lua")
+    }
 }
