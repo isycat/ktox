@@ -2495,4 +2495,41 @@ class PocketIssueMatrixTest {
         assertContains(lua, "NoWhenBranchMatched", message = "#150: the fallback must be loud:\n$lua")
         assertContains(lua, "error(", message = "#150: the fallback must throw:\n$lua")
     }
+
+    @Test
+    fun `issue 151 - an extension property on a SOURCE-declared extern emits the free face`() {
+        // pocket2 `val PocketUnit.moves`: PocketUnit is a SOURCE interface with a class-level
+        // @NativeName (table-less at runtime). The classpath-only #95 classifier missed it,
+        // emitting `function PocketUnit:moves()` — indexing a nil global AT LOAD, killing
+        // every file that requires the extension's module.
+        val lua = transpileTwo(
+            "Externs.kt" to
+                """
+                @NativeName("SourceNpc")
+                interface SourceNpc {
+                    @NativeName("GetLevel")
+                    fun getLevel(): Int = externalSource()
+                }
+                """,
+            "Test.kt" to
+                """
+                val SourceNpc.doubled: Int
+                    get() = getLevel() * 2
+
+                fun f(u: SourceNpc): Int {
+                    return u.doubled
+                }
+                """,
+        )
+        assertContains(
+            lua,
+            "function SourceNpc_doubled(self)",
+            message = "#151: source-extern receiver must emit the FREE face:\n$lua",
+        )
+        assertContains(lua, "SourceNpc_doubled(u)", message = "#151: the call site must route to the free face:\n$lua")
+        assertFalse(
+            lua.contains("function SourceNpc:"),
+            "#151: a colon install indexes a nil global at load:\n$lua",
+        )
+    }
 }

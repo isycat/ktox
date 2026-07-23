@@ -1404,7 +1404,10 @@ class KtoxResolution(
         // through the free function (#86). Source-declared first (recomputed from the
         // declaration — the index tree carries no lowering stamps):
         if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null) {
-            resolved.extensionReceiverClasspathNative()?.let { native ->
+            val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+            }
+            resolved.extensionReceiverClasspathNative(srcResolver)?.let { native ->
                 // The property's own @NativeName renames the free function's suffix, matching
                 // the declaration emission.
                 val luaName = resolved.declaredNativeName() ?: propName

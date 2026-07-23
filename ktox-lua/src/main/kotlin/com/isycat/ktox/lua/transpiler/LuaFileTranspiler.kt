@@ -726,7 +726,14 @@ class LuaFileTranspiler(
             // numbers/strings (#92) — colon dispatch could never resolve. Applies to extension
             // PROPERTIES and FUNCTIONS alike (#95: the colon-install face load-crashed the module
             // when the engine class global didn't exist).
-            val nativeReceiver = if (prefix == null) decl.extensionReceiverClasspathNative() else null
+            val nativeReceiver =
+                if (prefix == null) {
+                    decl.extensionReceiverClasspathNative { simple ->
+                        resolution.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+                    }
+                } else {
+                    null
+                }
             val candidate =
                 when {
                     prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isPrimitiveReceiver = true)

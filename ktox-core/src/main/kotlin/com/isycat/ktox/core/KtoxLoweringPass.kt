@@ -276,6 +276,11 @@ class KtoxLoweringPass(
 
     private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
 
+    /** Source-class lookup for the extension-receiver native classifier (#151). */
+    private val sourceClassResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+        resolution.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+    }
+
     /** Monotonic suffix for synthesized hoist locals (unique per lowering pass / file). */
     private var hoistCounter = 0
 
@@ -906,7 +911,7 @@ class KtoxLoweringPass(
      * class table exists, so their simple name becomes the free-call prefix, #92).
      */
     private fun stampExtensionReceiver(decl: org.jetbrains.kotlin.psi.KtCallableDeclaration) {
-        decl.extensionReceiverClasspathNative()?.let { decl.putUserData(DECLARED_RECEIVER_NATIVE, it) }
+        decl.extensionReceiverClasspathNative(sourceClassResolver)?.let { decl.putUserData(DECLARED_RECEIVER_NATIVE, it) }
     }
 
     /**

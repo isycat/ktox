@@ -2237,7 +2237,9 @@ fun KtCallableDeclaration.declaredReceiverNativeType(): String? = getUserData(Kt
  *    number/string — so colon dispatch can never resolve, #92).
  * Null for plain Kotlin receivers: those keep dispatching on their own class tables.
  */
-fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
+fun KtCallableDeclaration.extensionReceiverClasspathNative(
+    resolveSourceClass: ((String) -> org.jetbrains.kotlin.psi.KtClassOrObject?)? = null,
+): String? {
     val receiverText = receiverTypeReference?.text ?: return null
     val originalBase = receiverText.substringBefore('<').substringBefore('?').trim()
     val base =
@@ -2255,6 +2257,14 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(): String? {
     // receiver and emitted a colon install that indexed a nil global at load (#95).
     val classpathNative = resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) }
     if (classpathNative != null) return classpathNative
+    // A SOURCE-declared extern (class-level @NativeName in THIS project — pocket2's
+    // PocketUnit) is just as table-less at runtime as a classpath one: the extension must
+    // emit the FREE face, or the colon install indexes a nil global at load (#151).
+    resolveSourceClass?.invoke(base)?.let { cls ->
+        cls.annotationEntries
+            .firstOrNull { it.shortName?.asString() == "NativeName" }
+            ?.let { return cls.nativeName() ?: base }
+    }
     // TYPE-PARAMETER receiver whose bound carried no classpath @NativeName: keep the bound's
     // simple name as the free-call prefix (the historic #82 behavior).
     if (base != originalBase) return base
