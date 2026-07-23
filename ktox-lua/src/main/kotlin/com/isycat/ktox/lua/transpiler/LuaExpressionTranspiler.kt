@@ -836,7 +836,20 @@ class LuaExpressionTranspiler(
         // param is simply the bare parameter value — `self` does not exist yet to call the getter on.
         if (expression.getReferencedName() in constructorParamLocals) return expression.getReferencedName()
         rejectSelfBeforeSelf(expression)
-        return "self:${access.name}()"
+        return "${bareAccessorReceiver()}${access.name}()"
+    }
+
+    /**
+     * The receiver prefix for a bare accessor call on the implicit owner. Inside a CLASS it is
+     * `self:` (captured as an upvalue in nested lambdas). Inside a singleton OBJECT there is no
+     * `self` — accessors live on the object's table, dot for a plain object, colon for an
+     * instance-like one (the def-side #152 keying) — #159: the hardcoded `self:` was a nil
+     * global in dot-static members, so `state = x` inside an object died at runtime.
+     */
+    private fun bareAccessorReceiver(): String {
+        val obj = (ownerClass as? KtObjectDeclaration)?.takeUnless { it.isCompanion() } ?: return "self:"
+        val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
+        return "${obj.name}$sep"
     }
 
     /**
@@ -879,7 +892,7 @@ class LuaExpressionTranspiler(
         setter: PropertyAccessInfo,
         rhsStr: String,
         context: TranspilerContext,
-    ): String = "self:${setter.name}($rhsStr)"
+    ): String = "${bareAccessorReceiver()}${setter.name}($rhsStr)"
 
     /**
      * Transpiles a `null` literal.

@@ -2716,4 +2716,34 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains(":invoke("), "#158: no method-form invoke on a function value:\n$lua")
         assertContains(lua, "self.afterDurationFn(", message = "#158: the safe invoke IS the direct call:\n$lua")
     }
+
+    @Test
+    fun `issue 159 - bare accessor-property use inside an object targets the object table`() {
+        // pocket2 PocketGameStateMachine: `var state get()/set()` on a plain object, assigned
+        // bare inside a member (`state = t.targetState`). The write emitted `self:setState(x)`
+        // - `self` is a nil global in a dot-static member, so every transition died at
+        // runtime (swallowed by the Timers pcall). Object accessors live on the object table.
+        val lua = transpileSource(
+            """
+            var backing: Int = 0
+
+            object Machine {
+                var state: Int
+                    get() = backing
+                    set(value) {
+                        backing = value
+                    }
+
+                fun advance(next: Int) {
+                    state = next
+                }
+
+                fun current(): Int = state
+            }
+            """,
+        )
+        assertContains(lua, "Machine.setState(next)", message = "#159: the bare write targets the object table:\n$lua")
+        assertContains(lua, "Machine.getState()", message = "#159: the bare read targets the object table:\n$lua")
+        assertFalse(lua.contains("self:setState"), "#159: no phantom self in a dot-static member:\n$lua")
+    }
 }
