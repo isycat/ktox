@@ -2779,4 +2779,36 @@ class PocketIssueMatrixTest {
         assertContains(lua, "Registry.get(id)", message = "#160: the indexed read calls the operator:\n$lua")
         assertFalse(lua.contains("Registry[id]"), "#160: no raw bracket access on the object table:\n$lua")
     }
+
+    @Test
+    fun `issue 162 - member-imported object functions qualify to the object table`() {
+        // pocket2 BattleCoordinator: `import ...UnitUtil.removeModifier` + bare
+        // `removeModifier(it, X)` emitted a bare nil GLOBAL, silently — every battle-start
+        // round crashed inside the Timers pcall.
+        val lua = transpileTwo(
+            "Util.kt" to
+                """
+                package com.example
+
+                object Util {
+                    fun removeThing(name: String): String = name
+                }
+                """,
+            "Caller.kt" to
+                """
+                package com.example
+
+                import com.example.Util.removeThing
+
+                fun cleanup(names: List<String>) {
+                    names.forEach { removeThing(it) }
+                }
+                """,
+        )
+        assertContains(lua, "Util.removeThing(it)", message = "#162: the bare call qualifies to the object:\n$lua")
+        assertFalse(
+            lua.contains("return removeThing(it)"),
+            "#162: no bare global call for a member-imported object function:\n$lua",
+        )
+    }
 }

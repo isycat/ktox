@@ -1328,6 +1328,11 @@ class KtoxLoweringPass(
                 call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
                 return null
             }
+            memberImportCalleeTarget(call, source, owner)?.let { dotted ->
+                call.putUserData(SOURCE_CALLEE_NAME, source)
+                call.putUserData(DOTTED_NATIVE_CALLEE, dotted)
+                return null
+            }
             classifyStdlibBareCall(call, source, owner)
             classifyLocalInvoke(call, source)
             return null
@@ -1378,6 +1383,53 @@ class KtoxLoweringPass(
      * mirrors Kotlin's resolution order: locals/parameters and the class's own instance members
      * win over the companion member.
      */
+    /**
+     * A bare call to a MEMBER-IMPORTED object function (`import a.b.UnitUtil.removeModifier`;
+     * bare `removeModifier(...)`) qualifies to the object's table — the bare form emitted a
+     * nil GLOBAL, silently (#162). Kotlin scoping: an enclosing-class member of the same name
+     * wins over the import, so that shape stays untouched. Instance-like objects (#152 colon
+     * dispatch) reject LOUDLY — their members cannot ride the dotted (dot-rendered) stamp.
+     */
+    private fun memberImportCalleeTarget(
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): String? {
+        if (owner
+                ?.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == source } == true
+        ) {
+            return null
+        }
+        val importFqn =
+            call.containingKtFile.importDirectives
+                .firstOrNull { !it.isAllUnder && it.importedFqName?.shortName()?.asString() == source }
+                ?.importedFqName ?: return null
+        if (importFqn.isRoot || importFqn.parent().isRoot) return null
+        val objName = importFqn.parent().shortName().asString()
+        val obj =
+            resolution
+                .resolveSymbols(objName)
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+                .firstOrNull() ?: return null
+        val declares =
+            obj.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == source } == true
+        if (!declares) return null
+        if (!obj.isCompanion() && obj.superTypeListEntries.isNotEmpty()) {
+            throw KtoxUnsupportedException(
+                "ktox: bare call '$source' via member-import of INSTANCE-LIKE object '$objName' " +
+                    "(${call.containingKtFile.name}) — colon dispatch cannot ride the dotted callee " +
+                    "stamp; call it qualified ($objName.$source(...)) instead.",
+            )
+        }
+        return "$objName.$source"
+    }
+
     private fun companionCalleeTarget(
         call: KtCallExpression,
         source: String,
