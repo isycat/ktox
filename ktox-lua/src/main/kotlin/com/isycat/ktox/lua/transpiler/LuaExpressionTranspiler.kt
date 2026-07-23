@@ -2177,6 +2177,28 @@ class LuaExpressionTranspiler(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
     ): String {
+        // A COMPLEX receiver (anything but a plain name/`this`) makes the flat
+        // `X ~= nil and … or nil` pattern unsound: X re-evaluates (a call runs twice — #149),
+        // and a multi-step chain splices the whole and/or text in as the next step's
+        // receiver, which is invalid Lua once a `:call()` lands on it (#157). Desugar
+        // through the statement-path temp chain inside an IIFE instead. Single-step
+        // chains on simple names keep the flat form (and the specialized branches below).
+        val complexChain = e.extractNullSafeChain()
+        if (complexChain != null &&
+            e.receiverExpression !is KtNameReferenceExpression &&
+            e.receiverExpression !is org.jetbrains.kotlin.psi.KtThisExpression
+        ) {
+            val innerWriter = writer.createInnerWriter()
+            val inner = makeInner(innerWriter)
+            val innerCtx = context.makeInner(innerWriter, inner)
+            innerWriter.beginBlock("(function()")
+            inner.emitNullSafeBlock(complexChain, innerCtx) { finalVar ->
+                innerWriter.line("return $finalVar")
+            }
+            innerWriter.endBlock("end)()")
+            return innerWriter.toString().trim()
+        }
+
         // Flat fallback for safe access used in an expression context (e.g. inside
         // an already-emitted do-block or as a return value). The full desugaring
         // only triggers at statement level via transpileLocalProperty /

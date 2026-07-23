@@ -2648,4 +2648,52 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains("GreedyChooser.score("), "#156: a dot call against a colon def shifts arguments:\n$lua")
         assertContains(lua, "PlainUtil.inner(a)", message = "#156: plain objects keep DOT statics:\n$lua")
     }
+
+    @Test
+    fun `issue 157 - complex-receiver safe chains in expression position desugar via IIFE`() {
+        // pocket2 PocketGameStateMachine: `transitions[s]?.find { … }?.resolveAfterDuration()`
+        // as a constructor ARGUMENT flattened to nested `X ~= nil and … or nil` text with the
+        // whole prior chain spliced in as the next step's receiver — invalid Lua
+        // (`… or nil:resolveAfterDuration()`). A call-expression receiver also re-evaluated
+        // (#149's double eval). Complex receivers must desugar through the temp chain.
+        val lua = transpileSource(
+            """
+            class Transition {
+                val hasAfterDuration: Boolean = false
+
+                fun resolveAfterDuration(): Float? = null
+            }
+
+            class Machine(private val transitions: Map<String, List<Transition>>) {
+                fun durationFor(state: String): Float? =
+                    describe(transitions[state]?.find { it.hasAfterDuration }?.resolveAfterDuration())
+
+                private fun describe(duration: Float?): Float? = duration
+            }
+
+            class Counter {
+                private var hits: Int = 0
+
+                fun next(): Counter? {
+                    hits += 1
+                    return this
+                }
+
+                fun tally(): Int = hits
+
+                fun probe(): Int? {
+                    var total: Int? = 0
+                    total = next()?.tally()
+                    return total
+                }
+            }
+            """,
+        )
+        assertFalse(lua.contains("or nil:"), "#157: no accessor call on a nil-degraded chain:\n$lua")
+        assertContains(lua, "local __t0", message = "#157: the chain desugars through temps:\n$lua")
+        assertFalse(
+            lua.contains("self:next() ~= nil and self:next()"),
+            "#149/#157: a call receiver must evaluate ONCE:\n$lua",
+        )
+    }
 }
