@@ -2330,6 +2330,11 @@ class LuaExpressionTranspiler(
                     }
                 }
                 val args = transpileArgs(selector, context)
+                // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the receiver IS the
+                // function — a `:invoke()` method call is a nil method at runtime.
+                if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                    return "$receiver ~= nil and $receiver($args) or nil"
+                }
                 // The FINAL callee name, already resolved by CORE and passed in.
                 val nativeName = funcName
                 // Static receivers (singletons / companion objects) use dot syntax.

@@ -2696,4 +2696,24 @@ class PocketIssueMatrixTest {
             "#149/#157: a call receiver must evaluate ONCE:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 158 - safe invoke on a nullable function value is a direct call`() {
+        // pocket2 PocketStateTransition: `afterDurationFn?.invoke() ?: afterDuration` emitted
+        // `self.afterDurationFn:invoke()` - a METHOD call on a plain function value (nil
+        // method at runtime, swallowed by the Timers pcall so the state machine silently
+        // stopped notifying listeners). #153 classified only plain-dot `.invoke()`.
+        val lua = transpileSource(
+            """
+            class Transition(
+                val afterDuration: Float? = null,
+                val afterDurationFn: (() -> Float)? = null,
+            ) {
+                fun resolveAfterDuration(): Float? = afterDurationFn?.invoke() ?: afterDuration
+            }
+            """,
+        )
+        assertFalse(lua.contains(":invoke("), "#158: no method-form invoke on a function value:\n$lua")
+        assertContains(lua, "self.afterDurationFn(", message = "#158: the safe invoke IS the direct call:\n$lua")
+    }
 }

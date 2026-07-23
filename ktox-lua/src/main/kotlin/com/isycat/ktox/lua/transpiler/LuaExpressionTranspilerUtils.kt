@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -333,6 +334,10 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         "($prev ~= nil) and ${ktoxCall(effectiveName, effectivePrev, args)} or nil"
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
+                    } else if (step.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                        // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the prior temp
+                        // IS the function — a `:invoke()` method call is a nil method at runtime.
+                        "($prev ~= nil) and $prev($args) or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
