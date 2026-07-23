@@ -1512,6 +1512,16 @@ class LuaExpressionTranspiler(
             val left = expression.left
             if (left is KtArrayAccessExpression) {
                 val arrayExpr = left.arrayExpression
+                // Indexed store on a SINGLETON OBJECT declaring `operator fun set` (#160):
+                // route through the operator — a raw bracket write lands on the object's own
+                // table while the declared get/set read a backing field, so lookups miss.
+                objectIndexOperatorTarget(arrayExpr, "set")?.let { obj ->
+                    val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
+                    val indices = left.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+                    val right = transpileExpression(expression.right, context)
+                    writer.line("${obj.name}${sep}set($indices, $right)")
+                    return
+                }
                 val varType =
                     (arrayExpr as? KtNameReferenceExpression)?.let { ref ->
                         ref.resolveLocalVariableType(ref.getReferencedName())
@@ -3058,6 +3068,18 @@ class LuaExpressionTranspiler(
                     p.left == e ||
                         (p.left as? org.jetbrains.kotlin.psi.KtQualifiedExpression)?.selectorExpression == e
                 )
+
+        // Indexed read on a SINGLETON OBJECT declaring `operator fun get` (#160): route
+        // through the operator with the DEF-side separator (dot for a plain object) — a raw
+        // bracket read on the object's own table bypasses it, and the class-typed branch
+        // below would colon-call a dot def (argument shift). Objects check FIRST.
+        if (!isLhsOfAssignment) {
+            objectIndexOperatorTarget(arrayExpr, "get")?.let { obj ->
+                val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
+                val indices = e.indexExpressions.joinToString(", ") { transpileExpression(it, context) }
+                return "$arr${sep}get($indices)"
+            }
+        }
 
         if (!isLhsOfAssignment && resolvedVarType != null &&
             "get" in (

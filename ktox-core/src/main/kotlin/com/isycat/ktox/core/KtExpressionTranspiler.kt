@@ -976,6 +976,32 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = resolution()?.resolveSymbols(name) ?: emptyList()
 
     /**
+     * The source `object` a bare indexed receiver names, when that object declares
+     * operator [op] — `Registry[k]` / `Registry[k] = v` must route through the declared
+     * operator; raw bracket syntax on the object's own table/instance silently bypasses
+     * it (#160: BattleListenerRegistry writes landed on the object table while `get`
+     * read the backing map — every lookup missed). Null when the receiver is not that
+     * shape (locals shadow; class instances resolve via the type-based operator routing).
+     */
+    fun objectIndexOperatorTarget(
+        arrayExpr: KtExpression?,
+        op: String,
+    ): KtObjectDeclaration? {
+        val ref = arrayExpr as? KtNameReferenceExpression ?: return null
+        val name = ref.getReferencedName()
+        if (ref.isShadowedByLocalBinding(name)) return null
+        val obj =
+            resolveSourceSymbols(name).filterIsInstance<KtObjectDeclaration>().firstOrNull()
+                ?: return null
+        val declares =
+            obj.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == op && it.hasModifier(KtTokens.OPERATOR_KEYWORD) } == true
+        return obj.takeIf { declares }
+    }
+
+    /**
      * The source symbol named [name] to use for a member access `receiver.name`, where [receiverFqn] is the
      * receiver's type. Since [resolveSourceSymbol] matches purely by NAME, a same-named member from an
      * UNRELATED type can be returned — e.g. `spec.unitName` on a plain data class `Spec` picking up an

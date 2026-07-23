@@ -2746,4 +2746,37 @@ class PocketIssueMatrixTest {
         assertContains(lua, "Machine.getState()", message = "#159: the bare read targets the object table:\n$lua")
         assertFalse(lua.contains("self:setState"), "#159: no phantom self in a dot-static member:\n$lua")
     }
+
+    @Test
+    fun `issue 160 - indexed access on an object with declared index operators routes through them`() {
+        // pocket2 BattleListenerRegistry: `Registry[eid] = battle` emitted a RAW bracket write
+        // onto the object's own table while `operator fun get` read the backing map — every
+        // lookup missed, silently. Indexed syntax on an object declaring operator get/set
+        // must call the operators.
+        val lua = transpileTwo(
+            "Registry.kt" to
+                """
+                object Registry {
+                    private var byId = mutableMapOf<Int, String>()
+
+                    operator fun set(id: Int, name: String) {
+                        byId[id] = name
+                    }
+
+                    operator fun get(id: Int): String? = byId[id]
+                }
+                """,
+            "Caller.kt" to
+                """
+                fun record(id: Int, name: String) {
+                    Registry[id] = name
+                }
+
+                fun lookup(id: Int): String? = Registry[id]
+                """,
+        )
+        assertContains(lua, "Registry.set(id, name)", message = "#160: the indexed store calls the operator:\n$lua")
+        assertContains(lua, "Registry.get(id)", message = "#160: the indexed read calls the operator:\n$lua")
+        assertFalse(lua.contains("Registry[id]"), "#160: no raw bracket access on the object table:\n$lua")
+    }
 }

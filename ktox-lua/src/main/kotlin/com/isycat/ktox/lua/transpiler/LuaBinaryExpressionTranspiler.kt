@@ -61,6 +61,19 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val ownerClass = expressionTranspiler.getOwnerClass()
                 val resolvedVarType = leftExpr.resolveArrayReceiverType(ownerClass)
 
+                // Indexed store on a SINGLETON OBJECT declaring `operator fun set` (#160):
+                // route through the operator with the DEF-side separator — a raw bracket
+                // write lands on the object's own table while get/set read a backing field.
+                expressionTranspiler.objectIndexOperatorTarget(arrayExpr, "set")?.let { obj ->
+                    val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
+                    val indices =
+                        leftExpr.indexExpressions.joinToString(", ") {
+                            expressionTranspiler.asExpression(it, context)
+                        }
+                    val right = expressionTranspiler.asExpression(e.right, context)
+                    return "${obj.name}${sep}set($indices, $right)"
+                }
+
                 if (resolvedVarType != null &&
                     "set" in (
                         operatorOverloadClasses[resolvedVarType]
