@@ -2448,10 +2448,11 @@ class PocketIssueMatrixTest {
     }
 
     @Test
-    fun `issue 148 - an object reached through an interface-typed val keeps dot dispatch`() {
-        // pocket2 RulesetConfig: `val activeRuleset: RulesetConfig = Gen1Ruleset` — object
-        // methods DEFINE with dot, but the interface-typed alias dispatched with COLON,
-        // shifting every argument by one (abilityData received the ruleset table).
+    fun `issue 148 and 152 - an interface-implementing object is instance-like on both sides`() {
+        // #148 first surfaced the mismatch through a top-level val alias; #152 generalizes:
+        // an object WITH supertypes participates in interface dispatch, so its members
+        // DEFINE colon and every reference (direct, alias, param) dispatches colon — one
+        // consistent instance-like convention, arguments never shift.
         val lua = transpileSource(
             """
             interface Rules {
@@ -2469,8 +2470,9 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(lua, "active.pick(1, 2)", message = "#148: alias calls must stay dot-dispatched:\n$lua")
-        assertFalse(lua.contains("active:pick"), "#148: colon dispatch shifts the arguments:\n$lua")
+        assertContains(lua, "function Gen1Rules:pick", message = "#152: interface members define COLON:\n$lua")
+        assertContains(lua, "active:pick(1, 2)", message = "#152: alias calls dispatch COLON to match:\n$lua")
+        assertFalse(lua.contains("active.pick("), "#152: a dot call against a colon def shifts arguments:\n$lua")
     }
 
     @Test

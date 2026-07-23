@@ -35,7 +35,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val owner = expressionTranspiler.getOwnerClass()
 
         if (owner != null) {
-            val isStatic = element.parent?.parent is KtObjectDeclaration
+            val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
             transpilePropertyAccessors(
                 element,
                 owner,
@@ -188,7 +188,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = expr.getOwnerClass() ?: return
         val className = owner.name ?: return
-        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
@@ -234,7 +234,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = expr.getOwnerClass() ?: return
         val className = owner.name ?: return
-        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()

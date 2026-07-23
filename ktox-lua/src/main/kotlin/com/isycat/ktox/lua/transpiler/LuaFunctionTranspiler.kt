@@ -94,8 +94,13 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
         // Determine the transpilation style based on the context
         if (owner != null) {
-            // Member function: dispatch based on companion/object status
-            val isStatic = element.parent?.parent is KtObjectDeclaration
+            // Member function: dispatch based on companion/object status. An object WITH
+            // supertypes is INSTANCE-LIKE (#152) — its members define COLON so interface-typed
+            // vals/params dispatch correctly; plain objects and companions stay dot-static.
+            val objectOwner = element.parent?.parent as? KtObjectDeclaration
+            val isStatic =
+                objectOwner != null &&
+                    (objectOwner.isCompanion() || objectOwner.superTypeListEntries.isEmpty())
             val separator = if (isStatic) "." else ":"
 
             when (val body = element.bodyExpression) {

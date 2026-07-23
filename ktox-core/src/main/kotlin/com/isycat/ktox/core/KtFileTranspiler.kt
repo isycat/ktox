@@ -747,13 +747,17 @@ abstract class KtFileTranspiler(
      * - Same project, different file (`allFiles`)
      * - External dependency JAR (including Maven Central)
      */
-    fun collectObjectSingletonNames(): Set<String> {
+    fun collectObjectSingletonNames(includeInstanceLike: Boolean = true): Set<String> {
         val result = mutableSetOf<String>()
 
         // Pass 1: PSI scan of every file in the compilation unit.
         for (f in allFiles) {
             for (decl in f.declarations) {
                 if (decl is KtObjectDeclaration && !decl.isCompanion()) {
+                    // An object WITH supertypes is INSTANCE-LIKE (#152): it participates in
+                    // interface/base dispatch, so its members define and dispatch COLON like
+                    // any class instance — dot-static routing would shift arguments.
+                    if (!includeInstanceLike && decl.superTypeListEntries.isNotEmpty()) continue
                     decl.name?.let { result.add(it) }
                 }
             }
@@ -767,6 +771,11 @@ abstract class KtFileTranspiler(
             if (simpleName in result) continue
             val cls = forName(fqn) ?: continue
             if (cls.declaredFields.any { it.name == "INSTANCE" }) {
+                // Same instance-like exclusion for CLASSPATH objects (#152).
+                val instanceLike =
+                    cls.interfaces.isNotEmpty() ||
+                        (cls.superclass != null && cls.superclass != Any::class.java && cls.superclass != Object::class.java)
+                if (!includeInstanceLike && instanceLike) continue
                 result.add(simpleName)
             }
         }
