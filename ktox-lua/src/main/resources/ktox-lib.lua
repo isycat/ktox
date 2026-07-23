@@ -853,21 +853,30 @@ function ktox_reversed(t)
 end
 
 -- sortedBy: returns a sorted copy keyed by fn(element) ascending.
-function ktox_sortedBy(t, fn)
+-- STABLE sort core: Kotlin's sorted*/sortedWith are STABLE (equal elements keep their
+-- source order) but lua's table.sort is NOT — sort an index array with an index
+-- tie-break, then project (#145: sort ties were nondeterministic).
+function ktox_stable_sorted(t, less)
     local n = #t
+    local ord = {}
+    for i = 1, n do ord[i] = i end
+    table.sort(ord, function(a, b)
+        if less(t[a], t[b]) then return true end
+        if less(t[b], t[a]) then return false end
+        return a < b
+    end)
     local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return fn(a) < fn(b) end)
+    for i = 1, n do r[i] = t[ord[i]] end
     return r
+end
+
+function ktox_sortedBy(t, fn)
+    return ktox_stable_sorted(t, function(a, b) return fn(a) < fn(b) end)
 end
 
 -- sortedByDescending: returns a sorted copy keyed by fn(element) descending.
 function ktox_sortedByDescending(t, fn)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return fn(a) > fn(b) end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return fn(a) > fn(b) end)
 end
 
 -- -------------------------------------------------------------------------
@@ -1601,30 +1610,18 @@ end
 
 -- sorted: returns a sorted copy of the sequence using natural (ascending) ordering.
 function ktox_sorted(t)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return a < b end)
 end
 
 -- sortedDescending: returns a sorted copy in descending natural ordering.
 function ktox_sortedDescending(t)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return a > b end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return a > b end)
 end
 
 -- sortedWith: returns a sorted copy using the given comparator.
 -- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
 function ktox_sortedWith(t, cmp)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return cmp(a, b) < 0 end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return cmp(a, b) < 0 end)
 end
 
 -- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
