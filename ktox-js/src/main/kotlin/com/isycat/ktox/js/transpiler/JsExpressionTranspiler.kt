@@ -1870,6 +1870,12 @@ class JsExpressionTranspiler(
                 "$receiver.get(${argAt(0, "")}) ?? ${argAt(1, "null")}"
             }
 
+            // Kotlin Map.getValue THROWS on a missing key — the lib helper carries the throw
+            // (an inline `.get()` would silently read undefined, #144).
+            "getValue" -> {
+                "ktox_getValue($receiver, $args)"
+            }
+
             "put" -> {
                 "$receiver.set($args)"
             }

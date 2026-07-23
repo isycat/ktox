@@ -1929,6 +1929,15 @@ function ktox_get(m, key)
     return m[key]
 end
 
+-- getValue: Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
+function ktox_getValue(m, key)
+    local v = m[key]
+    if v == nil then
+        error("ktox_getValue: key '" .. tostring(key) .. "' is missing from the map")
+    end
+    return v
+end
+
 -- put: Kotlin MutableMap.put — writes the key, returning the PREVIOUS value (Kotlin contract).
 function ktox_put(m, key, value)
     local old = m[key]

@@ -228,6 +228,15 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
 // payloads) or "0"/"1" STRINGS (KV/nettable paths). `wireBool(x)` (dota-panorama-types)
 // lowers here. Loose equality collapses every wire-false form — null, undefined, false,
 // 0, "0" (== 0 loosely) and "" — plain !! would wrongly pass "0".
+// Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
+function ktox_getValue(m, key) {
+    var v = m.get(key);
+    if (v === undefined && !m.has(key)) {
+        throw new Error("ktox_getValue: key '" + key + "' is missing from the map");
+    }
+    return v;
+}
+
 function ktox_wireBool(v) {
     return !(v == null || v == false || v == 0 || v == "");
 }

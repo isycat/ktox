@@ -2341,4 +2341,73 @@ class PocketIssueMatrixTest {
             "#78: the extern rename hijacked the source helper:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 142 - a when STATEMENT inside a lambda body stays inside the lambda`() {
+        // pocket2 MoveSelector: a subject-less `when {}` statement mid-lambda (sequence map)
+        // was written to the ENCLOSING function's writer — hoisted ABOVE the chain, reading
+        // locals that do not exist yet (nil-compare crash) and never scoring inside the map.
+        val lua = transpileSource(
+            """
+            fun score(xs: List<Int>): List<Int> {
+                return xs.map { v ->
+                    var p = 0
+                    when {
+                        v > 10 -> p += 100
+                        else -> p += 1
+                    }
+                    p
+                }
+            }
+            """,
+        )
+        val mapAt = lua.indexOf("ktox_map(")
+        val whenAt = lua.indexOf("v > 10")
+        kotlin.test.assertTrue(mapAt >= 0 && whenAt >= 0, "#142: expected a map call and the when condition:\n$lua")
+        kotlin.test.assertTrue(
+            whenAt > mapAt,
+            "#142: the when body escaped the lambda — emitted BEFORE the map chain:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 143 - as-safe-cast to a value class discriminates by underlying type`() {
+        // `(x as? AccuracyPercent)` — value classes ELIDE (no lua global), so the
+        // `ktox_as_instance(x, AccuracyPercent)` form indexes nil and returns nil ALWAYS
+        // (accuracy silently read as 100 for every move). Must typeof-discriminate like `is`.
+        val lua = transpileSource(
+            """
+            sealed interface Acc
+
+            @JvmInline
+            value class AccPercent(val value: Int) : Acc
+
+            fun f(a: Acc): Int {
+                val p = (a as? AccPercent)?.value
+                return p ?: -1
+            }
+            """,
+        )
+        assertContains(lua, "type(", message = "#143: value-class as? must typeof-check:\n$lua")
+        assertContains(lua, "\"number\"", message = "#143: underlying kind is number:\n$lua")
+        assertFalse(
+            lua.contains("ktox_as_instance"),
+            "#143: ktox_as_instance on an elided value class is always-nil:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 144 - Map getValue routes through a loud helper`() {
+        // `m.getValue(k)` emitted a colon METHOD call on a plain table — nil method at
+        // runtime. Kotlin getValue throws on a missing key, so the helper must be loud.
+        val lua = transpileSource(
+            """
+            fun f(m: Map<String, Int>): Int {
+                return m.getValue("k")
+            }
+            """,
+        )
+        assertContains(lua, "ktox_getValue(m, \"k\")", message = "#144: getValue must route to the lib:\n$lua")
+        assertFalse(lua.contains(":getValue("), "#144: no colon method call on a table:\n$lua")
+    }
 }

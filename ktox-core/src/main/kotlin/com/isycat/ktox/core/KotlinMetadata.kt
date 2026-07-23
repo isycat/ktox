@@ -496,6 +496,7 @@ object KotlinMetadata {
             "containsKey",
             "containsValue",
             "get",
+            "getValue",
             "getOrDefault",
             "getOrElse",
             "mapValues",

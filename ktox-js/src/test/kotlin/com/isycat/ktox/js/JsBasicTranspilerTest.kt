@@ -7,6 +7,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class JsBasicTranspilerTest {
     private lateinit var transpiler: KotlinToJsTranspiler
@@ -859,6 +860,65 @@ class JsBasicTranspilerTest {
         )
         assertContains(js, "if (x == null)")
         assertFalse(js.contains("__elvis"), "bare `x ?: throw` must not render the elvis helper:\n$js")
+    }
+
+    @Test
+    fun `a when STATEMENT inside a lambda body stays inside the lambda`() {
+        // #142: a subject-less `when {}` statement mid-lambda routed through the context's
+        // writer — hoisted ABOVE the chain into the enclosing function.
+        val js = transpileSource(
+            """
+            fun score(xs: List<Int>): List<Int> {
+                return xs.map { v ->
+                    var p = 0
+                    when {
+                        v > 10 -> p += 100
+                        else -> p += 1
+                    }
+                    p
+                }
+            }
+            """.trimIndent(),
+        )
+        val mapAt = js.indexOf(".map(")
+        val whenAt = js.indexOf("v > 10")
+        assertTrue(mapAt >= 0 && whenAt >= 0, "#142: expected a map call and the when condition:\n$js")
+        assertTrue(whenAt > mapAt, "#142: the when body escaped the lambda:\n$js")
+    }
+
+    @Test
+    fun `as-safe-cast to a value class discriminates by underlying typeof`() {
+        // #143: value classes elide — `instanceof AccPercent` references an undefined
+        // binding and the cast would be null ALWAYS. Must typeof-discriminate like `is`.
+        val js = transpileSource(
+            """
+            sealed interface Acc
+
+            @JvmInline
+            value class AccPercent(val value: Int) : Acc
+
+            fun f(a: Acc): Int {
+                val p = (a as? AccPercent)?.value
+                return p ?: -1
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "typeof __v === \"number\"")
+        assertFalse(js.contains("instanceof AccPercent"), "#143: no instanceof on an elided value class:\n$js")
+    }
+
+    @Test
+    fun `Map getValue routes through the loud helper`() {
+        // #144: Kotlin Map.getValue throws on a missing key — a silent `.get()` (undefined)
+        // or an unmapped method call would both be wrong.
+        val js = transpileSource(
+            """
+            fun f(m: Map<String, Int>): Int {
+                return m.getValue("k")
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "ktox_getValue(m, \"k\")")
     }
 
     @Test

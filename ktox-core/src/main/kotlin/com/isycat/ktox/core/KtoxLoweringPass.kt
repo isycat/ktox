@@ -1513,15 +1513,8 @@ class KtoxLoweringPass(
     private fun classifySafeCast(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
         if (e.operationReference.text != "as?") return
         val simple = e.right?.text?.substringBefore('<')?.trimEnd('?')?.trim() ?: return
-        val primitive =
-            when (simple) {
-                "Float", "Double", "Int", "Long", "Short", "Byte", "Number" -> "number"
-                "String", "CharSequence" -> "string"
-                "Boolean" -> "boolean"
-                else -> null
-            }
-        if (primitive != null) {
-            e.putUserData(SAFE_CAST_PRIMITIVE, primitive)
+        primitiveRuntimeKind(simple)?.let {
+            e.putUserData(SAFE_CAST_PRIMITIVE, it)
             return
         }
         val cls =
@@ -1533,9 +1526,39 @@ class KtoxLoweringPass(
                         !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD)
                 }
         if (cls != null) {
+            // A VALUE CLASS erases to its underlying value — no runtime class exists to
+            // instance-check against (the class-form check reads a nil global and returns
+            // null ALWAYS, #143). Discriminate by the UNDERLYING runtime kind, exactly like
+            // `is` does for typeof-discriminated sealed unions.
+            val isValueClass =
+                cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) ||
+                    cls.annotationEntries.any { it.shortName?.asString() == "JvmInline" }
+            if (isValueClass) {
+                val underlying =
+                    cls.primaryConstructor
+                        ?.valueParameters
+                        ?.firstOrNull()
+                        ?.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.trimEnd('?')
+                        ?.trim()
+                primitiveRuntimeKind(underlying)?.let { e.putUserData(SAFE_CAST_PRIMITIVE, it) }
+                // A value class over a non-primitive stays a type-only pass-through.
+                return
+            }
             e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
         }
     }
+
+    /** The typeof/type() runtime kind for a Kotlin primitive-ish type name, or null. */
+    private fun primitiveRuntimeKind(simple: String?): String? =
+        when (simple) {
+            "Float", "Double", "Int", "Long", "Short", "Byte", "Number" -> "number"
+            "String", "CharSequence" -> "string"
+            "Boolean" -> "boolean"
+            else -> null
+        }
 
     /**
      * The IMPOSSIBILITY guarantee for unrenamed emission: when a member CALL on a receiver that

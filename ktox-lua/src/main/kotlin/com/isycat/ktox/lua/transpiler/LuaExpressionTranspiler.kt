@@ -1353,7 +1353,9 @@ class LuaExpressionTranspiler(
         writer.beginBlock("local __ok, __r = pcall(function()")
         val innerWriter = writer.createInnerWriter()
         val innerTranspiler = makeInner(innerWriter)
-        innerTranspiler.transpile(expression.tryBlock, context)
+        // Context follows the body into the inner writer (#142: context-routed statements
+        // like `when` would otherwise write to the OUTER writer, scrambling the pcall body).
+        innerTranspiler.transpile(expression.tryBlock, context.makeInner(innerWriter, innerTranspiler))
         writer.raw(innerWriter.toString())
         writer.endBlock("end)")
 
@@ -1444,9 +1446,11 @@ class LuaExpressionTranspiler(
     ): String {
         val body = LuaWriter()
         val inner = makeInner(body)
+        // #142: context-routed statements must follow the body into the inner writer.
+        val innerContext = context.makeInner(body, inner)
 
         body.beginBlock("local __ok, __r = pcall(function()")
-        emitStatementsWithTailReturn(inner, body, e.tryBlock, context, wrapTail = true)
+        emitStatementsWithTailReturn(inner, body, e.tryBlock, innerContext, wrapTail = true)
         body.endBlock("end)")
         body.beginBlock("if __ok then")
         body.line("return __r[1]")
@@ -1456,7 +1460,7 @@ class LuaExpressionTranspiler(
             body.beginBlock("if ktox_exception_matches(__r, \"$typeName\") then")
             body.line("local ${catch.catchParameter?.name ?: "_"} = ktox_exception_wrap(__r)")
             catch.catchBody?.let { catchBody ->
-                emitStatementsWithTailReturn(inner, body, catchBody, context, wrapTail = false)
+                emitStatementsWithTailReturn(inner, body, catchBody, innerContext, wrapTail = false)
             }
             body.endBlock()
         }
@@ -1626,7 +1630,8 @@ class LuaExpressionTranspiler(
                     val innerWriter = writer.createInnerWriter()
                     innerWriter.indent()
                     val innerTranspiler = makeInner(innerWriter)
-                    decl.bodyExpression?.let { innerTranspiler.transpile(it, context) }
+                    // #142: context-routed statements must follow the body into the inner writer.
+                    decl.bodyExpression?.let { innerTranspiler.transpile(it, context.makeInner(innerWriter, innerTranspiler)) }
                     innerWriter.dedent()
                     val body = innerWriter.toString().trimEnd()
                     parts.add("$innerIndent$name = function($allParams)\n$body\n$innerIndent end")
@@ -2961,13 +2966,15 @@ class LuaExpressionTranspiler(
         writer.indent()
         val innerWriter = getTranspilerWriter().createInnerWriter()
         val bodyTranspiler = makeInner(innerWriter)
+        // #142: context-routed statements must follow the body into the inner writer.
+        val bodyContext = context.makeInner(innerWriter, bodyTranspiler)
         val blockBody = e.bodyBlockExpression
         if (blockBody != null) {
             // A block body uses explicit `return`s (NOT an implicit last-statement return like a lambda).
-            blockBody.statements.forEach { bodyTranspiler.transpile(it, context) }
+            blockBody.statements.forEach { bodyTranspiler.transpile(it, bodyContext) }
         } else {
             // Expression body `fun(x) = expr` returns its value.
-            e.bodyExpression?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, context) }
+            e.bodyExpression?.let { bodyTranspiler.transpileStatementAsImplicitReturn(it, bodyContext) }
         }
         val body = innerWriter.toString().trimEnd()
         writer.dedent()
@@ -3044,7 +3051,9 @@ class LuaExpressionTranspiler(
         val statements = e.statements
         if (statements.size == 1) return transpileExpression(statements[0], context)
         val tmp = LuaWriter()
-        makeInner(tmp).transpile(e, context)
+        val inner = makeInner(tmp)
+        // #142: context-routed statements must follow the body into the inner writer.
+        inner.transpile(e, context.makeInner(tmp, inner))
         return "(function()\n${tmp.toString().trimEnd()}\nend)()"
     }
 

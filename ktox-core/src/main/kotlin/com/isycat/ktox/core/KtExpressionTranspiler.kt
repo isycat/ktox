@@ -1985,11 +1985,16 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         val innerWriter = getTranspilerWriter().createInnerWriter()
         val bodyTranspiler = makeInner(innerWriter)
+        // The context must follow the body INTO the inner writer: constructs that render
+        // through the context (a `when` statement routes via getTranspiler(KtWhenTranspiler)
+        // and writes to context.writer) would otherwise escape to the ENCLOSING writer —
+        // hoisted above the expression being built (#142).
+        val bodyContext = context.makeInner(innerWriter, bodyTranspiler)
         val statements = body?.statements ?: emptyList()
         // All statements except the last are transpiled normally.
-        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, context, AsImplicitReturn.NO) }
+        statements.dropLast(1).forEach { bodyTranspiler.transpile(it, bodyContext, AsImplicitReturn.NO) }
         // The last statement is the implicit return value in Kotlin lambdas.
-        statements.lastOrNull()?.let { bodyTranspiler.transpile(it, context, AsImplicitReturn.YES) }
+        statements.lastOrNull()?.let { bodyTranspiler.transpile(it, bodyContext, AsImplicitReturn.YES) }
         return innerWriter.toString().trimEnd()
     }
 
