@@ -2179,7 +2179,17 @@ fun resolveImportedExtensionPropertyGetterInfo(
             listOf("get$cap", "is$cap")
         }
     // A member of the receiver claims the name (Kotlin semantics) — never hijack it.
-    if (receiverClass.methods.any { it.name in getterNames || it.name == propName }) return null
+    // Claim names are ONLY the JVM forms a Kotlin member named [propName] compiles to:
+    // `is$Cap` is the getter of a DIFFERENT property (`isAlive` vs `alive`) — counting it
+    // blocked the lib's `alive` extension while the is-prefix classpath borrow then
+    // hijacked the read into the raw member accessor (#161).
+    val memberClaimNames =
+        if (propName.startsWith("is") && propName.getOrNull(2)?.isUpperCase() == true) {
+            listOf(propName)
+        } else {
+            listOf("get$cap", propName)
+        }
+    if (receiverClass.methods.any { it.name in memberClaimNames }) return null
 
     val candidatePackages =
         buildList {
