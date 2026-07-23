@@ -334,11 +334,15 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val isInterface = (owner as? KtClass)?.isInterface() == true
         val needsGetter = nativeGetName == null && (hasCustomGetter || isAbstract || isInterface)
 
-        // Static (companion/object) property with initializer and no getter of any kind:
-        // emit as a plain table field `ClassName.prop = value`.
+        // OBJECT property with initializer and no getter of any kind: emit as a plain table
+        // field `ClassName.prop = value`. Keyed on the OWNER being an object — objects have
+        // no constructor to initialize fields in — NOT on the dispatch style: instance-like
+        // objects (#152) define accessors colon-style but still carry their fields on the
+        // table (dropping them left interface-typed field reads nil).
         // Guard: if @get:NativeName is present, transpileNativeGetter already handled the getter;
         // don't emit the static field because the native getter reads from it directly.
-        if (isStatic && !needsGetter && nativeGetName == null && prop.initializer != null) {
+        val isObjectOwner = prop.parent?.parent is KtObjectDeclaration
+        if (isObjectOwner && !needsGetter && nativeGetName == null && prop.initializer != null) {
             writer.line(
                 "${luaMemberRef(className, kotlinName)} = " +
                     expressionTranspiler.asExpression(prop.initializer!!, ctx),
