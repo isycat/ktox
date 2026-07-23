@@ -231,6 +231,9 @@ class TranspilerLanguageCoverageTest {
                     else if (c == Color::BLUE) {
                         return "blue";
                     }
+                    else {
+                        throw std::runtime_error("NoWhenBranchMatched");
+                    }
                 }();
             }
             """.trimIndent(),

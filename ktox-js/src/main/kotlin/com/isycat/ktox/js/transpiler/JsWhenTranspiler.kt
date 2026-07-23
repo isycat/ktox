@@ -110,6 +110,19 @@ object JsWhenTranspiler : KtWhenTranspiler {
             writer.endBlock()
             first = false
         }
+        // A when-EXPRESSION with no else: an out-of-vocabulary runtime value must be LOUD
+        // (Kotlin throws NoWhenBranchMatchedException), never a silent undefined (#150).
+        if (asReturn && entries.none { it.isElse }) {
+            writer.beginBlock("else")
+            writer.line(
+                if (subject != null) {
+                    "throw new Error(\"NoWhenBranchMatched: \" + $subject);"
+                } else {
+                    "throw new Error(\"NoWhenBranchMatched\");"
+                },
+            )
+            writer.endBlock()
+        }
     }
 
     private fun emitBranchBody(

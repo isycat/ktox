@@ -2472,4 +2472,27 @@ class PocketIssueMatrixTest {
         assertContains(lua, "active.pick(1, 2)", message = "#148: alias calls must stay dot-dispatched:\n$lua")
         assertFalse(lua.contains("active:pick"), "#148: colon dispatch shifts the arguments:\n$lua")
     }
+
+    @Test
+    fun `issue 150 - an else-less when EXPRESSION emits a loud NoWhenBranchMatched fallback`() {
+        // Kotlin proves exhaustiveness at COMPILE time, but untyped lua callers can pass
+        // out-of-vocabulary values into the emitted function — Kotlin's runtime answer is
+        // NoWhenBranchMatchedException; falling through silently returned nil.
+        val lua = transpileSource(
+            """
+            enum class Code {
+                ALPHA,
+                BETA,
+            }
+
+            fun pick(c: Code): Int =
+                when (c) {
+                    Code.ALPHA -> 1
+                    Code.BETA -> 2
+                }
+            """,
+        )
+        assertContains(lua, "NoWhenBranchMatched", message = "#150: the fallback must be loud:\n$lua")
+        assertContains(lua, "error(", message = "#150: the fallback must throw:\n$lua")
+    }
 }

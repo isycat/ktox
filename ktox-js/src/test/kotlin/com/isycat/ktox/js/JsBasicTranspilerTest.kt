@@ -908,6 +908,28 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `an else-less when EXPRESSION emits a loud NoWhenBranchMatched fallback`() {
+        // #150: out-of-vocabulary runtime values must throw like Kotlin's
+        // NoWhenBranchMatchedException, never fall through to undefined.
+        val js = transpileSource(
+            """
+            enum class Code {
+                ALPHA,
+                BETA,
+            }
+
+            fun pick(c: Code): Int =
+                when (c) {
+                    Code.ALPHA -> 1
+                    Code.BETA -> 2
+                }
+            """.trimIndent(),
+        )
+        assertContains(js, "NoWhenBranchMatched")
+        assertContains(js, "throw new Error(")
+    }
+
+    @Test
     fun `Map getValue routes through the loud helper`() {
         // #144: Kotlin Map.getValue throws on a missing key — a silent `.get()` (undefined)
         // or an unmapped method call would both be wrong.

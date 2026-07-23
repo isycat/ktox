@@ -106,6 +106,13 @@ object CppWhenTranspiler : KtWhenTranspiler {
             writer.endBlock()
             first = false
         }
+        // A when-EXPRESSION with no else: an out-of-vocabulary runtime value must be LOUD
+        // (Kotlin throws NoWhenBranchMatchedException), never fall off the lambda (#150).
+        if (asReturn && entries.none { it.isElse }) {
+            writer.beginBlock("else")
+            writer.line("throw std::runtime_error(\"NoWhenBranchMatched\");")
+            writer.endBlock()
+        }
     }
 
     /**

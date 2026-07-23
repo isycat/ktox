@@ -164,6 +164,21 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             }
             transpileEntry(entry)
         }
+        // A when-EXPRESSION with no else: Kotlin proves exhaustiveness at COMPILE time, but
+        // untyped runtime callers can pass out-of-vocabulary values — Kotlin's runtime answer
+        // is NoWhenBranchMatchedException, so falling through must be LOUD, never nil (#150).
+        if (e.entries.none { !hasConditions(it) }) {
+            writer.dedent()
+            writer.line("else")
+            writer.indent()
+            writer.line(
+                if (subject != null) {
+                    "error(\"NoWhenBranchMatched: \" .. tostring($subject))"
+                } else {
+                    "error(\"NoWhenBranchMatched\")"
+                },
+            )
+        }
         writer.endBlock()
     }
 

@@ -88,4 +88,26 @@ class CppStdlibParityTest {
         assertTrue(cpp.contains("if (x == std::nullopt)"), "statement form guards on the optional:\n$cpp")
         assertFalse(cpp.contains("value_or(return"), "a jump must never sit inside value_or:\n$cpp")
     }
+
+    @Test
+    fun `an else-less when EXPRESSION emits a loud NoWhenBranchMatched fallback`() {
+        // #150 parity: the expression lambda must throw, never fall off the end (UB).
+        val cpp =
+            transpile(
+                """
+            enum class Code {
+                ALPHA,
+                BETA,
+            }
+
+            fun pick(c: Code): Int =
+                when (c) {
+                    Code.ALPHA -> 1
+                    Code.BETA -> 2
+                }
+                """,
+            )
+        assertTrue(cpp.contains("NoWhenBranchMatched"), "#150: the fallback must be loud:\n$cpp")
+        assertTrue(cpp.contains("throw std::runtime_error"), "#150: the fallback must throw:\n$cpp")
+    }
 }
