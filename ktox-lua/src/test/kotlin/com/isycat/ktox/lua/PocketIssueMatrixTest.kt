@@ -2446,4 +2446,30 @@ class PocketIssueMatrixTest {
             "#147: a one-argument callback must not expand the entries into parameters:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 148 - an object reached through an interface-typed val keeps dot dispatch`() {
+        // pocket2 RulesetConfig: `val activeRuleset: RulesetConfig = Gen1Ruleset` — object
+        // methods DEFINE with dot, but the interface-typed alias dispatched with COLON,
+        // shifting every argument by one (abilityData received the ruleset table).
+        val lua = transpileSource(
+            """
+            interface Rules {
+                fun pick(a: Int, b: Int): Int
+            }
+
+            object Gen1Rules : Rules {
+                override fun pick(a: Int, b: Int): Int = a + b
+            }
+
+            val active: Rules = Gen1Rules
+
+            fun f(): Int {
+                return active.pick(1, 2)
+            }
+            """,
+        )
+        assertContains(lua, "active.pick(1, 2)", message = "#148: alias calls must stay dot-dispatched:\n$lua")
+        assertFalse(lua.contains("active:pick"), "#148: colon dispatch shifts the arguments:\n$lua")
+    }
 }

@@ -771,6 +771,27 @@ abstract class KtFileTranspiler(
             }
         }
 
+        // Pass 3: top-level VAL aliases (`val activeRuleset: RulesetConfig = Gen1Ruleset`) —
+        // the alias IS the object at runtime, so calls through it must keep DOT dispatch:
+        // a colon call against a dot-defined object method shifts every argument by one
+        // (#148). Fixpoint loop covers alias-of-alias chains.
+        var grew = true
+        while (grew) {
+            grew = false
+            for (f in allFiles) {
+                for (decl in f.declarations) {
+                    if (decl !is org.jetbrains.kotlin.psi.KtProperty || decl.isVar) continue
+                    val name = decl.name ?: continue
+                    if (name in result) continue
+                    val init = decl.initializer as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: continue
+                    if (init.getReferencedName() in result) {
+                        result.add(name)
+                        grew = true
+                    }
+                }
+            }
+        }
+
         return result
     }
 
