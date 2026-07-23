@@ -85,7 +85,7 @@ class CppStdlibParityTest {
                 }
                 """,
             )
-        assertTrue(cpp.contains("if (!(x).has_value())"), "statement form guards on the optional:\n$cpp")
+        assertTrue(cpp.contains("if (x == std::nullopt)"), "statement form guards on the optional:\n$cpp")
         assertFalse(cpp.contains("value_or(return"), "a jump must never sit inside value_or:\n$cpp")
     }
 }

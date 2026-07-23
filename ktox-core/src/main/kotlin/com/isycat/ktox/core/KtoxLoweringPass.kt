@@ -377,6 +377,8 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.rewriteReadAccessor") { rewriteReadAccessor(node, owner) }?.let { effective = it }
         }
         if (node is KtBinaryExpression) {
+            val jumpGuard = KtoxTiming.count("lower.rewriteBareJumpElvis") { rewriteBareJumpElvis(node) }
+            if (jumpGuard != null) return jumpGuard
             val replaced = KtoxTiming.count("lower.rewriteSetterAssignment") { rewriteSetterAssignment(node, owner) }
             if (replaced != null) {
                 effective = replaced
@@ -485,6 +487,34 @@ class KtoxLoweringPass(
      * `unit.addAbility(...).apply {}` wrote `_G.abilityIndex` and left the ability
      * untouched — silently). Returns the new qualified LHS, or null when not applicable.
      */
+    /**
+     * Bare-statement jump elvis — `x ?: return` / `x ?: throw …` with NO assignment,
+     * value unused — lowers to an ordinary `if (x == null) <jump>` in CORE, so every
+     * emitter renders its plain if-statement (#141: ktox-js rendered the RHS `return`
+     * inside the elvis ternary — invalid JavaScript; ktox-lua had its own statement
+     * guard for the same shape). Assignment/expression jump-elvis forms keep their
+     * existing lowerings. The LHS and jump subtrees are MOVED, never rebuilt.
+     */
+    private fun rewriteBareJumpElvis(bin: KtBinaryExpression): PsiElement? {
+        if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.ELVIS) return null
+        if (bin.parent !is KtBlockExpression) return null
+        val jump = bin.right ?: return null
+        if (jump !is org.jetbrains.kotlin.psi.KtReturnExpression &&
+            jump !is org.jetbrains.kotlin.psi.KtThrowExpression
+        ) {
+            return null
+        }
+        val lhs = bin.left ?: return null
+        val skeleton =
+            factory.createExpression("if (__ktox_l == null) __ktox_j") as org.jetbrains.kotlin.psi.KtIfExpression
+        val condition = skeleton.condition as KtBinaryExpression
+        val thenExpr = skeleton.then!!
+        thenExpr.parent.node.replaceChild(thenExpr.node, jump.node.also { bin.node.removeChild(it) })
+        condition.node.replaceChild(condition.left!!.node, lhs.node.also { bin.node.removeChild(it) })
+        bin.parent.node.replaceChild(bin.node, skeleton.node)
+        return skeleton
+    }
+
     private fun qualifyBareScopeMemberWrite(
         bin: KtBinaryExpression,
         owner: KtClassOrObject?,

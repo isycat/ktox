@@ -146,27 +146,27 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.EQEQ -> {
-                    "=="
+                    return comparison(left, "==", right)
                 }
 
                 KtTokens.EXCLEQ -> {
-                    "~="
+                    return comparison(left, "~=", right)
                 }
 
                 KtTokens.LT -> {
-                    "<"
+                    return comparison(left, "<", right)
                 }
 
                 KtTokens.GT -> {
-                    ">"
+                    return comparison(left, ">", right)
                 }
 
                 KtTokens.LTEQ -> {
-                    "<="
+                    return comparison(left, "<=", right)
                 }
 
                 KtTokens.GTEQ -> {
-                    ">="
+                    return comparison(left, ">=", right)
                 }
 
                 KtTokens.ANDAND -> {
@@ -431,6 +431,46 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
         return "$left $op $right"
+    }
+
+    /**
+     * Renders a comparison, parenthesizing any operand that itself renders as a top-level
+     * `and`/`or` chain (safe-call chains, inline-if forms: `guard and value or nil`). Lua's
+     * comparison operators bind TIGHTER than `and`/`or`, so the unparenthesized
+     * `chain or nil == nil` parses as `chain or (nil == nil)` — an always-true guard (#90).
+     */
+    private fun comparison(
+        left: String,
+        op: String,
+        right: String,
+    ): String = "${parenthesizeAndOrChain(left)} $op ${parenthesizeAndOrChain(right)}"
+
+    private fun parenthesizeAndOrChain(operand: String): String =
+        if (hasTopLevelAndOr(operand)) "($operand)" else operand
+
+    /**
+     * Whether the rendered lua in [s] contains an ` and `/` or ` keyword OUTSIDE all brackets
+     * and string literals — i.e. one that would compete with an adjacent comparison operator.
+     */
+    private fun hasTopLevelAndOr(s: String): Boolean {
+        var depth = 0
+        var i = 0
+        while (i < s.length) {
+            when (val c = s[i]) {
+                '(', '{', '[' -> depth++
+                ')', '}', ']' -> depth--
+                '"', '\'' -> {
+                    i++
+                    while (i < s.length && s[i] != c) {
+                        if (s[i] == '\\') i++
+                        i++
+                    }
+                }
+            }
+            if (depth == 0 && (s.startsWith(" and ", i) || s.startsWith(" or ", i))) return true
+            i++
+        }
+        return false
     }
 
     /**

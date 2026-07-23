@@ -859,9 +859,9 @@ class TranspilerControlFlowTest {
             }
             """.trimIndent()
         )
-        // Parenthesized LHS: safe-call chains render as `guard and value or nil` and `==`
-        // binds tighter than `or` — bare names get the same (harmless) parens (#90).
-        assertContains(lua, "if (x) == nil then")
+        // Core lowers the bare jump-elvis to an ordinary `if (x == null) return`; lua's
+        // comparison rendering parenthesizes and/or-chain operands where needed (#90).
+        assertContains(lua, "if x == nil then")
         assertFalse(lua.contains("ktox_elvis"), "bare `x ?: return` must not use ktox_elvis")
     }
 

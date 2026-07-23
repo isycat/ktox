@@ -832,6 +832,36 @@ class JsBasicTranspilerTest {
     }
 
     @Test
+    fun `bare assignmentless elvis return lowers to a null-guard statement`() {
+        // `x ?: return` with NO assignment — the idiomatic early-bail; must guard, never
+        // evaluate as a dangling elvis expression.
+        val js = transpileSource(
+            """
+            fun f(x: String?) {
+                x ?: return
+                println(x)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "if (x == null)")
+        assertFalse(js.contains("__elvis"), "bare `x ?: return` must not render the elvis helper:\n$js")
+    }
+
+    @Test
+    fun `bare assignmentless elvis throw lowers to a null-guard statement`() {
+        val js = transpileSource(
+            """
+            fun f(x: String?) {
+                x ?: throw Exception("missing")
+                println(x)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "if (x == null)")
+        assertFalse(js.contains("__elvis"), "bare `x ?: throw` must not render the elvis helper:\n$js")
+    }
+
+    @Test
     fun `elvis with return lowers to a null-guard, not the elvis expression`() {
         val js = transpileSource(
             """
