@@ -2588,11 +2588,17 @@ class LuaExpressionTranspiler(
         if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
 
         // Inside a singleton `object`, qualify a bare call to one of the object's own
-        // member functions with the object's table name (object methods are emitted as
-        // `Object.method(...)`, so an unqualified call would hit a non-existent global).
+        // member functions with the object's table name (an unqualified call would hit a
+        // non-existent global). The separator mirrors the DEFINITION side's #152 keying:
+        // a plain object defines DOT members, an instance-like object (supertypes) defines
+        // COLON members — a dot call against a colon def shifts every argument by one.
         if (calleeRef != null && calleeName != null) {
             staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
-                return "$objName.$resolvedCallee($args)"
+                val instanceLike =
+                    (ownerClass as? KtObjectDeclaration)
+                        ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
+                val sep = if (instanceLike) ":" else "."
+                return "$objName$sep$resolvedCallee($args)"
             }
         }
 

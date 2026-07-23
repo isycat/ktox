@@ -2619,4 +2619,33 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains("getResolved() ="), "#155: no accessor call on an assignment LHS:\n$lua")
         assertContains(lua, "return self.resolved", message = "#155: reads stay FIELD reads:\n$lua")
     }
+
+    @Test
+    fun `issue 156 - bare self-calls inside an instance-like object dispatch COLON`() {
+        // pocket2 GreedyMoveChooser (an object WITH a supertype, #152 instance-like): members
+        // define COLON, but a bare call to a sibling member emitted `Obj.member(args)` - a dot
+        // call against a colon def shifts every argument by one (unit became self, ruleset nil).
+        val lua = transpileSource(
+            """
+            interface Chooser {
+                fun choose(unit: String, target: String): String
+            }
+
+            object GreedyChooser : Chooser {
+                override fun choose(unit: String, target: String): String = score(unit, target)
+
+                fun score(unit: String, target: String): String = unit + target
+            }
+
+            object PlainUtil {
+                fun outer(a: Int): Int = inner(a)
+
+                fun inner(a: Int): Int = a + 1
+            }
+            """,
+        )
+        assertContains(lua, "GreedyChooser:score(unit, target)", message = "#156: instance-like self-call is COLON:\n$lua")
+        assertFalse(lua.contains("GreedyChooser.score("), "#156: a dot call against a colon def shifts arguments:\n$lua")
+        assertContains(lua, "PlainUtil.inner(a)", message = "#156: plain objects keep DOT statics:\n$lua")
+    }
 }
