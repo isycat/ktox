@@ -2583,4 +2583,40 @@ class PocketIssueMatrixTest {
         assertContains(lua, "local delay = ", message = "#154: the subject binds as a local:\n$lua")
         assertContains(lua, "delay == nil", message = "#154: branches compare the bound name:\n$lua")
     }
+
+    @Test
+    fun `issue 155 - private-set var write emits a FIELD write, never an accessor-call LHS`() {
+        // pocket2 PocketBattleImplV2: `override var resolved = false; private set` overriding
+        // an interface val. The bare write `resolved = true` emitted `self:getResolved() = true`
+        // (a call on the LHS - invalid lua). A visibility-only accessor has no body; the
+        // property is FIELD-backed on both sides (#152 invariant).
+        val lua = transpileTwo(
+            "Coordinator.kt" to
+                """
+                class Coordinator(private val battles: List<Battle>) {
+                    val resolved: Boolean get() = battles.find { b -> !b.resolved } == null
+                }
+                """,
+            "BattleImpl.kt" to
+                """
+                interface Battle {
+                    val resolved: Boolean
+                }
+
+                class BattleImpl : Battle {
+                    override var resolved: Boolean = false
+                        private set
+
+                    fun resolve() {
+                        resolved = true
+                    }
+
+                    fun check(): Boolean = resolved
+                }
+                """,
+        )
+        assertContains(lua, "self.resolved = true", message = "#155: the write is a FIELD write:\n$lua")
+        assertFalse(lua.contains("getResolved() ="), "#155: no accessor call on an assignment LHS:\n$lua")
+        assertContains(lua, "return self.resolved", message = "#155: reads stay FIELD reads:\n$lua")
+    }
 }

@@ -415,7 +415,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         getReplaceReferencesMap()[name]?.let { return renderReplacementLiteral(it) }
 
         // Core: @NativeName resolution via PSI symbol lookup across all source files.
-        val resolved = resolveSourceSymbol(name)
+        // Owner-chain members take precedence over same-named foreign declarations —
+        // the access-shape decision (field vs accessor call) must come from the
+        // declaration the bare reference actually binds to (#155).
+        val resolved = resolution()?.resolveSymbolPreferringOwner(name, getOwnerClass())
 
         // A bare NAME REFERENCE resolving to a ZERO-ARG @NativeName'd CLASSPATH function is a
         // property-getter read: valid Kotlin cannot bare-reference a function (that needs `::`),
@@ -1569,7 +1572,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             // inherited constructor parameters that are not shadowed by a local binding.
             if (leftExpr is KtNameReferenceExpression) {
                 val propName = leftExpr.getReferencedName()
-                val resolved = resolveSourceSymbol(propName)
+                // Owner-chain members first, mirroring transpileName's bare-read path (#155).
+                val resolved = resolution()?.resolveSymbolPreferringOwner(propName, getOwnerClass())
                 if (resolved != null &&
                     (resolved is KtProperty || resolved is KtParameter) &&
                     !leftExpr.isShadowedByLocalBinding(propName)

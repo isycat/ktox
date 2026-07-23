@@ -363,6 +363,26 @@ class KtoxResolution(
     fun resolveSymbols(name: String): List<KtNamedDeclaration> = symbolIndex.declarationsNamed(name)
 
     /**
+     * Resolves a BARE reference the way Kotlin scopes it: a member declared on the OWNER
+     * chain wins over a same-named declaration on an UNRELATED class. [resolveSymbol]'s
+     * project-wide first-match ordering is file-enumeration order, so an unrelated class's
+     * custom-getter property could hijack the access-shape decision for a class's OWN plain
+     * field (#155: BattleCoordinator's `val resolved get() = …` classified BattleImpl's
+     * field-backed `resolved` as an accessor — `self:getResolved() = true`, invalid lua).
+     */
+    fun resolveSymbolPreferringOwner(
+        name: String,
+        owner: KtClassOrObject?,
+    ): KtNamedDeclaration? {
+        if (owner != null) {
+            resolveSymbols(name).firstOrNull { decl ->
+                decl.containingClassOrObject?.name?.let { ownerChainContains(owner, it) } == true
+            }?.let { return it }
+        }
+        return resolveSymbol(name)
+    }
+
+    /**
      * The project-wide symbol index, built ONCE per transpile run and shared by every per-file
      * [KtoxResolution] (see [KtoxSymbolIndex.forFiles]'s identity cache). Both [resolveSymbols] and
      * the PSI passes of [resolveSymbolUncached] used to re-walk every file's declarations on every
