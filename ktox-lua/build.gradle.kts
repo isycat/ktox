@@ -42,6 +42,13 @@ kotlin {
 tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
     useJUnit()
+    // CI's console otherwise reduces a failure to "AssertionError at line N" — useless
+    // for environment-specific failures that don't reproduce locally.
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStackTraces = true
+    }
     // Every transpiler test instance runs a K1 analysis (the KtoxAnalysis type oracle)
     // over the test classpath — transient but peaky.
     maxHeapSize = "3g"
