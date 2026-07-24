@@ -24,7 +24,19 @@ ktox is a family of Kotlin-to-X transpilers, enabling you to write and share Kot
 
 **ktox-panorama**: Valve Panorama UI target — a type-safe `.dota.xml.kts` layout DSL, `@PanoramaView` panel classes, and Sass compilation.
 
-Building for Dota 2? **[ktox-dota](https://ktox-dota.isycat.com/)** is a complete addon toolchain built on this suite.
+## Building for Dota 2? Use ktox-dota
+
+**[ktox-dota](https://ktox-dota.isycat.com/)** is a complete Kotlin toolchain for Dota 2 custom
+games, built on this suite. It combines ktox-lua, ktox-js, and ktox-panorama into a single Gradle
+plugin and adds everything an addon needs: typed Lua/VScript and Panorama APIs, `scripts/npc`
+KeyValues generation from annotations, `@Dota2Class` engine-bound classes, a Panorama layout DSL,
+and one-command deploy with a fast `dev` watch mode.
+
+Write the whole addon — server logic, UI, and data — in Kotlin.
+
+- **Docs:** [ktox-dota.isycat.com](https://ktox-dota.isycat.com/)
+- **Source:** [github.com/isycat/ktox-dota](https://github.com/isycat/ktox-dota)
+- **Example addon:** [ktox-dota-example](https://github.com/isycat/ktox-dota-example)
 
 ## Architecture principles
 
