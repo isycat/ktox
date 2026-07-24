@@ -9,7 +9,7 @@ A modular Kotlin source-to-source transpiler framework. Feed it a `.kt` file, ge
 target-language source back — Lua, JavaScript (including Valve Panorama), or C++.
 
 Released on Maven Central under the `com.isycat` group. Full documentation:
-**[isycat.github.io/ktox](https://isycat.github.io/ktox/)**.
+**[ktox.isycat.com](https://ktox.isycat.com/)**.
 
 
 ## The core tenet
