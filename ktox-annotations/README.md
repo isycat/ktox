@@ -1,27 +1,28 @@
 # ktox-annotations
 
-A lightweight annotation library for the Kotlin-to-Lua transpiler.
+The shared annotation library for the [ktox](https://isycat.github.io/ktox/) transpiler suite.
+These annotations describe how a Kotlin API maps to its target-language form; `ktox-core` reads
+them during name resolution, and no language module reads them directly.
 
-### Using ktox-annotations in your project (JitPack)
+| Annotation | Purpose |
+|------------|---------|
+| `@NativeName("...")` | The name to emit for a declaration or accessor (e.g. a Kotlin `health` property whose getter is the engine's `GetHealth`). |
+| `@ReplaceReferencesWithLiteral("...")` | Replace every reference to the declaration with a literal string, emitting no declaration of its own (constant-style host globals). |
 
-To use this library in your Gradle project via JitPack:
+## Using it
 
-1. Add the JitPack repository to your `build.gradle.kts`:
+Published to Maven Central under `com.isycat`:
 
 ```kotlin
 repositories {
     mavenCentral()
-    maven { url = uri("https://jitpack.io") }
 }
-```
 
-2. Add the dependency:
-
-```kotlin
 dependencies {
-    implementation("com.github.isycat:ktox-annotations:0.0.6")
+    implementation("com.isycat:ktox-annotations:<version>")
 }
 ```
 
-Note: replace `0.0.6` with a specific version or a commit hash.
-
+The target-language plugins (`com.isycat.ktox.lua`, `com.isycat.ktox.js`, …) already pull this
+in transitively, so a project that only consumes generated output rarely needs it directly — it
+is for the API definitions the transpiler reads.
