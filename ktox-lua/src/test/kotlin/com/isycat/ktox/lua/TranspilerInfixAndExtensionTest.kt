@@ -1012,13 +1012,14 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment: variable = ktox_plusAssign(variable, scalar)
+        // Full re-assignment via the STATICALLY-classified element append (#168):
+        // variable = ktox_listAppend(variable, scalar).
         assertContains(
             lua,
             """
             function test()
                 local list = {1, 2}
-                list = ktox_plusAssign(list, 3)
+                list = ktox_listAppend(list, 3)
             end
             """.trimIndent(),
         )

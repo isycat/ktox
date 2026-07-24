@@ -966,6 +966,17 @@ end
 -- • list + scalar → list with scalar appended
 -- • map  + map    → merged map (right-hand entries win)
 -- • map  + pair   → map with the pair {key, value} inserted
+-- Statically-classified `MutableList += element`: ALWAYS appends. The kind-sniffing
+-- ktox_plusAssign MAP-MERGED a string-keyed table element (a class instance) into an
+-- EMPTY list, so the list stayed size 0 (#168).
+function ktox_listAppend(t, v)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    r[n + 1] = v
+    return r
+end
+
 function ktox_plus(t1, t2)
     if type(t2) ~= "table" then
         -- List + scalar: append element.

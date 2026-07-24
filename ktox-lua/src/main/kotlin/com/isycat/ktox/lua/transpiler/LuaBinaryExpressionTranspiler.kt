@@ -8,6 +8,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.declaredNativeName
@@ -228,6 +229,22 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
                         rhs.isListConstructor -> {
                             "$left = ktox_plus($left, $right)"
+                        }
+
+                        // Statically-typed LIST receiver: classify element-append vs concat at
+                        // COMPILE time. The runtime kind-sniffing helper MAP-MERGED a
+                        // class-instance element into an EMPTY list - `battles += battle`
+                        // merged the battle's FIELDS and the list stayed size 0 (#168).
+                        e.left?.resolvesToListType() == true -> {
+                            if (rhs != null && rhs.resolvesToCollectionType()) {
+                                "$left = ktox_plus($left, $right)"
+                            } else {
+                                "$left = ktox_listAppend($left, $right)"
+                            }
+                        }
+
+                        e.left?.resolvesToMapType() == true -> {
+                            "$left = ktox_mapPlus($left, $right)"
                         }
 
                         else -> {

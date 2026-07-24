@@ -2746,6 +2746,42 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 168 - list plusAssign with a class-instance element appends, never map-merges`() {
+        // pocket2 BattleCoordinator: `battles += battle` on an EMPTY MutableList — the
+        // runtime kind-sniffing helper saw a string-keyed table element and MAP-MERGED the
+        // battle's FIELDS into the list; #battles stayed 0, so `resolved` was trivially
+        // true (instant round end, no cleanup, leaked battle modifiers). Static LIST
+        // typing must classify element-append at COMPILE time.
+        val lua = transpileSource(
+            """
+            class Battle(
+                val id: Int,
+            )
+
+            object Coordinator {
+                private var battles: MutableList<Battle> = mutableListOf()
+
+                fun add(battle: Battle) {
+                    battles += battle
+                }
+
+                fun merge(more: List<Battle>) {
+                    battles += more
+                }
+
+                fun count(): Int = battles.size
+            }
+            """,
+        )
+        assertContains(lua, "ktox_listAppend(Coordinator.battles, battle)", message = "#168: element append is static:\n$lua")
+        assertContains(lua, "ktox_plus(Coordinator.battles, more)", message = "#168: collection concat stays concat:\n$lua")
+        assertFalse(
+            lua.contains("ktox_plusAssign(Coordinator.battles"),
+            "#168: no runtime kind-sniffing for a statically-typed list:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 159 - bare accessor-property use inside an object targets the object table`() {
         // pocket2 PocketGameStateMachine: `var state get()/set()` on a plain object, assigned
         // bare inside a member (`state = t.targetState`). The write emitted `self:setState(x)`
