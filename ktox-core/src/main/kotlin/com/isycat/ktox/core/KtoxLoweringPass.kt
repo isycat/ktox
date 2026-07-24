@@ -1317,6 +1317,16 @@ class KtoxLoweringPass(
             if (scopeReceiverFqn != null && resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source)) {
                 return qualifyBareScopeMemberCall(call)
             }
+            // Kotlin's implicit-this inside an EXTENSION body: a bare call that binds the
+            // extension receiver (member of the receiver type, or another extension on it)
+            // qualifies to `this.name(...)` BEFORE the rename machinery — the bare form
+            // emitted a receiverless global, sometimes natively RENAMED
+            // (`findAllModifiers()` → bare `FindAllModifiers()`), always wrong (#166).
+            extensionReceiverFqnAt(call)?.let { extFqn ->
+                if (resolution.bareCallBindsExtensionReceiver(extFqn, source)) {
+                    return qualifyBareScopeMemberCall(call)
+                }
+            }
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
@@ -1383,6 +1393,39 @@ class KtoxLoweringPass(
      * mirrors Kotlin's resolution order: locals/parameters and the class's own instance members
      * win over the companion member.
      */
+    /**
+     * The declared receiver-type FQN of the EXTENSION declaration enclosing [call], or null
+     * when the call is not inside an extension body. A nested plain named function or class
+     * boundary changes `this`, so the walk stops there.
+     */
+    private fun extensionReceiverFqnAt(call: KtCallExpression): String? {
+        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call
+        while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+            if (cur is KtNamedFunction) {
+                val recv = cur.receiverTypeReference
+                if (recv != null) {
+                    return qualifyAgainstDeclaringFile(
+                        recv.text.substringBefore('<').substringBefore('?').trim(),
+                        cur.containingKtFile,
+                    )
+                }
+                if (cur.name != null) return null
+            }
+            if (cur is org.jetbrains.kotlin.psi.KtPropertyAccessor) {
+                val prop = cur.property
+                prop.receiverTypeReference?.let { recv ->
+                    return qualifyAgainstDeclaringFile(
+                        recv.text.substringBefore('<').substringBefore('?').trim(),
+                        prop.containingKtFile,
+                    )
+                }
+            }
+            if (cur is KtClassOrObject) return null
+            cur = cur.parent
+        }
+        return null
+    }
+
     /**
      * A bare call to a MEMBER-IMPORTED object function (`import a.b.UnitUtil.removeModifier`;
      * bare `removeModifier(...)`) qualifies to the object's table — the bare form emitted a

@@ -1076,6 +1076,12 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String = "function(...) return $receiver:$name(...) end"
 
+    override fun transpileUnboundMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String = "function(recv, ...) return recv:$name(...) end"
+
     /**
      * Transpiles a local property declaration statement.
      * Example: `val x = 1` -> `local x = 1`

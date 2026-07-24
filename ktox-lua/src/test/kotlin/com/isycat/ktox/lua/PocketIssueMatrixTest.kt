@@ -2811,4 +2811,95 @@ class PocketIssueMatrixTest {
             "#162: no bare global call for a member-imported object function:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 163 - extension free faces require a POSITIVE receiver-type match`() {
+        // pocket2 UnitUtil.toData: `cfg.types` on a CONFIG data object was hijacked by
+        // `val PocketUnit.types` (name-matched extension) and called FindAllModifiers on a
+        // plain table at runtime. A plain field read must stay a field read.
+        val lua = transpileTwo(
+            "Ext.kt" to
+                """
+                @NativeName("PocketUnit")
+                interface PocketUnit {
+                    @NativeName("GetUnitName")
+                    fun unitName(): String
+                }
+
+                val PocketUnit.types: List<String>
+                    get() = listOf(unitName())
+                """,
+            "Consumer.kt" to
+                """
+                class UnitCfg(
+                    val types: List<String>,
+                )
+
+                fun describe(cfg: UnitCfg): List<String> = cfg.types
+
+                fun unitTypes(u: PocketUnit): List<String> = u.types
+                """,
+        )
+        assertContains(lua, "return cfg.types", message = "#163: the config field stays a FIELD read:\n$lua")
+        assertContains(lua, "PocketUnit_types(u)", message = "#163: the REAL receiver keeps the free face:\n$lua")
+        assertFalse(lua.contains("PocketUnit_types(cfg)"), "#163: no extension hijack of a plain field:\n$lua")
+    }
+
+    @Test
+    fun `issue 165 - Type-qualified member references take the receiver as first argument`() {
+        // pocket2 BattleCoordinator: `forEach(PocketUnit::destroy)` emitted
+        // `function(...) return PocketUnit:Destroy(...) end` — the TYPE table as receiver
+        // (nil global extern at runtime). Object-qualified refs stay detached statics.
+        val lua = transpileSource(
+            """
+            @NativeName("CBaseEntity")
+            interface Ent {
+                @NativeName("Destroy")
+                fun destroy()
+            }
+
+            object Cleaner {
+                fun wipe(e: Ent) {
+                    e.destroy()
+                }
+            }
+
+            fun clearAll(ents: List<Ent>) {
+                ents.forEach(Ent::destroy)
+                ents.forEach(Cleaner::wipe)
+            }
+            """,
+        )
+        assertContains(lua, "function(recv, ...) return recv:Destroy(...) end", message = "#165: unbound ref binds arg1:\n$lua")
+        assertContains(lua, "Cleaner.wipe", message = "#165: object refs stay detached statics:\n$lua")
+        assertFalse(lua.contains("Ent:Destroy"), "#165: never the TYPE table as receiver:\n$lua")
+    }
+
+    @Test
+    fun `issue 166 - implicit-this bare calls inside extension bodies bind the receiver`() {
+        // ktox-dota-lib `val BaseNPC.modifiers get() = findAllModifiers()` emitted
+        // `return FindAllModifiers()` — natively RENAMED but receiverless. pocket2's
+        // `val PocketUnit.battleData get() = findModifier(...)` emitted the bare source
+        // name. Both nil globals at runtime.
+        val lua = transpileSource(
+            """
+            @NativeName("CBaseEntity")
+            interface Ent {
+                @NativeName("GetHealth")
+                fun health(): Int
+            }
+
+            fun Ent.tagged(prefix: String): String = prefix + health()
+
+            val Ent.doubled: Int
+                get() = health() * 2
+
+            val Ent.viaExtension: String
+                get() = tagged("hp:")
+            """,
+        )
+        assertContains(lua, "self:GetHealth()", message = "#166: the bare member call binds the receiver:\n$lua")
+        assertFalse(lua.contains("return GetHealth()"), "#166: no receiverless renamed global:\n$lua")
+        assertContains(lua, "CBaseEntity_tagged(self, \"hp:\")", message = "#166: sibling-extension calls route the free face:\n$lua")
+    }
 }

@@ -2303,7 +2303,31 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         val name = e.callableReference.getReferencedName()
         val receiver = e.receiverExpression
         return if (receiver != null) {
-            transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
+            val recvName = (receiver as? KtNameReferenceExpression)?.getReferencedName()
+            val typeTarget =
+                recvName
+                    ?.takeUnless { receiver.isShadowedByLocalBinding(it) }
+                    ?.let { rn -> resolveSourceSymbols(rn).filterIsInstance<KtClassOrObject>().firstOrNull() }
+            when {
+                // `Object::member` — a detached static reference, same routing as bare
+                // `::objectFun`. Instance-like objects (#152 colon dispatch) reject loudly.
+                typeTarget is KtObjectDeclaration ->
+                    if (typeTarget.isCompanion() || typeTarget.superTypeListEntries.isEmpty()) {
+                        transpileObjectMemberCallableReference(e, recvName, name, context)
+                    } else {
+                        throw KtoxUnsupportedException(
+                            "ktox: '$recvName::$name' references a member of an INSTANCE-LIKE " +
+                                "object — colon dispatch cannot ride a detached reference; " +
+                                "wrap it in a lambda instead.",
+                        )
+                    }
+                // `Type::member` — an UNBOUND instance-member reference: the first call
+                // argument IS the receiver (#165: rendering the TYPE as the receiver was a
+                // nil global / argument shift at runtime).
+                typeTarget != null -> transpileUnboundMemberCallableReference(e, name, context)
+                else ->
+                    transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
+            }
         } else {
             when (val kind = resolveCallableReferenceKind(name)) {
                 is CallableReferenceKind.TopLevel -> kind.name
@@ -2319,6 +2343,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
         }
     }
+
+    /**
+     * Transpiles `Type::member` — an UNBOUND instance-member reference whose call site
+     * passes the receiver as the FIRST argument. The default REJECTS loudly: silently
+     * rendering the TYPE as the receiver was a nil global / argument shift (#165).
+     * Language modules override with a receiver-taking wrapper.
+     */
+    fun transpileUnboundMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String =
+        throw KtoxUnsupportedException(
+            "ktox: unbound member reference '::$name' is not supported by this target — " +
+                "wrap it in a lambda instead (${e.containingKtFile.name}).",
+        )
 
     /**
      * Transpiles a bare `::objectFun` / `::companionFun` reference — a member of a Kotlin

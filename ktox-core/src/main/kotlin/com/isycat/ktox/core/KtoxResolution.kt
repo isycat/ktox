@@ -1423,7 +1423,13 @@ class KtoxResolution(
         // exist as globals in the running VM, so both the declaration and every read go
         // through the free function (#86). Source-declared first (recomputed from the
         // declaration — the index tree carries no lowering stamps):
-        if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null) {
+        if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null &&
+            // POSITIVE receiver-type match required (#163): a same-named plain FIELD read on
+            // an unattributable or UNRELATED receiver must never ride the extension's free
+            // face — `cfg.types` on a CONFIG object hijacked `val PocketUnit.types` and
+            // called FindAllModifiers on a plain data table at runtime.
+            receiverMatchesExtensionReceiver(receiverFqn, resolved)
+        ) {
             val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
                 resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
             }
@@ -1443,6 +1449,53 @@ class KtoxResolution(
             }
         }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
+    }
+
+    /**
+     * Whether a bare call to [name] inside an extension body with receiver [receiverFqn]
+     * binds the receiver (Kotlin's implicit-this): the receiver type declares [name], or a
+     * source EXTENSION function named [name] matches the receiver (#166: the bare form
+     * emitted a receiverless — sometimes natively RENAMED — global).
+     */
+    fun bareCallBindsExtensionReceiver(
+        receiverFqn: String,
+        name: String,
+    ): Boolean =
+        receiverTypeDeclaresFunction(receiverFqn, name) ||
+            resolveSymbols(name)
+                .filterIsInstance<KtNamedFunction>()
+                .any { it.receiverTypeReference != null && receiverMatchesExtensionReceiver(receiverFqn, it) }
+
+    /**
+     * Whether a receiver POSITIVELY typed as [receiverFqn] can be the receiver of the
+     * extension declaration [extension] — same simple name, a source supertype-chain hit,
+     * or classpath assignability. Null/unattributable receivers NEVER match: converting a
+     * read to an extension's free face on a guess breaks same-named plain fields (#163).
+     */
+    private fun receiverMatchesExtensionReceiver(
+        receiverFqn: String?,
+        extension: KtCallableDeclaration,
+    ): Boolean {
+        if (receiverFqn == null) return false
+        val extBase =
+            extension.receiverTypeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.substringBefore('?')
+                ?.trim() ?: return false
+        val recvSimple = receiverFqn.trimEnd('?').substringAfterLast('.').substringBefore('<').trim()
+        if (recvSimple == extBase) return true
+        // Source supertype chain (PocketUnit : BaseNPCCreature : … BaseNPC).
+        resolveSymbols(recvSimple)
+            .filterIsInstance<KtClassOrObject>()
+            .firstOrNull()
+            ?.let { cls -> if (ownerChainContains(cls, extBase)) return true }
+        // Classpath assignability for compiled receiver types.
+        val recvClass = runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?')) }.getOrNull()
+        val extClass =
+            resolveFqn(extBase, file)?.let { runCatching { forNameOrPropertyType(it) }.getOrNull() }
+        if (recvClass != null && extClass != null) return extClass.isAssignableFrom(recvClass)
+        return false
     }
 
     /** Whether [owner]'s class chain (across files, cycle-guarded) contains a class named

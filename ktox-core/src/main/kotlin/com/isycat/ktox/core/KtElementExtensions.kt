@@ -1457,7 +1457,7 @@ private fun qualifySimpleNameGlobally(name: String): String {
  * function twin of KtoxResolution's qualifier — this inference stack receives bare PSI). Types
  * that resolve nowhere (stdlib names) pass through unchanged.
  */
-private fun qualifyAgainstDeclaringFile(
+internal fun qualifyAgainstDeclaringFile(
     typeText: String,
     declFile: KtFile,
 ): String {
