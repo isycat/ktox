@@ -37,6 +37,8 @@ import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.*
+import com.isycat.ktox.core.findDeclaringProperty
+import com.isycat.ktox.core.stripNotNullAssertions
 
 /**
  * Converts Kotlin PSI expressions and statements to their Lua equivalents.
@@ -541,6 +543,35 @@ class LuaExpressionTranspiler(
      * `event.entity.entity` — the request's FIELD `entity` was rewritten to
      * `EntityIndex_entity(event)`, feeding the wire TABLE to EntIndexToHScript).
      */
+    /**
+     * The declared value/element simple type of a local initialized by indexing a
+     * CROSS-FILE top-level collection (`val cfg = UnitConfig[k]!!` with UnitConfig
+     * declared elsewhere) — resolved through the PROJECT-WIDE symbol index, which the
+     * same-file inference walk cannot reach (#167).
+     */
+    private fun crossFileIndexedLocalType(ref: KtNameReferenceExpression): String? {
+        val prop = findDeclaringProperty(ref, ref.getReferencedName()) ?: return null
+        if (prop.typeReference != null) return null
+        val access = stripNotNullAssertions(prop.initializer) as? KtArrayAccessExpression ?: return null
+        val arrayName = (access.arrayExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        val decl = resolveSourceSymbol(arrayName) as? KtProperty ?: return null
+        val typeText = decl.typeReference?.text ?: return null
+        val inner = typeText.substringAfter('<', "").substringBeforeLast('>', "").trim()
+        if (inner.isEmpty()) return null
+        // Map<K, V> → V; List<T> → T: the LAST top-level generic argument either way.
+        var depth = 0
+        var lastStart = 0
+        inner.forEachIndexed { i, c ->
+            when (c) {
+                '<' -> depth++
+                '>' -> depth--
+                ',' -> if (depth == 0) lastStart = i + 1
+            }
+        }
+        return inner.substring(lastStart).trim().substringBefore('<').trimEnd('?').trim()
+            .takeIf { it.isNotEmpty() && it.first().isUpperCase() }
+    }
+
     private fun receiverMemberShadowsExtension(
         receiverExpr: KtExpression,
         name: String,
@@ -576,6 +607,11 @@ class LuaExpressionTranspiler(
             when (receiverExpr) {
                 is KtNameReferenceExpression ->
                     receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                        // A local indexing a CROSS-FILE top-level collection
+                        // (`val cfg = UnitConfig[k]!!`, UnitConfig declared in another file):
+                        // the same-file inference misses it, and an untyped receiver let a
+                        // same-named name-routed extension hijack its member reads (#167).
+                        ?: crossFileIndexedLocalType(receiverExpr)
                         // A STATIC receiver (`UI.error(...)`): the object IS the type, and
                         // its own members must shadow same-named extensions — the untyped
                         // fallthrough routed `UI.error(id, msg)` to the PlayerID extension

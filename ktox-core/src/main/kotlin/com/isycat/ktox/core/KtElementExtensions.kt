@@ -1818,7 +1818,7 @@ private fun inferTypeFromArrayAccessInitializer(prop: KtProperty): String? {
 }
 
 /** The nearest `val`/`var` named [name] visible from [context] — enclosing block, class member, or top-level. */
-internal fun findDeclaringProperty(
+fun findDeclaringProperty(
     context: KtExpression,
     name: String,
 ): KtProperty? {
@@ -1928,7 +1928,7 @@ private fun integerConversionInitializerType(initializer: KtExpression?): String
  * returning the innermost non-`!!` expression.  Returns [expr] unchanged when
  * the expression is not a `!!` postfix.
  */
-internal fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
+fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
     var e = expr
     while (e is KtPostfixExpression && e.operationReference.text == "!!") {
         e = e.baseExpression
