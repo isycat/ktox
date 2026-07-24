@@ -1452,19 +1452,54 @@ class KtoxResolution(
     }
 
     /**
-     * Whether a bare call to [name] inside an extension body with receiver [receiverFqn]
-     * binds the receiver (Kotlin's implicit-this): the receiver type declares [name], or a
-     * source EXTENSION function named [name] matches the receiver (#166: the bare form
-     * emitted a receiverless — sometimes natively RENAMED — global).
+     * Whether a bare call to [name] with [argCount] arguments inside an extension body with
+     * receiver [receiverFqn] binds the receiver (Kotlin's implicit-this): a MEMBER of the
+     * receiver type or a matching sibling EXTENSION, in both cases with an APPLICABLE
+     * arity (#166: the bare form emitted a receiverless — sometimes natively RENAMED —
+     * global; the arity gate keeps top-level calls like `isValidEntity(this)` from being
+     * hijacked into inapplicable member form by a loose name match).
      */
     fun bareCallBindsExtensionReceiver(
         receiverFqn: String,
         name: String,
-    ): Boolean =
-        receiverTypeDeclaresFunction(receiverFqn, name) ||
-            resolveSymbols(name)
-                .filterIsInstance<KtNamedFunction>()
-                .any { it.receiverTypeReference != null && receiverMatchesExtensionReceiver(receiverFqn, it) }
+        argCount: Int,
+    ): Boolean {
+        fun accepts(fn: KtNamedFunction): Boolean {
+            val params = fn.valueParameters
+            return argCount <= params.size && argCount >= params.count { it.defaultValue == null }
+        }
+        // SOURCE member with applicable arity (supertype chain, cycle-guarded).
+        val recvSimple = receiverFqn.trimEnd('?').substringAfterLast('.').substringBefore('<').trim()
+        var cls = resolveSymbols(recvSimple).filterIsInstance<KtClassOrObject>().firstOrNull()
+        val seen = mutableSetOf<String>()
+        while (cls != null) {
+            if (cls.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.any { it.name == name && accepts(it) } == true
+            ) {
+                return true
+            }
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
+                }
+        }
+        // COMPILED member with applicable arity (defaults compile to synthetic overloads,
+        // so argCount <= parameterCount suffices).
+        val compiled =
+            runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull()
+        if (compiled?.methods?.any { it.name == name && argCount <= it.parameterCount } == true) return true
+        // Sibling source EXTENSION on a matching receiver with applicable arity.
+        return resolveSymbols(name)
+            .filterIsInstance<KtNamedFunction>()
+            .any {
+                it.receiverTypeReference != null && accepts(it) &&
+                    receiverMatchesExtensionReceiver(receiverFqn, it)
+            }
+    }
 
     /**
      * Whether a receiver POSITIVELY typed as [receiverFqn] can be the receiver of the

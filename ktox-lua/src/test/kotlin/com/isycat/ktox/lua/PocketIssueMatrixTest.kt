@@ -2900,6 +2900,12 @@ class PocketIssueMatrixTest {
                 fun health(): Int
             }
 
+            @NativeName("IsValidEntity")
+            fun isValidEntity(entity: Ent?): Boolean = externalSource()
+
+            val Ent?.living: Boolean
+                get() = this != null && isValidEntity(this)
+
             fun Ent.tagged(prefix: String): String = prefix + health()
 
             val Ent.doubled: Int
@@ -2911,6 +2917,10 @@ class PocketIssueMatrixTest {
         )
         assertContains(lua, "self:GetHealth()", message = "#166: the bare member call binds the receiver:\n$lua")
         assertFalse(lua.contains("return GetHealth()"), "#166: no receiverless renamed global:\n$lua")
+        // Arity gate: a bare TOP-LEVEL call passing `this` as an ARGUMENT must NOT be
+        // hijacked into member form by a loose name match (isValidEntity live crash).
+        assertContains(lua, "IsValidEntity(self)", message = "#166: top-level calls stay free:\n$lua")
+        assertFalse(lua.contains("self:IsValidEntity"), "#166: no inapplicable member hijack:\n$lua")
         assertContains(lua, "CBaseEntity_tagged(self, \"hp:\")", message = "#166: sibling-extension calls route the free face:\n$lua")
     }
 }

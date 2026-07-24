@@ -1323,7 +1323,7 @@ class KtoxLoweringPass(
             // emitted a receiverless global, sometimes natively RENAMED
             // (`findAllModifiers()` → bare `FindAllModifiers()`), always wrong (#166).
             extensionReceiverFqnAt(call)?.let { extFqn ->
-                if (resolution.bareCallBindsExtensionReceiver(extFqn, source)) {
+                if (resolution.bareCallBindsExtensionReceiver(extFqn, source, call.valueArguments.size)) {
                     return qualifyBareScopeMemberCall(call)
                 }
             }
