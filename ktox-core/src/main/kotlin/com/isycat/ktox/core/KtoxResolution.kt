@@ -1493,12 +1493,32 @@ class KtoxResolution(
             runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull()
         if (compiled?.methods?.any { it.name == name && argCount <= it.parameterCount } == true) return true
         // Sibling source EXTENSION on a matching receiver with applicable arity.
-        return resolveSymbols(name)
-            .filterIsInstance<KtNamedFunction>()
-            .any {
-                it.receiverTypeReference != null && accepts(it) &&
-                    receiverMatchesExtensionReceiver(receiverFqn, it)
+        if (resolveSymbols(name)
+                .filterIsInstance<KtNamedFunction>()
+                .any {
+                    it.receiverTypeReference != null && accepts(it) &&
+                        receiverMatchesExtensionReceiver(receiverFqn, it)
+                }
+        ) {
+            return true
+        }
+        // IMPORTED COMPILED extension (a lib facade static, receiver-first param):
+        // `findModifier` imported from ktox-dota-lib — its Kotlin source is not in this
+        // module's index, so only the facade knows it. The receiver matches through the
+        // classpath supertype ROOT (the module's own classes are not loadable here).
+        val rootClass =
+            classpathSupertypeRoot(receiverFqn)
+                ?.let { runCatching { forNameOrPropertyType(it) }.getOrNull() }
+                ?: runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?')) }.getOrNull()
+        if (rootClass != null) {
+            return resolveTopLevelMethodsFromClasspath(file, name).any { m ->
+                java.lang.reflect.Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount >= 1 &&
+                    argCount + 1 <= m.parameterCount &&
+                    m.parameterTypes[0].isAssignableFrom(rootClass)
             }
+        }
+        return false
     }
 
     /**
