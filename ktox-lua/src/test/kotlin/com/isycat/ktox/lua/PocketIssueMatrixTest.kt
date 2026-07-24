@@ -2782,6 +2782,42 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 169 - free-face extension reads keep the free form inside temp-chain safe calls`() {
+        // pocket2 DamageCalculator: `unitToCheck.asPocketUnit?.battleData` — battleData is a
+        // free-face extension property (#86), but the temp-chain renderer ignored the
+        // FREE_FUNCTION_CALL stamp (it lives on the QUALIFIED node, the step's parent) and
+        // emitted `__t1:PocketUnit_battleData()` — a nil METHOD on the temp at runtime.
+        // The flat safe fallback already handled the stamp; only the temp-chain path missed it.
+        val lua = transpileTwo(
+            "Ext.kt" to
+                """
+                @NativeName("PocketUnit")
+                interface PocketUnit {
+                    @NativeName("GetUnitName")
+                    fun unitName(): String
+                }
+
+                val PocketUnit.tag: String
+                    get() = unitName()
+                """,
+            "Consumer.kt" to
+                """
+                class Holder(
+                    val unit: PocketUnit?,
+                )
+
+                fun describe(w: Holder): String {
+                    val tag = w.unit?.tag
+                    if (tag != null) return tag
+                    return "none"
+                }
+                """,
+        )
+        assertContains(lua, "PocketUnit_tag(__t0)", message = "#169: the temp is the free face's ARGUMENT:\n$lua")
+        assertFalse(lua.contains(":PocketUnit_tag("), "#169: no method-form call on the temp:\n$lua")
+    }
+
+    @Test
     fun `issue 159 - bare accessor-property use inside an object targets the object table`() {
         // pocket2 PocketGameStateMachine: `var state get()/set()` on a plain object, assigned
         // bare inside a member (`state = t.targetState`). The write emitted `self:setState(x)`

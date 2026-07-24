@@ -338,6 +338,14 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the prior temp
                         // IS the function — a `:invoke()` method call is a nil method at runtime.
                         "($prev ~= nil) and $prev($args) or nil"
+                    } else if (step.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true ||
+                        (step.parent as? KtExpression)?.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true
+                    ) {
+                        // A FREE-face read (#86/#151) lowered to `Name()` — the stamp lives on the
+                        // QUALIFIED node (the step's parent), and the temp is the ARGUMENT, not a
+                        // method receiver: the colon form is a nil method at runtime (#169).
+                        val callArgs = if (args.isEmpty()) prev else "$prev, $args"
+                        "($prev ~= nil) and $name($callArgs) or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
