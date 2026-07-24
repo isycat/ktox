@@ -22,7 +22,7 @@ ktox is a family of Kotlin-to-X transpilers, enabling you to write and share Kot
 
 **[ktox-cpp](https://isycat.github.io/ktox-cpp/)**: Kotlin → C++ transpiler.
 
-**ktox-panorama**: Valve Panorama UI target — a type-safe `.dota.xml.kts` layout DSL, `@PanoramaView` panel classes, and Sass compilation.
+**[ktox-panorama](https://ktox-dota.isycat.com/panorama-dsl/)**: Valve Panorama UI target — a type-safe `.dota.xml.kts` layout DSL, `@PanoramaView` panel classes, and Sass compilation.
 
 ## Building for Dota 2? Use ktox-dota
 
