@@ -1796,6 +1796,21 @@ private fun inferTypeFromArrayAccessInitializer(prop: KtProperty): String? {
     findDeclaringProperty(arrayRef, arrayRef.getReferencedName())
         ?.let(::collectionPropertyElementType)
         ?.let { return it }
+    // A CROSS-FILE top-level collection (`import ...config.UnitConfig`; declared in another
+    // file): the same-file walk above misses it, leaving the local untyped - and a
+    // same-named name-routed extension could then hijack its member reads (#167:
+    // `val cfg = UnitConfig[k]!!; cfg.types` rode `val PocketUnit.types`' free face).
+    // The compiled facade's generic signature names the element/value type.
+    (
+        resolveTopLevelPropertyGenericType(prop.containingKtFile, arrayRef.getReferencedName())
+            as? java.lang.reflect.ParameterizedType
+    )?.actualTypeArguments
+        ?.lastOrNull()
+        ?.let { arg ->
+            val name = (arg as? Class<*>)?.simpleName
+                ?: arg.typeName.substringAfterLast('.').substringBefore('<')
+            if (name.isNotEmpty() && name.first().isUpperCase()) return name
+        }
     // The indexed collection may itself be a typed PARAMETER or a chain-initialized local
     // (`val unit = sortedUnits[i]` where `sortedUnits = units.sortedByDescending { … }`) —
     // the full element resolver covers both (pocket2 KTOX-ISSUES #44).

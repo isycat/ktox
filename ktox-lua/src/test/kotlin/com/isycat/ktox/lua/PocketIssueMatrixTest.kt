@@ -2839,7 +2839,14 @@ class PocketIssueMatrixTest {
                     types: List<String>,
                 ) : BaseCfg(types)
 
-                fun describe(cfg: UnitCfg): List<String> = cfg.types
+                val UnitCfgs: Map<String, UnitCfg> = mapOf()
+
+                fun describe(name: String): List<String> {
+                    val cfg = UnitCfgs[name]!!
+                    return cfg.types
+                }
+
+                fun describeParam(cfg: UnitCfg): List<String> = cfg.types
 
                 fun unitTypes(u: PocketUnit): List<String> = u.types
                 """,
