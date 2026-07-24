@@ -30,6 +30,17 @@ object KtArgumentReorderer {
         fileTranspiler: KtFileTranspiler,
     ): List<KtExpression?> = reorderArgumentsInternal(call, fileTranspiler, preservePlaceholders = true)
 
+    /**
+     * Reorders an explicit argument list against known [paramNames] — the call-free variant
+     * for shapes with no [KtCallExpression] (a super-type call entry `: Super(...)`, whose
+     * source-order emission silently misbound named/partial arguments; KTOX-ISSUES #14).
+     * Omitted slots stay as null placeholders.
+     */
+    fun reorderValueArguments(
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>,
+        paramNames: List<String?>,
+    ): List<KtExpression?> = reorderAgainstParams(args, paramNames, preservePlaceholders = true)
+
     private fun reorderArgumentsInternal(
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
@@ -75,6 +86,16 @@ object KtArgumentReorderer {
         // Resolve the function/constructor to get parameter names.
         val paramNames = KtSymbolResolver.resolveParameterNames(call, fileTranspiler)
 
+        if (paramNames.isEmpty()) return filteredArgs.map { it.getArgumentExpression() }
+
+        return reorderAgainstParams(filteredArgs, paramNames, preservePlaceholders)
+    }
+
+    private fun reorderAgainstParams(
+        filteredArgs: List<org.jetbrains.kotlin.psi.ValueArgument>,
+        paramNames: List<String?>,
+        preservePlaceholders: Boolean,
+    ): List<KtExpression?> {
         if (paramNames.isEmpty()) return filteredArgs.map { it.getArgumentExpression() }
 
         val rearranged = Array<KtExpression?>(paramNames.size) { null }

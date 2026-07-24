@@ -526,4 +526,84 @@ class TranspilerMapFunctionsTest {
         )
         assertContains(lua, """ktox_minus(m, "alice")""")
     }
+    // -------------------------------------------------------------------------
+    // Keyed mutators on map (KTOX-ISSUES #54)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `remove on MutableMap-typed parameter emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            fun test(m: MutableMap<String, Int>) {
+                m.remove("alice")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_removeKey(m, "alice")""")
+        assertFalse(lua.contains("""ktox_remove(m,"""), "map remove must NOT use the value-scan helper")
+    }
+
+    @Test
+    fun `remove on mutableMapOf-initialized local emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            fun test() {
+                val m = mutableMapOf("a" to 1)
+                m.remove("a")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_removeKey(m, "a")""")
+    }
+
+    @Test
+    fun `remove on MutableList keeps the value-scan helper`() {
+        val lua = transpileSource(
+            """
+            fun test(xs: MutableList<String>) {
+                xs.remove("alice")
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, """ktox_remove(xs, "alice")""")
+    }
+    @Test
+    fun `remove on mutableMapOf-initialized class property emits keyed ktox_removeKey`() {
+        val lua = transpileSource(
+            """
+            class Timers {
+                private val timers = mutableMapOf<String, Int>()
+
+                fun kill(name: String) {
+                    timers.remove(name)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_removeKey(")
+        assertFalse(lua.contains("ktox_remove(self"), "map remove must NOT use the value-scan helper")
+    }
+    @Test
+    fun `add on a map-value list via indexed access routes to ktox_add`() {
+        // KTOX-ISSUES #55 tail: the map VALUE type (last type argument) is the indexed-access
+        // element type, so remappings[k]!!.add(x) must classify as a collection add.
+        val lua = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Shop {
+                private val remappings = mutableMapOf<String, MutableList<String>>()
+
+                fun remap(k: String, v: String) {
+                    remappings[k]!!.add(v)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_add(")
+        // `]:add(` = a raw method CALL on the indexed value (Vec's own `function Vec:add` declaration is fine).
+        assertFalse(lua.contains("]:add("), "indexed map-value add must not emit a raw method call:\n$lua")
+    }
 }

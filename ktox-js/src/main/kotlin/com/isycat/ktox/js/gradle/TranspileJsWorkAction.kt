@@ -1,6 +1,5 @@
 package com.isycat.ktox.js.gradle
 
-import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
@@ -59,48 +58,73 @@ abstract class TranspileJsWorkAction : WorkAction<TranspileJsWorkParameters> {
         ) { parsedFiles, filesToProcess ->
             if (filesToProcess.isEmpty()) return@run
 
-            val allKtFiles = parsedFiles.keys.toList()
             val allParsedList = parsedFiles.values.toList()
-            val transpiler = KotlinToJsTranspiler(p.classpath.files, useV8 = v8, envConfig = envConfig, failOnUnsupported = p.failOnUnsupported.get())
-            transpiler.use {
-                // Build the symbol index from ALL source files so that cross-file
-                // import paths in the transpiled output remain correct even when only
-                // a subset of files is being re-transpiled incrementally.
-                // Merge the library symbol index so that library imports resolve to the
-                // correct path even when the file name differs from the FQN default.
-                val projectSymbolIndex = transpiler.buildSymbolIndex(allKtFiles, sourceDirs, rootPkg)
+            // The language transpiler never parses (it operates on the runner's PSI) — a
+            // stateless environment + classpath loader, pooled per configuration (#44).
+            val transpilerKey =
+                "js|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(p.classpath.files)}|" +
+                    "$v8|${p.failOnUnsupported.get()}|$envConfig"
+            val transpiler =
+                com.isycat.ktox.core.KtoxWarmPool.acquire(transpilerKey, emptyList()) {
+                    // Stable jar copies: a pooled transpiler must never pin a dependency
+                    // project's build/libs jar (its clean would fail on Windows).
+                    KotlinToJsTranspiler(
+                        com.isycat.ktox.core.KtoxWarmPool.stableClasspath(p.classpath.files),
+                        useV8 = v8,
+                        envConfig = envConfig,
+                        failOnUnsupported = p.failOnUnsupported.get(),
+                    )
+                }
+            try {
+                // Build the symbol index from ALL source files (the runner's PSI — the
+                // File-based overload would re-parse the whole module into THIS parser) so
+                // cross-file import paths stay correct even when only a subset of files is
+                // being re-transpiled incrementally. Merge the library symbol index so that
+                // library imports resolve to the correct path even when the file name
+                // differs from the FQN default.
+                val projectSymbolIndex =
+                    transpiler.buildSymbolIndexFromParsed(
+                        parsedFiles.entries.map { (f, ktf) -> f to ktf },
+                        sourceDirs,
+                        rootPkg,
+                    )
                 val librarySymbolIndex = KtoxLibrarySources.readLibrarySymbolIndex(
                     LanguageType(p.languageId.get()),
                     p.classpath.files,
                 )
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
-                filesToProcess.forEach { ktFile ->
-                    try {
-                        val parsedKtFile = parsedFiles[ktFile] ?: return@forEach
-                        val relativePath = KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
-                        val result =
-                            transpiler.transpileWithMapping(
-                                parsedKtFile,
-                                skipPackages,
-                                rootPkg,
-                                symbolIndex,
-                                allParsedList,
-                            )
-                        val jsRelative = relativePath.removeSuffix(".kt") + ".js"
-                        val outFile = File(outDir, jsRelative)
-                        if (result.content.isNotBlank()) {
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeText(result.content)
-                        } else if (outFile.exists()) {
-                            // The source now emits nothing - its previous output is stale.
-                            outFile.delete()
-                        }
-                    } catch (e: KtoxUnsupportedException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
+                // Two-phase batch: serial K1 prime + lowering, PARALLEL emission — see
+                // [KotlinToJsTranspiler.transpileBatchWithMapping]. (Failure handling lives
+                // in the batch: a failing file fails the build with the file named.)
+                val batchInputs =
+                    filesToProcess.mapNotNull { ktFile ->
+                        val parsedKtFile = parsedFiles[ktFile] ?: return@mapNotNull null
+                        parsedKtFile to KtoxTranspileTask.resolveRelativePath(ktFile, sourceDirs, rootPkg)
+                    }
+                val results =
+                    transpiler.transpileBatchWithMapping(
+                        files = batchInputs,
+                        skipImportPackages = skipPackages,
+                        rootNamespace = rootPkg,
+                        symbolIndex = symbolIndex,
+                        allParsedFiles = allParsedList,
+                    )
+                results.forEach { (relativePath, result) ->
+                    val jsRelative = relativePath.removeSuffix(".kt") + ".js"
+                    val outFile = File(outDir, jsRelative)
+                    if (result.content.isNotBlank()) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeText(result.content)
+                    } else if (outFile.exists()) {
+                        // The source now emits nothing - its previous output is stale.
+                        outFile.delete()
                     }
                 }
+                if (com.isycat.ktox.core.KtoxTiming.enabled) {
+                    com.isycat.ktox.core.KtoxTiming.dumpCounters("js")
+                }
+            } finally {
+                com.isycat.ktox.core.KtoxWarmPool.release(transpiler)
             }
         }
     }

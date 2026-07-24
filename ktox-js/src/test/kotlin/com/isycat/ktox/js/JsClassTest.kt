@@ -54,6 +54,39 @@ class JsClassTest {
     }
 
     @Test
+    fun `custom exception class extends the JS Error, and typed catches match it`() {
+        // Kotlin stdlib exception bases have no JS runtime class — `extends Exception`
+        // threw "Exception is not defined" AT SCRIPT LOAD, killing the whole file
+        // (pocket2 shared/errors.js). Both faces map to the platform Error: the class
+        // header and the multi-catch instanceof discrimination.
+        val js = transpileSource(
+            """
+            open class PocketError(override val message: String) : Exception(message)
+            class PlayerError(message: String, val playerId: Int) : PocketError(message)
+
+            fun guard(block: () -> Unit): String {
+                try {
+                    block()
+                } catch (e: PlayerError) {
+                    return e.message
+                } catch (e: Exception) {
+                    return "other"
+                }
+                return "ok"
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "class PocketError extends Error", message = "stdlib base must map to Error:\n$js")
+        assertContains(js, "class PlayerError extends PocketError", message = "custom base stays itself:\n$js")
+        assertContains(js, "__e instanceof PlayerError", message = "typed clause keeps the custom class:\n$js")
+        assertContains(js, "__e instanceof Error", message = "Exception clause must match via Error:\n$js")
+        assertFalse(
+            js.contains("extends Exception") || js.contains("instanceof Exception"),
+            "Exception has no JS runtime class:\n$js",
+        )
+    }
+
+    @Test
     fun `class with inheritance`() {
         val js = transpileSource(
             """
@@ -101,7 +134,11 @@ class JsClassTest {
         val js = transpileSource(
             """
             enum class Color {
-                RED, GREEN, BLUE
+                RED, GREEN, BLUE;
+
+                companion object {
+                    fun first(): Color = Color.RED
+                }
             }
             """.trimIndent(),
         )
@@ -112,6 +149,10 @@ class JsClassTest {
                 RED: "RED",
                 GREEN: "GREEN",
                 BLUE: "BLUE",
+                values: function() { return [Color.RED, Color.GREEN, Color.BLUE]; },
+                first() {
+                    return Color.RED;
+                },
             });
             """.trimIndent(),
         )

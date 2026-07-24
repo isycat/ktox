@@ -43,7 +43,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             return innerWriter.toString().trim()
         }
 
-        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+        val subject = transpileSubject(e, context)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return
@@ -106,7 +106,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
     ) {
         val expressionTranspiler = context.expressionTranspiler
         val writer = context.writer
-        val subject = e.subjectExpression?.let { expressionTranspiler.asExpression(it, context) }
+        val subject = transpileSubject(e, context)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return
@@ -164,6 +164,21 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             }
             transpileEntry(entry)
         }
+        // A when-EXPRESSION with no else: Kotlin proves exhaustiveness at COMPILE time, but
+        // untyped runtime callers can pass out-of-vocabulary values — Kotlin's runtime answer
+        // is NoWhenBranchMatchedException, so falling through must be LOUD, never nil (#150).
+        if (e.entries.none { !hasConditions(it) }) {
+            writer.dedent()
+            writer.line("else")
+            writer.indent()
+            writer.line(
+                if (subject != null) {
+                    "error(\"NoWhenBranchMatched: \" .. tostring($subject))"
+                } else {
+                    "error(\"NoWhenBranchMatched\")"
+                },
+            )
+        }
         writer.endBlock()
     }
 
@@ -184,14 +199,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
 
             is KtWhenConditionIsPattern -> {
                 val target = subject ?: "it"
-                val typeName = cond.typeReference?.text ?: "?"
-                val luaType = KOTLIN_TYPE_TO_LUA_TYPE[typeName]
+                // The SAME check `is` expressions emit — the old path stubbed non-primitive
+                // targets as a silent always-true comment, so the FIRST is-branch always won
+                // regardless of the subject's actual type (#132).
                 val check =
-                    if (luaType != null) {
-                        "type($target) == \"$luaType\""
-                    } else {
-                        "true --[[ is $typeName ]]"
-                    }
+                    (expressionTranspiler as LuaExpressionTranspiler)
+                        .luaIsCheck(target, cond.typeReference?.text ?: "?")
                 if (cond.isNegated) "not ($check)" else check
             }
 

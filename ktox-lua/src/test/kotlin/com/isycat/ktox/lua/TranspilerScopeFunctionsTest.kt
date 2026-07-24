@@ -327,7 +327,7 @@ class TranspilerScopeFunctionsTest {
             """
             function test(box)
                 ktox_safe_call(box, function(self)
-                    value = 42
+                    self.value = 42
                 end)
             end
             """.trimIndent(),

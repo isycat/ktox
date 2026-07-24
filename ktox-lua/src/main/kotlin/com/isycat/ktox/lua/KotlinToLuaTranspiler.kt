@@ -166,6 +166,55 @@ class KotlinToLuaTranspiler(
         }
 
     /**
+     * Batch transpile with a SERIAL lowering phase and a PARALLEL emission phase.
+     *
+     * Constructing a [LuaFileTranspiler] runs the PSI lowering, which MUTATES trees and
+     * resolves ACROSS files — that never runs concurrently. Before it, every parsed
+     * declaration's K1 analysis is primed so the binding trace is READ-ONLY afterwards.
+     * Emission then only reads (pristine-lowered trees, the primed trace, concurrent
+     * classpath caches), so files emit independently on [parallelism] workers, each with
+     * the transpiler classloader and the run's symbol index pinned.
+     *
+     * `-Dktox.parallel=false` (or [parallelism] <= 1) keeps everything on the calling
+     * thread; `-Dktox.parallel=N` forces a worker count.
+     *
+     * @param files (pre-parsed file, kotlin-relative path) pairs to transpile.
+     * @return (kotlin-relative path, result) in the same order as [files].
+     */
+    fun transpileBatchWithMapping(
+        files: List<Pair<KtFile, String>>,
+        skipRequirePackages: Set<String> = LuaFileTranspiler.DEFAULT_SKIP_REQUIRE_PACKAGES,
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+        allParsedFiles: Collection<KtFile>,
+        emitLuaLsAnnotations: Boolean = true,
+        parallelism: Int = defaultTranspileParallelism(),
+    ): List<Pair<String, TranspileResult>> =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val allParsedList = allParsedFiles.toList()
+            com.isycat.ktox.core.KtoxBatch.transpileBatch(
+                files = files,
+                allParsedFiles = allParsedList,
+                classpathClassLoader = classpathClassLoader,
+                parallelism = parallelism,
+                construct = { ktFile, relativePath ->
+                    LuaFileTranspiler(
+                        ktFile,
+                        skipRequirePackages,
+                        rootNamespace,
+                        symbolIndex,
+                        relativePath,
+                        allParsedList,
+                        emitLuaLsAnnotations = emitLuaLsAnnotations,
+                        failOnUnsupported = failOnUnsupported,
+                        luaVersion = luaVersion,
+                    )
+                },
+                emit = { fileTranspiler -> fileTranspiler.transpileWithMapping() },
+            )
+        }
+
+    /**
      * Scan all [sourceFiles] for imports of kotlin.math, kotlin.random, kotlin.uuid,
      * or kotlin.time and return the set of ktox_ Lua library names that are needed
      * (e.g. `"ktox_math"`, `"ktox_random"`).
@@ -198,6 +247,12 @@ class KotlinToLuaTranspiler(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create<File>(
                 "ORIGINAL_FILE",
             )
+
+        /** See [com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT]. */
+        const val SMALL_BATCH_SERIAL_LIMIT: Int = com.isycat.ktox.core.KtoxBatch.SMALL_BATCH_SERIAL_LIMIT
+
+        /** See [com.isycat.ktox.core.KtoxBatch.defaultTranspileParallelism]. */
+        fun defaultTranspileParallelism(): Int = com.isycat.ktox.core.KtoxBatch.defaultTranspileParallelism()
 
         /**
          * Like [KotlinToLuaTranspiler.detectStdlibLibs] but callable without a transpiler

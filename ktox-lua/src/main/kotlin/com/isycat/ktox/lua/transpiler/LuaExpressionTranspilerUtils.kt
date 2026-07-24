@@ -1,11 +1,18 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
+import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.isListConstructor
+import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.resolvesToListType
+import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -68,6 +75,116 @@ fun ktoxCall(
     args: String,
 ): String = if (args.isEmpty()) "ktox_$name($receiver)" else "ktox_$name($receiver, $args)"
 
+/**
+ * When [receiverExpr] is a `<map>.entries` property read, returns the map expression — consumers
+ * that iterate (k, v) directly (destructuring for-loops, the mapXXX k,v-callback helpers) must
+ * receive the MAP itself: feeding them the ktox_entries record ARRAY iterates indices/records
+ * instead of keys/values, silently corrupting both loop variables.
+ */
+fun entriesReceiverBase(receiverExpr: KtExpression?): KtExpression? =
+    (receiverExpr as? KtDotQualifiedExpression)
+        ?.takeIf { (it.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() == "entries" }
+        ?.receiverExpression
+
+/**
+ * Whether a DESTRUCTURED collection-op lambda on [receiverExpr] takes the MAP (k, v)-callback
+ * route. A receiver that POSITIVELY resolves to a List (e.g. `List<Pair<K, V>>`) destructures
+ * its RECORD elements positionally instead — pairs() over its array part would bind k to
+ * ARRAY INDICES and v to the record itself (pocket2 KTOX-ISSUES #91). Unresolvable receivers
+ * keep the historic map default: chain intermediates (a map-routed `filter` result) resolve
+ * to nothing statically but ARE map-represented at runtime.
+ */
+fun destructuredLambdaRoutesToMap(receiverExpr: KtExpression?): Boolean =
+    entriesReceiverBase(receiverExpr) != null ||
+        receiverExpr?.resolvesToMapType() == true ||
+        receiverExpr?.resolvesToListType() != true
+
+/**
+ * Whether [receiverExpr] is a chain intermediate that stays MAP-represented at runtime: a
+ * map-routed destructured `filter` (`ktox_mapFilter` — the only map→map member of
+ * MAP_ENTRY_ROUTING). Kotlin types its result as a collection of `Map.Entry`, so a following
+ * NON-destructured entry op (`.map { it.key }`) must not iterate it as a record array — the
+ * emitter wraps it in `ktox_entries(...)` first (pocket2 KTOX-ISSUES #91: the unwrapped
+ * `ktox_map` over the hash-part map returned {} and every move list came back empty).
+ */
+fun emitsMapShapedIntermediate(receiverExpr: KtExpression?): Boolean {
+    val dot = receiverExpr as? KtDotQualifiedExpression ?: return false
+    val call = dot.selectorExpression as? KtCallExpression ?: return false
+    val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+    if (name != "filter") return false
+    if (!call.hasDestructuringLambdaArg) return false
+    return destructuredLambdaRoutesToMap(dot.receiverExpression)
+}
+
+/**
+ * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
+ * must not append duplicates, but the plain array-backed `ktox_add` would — and `remove` on a
+ * Map-typed receiver to the KEYED helper (`ktox_removeKey`): the array-backed `ktox_remove`
+ * scans `#t` for an equal VALUE, which on a hash-part map is a silent no-op (pocket2
+ * KTOX-ISSUES #54 — `MutableMap.remove(key)` never removed anything). All other names (and
+ * unresolvable receivers, which keep list behaviour) pass through unchanged.
+ */
+fun setAwareHelperName(
+    funcName: String,
+    receiver: org.jetbrains.kotlin.psi.KtExpression?,
+): String =
+    when {
+        funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
+        funcName == "remove" && receiver?.resolvesToMapType() == true -> "removeKey"
+        else -> funcName
+    }
+
+/**
+ * The NEAREST enclosing try-body block this element sits in — crossing no function/lambda
+ * boundary — or null. In Lua the try body runs inside a pcall CLOSURE, so `return`s lexically
+ * inside it need the wrap/re-raise protocol (KTOX-ISSUES #17).
+ */
+fun org.jetbrains.kotlin.com.intellij.psi.PsiElement.nearestPcallTryBlock(): KtBlockExpression? {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (current != null) {
+        when {
+            current is KtNamedFunction || current is KtLambdaExpression -> return null
+            current is KtBlockExpression && (current.parent as? KtTryExpression)?.tryBlock === current ->
+                return current
+        }
+        current = current.parent
+    }
+    return null
+}
+
+/**
+ * Whether any `return` lexically inside [KtTryExpression.tryBlock] (crossing no function/lambda
+ * boundary) will execute inside this try's pcall closure — i.e. the emission needs the
+ * return-propagation epilogue.
+ */
+fun KtTryExpression.bodyPropagatesReturn(): Boolean {
+    val block = tryBlock
+    return org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+        .findChildrenOfType(block, KtReturnExpression::class.java)
+        .any { ret ->
+            var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = ret.parent
+            while (cur != null && cur !== block) {
+                if (cur is KtNamedFunction || cur is KtLambdaExpression) return@any false
+                cur = cur.parent
+            }
+            cur === block
+        }
+}
+
+/** A clean lua identifier: letters/digits/underscore, not starting with a digit. */
+fun String.isCleanLuaIdentifierName(): Boolean =
+    isNotEmpty() && (first().isLetter() || first() == '_') && all { it.isLetterOrDigit() || it == '_' }
+
+/**
+ * Renders `owner.member`, bracket-quoting member names that are not clean lua identifiers —
+ * a backtick Kotlin name like `` `5` `` emitted `Object.5`, a lua syntax error
+ * (KTOX-ISSUES #13).
+ */
+fun luaMemberRef(
+    owner: String,
+    member: String,
+): String = if (member.isCleanLuaIdentifierName()) "$owner.$member" else "$owner[\"$member\"]"
+
 /** True when [name] should be routed through a `ktox_<name>` helper. */
 fun isKtoxLibFunction(name: String): Boolean =
     name in KotlinMetadata.SCOPE_FUNCTIONS ||
@@ -80,11 +197,68 @@ fun LuaExpressionTranspiler.transpileIfExpression(
     e: KtIfExpression,
     context: TranspilerContext,
 ): String {
-    // Inline ternary – best effort
     val cond = transpileExpression(e.condition, context)
-    val then = singleExpression(e.then, context)
-    val els = singleExpression(e.`else`, context)
-    return "($cond and $then or $els)"
+    // The `cond and a or b` ternary is only SOUND when `a` can never evaluate to nil/false —
+    // otherwise `b` runs instead of (or in addition to, for multi-statement IIFE branches) `a`.
+    // pocket2 #80: a forEach-tail if/else emitted as and/or ran BOTH board-seeding branches.
+    if (e.then.isAlwaysTruthyResult()) {
+        val then = singleExpression(e.then, context)
+        val els = singleExpression(e.`else`, context)
+        return "($cond and $then or $els)"
+    }
+    // General form: a closure with the STATEMENT if inside; each branch returns its value,
+    // so exactly one branch executes and nil/false results survive.
+    val writer = getTranspilerWriter()
+    val outerIndent = writer.indentOf(writer.currentIndent)
+    writer.indent()
+    val ifIndent = writer.indentOf(writer.currentIndent)
+    writer.indent()
+    val thenBody =
+        e.then?.let { ifExpressionBranchBody(it, context) }
+            ?: "${writer.indentOf(writer.currentIndent)}return nil"
+    val elseBody = e.`else`?.let { ifExpressionBranchBody(it, context) }
+    writer.dedent()
+    writer.dedent()
+    return buildString {
+        append("(function()\n")
+        append(ifIndent).append("if ").append(cond).append(" then\n")
+        append(thenBody).append('\n')
+        if (elseBody != null) {
+            append(ifIndent).append("else\n")
+            append(elseBody).append('\n')
+        }
+        append(ifIndent).append("end\n")
+        append(outerIndent).append("end)()")
+    }
+}
+
+/**
+ * Renders one branch of an expression-position if for the closure form: a block transpiles
+ * with implicit-return semantics (only the tail value is returned); a bare expression IS the
+ * branch's return value.
+ */
+private fun LuaExpressionTranspiler.ifExpressionBranchBody(
+    branch: KtExpression,
+    context: TranspilerContext,
+): String {
+    if (branch is KtBlockExpression) return transpileBody(branch, context)
+    val writer = getTranspilerWriter()
+    return "${writer.indentOf(writer.currentIndent)}return ${asExpression(branch, context)}"
+}
+
+/**
+ * True when [this] branch's RESULT can never be nil/false at runtime — the compact and/or
+ * ternary is sound only then. Conservative whitelist: truthy literals, string templates,
+ * and list/map constructions (tables are always truthy). Everything else takes the closure.
+ */
+private fun KtExpression?.isAlwaysTruthyResult(): Boolean {
+    val e = if (this is KtBlockExpression && statements.size == 1) statements[0] else this
+    return when (e) {
+        is KtConstantExpression -> e.text != "null" && e.text != "false"
+        is KtStringTemplateExpression -> true
+        is KtCallExpression -> e.isListConstructor || e.isMapConstructor
+        else -> false
+    }
 }
 
 fun LuaExpressionTranspiler.singleExpression(
@@ -126,19 +300,52 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     val name =
                         (step.calleeExpression as? KtNameReferenceExpression)
                             ?.getReferencedName() ?: transpileExpression(step.calleeExpression, context)
-                    val args = transpileArgs(step, context)
                     // For the first step the receiver is the chain root, whose type we can resolve, so
                     // an ambiguous mutator on a user class / unknown type stays a method call. Deeper
                     // steps act on a prior result we can't type, so keep the collection-helper default.
                     val routeToHelper = if (i == 0) routesToCollectionHelper(chain.root, name) else true
+                    // Map (k, v) routing only for map-shaped receivers; a first-step receiver that
+                    // POSITIVELY resolves to a List unpacks its records positionally instead (#91).
+                    // Deeper steps keep the historic map default (their type is unresolvable). The
+                    // stamp must land BEFORE transpileArgs emits the lambda.
+                    val entryRouted =
+                        LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]?.takeIf {
+                            step.hasDestructuringLambdaArg &&
+                                (i > 0 || destructuredLambdaRoutesToMap(chain.root))
+                        }
+                    // Only the first step can be list-routed (deeper steps default to map);
+                    // its receiver is the chain root. A map-represented root needs its entry
+                    // records materialized, and the lambda unpacks NAMED records then.
+                    val rootIsMapShaped = i == 0 && emitsMapShapedIntermediate(chain.root)
+                    if (entryRouted == null && LuaExpressionTranspiler.MAP_ENTRY_ROUTING.containsKey(name)) {
+                        val stamp =
+                            if (rootIsMapShaped) {
+                                LuaExpressionTranspiler.ENTRY_RECORD_DESTRUCTURED_LAMBDA
+                            } else {
+                                LuaExpressionTranspiler.LIST_DESTRUCTURED_LAMBDA
+                            }
+                        step.destructuringLambdaArg?.putUserData(stamp, true)
+                    }
+                    val args = transpileArgs(step, context)
                     if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
-                        val effectiveName =
-                            LuaExpressionTranspiler.MAP_ENTRY_ROUTING[name]
-                                ?.takeIf { step.hasDestructuringLambdaArg }
-                                ?: name
-                        "($prev ~= nil) and ${ktoxCall(effectiveName, prev, args)} or nil"
+                        val effectiveName = entryRouted ?: name
+                        val effectivePrev =
+                            if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
+                        "($prev ~= nil) and ${ktoxCall(effectiveName, effectivePrev, args)} or nil"
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
+                    } else if (step.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                        // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the prior temp
+                        // IS the function — a `:invoke()` method call is a nil method at runtime.
+                        "($prev ~= nil) and $prev($args) or nil"
+                    } else if (step.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true ||
+                        (step.parent as? KtExpression)?.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true
+                    ) {
+                        // A FREE-face read (#86/#151) lowered to `Name()` — the stamp lives on the
+                        // QUALIFIED node (the step's parent), and the temp is the ARGUMENT, not a
+                        // method receiver: the colon form is a nil method at runtime (#169).
+                        val callArgs = if (args.isEmpty()) prev else "$prev, $args"
+                        "($prev ~= nil) and $name($callArgs) or nil"
                     } else {
                         "($prev ~= nil) and $prev:$name($args) or nil"
                     }
@@ -158,3 +365,10 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
     onFinalVar(finalVar)
     writer.endBlock()
 }
+
+/**
+ * A Kotlin parameter named `self` collides with Lua's implicit method receiver inside
+ * `:new()` (the emitted instance local) and method bodies — emitted locals mangle to
+ * `self_` (#106). Field names are untouched (`self.self = self_` stays a `self` field).
+ */
+internal fun luaSafeLocalName(name: String): String = if (name == "self") "self_" else name

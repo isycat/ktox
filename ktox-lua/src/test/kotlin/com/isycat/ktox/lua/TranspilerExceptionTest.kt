@@ -1,6 +1,5 @@
 package com.isycat.ktox.lua
 
-import com.isycat.ktox.lua.KotlinToLuaTranspiler
 import org.junit.After
 import org.junit.Before
 import java.io.File
@@ -32,7 +31,9 @@ class TranspilerExceptionTest {
     }
 
     @Test
-    fun `throw transpiles to Lua error() call`() {
+    fun `throw of a stdlib exception lowers to a typed error value`() {
+        // There is no lua RuntimeException class to `:new` — the old emission crashed at the
+        // throw site. Stdlib exceptions carry their type + supertype chain for catch matching.
         val lua = transpileSource(
             """
             fun test() {
@@ -43,7 +44,7 @@ class TranspilerExceptionTest {
         assertContains(
             lua, """
             function test()
-                error(RuntimeException:new("oops"))
+                error(ktox_exception("RuntimeException", "oops", {Exception = true, Throwable = true}))
             end
             """.trimIndent().trim()
         )
@@ -65,11 +66,11 @@ class TranspilerExceptionTest {
         assertContains(
             lua, """
             function test()
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     println("try body")
                 end)
                 if not __ok then
-                    local e = __err
+                    local e = ktox_exception_wrap(__r)
                     println("catch body")
                 end
             end
@@ -96,11 +97,11 @@ class TranspilerExceptionTest {
         assertContains(
             lua, """
             function test()
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     println("try")
                 end)
                 if not __ok then
-                    local e = __err
+                    local e = ktox_exception_wrap(__r)
                     println("catch")
                 end
                 println("finally")
@@ -125,12 +126,12 @@ class TranspilerExceptionTest {
         assertContains(
             lua, """
             function test()
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     println("try")
                 end)
                 println("finally")
                 if not __ok then
-                    error(__err, 0)
+                    error(__r, 0)
                 end
             end
             """.trimIndent().trim()
@@ -138,7 +139,8 @@ class TranspilerExceptionTest {
     }
 
     @Test
-    fun `multiple catch clauses emit type comments and each handler in order`() {
+    fun `multiple catch clauses type-match and run first-match-only`() {
+        // KTOX-ISSUES #15: the old emission ran BOTH handler bodies in the single error path.
         val lua = transpileSource(
             """
             fun test() {
@@ -155,19 +157,21 @@ class TranspilerExceptionTest {
         assertContains(
             lua, """
             function test()
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     println("try")
                 end)
                 if not __ok then
-                    -- catch (IllegalArgumentException)
-                    local e = __err
-                    println("illegal")
-                    -- catch (Exception)
-                    local e = __err
-                    println("general")
+                    if ktox_exception_matches(__r, "IllegalArgumentException") then
+                        local e = ktox_exception_wrap(__r)
+                        println("illegal")
+                    else
+                        local e = ktox_exception_wrap(__r)
+                        println("general")
+                    end
                 end
             end
             """.trimIndent().trim()
         )
+        assertFalse(lua.contains("-- catch ("), "the old run-all-handlers emission must be gone")
     }
 }

@@ -156,6 +156,12 @@ object KtoxPluginSupport {
                     cl = cl.parent
                 }
             }.distinct()
+                // The plugin classloader chain may carry a DIFFERENT kotlin-compiler-embeddable
+                // (e.g. a scripting-host dependency of a sibling plugin). ktox is compiled against
+                // the pinned KCE below; a foreign copy loading first breaks binary compatibility
+                // in the K1 analysis APIs (JvmTarget↛TargetPlatformVersion casts). Drop every
+                // other copy — the pinned one is added FIRST so it always wins classloading.
+                .filterNot { it.name.startsWith("kotlin-compiler-embeddable") }
 
         // Resolve KCE via a detached configuration (not attached to any compile/
         // runtime config) so the JARs are downloaded and cached without ever
@@ -167,8 +173,8 @@ object KtoxPluginSupport {
 
         // Both collections are lazy — Gradle resolves them only when the worker
         // classpath is first consumed (at task execution, not at configuration time).
-        task.workerClasspath.from(pluginClasspathFiles)
         task.workerClasspath.from(kceConfig)
+        task.workerClasspath.from(pluginClasspathFiles)
     }
 
     /**
@@ -195,9 +201,11 @@ object KtoxPluginSupport {
         if (sourceSets != null) {
             val mainSourceSet = sourceSets.findByName("main")
             if (mainSourceSet != null) {
-                val kotlinSrcDirs =
-                    (mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet)?.srcDirs
-                task.sourceDirectories.from(kotlinSrcDirs ?: mainSourceSet.allSource.srcDirs)
+                val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+                // Generated-sources convention: src/generated/kotlin compiles + transpiles
+                // like any other source dir (registered unconditionally; absent dir is inert).
+                kotlinSourceSet?.srcDir(project.layout.projectDirectory.dir("src/generated/kotlin"))
+                task.sourceDirectories.from(kotlinSourceSet?.srcDirs ?: mainSourceSet.allSource.srcDirs)
                 if (includeClassesOutput) {
                     task.classpath.from(mainSourceSet.output.classesDirs)
                 }

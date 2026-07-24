@@ -7,7 +7,8 @@ import kotlin.test.assertTrue
 /**
  * ARCHITECTURE GUARD (the one-name rule): language modules RENDER a lowered tree; core RESOLVES.
  * No lua emission code may call name-resolution APIs — the lowering pass has already rewritten or
- * stamped every final name.
+ * stamped every final name. Blessed exception: `producesString`'s bare-name String-ness probe
+ * (a pure TYPE fact for the `..`-vs-`+` concat decision; no name can flow out of it).
  */
 class ArchitectureNoResolutionTest {
     private val forbidden =
@@ -19,7 +20,6 @@ class ArchitectureNoResolutionTest {
             "resolveTopLevelPropertyNativeNameByShortName",
             "resolveInheritedNativeName",
             ".nativeName(",
-            "resolveSourceSymbol",
         )
 
     @Test

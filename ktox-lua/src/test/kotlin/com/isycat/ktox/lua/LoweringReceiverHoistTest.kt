@@ -64,6 +64,8 @@ class LoweringReceiverHoistTest {
                 lua.contains("__ktox_recv1:SetHp(__ktox_recv1:GetHp() + 1)"),
             "statement ++ must hoist the complex receiver:\n$lua",
         )
-        assertEquals(2, lua.split("Registry.Find()").size - 1, "each receiver evaluates ONCE:\n$lua")
+        // Count CALLS only — the bodied @NativeName member also (correctly) emits its
+        // definition line `function Registry.Find()`, which must not count as an evaluation.
+        assertEquals(2, lua.split("= Registry.Find()").size - 1, "each receiver evaluates ONCE:\n$lua")
     }
 }

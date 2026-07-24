@@ -66,10 +66,10 @@ interface KtClassOrObjectTranspiler {
      * Transpile a class-or-object declaration.  Called by the default [transpile] after
      * suppression and `@NativeName` checks.
      *
-     * **Standalone implementations must override this method.**  The default is a no-op,
-     * so forgetting to override it will silently produce no output.  [KtClassTranspiler]
-     * and [KtObjectTranspiler] do not use this method — they override [transpile] directly
-     * and delegate to their own element-specific dispatch.
+     * **Standalone implementations must override this method.**  The default THROWS: a silent
+     * no-op here shipped declarations that produced no output at all, with no error anywhere.
+     * [KtClassTranspiler] and [KtObjectTranspiler] do not use this method — they override
+     * [transpile] directly and delegate to their own element-specific dispatch.
      *
      * [name] is the already-resolved target-language name (honoring `@NativeName`).
      */
@@ -77,7 +77,11 @@ interface KtClassOrObjectTranspiler {
         element: KtClassOrObject,
         name: String,
         context: TranspilerContext,
-    ) {}
+    ): Unit =
+        throw UnsupportedOperationException(
+            "${this::class.qualifiedName} handles ${element.name} but overrides neither " +
+                "transpile() nor transpileClassOrObject() — the declaration would silently emit nothing",
+        )
 
     /**
      * Traverse and transpile all eligible body declarations of [element] using the registry.
@@ -200,6 +204,22 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
     ) {
         if (element.replaceReferencesWithLiteral() != null) return
         if (element.isDefinitionSuppressed()) return
+        // Bindings (`external fun`, `externalSource()` bodies) never emit — an unannotated
+        // extern used to emit an empty stub that clobbered the real global (KTOX-ISSUES #42).
+        // An explicit TranspileBehavior.NORMAL is the user's request to emit anyway.
+        if (element.isExternalBinding() && !element.hasExplicitNormalBehavior()) return
+        // Dynamic targets have ONE slot per name and scope: two bodied overloads silently
+        // overwrite each other at load time — reject loudly (KTOX-ISSUES #9). Languages with
+        // real overloading (C++) opt out via supportsOverloadedDefinitions.
+        if (!supportsOverloadedDefinitions() && element.hasBody()) {
+            element.findEmittedNameCollision(element.declaredNativeName() ?: element.name ?: "")?.let { other ->
+                throw KtoxUnsupportedException.forCollidingOverloads(
+                    element,
+                    element.declaredNativeName() ?: element.name ?: "?",
+                    other,
+                )
+            }
+        }
         // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so
         // consult the overridden supertype declaration (following source-defined intermediate bases) so it
         // still emits the engine name (OnSpellStart).
@@ -210,6 +230,13 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
                 ?: "unknown"
         transpileNamedFunction(element, name, context)
     }
+
+    /**
+     * Whether the target language supports multiple definitions sharing one name in one scope
+     * (real overloading). `false` for dynamic targets (Lua/JS — one slot per name, silent
+     * overwrite); C++ overrides to `true`.
+     */
+    fun supportsOverloadedDefinitions(): Boolean = false
 
     /**
      * Transpile a named function to the target language.

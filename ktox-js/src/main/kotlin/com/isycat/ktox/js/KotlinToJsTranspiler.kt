@@ -91,6 +91,39 @@ class KotlinToJsTranspiler(
                 .transpileWithMapping()
         }
 
+    /**
+     * Batch transpile with a SERIAL lowering phase and a PARALLEL emission phase —
+     * the JS face of [com.isycat.ktox.core.KtoxBatch.transpileBatch] (same structure as
+     * [com.isycat.ktox.lua.KotlinToLuaTranspiler.transpileBatchWithMapping]): K1 prime,
+     * serial construction (lowering mutates PSI), then read-only emission on N workers.
+     * The panorama V8 transpile ran fully serial before this — the module's whole-batch
+     * wall clock is the point.
+     *
+     * @param files (pre-parsed file, kotlin-relative path) pairs to transpile.
+     * @return (kotlin-relative path, result) in the same order as [files].
+     */
+    fun transpileBatchWithMapping(
+        files: List<Pair<KtFile, String>>,
+        skipImportPackages: Set<String> = emptySet(),
+        rootNamespace: String = "",
+        symbolIndex: Map<String, String> = emptyMap(),
+        allParsedFiles: Collection<KtFile>,
+        parallelism: Int = com.isycat.ktox.core.KtoxBatch.defaultTranspileParallelism(),
+    ): List<Pair<String, TranspileResult>> =
+        withTranspilerClassLoader(classpathClassLoader) {
+            val allParsedList = allParsedFiles.toList()
+            com.isycat.ktox.core.KtoxBatch.transpileBatch(
+                files = files,
+                allParsedFiles = allParsedList,
+                classpathClassLoader = classpathClassLoader,
+                parallelism = parallelism,
+                construct = { ktFile, _ ->
+                    makeFileTranspiler(ktFile, skipImportPackages, rootNamespace, symbolIndex, allParsedList)
+                },
+                emit = { fileTranspiler -> fileTranspiler.transpileWithMapping() },
+            )
+        }
+
     private fun makeFileTranspiler(
         file: KtFile,
         skipImportPackages: Set<String>,

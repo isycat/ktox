@@ -136,3 +136,123 @@ function ktoxGraftClass(clazz, panel) {
         p = Object.getPrototypeOf(p);
     }
 }
+
+// ─── Kotlin range constructors ─────────────────────────────────────────────────────────────
+// The JS backend lowers `a..b`, `a until b` / `a..<b`, and `a downTo b` to these calls, so they
+// must be defined wherever emitted code runs — this lib is included first in every layout.
+// Ranges materialise as plain arrays: every consumer the transpiler emits (for-of, .includes,
+// .forEach) operates on arrays, matching the Lua backend's table-based ranges.
+
+function ktox_rangeTo(from, to) {
+    var r = [];
+    for (var i = from; i <= to; i++) r.push(i);
+    return r;
+}
+
+function ktox_rangeUntil(from, to) {
+    var r = [];
+    for (var i = from; i < to; i++) r.push(i);
+    return r;
+}
+
+function ktox_rangeDownTo(from, to) {
+    var r = [];
+    for (var i = from; i >= to; i--) r.push(i);
+    return r;
+}
+
+// ─── Singleton @PanoramaView object proxy ──────────────────────────────────────────────────
+// A `@PanoramaView object` emits a hidden impl class `<Name>__cls` (the full class pipeline —
+// bootstrap grafts onto the panel, `this` IS the panel in every method) plus
+// `const <Name> = ktoxViewObjectProxy(...)`: the object global is this lazy forwarding proxy.
+// The panel binds on first touch — a method call or property access resolves `defaultId` via
+// FindChildTraverse from the context root (one panel per JS context: the singleton contract),
+// an inline `onload="<Name>.bootstrap('<id>')"` binds a placed view eagerly, and Kotlin's
+// `bindTo(panel)` (emitted as `.bootstrap(panel)`) binds an out-of-context panel explicitly —
+// e.g. a script context whose context root does not CONTAIN the panel it borrows.
+function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
+    var proxy = {
+        __ktoxPanelCache: null,
+        __ktoxPanelId: defaultId,
+        bootstrap: function(panelOrId) {
+            var panel = panelOrId;
+            if (typeof panelOrId === "string") {
+                var ctx = $.GetContextPanel();
+                panel = ctx != null ? ctx.FindChildTraverse(panelOrId) : null;
+            }
+            if (panel == null) return null;
+            if (proxy.__ktoxPanelCache !== panel) {
+                proxy.__ktoxPanelCache = panel;
+                cls.bootstrap(panel);
+            }
+            return panel;
+        },
+        __resolvePanel: function() {
+            if (proxy.__ktoxPanelCache == null) {
+                var root = $.GetContextPanel();
+                var found = root != null ? root.FindChildTraverse(proxy.__ktoxPanelId) : null;
+                if (found != null) {
+                    proxy.bootstrap(found);
+                } else {
+                    // Loud, not a silent no-op: a member touch on an unbound view object means the
+                    // call does NOTHING — say so once per touch so the misuse is findable in the log.
+                    $.Msg("[ktox] view object '" + proxy.__ktoxPanelId + "' touched but no panel with that id exists in this context — place the view in this document or bindTo(panel) first");
+                }
+            }
+            return proxy.__ktoxPanelCache;
+        },
+    };
+    methodNames.forEach(function(m) {
+        proxy[m] = function() {
+            var p = proxy.__resolvePanel();
+            return p == null ? undefined : p[m].apply(p, arguments);
+        };
+    });
+    propNames.forEach(function(pr) {
+        Object.defineProperty(proxy, pr, {
+            get: function() {
+                var p = proxy.__resolvePanel();
+                return p == null ? undefined : p[pr];
+            },
+            set: function(v) {
+                var p = proxy.__resolvePanel();
+                if (p != null) p[pr] = v;
+            },
+        });
+    });
+    return proxy;
+}
+
+// ─── Wire-boolean normalization ────────────────────────────────────────────────────────────
+// The engine mangles booleans on their way into Panorama: 0|1 NUMBERS (custom-event
+// payloads) or "0"/"1" STRINGS (KV/nettable paths). `wireBool(x)` (dota-panorama-types)
+// lowers here. Loose equality collapses every wire-false form — null, undefined, false,
+// 0, "0" (== 0 loosely) and "" — plain !! would wrongly pass "0".
+// Kotlin removeFirst/removeLast -- LOUD on an empty list; the OrNull variants answer null.
+function ktox_removeFirst(t) {
+    if (t.length === 0) throw new Error("ktox_removeFirst: list is empty");
+    return t.shift();
+}
+function ktox_removeFirstOrNull(t) {
+    return t.length === 0 ? null : t.shift();
+}
+function ktox_removeLast(t) {
+    if (t.length === 0) throw new Error("ktox_removeLast: list is empty");
+    return t.pop();
+}
+function ktox_removeLastOrNull(t) {
+    return t.length === 0 ? null : t.pop();
+}
+
+// Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
+function ktox_getValue(m, key) {
+    var v = m.get(key);
+    if (v === undefined && !m.has(key)) {
+        throw new Error("ktox_getValue: key '" + key + "' is missing from the map");
+    }
+    return v;
+}
+
+function ktox_wireBool(v) {
+    return !(v == null || v == false || v == 0 || v == "");
+}

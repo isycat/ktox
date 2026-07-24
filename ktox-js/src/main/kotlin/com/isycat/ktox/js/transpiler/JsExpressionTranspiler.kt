@@ -1,6 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.KtArgumentReorderer
@@ -21,6 +22,7 @@ import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.resolveLocalVariableType
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
@@ -44,7 +46,9 @@ import org.jetbrains.kotlin.psi.KtContinueExpression
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDoWhileExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry
+import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
@@ -118,6 +122,61 @@ class JsExpressionTranspiler(
 
     override fun getTranspilerWriter(): BaseTranspilerWriter = writer
 
+    /**
+     * Scoped JS name for extension call [name] on [receiverExpr] when the name is visible on
+     * SEVERAL receiver types (pocket2 KTOX-ISSUES #16) — picked by the receiver's inferred base
+     * type. Returns null (→ normal method dispatch) when the inferred type matches no candidate,
+     * or when the type can't be inferred but the name also exists as a source class MEMBER.
+     * Throws loudly when the name is extension-only and the receiver can't be typed — silently
+     * picking a candidate (or degrading to method dispatch) would be wrong output.
+     */
+    private fun resolveAmbiguousExtensionName(
+        name: String,
+        candidates: List<Pair<String, String>>,
+        receiverExpr: KtExpression,
+        site: KtElement,
+    ): String? {
+        val base = inferredReceiverBaseType(receiverExpr)
+        if (base != null) {
+            return candidates.filter { it.first == base }.map { it.second }.distinct().singleOrNull()
+        }
+        val isAlsoSourceMember =
+            fileTranspiler.resolveSymbols(name).any { decl ->
+                decl is org.jetbrains.kotlin.psi.KtCallableDeclaration &&
+                    decl.receiverTypeReference == null &&
+                    decl.parent?.parent is KtClassOrObject
+            }
+        if (isAlsoSourceMember) return null
+        throw KtoxUnsupportedException.forAmbiguousExtension(site, name, candidates.map { "${it.first}.$name" })
+    }
+
+    /**
+     * The receiver's base type name (generics/nullability/package stripped) when statically
+     * knowable: a typed local/param/member, a string/number/boolean literal, or `this`.
+     */
+    private fun inferredReceiverBaseType(receiverExpr: KtExpression): String? {
+        val raw =
+            when (receiverExpr) {
+                is KtNameReferenceExpression ->
+                    receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                is KtStringTemplateExpression -> "String"
+                is KtThisExpression -> ownerClass?.name
+                is KtConstantExpression -> {
+                    val text = receiverExpr.text
+                    when {
+                        text == "true" || text == "false" -> "Boolean"
+                        text.endsWith("f") || text.endsWith("F") -> "Float"
+                        text.contains('.') -> "Double"
+                        text.endsWith("L") -> "Long"
+                        text.toLongOrNull() != null -> "Int"
+                        else -> null
+                    }
+                }
+                else -> null
+            } ?: return null
+        return raw.substringBefore('<').substringBefore('?').trim().substringAfterLast('.')
+    }
+
     override fun getReplaceReferencesMap(): Map<String, String> = fileTranspiler.replaceReferencesMap
 
     override fun getSourceFile(): KtFile = fileTranspiler.file
@@ -150,6 +209,17 @@ class JsExpressionTranspiler(
     }
 
     /**
+     * A bare `name = rhs` member-property assignment (init blocks and other class-body contexts)
+     * must write the instance field: `this.name = rhs`. The core default is unqualified, which in
+     * JS silently writes a GLOBAL and leaves the field untouched.
+     */
+    override fun transpileMemberPropertyAssignment(
+        nativePropName: String,
+        rhs: String,
+        context: TranspilerContext,
+    ): String = "this.$nativePropName = $rhs"
+
+    /**
      * `@ReplaceReferencesWithLiteral` substitutes a reference with a literal **string** value
      * (e.g. an event-key constant). In JS that must be emitted as a quoted string
      * literal, not a bare identifier — `Subscribe("wd_state", …)`, not `Subscribe(wd_state, …)`.
@@ -177,21 +247,75 @@ class JsExpressionTranspiler(
     ): Boolean {
         val owner = getOwnerClass() ?: return false
         if (owner is KtObjectDeclaration && owner.isCompanion()) return false
-        // Confirm `name` is a val/var property of the owner: either declared in the body, OR a
-        // `val`/`var` primary-constructor parameter (which is equally a member property — referencing it
-        // from a method must be `this.name`, not a bare identifier that would be a ReferenceError).
-        val isBodyProperty =
-            owner.body
-                ?.declarations
-                ?.filterIsInstance<KtProperty>()
-                ?.any { !it.isLocal && it.name == name } == true
-        val isConstructorProperty =
-            (owner as? KtClass)
-                ?.primaryConstructor
-                ?.valueParameters
-                ?.any { it.hasValOrVar() && it.name == name } == true
-        if (!isBodyProperty && !isConstructorProperty) return false
+        // In CONSTRUCTOR scope (super-call args, ctor-param defaults, property initializers,
+        // init blocks) a primary-constructor PARAMETER binding shadows any same-named member —
+        // including an inherited one — and must render bare (`super(name)`, not
+        // `super(this.name)`, which is invalid before super() even runs).
+        if (ctorParamShadows(expression, owner, name)) return false
+        // Confirm `name` is a val/var property of the owner OR of a SOURCE base class in its
+        // superclass chain: either declared in a body, or a `val`/`var` primary-constructor
+        // parameter (equally a member property). An INHERITED property still lives on `this` —
+        // a bare identifier is a ReferenceError at runtime (KTOX-ISSUES #70, the js mirror of
+        // the lua subclass-read bug).
+        var cls: KtClassOrObject? = owner
+        val seen = mutableSetOf<KtClassOrObject>()
+        var found = false
+        while (cls != null && seen.add(cls)) {
+            val isBodyProperty =
+                cls.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.any { !it.isLocal && it.name == name } == true
+            val isConstructorProperty =
+                (cls as? KtClass)
+                    ?.primaryConstructor
+                    ?.valueParameters
+                    ?.any { it.hasValOrVar() && it.name == name } == true
+            if (isBodyProperty || isConstructorProperty) {
+                found = true
+                break
+            }
+            cls =
+                (cls as? KtClass)
+                    ?.superTypeListEntries
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.typeReference
+                    ?.text
+                    ?.substringBefore("(")
+                    ?.let { resolveSourceSymbol(it) as? KtClassOrObject }
+        }
+        if (!found) return false
         return !isShadowedByCloserLocal(expression, name)
+    }
+
+    /**
+     * Whether [expression] sits in [owner]'s constructor scope — inside the super-type list,
+     * an init block, the primary constructor itself (parameter defaults), or a body property's
+     * INITIALIZER — where a primary-constructor parameter named [name] is the binding in scope.
+     * Method and accessor bodies see members, not ctor params, so the walk stops there.
+     */
+    private fun ctorParamShadows(
+        expression: KtNameReferenceExpression,
+        owner: KtClassOrObject,
+        name: String,
+    ): Boolean {
+        val hasParam =
+            (owner as? KtClass)?.primaryConstructor?.valueParameters?.any { it.name == name } == true
+        if (!hasParam) return false
+        var current: PsiElement? = expression.parent
+        while (current != null && current !== owner) {
+            when (current) {
+                is org.jetbrains.kotlin.psi.KtSuperTypeList -> return true
+                is org.jetbrains.kotlin.psi.KtAnonymousInitializer -> return true
+                is org.jetbrains.kotlin.psi.KtPrimaryConstructor -> return true
+                is org.jetbrains.kotlin.psi.KtPropertyAccessor -> return false
+                is KtProperty -> if (!current.isLocal && current.parent === owner.body) return true
+                is org.jetbrains.kotlin.psi.KtNamedFunction -> return false
+            }
+            current = current.parent
+        }
+        return false
     }
 
     /**
@@ -268,6 +392,21 @@ class JsExpressionTranspiler(
         if (element is KtBlockExpression) {
             transpileBlock(element, context)
             return
+        }
+
+        // A bare `run { … }` STATEMENT is just a scoped block: `{ … }` (let/const stay scoped).
+        // The old emission called a nonexistent `run` global — a ReferenceError at runtime
+        // (KTOX-ISSUES #50).
+        if (element is KtCallExpression && element.isScopeFunctionCall("run") &&
+            element.valueArguments.size == element.lambdaArguments.size
+        ) {
+            val lambda = element.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambda != null) {
+                writer.beginBlock("")
+                lambda.bodyExpression?.let { transpileBlock(it, context) }
+                writer.endBlock()
+                return
+            }
         }
 
         when (element) {
@@ -399,7 +538,9 @@ class JsExpressionTranspiler(
         if (init != null) {
             writer.line("$keyword $name = ${asExpression(init, context)};")
         } else {
-            writer.line("$keyword $name;")
+            // A deferred `val x: T` (assigned later in each branch) has no JS `const` form —
+            // `const x;` is a SyntaxError (const requires an initializer). KTOX-ISSUES #24.
+            writer.line("let $name;")
         }
     }
 
@@ -572,7 +713,16 @@ class JsExpressionTranspiler(
                 var first = true
                 for (clause in expression.catchClauses) {
                     val paramName = clause.catchParameter?.name ?: "e"
-                    val typeName = clause.catchParameter?.typeReference?.text ?: "Error"
+                    // Kotlin stdlib exception types have no JS runtime class — they match the
+                    // platform Error (custom classes extend it, JsClassTranspiler).
+                    val rawType =
+                        clause.catchParameter
+                            ?.typeReference
+                            ?.text
+                            ?.substringBefore('<')
+                            ?.trimEnd('?')
+                            ?.trim() ?: "Error"
+                    val typeName = if (rawType in KOTLIN_EXCEPTION_TYPES) "Error" else rawType
                     val keyword = if (first) "if" else "else if"
                     writer.beginBlock("$keyword (__e instanceof $typeName)")
                     writer.line("const $paramName = __e;")
@@ -628,6 +778,17 @@ class JsExpressionTranspiler(
         val thisRef = receiverAlias ?: "this"
         return "(..._args) => $thisRef.$name(..._args)"
     }
+
+    /**
+     * Detached `Owner.method` loses `this` when the callback fires (Subscribe invokes it
+     * bare, so `this.member` inside the method reads undefined) — call through the owner.
+     */
+    override fun transpileObjectMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        ownerName: String,
+        name: String,
+        context: TranspilerContext,
+    ): String = "(..._args) => $ownerName.$name(..._args)"
 
     override fun transpileExplicitReceiverCallableReference(
         e: KtCallableReferenceExpression,
@@ -720,7 +881,11 @@ class JsExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String = receiverAlias ?: "this"
+    ): String =
+        // `x.apply { }` rebinds `this` to the IIFE's `self` binding (#104). The js
+        // receiver-`run`/`with` emissions do not bind a receiver at all (pre-existing
+        // gap) — `this` keeps its enclosing meaning there.
+        if (e.rebindingScopeCall()?.first == "apply") "self" else (receiverAlias ?: "this")
 
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,
@@ -794,8 +959,17 @@ class JsExpressionTranspiler(
         e: KtBinaryExpressionWithTypeRHS,
         context: TranspilerContext,
     ): String {
-        // JS has no static casts; just emit the expression.
-        return asExpression(e.left, context)
+        val left = asExpression(e.left, context)
+        // CORE classified the cast: `as?` has RUNTIME semantics (null on mismatch,
+        // KTOX-ISSUES #10) — a primitive kind renders a typeof guard, a source class an
+        // instanceof guard. Erased targets (and every plain `as`) keep the type-only cast.
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
+            return "((__v) => typeof __v === \"$kind\" ? __v : null)($left)"
+        }
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
+            return "((__v) => __v instanceof $cls ? __v : null)($left)"
+        }
+        return left
     }
 
     override fun transpileAnnotated(
@@ -813,9 +987,47 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val expr = asExpression(e.leftHandSide, context)
-        val type = e.typeReference?.text ?: "Object"
         val neg = if (e.isNegated) "!" else ""
-        return "$neg($expr instanceof $type)"
+        return "$neg${jsIsCheck(expr, e.typeReference?.text ?: "Object")}"
+    }
+
+    /**
+     * The JS runtime check proving `operand is <rawType>` — ONE implementation for both `is`
+     * expressions and `when` is-branches. Primitives and VALUE CLASSES (which erase to their
+     * underlying value) discriminate by typeof — `instanceof Int` / `instanceof Item`
+     * reference classes with no runtime representation (#132 sealed unions).
+     */
+    fun jsIsCheck(operand: String, rawType: String): String {
+        val type = rawType.substringBefore('<').trimEnd('?').trim()
+        val typeofName = KOTLIN_TYPE_TO_JS_TYPEOF[type] ?: valueClassUnderlyingJsTypeof(type)
+        if (typeofName != null) return "(typeof $operand === \"$typeofName\")"
+        if (type == "List" || type == "MutableList" || type == "Array") {
+            return "Array.isArray($operand)"
+        }
+        return "($operand instanceof $type)"
+    }
+
+    /**
+     * The JS typeof of a SOURCE value class's single underlying property, or null when
+     * [typeName] is not a resolvable source value class (#132 sealed unions).
+     */
+    private fun valueClassUnderlyingJsTypeof(typeName: String): String? {
+        val cls =
+            fileTranspiler
+                .resolveSymbols(typeName)
+                .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                .firstOrNull() ?: return null
+        if (!cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) return null
+        val underlying =
+            cls.primaryConstructor
+                ?.valueParameters
+                ?.singleOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim() ?: return null
+        return KOTLIN_TYPE_TO_JS_TYPEOF[underlying]
     }
 
     override fun transpileCollectionLiteral(
@@ -997,8 +1209,27 @@ class JsExpressionTranspiler(
                 return "$jsName($array, $args)"
             }
         }
+        // Kotlin Map read `m[k]`: the runtime container is a real JS `Map` — bracket access is
+        // a PROPERTY read (silently undefined), so the Map API must be emitted instead. Stores
+        // (`m[k] = v`) are rewritten by transpileIndexedAssignment.
+        if (receiverIsMapOrSet(e.arrayExpression)) {
+            val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            return "$array.get($args)"
+        }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
+    }
+
+    override fun transpileIndexedAssignment(
+        lhs: KtArrayAccessExpression,
+        rhs: KtExpression,
+        context: TranspilerContext,
+    ): String? {
+        // A bracket write on a real JS `Map` is a property write — the entry is silently lost.
+        if (!receiverIsMapOrSet(lhs.arrayExpression)) return null
+        val receiver = asExpression(lhs.arrayExpression, context)
+        val key = lhs.indexExpressions.joinToString(", ") { asExpression(it, context) }
+        return "$receiver.set($key, ${asExpression(rhs, context)})"
     }
 
     override fun transpileDotFallback(
@@ -1010,11 +1241,27 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                // If this is a same-file extension function, emit as free call: funcName(receiver, args)
+                // kotlin.random.Random -> Math.random forms (import-gated) - parity with
+                // ktox-lua's ktox_random. Arrow-IIFE where a parameter is used twice so
+                // side-effecting arguments evaluate exactly once (#110's lesson).
+                if (fileTranspiler.usesKotlinRandom &&
+                    (e.receiverExpression as? KtNameReferenceExpression)?.getReferencedName() == "Random"
+                ) {
+                    transpileKotlinRandomCall(funcName, selector, context)?.let { return it }
+                }
+                // If this is a visible extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val jsName = fileTranspiler.extensionFunctions[funcName] ?: funcName
                     val args = buildCallArgList(selector, context)
                     return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+                }
+                // Same name visible on several receiver types → pick by the receiver's inferred
+                // type (KTOX-ISSUES #16).
+                fileTranspiler.ambiguousExtensionFunctions[funcName]?.let { candidates ->
+                    resolveAmbiguousExtensionName(funcName, candidates, e.receiverExpression, selector)?.let { jsName ->
+                        val args = buildCallArgList(selector, context)
+                        return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+                    }
                 }
                 transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }
@@ -1031,10 +1278,33 @@ class JsExpressionTranspiler(
     }
 
     /**
-     * Kotlin scope functions that [transpileDotCall] inlines (there is no JS method to call) and which a
-     * safe call must therefore also inline rather than emit as `receiver.fn(...)`.
+     * `Random.<fn>(...)` (kotlin.random.Random.Default) as a plain Math.random expression,
+     * or null when the member has no JS mapping (falls through to the normal dot call and
+     * fails loudly downstream). Seeded `Random(seed)` instances are not supported in JS.
      */
-    private val jsInlinedScopeFunctions = setOf("let", "also", "run", "apply", "takeIf", "takeUnless")
+    private fun transpileKotlinRandomCall(
+        funcName: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String? {
+        val args = call.valueArguments.mapNotNull { it.getArgumentExpression()?.let { a -> asExpression(a, context) } }
+        return when (funcName) {
+            "nextInt" ->
+                when (args.size) {
+                    0 -> "(Math.floor(Math.random() * 4294967296) - 2147483648)"
+                    1 -> "Math.floor(Math.random() * (${args[0]}))"
+                    else -> "((from, until) => from + Math.floor(Math.random() * (until - from)))(${args[0]}, ${args[1]})"
+                }
+            "nextDouble", "nextFloat" ->
+                when (args.size) {
+                    0 -> "Math.random()"
+                    1 -> "(Math.random() * (${args[0]}))"
+                    else -> "((from, until) => from + Math.random() * (until - from))(${args[0]}, ${args[1]})"
+                }
+            "nextBoolean" -> "(Math.random() < 0.5)"
+            else -> null
+        }
+    }
 
     override fun transpileSafeDotFallback(
         e: KtSafeQualifiedExpression,
@@ -1045,24 +1315,30 @@ class JsExpressionTranspiler(
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                // Scope functions (let/also/run/apply/takeIf/takeUnless) have no JS method form — they must
-                // be INLINED (see the `when (funcName)` in transpileDotCall), even behind a safe call.
-                // `x?.let { … }` → `(x != null ? ((it) => …)(x) : null)`, NOT `x.let(...)` (TypeError on a
-                // value-class / primitive receiver, which is a bare number/string in JS).
-                if (jsInlinedScopeFunctions.any { selector.isScopeFunctionCall(it) }) {
-                    val inlined =
-                        transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
-                    "($receiver != null ? $inlined : null)"
-                } else {
-                    // The FINAL callee name, already resolved by CORE and passed in.
-                    val nativeName = funcName
-                    val args = buildCallArgList(selector, context)
-                    val callExpr = if (args.isEmpty()) "$nativeName()" else "$nativeName($args)"
-                    if (fileTranspiler.useOptionalChaining) {
-                        "$receiver?.$callExpr"
-                    } else {
-                        "($receiver != null ? $receiver.$callExpr : null)"
+                // ONE selector-rendering path (#140): the selector of a safe call renders exactly
+                // as it renders anywhere else — [transpileDotCall], which already covers stdlib
+                // lowerings, scope-function inlining, and plain (core-renamed) member calls —
+                // wrapped in the null guard. Keeping a SECOND raw path here meant safe-called
+                // stdlib kept its Kotlin name (`units?.forEachIndexed` was a TypeError, with the
+                // Kotlin (index, element) param order), while lua/cpp rendered the same construct
+                // correctly through their single paths.
+                val innerWriter = writer.createInnerWriter().also { it.indent() }
+                val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                val innerCtx = context.makeInner(innerWriter, innerExpr)
+                val rendered =
+                    innerExpr.transpileDotCall(receiver, funcName, selector, innerCtx, e.receiverExpression)
+                val statements = "$innerWriter"
+                when {
+                    statements.isNotBlank() -> {
+                        // A statement-form lowering (add/remove/clear/…): the guard must cover
+                        // the statements too — render as a guarded IIFE.
+                        val indent = writer.indentOf(writer.currentIndent)
+                        val tail = if (rendered.isEmpty()) "" else "$indent    return $rendered;\n"
+                        "($receiver != null ? (() => {\n$statements$tail$indent})() : null)"
                     }
+                    fileTranspiler.useOptionalChaining && rendered.startsWith("$receiver.") ->
+                        "$receiver?.${rendered.removePrefix("$receiver.")}"
+                    else -> "($receiver != null ? $rendered : null)"
                 }
             }
 
@@ -1105,14 +1381,15 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
+        val member = "${access.name}()"
         return if (qualified is KtSafeQualifiedExpression) {
             if (fileTranspiler.useOptionalChaining) {
-                "$receiver?.${access.name}()"
+                "$receiver?.$member"
             } else {
-                "($receiver != null ? $receiver.${access.name}() : null)"
+                "($receiver != null ? $receiver.$member : null)"
             }
         } else {
-            "$receiver.${access.name}()"
+            "$receiver.$member"
         }
     }
 
@@ -1126,6 +1403,17 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
     ): String {
+        // kotlin.math receiver EXTENSIONS (import-gated, parity with ktox-lua's
+        // extFnMappings): x.pow(y) -> Math.pow(x, y), x.roundToInt() -> Math.round(x).
+        if (fileTranspiler.usesKotlinMath) {
+            when (funcName) {
+                "pow" ->
+                    call.valueArguments.firstOrNull()?.getArgumentExpression()?.let { exp ->
+                        return "Math.pow($receiver, ${asExpression(exp, context)})"
+                    }
+                "roundToInt", "roundToLong" -> if (call.valueArguments.isEmpty()) return "Math.round($receiver)"
+            }
+        }
         // Individual-argument transpile for lowerings that place args in distinct slots. NEVER
         // split the joined `args` string on commas - an argument containing a call with its own
         // commas (e.g. `parseInt(x, 10)` from a nested .toInt()) shatters into fragments.
@@ -1159,11 +1447,12 @@ class JsExpressionTranspiler(
         fun lambdaStr(
             paramOverride: String? = null,
             implicitReturn: Boolean = false,
+            jsParamsOverride: String? = null,
         ): String {
             if (trailingLambda == null) return ""
             val params = trailingLambda.valueParameters
             val jsParams =
-                when {
+                jsParamsOverride ?: when {
                     params.isNotEmpty() -> params.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
                     paramOverride != null -> paramOverride
                     trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
@@ -1200,25 +1489,62 @@ class JsExpressionTranspiler(
             implicitReturn: Boolean = true,
         ): String = if (trailingLambda != null) lambdaStr(paramOverride, implicitReturn) else args
 
+        // JS param list for the *Indexed family. Kotlin's lambda is `(index, element)`, but a JS
+        // Array callback (forEach/map) passes `(element, index)` — so the emitted arrow lists the
+        // element name FIRST and the index name SECOND, binding each Kotlin param to the JS slot
+        // that actually carries its value.
+        fun indexedJsParams(): String {
+            val params = trailingLambda?.valueParameters ?: emptyList()
+            val indexName = params.getOrNull(0)?.let { jsParamName(it.name, 0) } ?: "__i"
+            val elementName = params.getOrNull(1)?.let { jsParamName(it.name, 1) } ?: "__e"
+            return "$elementName, $indexName"
+        }
+
         // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
         // classified this call as NOT stdlib-eligible (a user symbol claims the name).
         fun plainDotCall(): String {
             // The FINAL callee name, already resolved by CORE and passed in (null only when this
             // emitter is reached without core resolution — then funcName IS the final name).
             val nativeName = funcName
-            // A non-stdlib method may take a trailing lambda as its final argument
-            // (e.g. `GameEvents.subscribe(name) { event -> … }`). Append it; dropping it
-            // would silently strip the callback.
+            // Render EVERY parenthesized argument IN PLACE — a lambda literal in the middle of
+            // the list must survive (KTOX-ISSUES #41: `regularArgs` filtered ALL lambdas out and
+            // only the trailing one was re-appended, so mid-list callbacks silently vanished and
+            // every later argument misbound). A trailing-syntax lambda block still comes last.
+            // CRUCIAL: PSI `valueArguments` CONCATENATES the parenthesized list with the
+            // trailing-syntax lambda arguments (KtLambdaArgument IS-A KtValueArgument), so the
+            // trailing block must be excluded here or it renders TWICE — in place AND re-appended
+            // below (pocket2 KTOX-ISSUES #52: `p.SetPanelEvent("x") { … }` emitted
+            // `SetPanelEvent("x", fn, fn)` and the engine rejected the arity).
+            val positional =
+                call.valueArguments
+                    .filterNot { it is KtLambdaArgument }
+                    .joinToString(", ") { arg ->
+                        val argExpr = arg.getArgumentExpression()
+                        if (argExpr is KtLambdaExpression) {
+                            transpileLambda(argExpr, context)
+                        } else {
+                            argExpr?.let { asExpression(it, context) } ?: "undefined"
+                        }
+                    }
             val callArgs =
-                if (trailingLambda != null) {
+                if (call.lambdaArguments.isNotEmpty()) {
                     val lambda = lambdaStr(implicitReturn = true)
-                    if (args.isEmpty()) lambda else "$args, $lambda"
+                    if (positional.isEmpty()) lambda else "$positional, $lambda"
                 } else {
-                    args
+                    positional
                 }
             return if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
+
+        // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
+        // missing Array methods (`set.filter` is undefined — a TypeError) or read missing
+        // properties (`set.length` is undefined, so a length comparison is ALWAYS-false).
+        // Kotlin's chain ops on a Set return a List anyway, so those lowerings iterate an
+        // Array snapshot. Set-native lowerings (forEach/add/remove/clear/contains and the
+        // spread- or Array.from-based ones) keep the raw receiver.
+        val listReceiver =
+            if (receiverExpr?.resolvesToSetType() == true) "Array.from($receiver)" else receiver
 
         return when (funcName) {
             // Scope functions
@@ -1259,80 +1585,145 @@ class JsExpressionTranspiler(
                 "$receiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
+            "forEachIndexed" -> {
+                // Set.forEach passes (value, value, set) — the index slot carries the VALUE —
+                // so the *Indexed family always iterates the Array snapshot.
+                "$listReceiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+            }
+
+            "onEachIndexed" -> {
+                // forEach + return the receiver, so the chain continues (Kotlin onEachIndexed).
+                "((__arr) => { __arr.forEach(${lambdaStr(
+                    implicitReturn = false,
+                    jsParamsOverride = indexedJsParams(),
+                )}); return __arr; })($listReceiver)"
+            }
+
             "map" -> {
-                "$receiver.map(${funcExpr("it")})"
+                "$listReceiver.map(${funcExpr("it")})"
+            }
+
+            "mapIndexed" -> {
+                "$listReceiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+            }
+
+            "withIndex" -> {
+                // IndexedValue entries as `[index, value]` arrays so `(i, x)` destructuring keeps
+                // working, with `.index`/`.value` attached so property reads resolve — mirroring the
+                // `entries` lowering for Map.Entry.
+                "Array.from($receiver, function (v, i) { const e = [i, v]; e.index = i; e.value = v; return e; })"
             }
 
             "filter" -> {
-                "$receiver.filter(${funcExpr("it")})"
+                "$listReceiver.filter(${funcExpr("it")})"
+            }
+
+            "filterIndexed" -> {
+                "$listReceiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+            }
+
+            "subList" -> {
+                "$receiver.slice($args)"
             }
 
             "filterNotNull" -> {
-                "$receiver.filter((it) => it != null)"
+                "$listReceiver.filter((it) => it != null)"
             }
 
             "mapNotNull" -> {
-                "$receiver.map(${funcExpr("it")}).filter((it) => it != null)"
+                "$listReceiver.map(${funcExpr("it")}).filter((it) => it != null)"
             }
 
             "any" -> {
                 when {
-                    trailingLambda != null -> "$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    hasFuncArg -> "$receiver.some($args)"
-                    else -> "$receiver.length > 0"
+                    trailingLambda != null -> "$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "$listReceiver.some($args)"
+                    else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
                 }
             }
 
             "all" -> {
-                "$receiver.every(${funcExpr("it")})"
+                "$listReceiver.every(${funcExpr("it")})"
             }
 
             "none" -> {
                 when {
-                    trailingLambda != null -> "!$receiver.some(${lambdaStr("it", implicitReturn = true)})"
-                    hasFuncArg -> "!$receiver.some($args)"
-                    else -> "$receiver.length === 0"
+                    trailingLambda != null -> "!$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
+                    hasFuncArg -> "!$listReceiver.some($args)"
+                    else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
                 }
             }
 
             "count" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.filter(${funcExpr("it")}).length"
+                    "$listReceiver.filter(${funcExpr("it")}).length"
                 } else {
-                    "$receiver.length"
+                    if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
                 }
             }
 
+            // Emptiness on a Map/Set must read `.size` — `.length` is undefined there, so the
+            // comparison would be ALWAYS-false (a silent wrong, not even a TypeError).
             "isEmpty" -> {
-                "$receiver.length === 0"
+                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
             }
 
             "isNotEmpty" -> {
-                "$receiver.length > 0"
+                if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
             }
 
             "first" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.find(${funcExpr("it")})"
+                    "$listReceiver.find(${funcExpr("it")})"
                 } else {
-                    "$receiver[0]"
+                    "$listReceiver[0]"
                 }
             }
 
             "last" -> {
                 if (trailingLambda != null || hasFuncArg) {
-                    "$receiver.findLast(${funcExpr("it")})"
+                    "$listReceiver.findLast(${funcExpr("it")})"
                 } else {
-                    "$receiver[$receiver.length - 1]"
+                    "((__a) => __a[__a.length - 1])($listReceiver)"
                 }
             }
 
             "find" -> {
-                "$receiver.find(${funcExpr("it")})"
+                "$listReceiver.find(${funcExpr("it")})"
             }
 
             "findLast" -> {
-                "$receiver.findLast(${funcExpr("it")})"
+                "$listReceiver.findLast(${funcExpr("it")})"
+            }
+
+            "indexOfFirst" -> {
+                "$listReceiver.findIndex(${funcExpr("it")})"
+            }
+
+            "indexOfLast" -> {
+                "$listReceiver.findLastIndex(${funcExpr("it")})"
+            }
+
+            // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
+            // arrow-IIFE so the receiver expression is evaluated exactly once.
+            "firstOrNull" -> {
+                if (trailingLambda != null || hasFuncArg) {
+                    "((__r) => __r === undefined ? null : __r)($listReceiver.find(${funcExpr("it")}))"
+                } else {
+                    "((__a) => __a.length > 0 ? __a[0] : null)($listReceiver)"
+                }
+            }
+
+            "lastOrNull" -> {
+                if (trailingLambda != null || hasFuncArg) {
+                    "((__r) => __r === undefined ? null : __r)($listReceiver.findLast(${funcExpr("it")}))"
+                } else {
+                    "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($listReceiver)"
+                }
+            }
+
+            "getOrNull" -> {
+                "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
             }
 
             "sorted" -> {
@@ -1359,6 +1750,19 @@ class JsExpressionTranspiler(
                     "return __ka < __kb ? -1 : __ka > __kb ? 1 : 0; })"
             }
 
+            "minByOrNull" -> {
+                // Repeated selector evaluation is fine for the UI-scale lists this serves.
+                "((__arr, __sel) => __arr.length === 0 ? null : " +
+                    "__arr.reduce((__a, __b) => (__sel(__b) < __sel(__a) ? __b : __a)))" +
+                    "($listReceiver, ${funcExpr("it")})"
+            }
+
+            "maxByOrNull" -> {
+                "((__arr, __sel) => __arr.length === 0 ? null : " +
+                    "__arr.reduce((__a, __b) => (__sel(__b) > __sel(__a) ? __b : __a)))" +
+                    "($listReceiver, ${funcExpr("it")})"
+            }
+
             "sortedByDescending" -> {
                 val key = funcExpr("it")
                 "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
@@ -1371,7 +1775,7 @@ class JsExpressionTranspiler(
 
             "joinToString" -> {
                 val sep = if (args.isNotEmpty()) args else "\", \""
-                "$receiver.join($sep)"
+                "$listReceiver.join($sep)"
             }
 
             // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence.
@@ -1407,8 +1811,17 @@ class JsExpressionTranspiler(
                 "$receiver.indexOf($args)"
             }
 
+            // In-place mutators are container-shape-sensitive: a JS Set/Map is a real Set/Map
+            // (not an Array), so the Array lowerings are TypeErrors or silent no-ops on them
+            // (`set.push` undefined, `map.remove-by-splice` never fires, `map.length = 0`
+            // leaves every entry — pocket2 KTOX-ISSUES #54). Resolution is conservative:
+            // an unresolvable receiver keeps the Array lowering.
             "add" -> {
-                writer.line("$receiver.push($args);")
+                if (receiverExpr?.resolvesToSetType() == true) {
+                    writer.line("$receiver.add($args);")
+                } else {
+                    writer.line("$receiver.push($args);")
+                }
                 ""
             }
 
@@ -1417,19 +1830,46 @@ class JsExpressionTranspiler(
                 ""
             }
 
+            "removeFirst" -> "ktox_removeFirst($receiver)"
+            "removeFirstOrNull" -> "ktox_removeFirstOrNull($receiver)"
+            "removeLast" -> "ktox_removeLast($receiver)"
+            "removeLastOrNull" -> "ktox_removeLastOrNull($receiver)"
+
+            // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153);
+            // an operator-invoke class (untagged) keeps its method dispatch.
+            "invoke" -> {
+                if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                    "$receiver($args)"
+                } else {
+                    plainDotCall()
+                }
+            }
+
             "remove" -> {
-                writer.line("const __idx = $receiver.indexOf($args);")
-                writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
-                ""
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    "$receiver.delete($args)"
+                } else {
+                    writer.line("const __idx = $receiver.indexOf($args);")
+                    writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
+                    ""
+                }
             }
 
             "clear" -> {
-                writer.line("$receiver.length = 0;")
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    writer.line("$receiver.clear();")
+                } else {
+                    writer.line("$receiver.length = 0;")
+                }
                 ""
             }
 
             "size" -> {
-                "$receiver.length"
+                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                    "$receiver.size"
+                } else {
+                    "$receiver.length"
+                }
             }
 
             // Map operations
@@ -1445,6 +1885,12 @@ class JsExpressionTranspiler(
                 "$receiver.get(${argAt(0, "")}) ?? ${argAt(1, "null")}"
             }
 
+            // Kotlin Map.getValue THROWS on a missing key — the lib helper carries the throw
+            // (an inline `.get()` would silently read undefined, #144).
+            "getValue" -> {
+                "ktox_getValue($receiver, $args)"
+            }
+
             "put" -> {
                 "$receiver.set($args)"
             }
@@ -1458,7 +1904,10 @@ class JsExpressionTranspiler(
             }
 
             "entries" -> {
-                "Array.from($receiver.entries())"
+                // Pair arrays WITH key/value attached: destructuring consumers keep `[k, v]`,
+                // and Kotlin `Map.Entry.key`/`.value` property reads (emitted verbatim) resolve
+                // instead of being undefined.
+                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
             }
 
             // String operations
@@ -1538,6 +1987,10 @@ class JsExpressionTranspiler(
                 "Math.abs($receiver)"
             }
 
+            "sign" -> {
+                "Math.sign($receiver)"
+            }
+
             "coerceIn" -> {
                 "Math.min(Math.max($receiver, ${argAt(0, "0")}), ${argAt(1, "0")})"
             }
@@ -1587,15 +2040,51 @@ class JsExpressionTranspiler(
         // gated on core's STDLIB_ELIGIBLE classification.
         if (!stdlibEligible) return "$receiver.$propName"
         return when (propName) {
-            "size" -> "$receiver.length"
+            // JS Maps/Sets expose `.size`; arrays and strings expose `.length`.
+            "size" -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size" else "$receiver.length"
             "length" -> "$receiver.length"
             "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
             "lastIndex" -> "$receiver.length - 1"
             "first" -> "$receiver[0]"
             "second" -> "$receiver[1]"
             "third" -> "$receiver[2]"
+            // kotlin.math numeric extension properties.
+            "sign" -> "Math.sign($receiver)"
+            "absoluteValue" -> "Math.abs($receiver)"
+            // Map view properties: a RAW `.keys`/`.values`/`.entries` read on a JS Map is the
+            // built-in METHOD reference (pocket2 KTOX-ISSUES #44c/#47) — call it and materialize.
+            "keys" -> "Array.from($receiver.keys())"
+            "values" -> "Array.from($receiver.values())"
+            "entries" ->
+                "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
             else -> "$receiver.$propName"
         }
+    }
+
+    /** Whether [receiverExpr]'s type positively resolves to a Kotlin Map or Set (JS `.size` containers). */
+    private fun receiverIsMapOrSet(receiverExpr: KtExpression?): Boolean {
+        if (receiverExpr?.resolvesToSetType() == true) return true
+        val typeName =
+            when (receiverExpr) {
+                null -> return false
+                is KtNameReferenceExpression ->
+                    // Locals first (cheap), then the K1 oracle: an IMPORTED top-level val or a
+                    // MEMBER property receiver resolved to nothing here, so `ModelScales[id]`
+                    // emitted RAW brackets on a JS Map — silently undefined at every read
+                    // (#137: card portraits shrank on SetScale("NaN"), unstyled classes).
+                    receiverExpr.resolveLocalVariableType(receiverExpr.getReferencedName())
+                        ?: com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(receiverExpr)
+                else ->
+                    getReceiverFqn(receiverExpr)
+                        ?: com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(receiverExpr)
+            } ?: return false
+        val simple =
+            typeName
+                .substringAfterLast('.')
+                .substringBefore('<')
+                .trimEnd('?')
+                .trim()
+        return simple in KotlinMetadata.MAP_TYPE_NAMES || simple in KotlinMetadata.MAP_CONSTRUCTORS
     }
 
     override fun transpileFunctionCall(
@@ -1606,6 +2095,22 @@ class JsExpressionTranspiler(
         val calleeName = calleeRef?.getReferencedName()
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
+
+        // A dotted @NativeName target (`A.b`) cannot live in the tree as a name reference — core
+        // stamps it and the emitter renders the qualified call directly (KTOX-ISSUES #35).
+        e.getUserData(KtoxLoweringPass.DOTTED_NATIVE_CALLEE)?.let { dotted ->
+            return if (args.isEmpty()) "$dotted()" else "$dotted($args)"
+        }
+
+        // Bare `run { … }` as an EXPRESSION → arrow IIFE yielding the body's value. The old
+        // emission called a nonexistent `run` global (KTOX-ISSUES #50); the statement form is
+        // handled as a plain block in transpile().
+        if (e.isScopeFunctionCall("run") && e.valueArguments.size == e.lambdaArguments.size) {
+            val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            if (lambda != null) {
+                return "(${transpileLambda(lambda, context)})()"
+            }
+        }
 
         // Map Kotlin collection/sequence constructors to native JS equivalents using
         // the canonical KotlinMetadata sets to avoid scattered magic strings. Gated on core's
@@ -1623,8 +2128,21 @@ class JsExpressionTranspiler(
                 }
 
                 // mapOf/mutableMapOf/emptyMap → JS Map
-                calleeName in KotlinMetadata.MAP_CONSTRUCTORS ->
-                    return if (args.isEmpty()) "new Map()" else "new Map([$args])"
+                calleeName in KotlinMetadata.MAP_CONSTRUCTORS -> {
+                    // Each `k to v` pair argument renders as a [k, v] entry array — the infix
+                    // `to` otherwise survives VERBATIM into the JS (a SyntaxError; pocket2
+                    // KTOX-ISSUES #25).
+                    val entries =
+                        e.valueArguments.joinToString(", ") { arg ->
+                            val argExpr = arg.getArgumentExpression()
+                            if (argExpr is KtBinaryExpression && argExpr.operationReference.text == "to") {
+                                "[${asExpression(argExpr.left, context)}, ${asExpression(argExpr.right, context)}]"
+                            } else {
+                                argExpr?.let { asExpression(it, context) } ?: "undefined"
+                            }
+                        }
+                    return if (entries.isEmpty()) "new Map()" else "new Map([$entries])"
+                }
 
                 // sequenceOf → KtoxSequence.of([])
                 calleeName == "sequenceOf" -> return "KtoxSequence.of([$args])"
@@ -1663,17 +2181,14 @@ class JsExpressionTranspiler(
             val receiverTypeName = calleeRef.resolveLocalVariableType(calleeName)
             // A Kotlin function type (`() -> Unit`, `(T) -> R`, `FunctionN<…>`) is invoked directly —
             // `onClick()` → `onClick()` — NOT through an `operator fun invoke` extension. Only a
-            // non-function receiver with a user-defined `operator invoke` uses the scoped-extension form
-            // (e.g. `Panel_N_ext_invoke(panel, selector)`).
-            if (receiverTypeName != null && isFunctionTypeName(receiverTypeName)) {
+            // non-function receiver with a POSITIVELY RESOLVED type uses the scoped-extension form
+            // (e.g. `Panel_N_ext_invoke(panel, selector)`). An UNRESOLVED type (a lambda-literal
+            // local like `val f = { p: Panel -> … }` has no class name) also invokes directly:
+            // the old bare-`invoke(f, …)` fallback was a guaranteed ReferenceError (#81).
+            if (receiverTypeName == null || isFunctionTypeName(receiverTypeName)) {
                 return if (args.isEmpty()) "$callee()" else "$callee($args)"
             }
-            val invokeJsName =
-                if (receiverTypeName != null) {
-                    JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
-                } else {
-                    "invoke"
-                }
+            val invokeJsName = JsFileTranspiler.scopedExtensionFunctionName(receiverTypeName, "invoke")
             return if (args.isEmpty()) "$invokeJsName($callee)" else "$invokeJsName($callee, $args)"
         }
 
@@ -1685,7 +2200,11 @@ class JsExpressionTranspiler(
             ownerDeclaresMemberFunction(e.sourceCalleeName() ?: calleeName) &&
             !calleeRef.isLocalVariableName(calleeName)
         ) {
-            val receiver = ownerObjectName() ?: "this"
+            // An object VIEW emits class-style and grafts onto a panel: the implicit
+            // receiver is the INSTANCE, never the object const (which is a lazy proxy
+            // without the panel's inherited methods — #136).
+            val receiver =
+                ownerObjectName().takeUnless { context.objectMembersEmitClassStyle } ?: "this"
             return if (args.isEmpty()) "$receiver.$resolvedCallee()" else "$receiver.$resolvedCallee($args)"
         }
 
@@ -1731,7 +2250,9 @@ class JsExpressionTranspiler(
         nativeName: String,
         context: TranspilerContext,
     ): String {
-        val receiver = ownerObjectName() ?: "this"
+        // Same instance-receiver rule as the call path (#136).
+        val receiver =
+            ownerObjectName().takeUnless { context.objectMembersEmitClassStyle } ?: "this"
         return "$receiver.$nativeName"
     }
 
@@ -1758,6 +2279,24 @@ class JsExpressionTranspiler(
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 ?: asExpression(e.calleeExpression ?: return "", context)
+
+        // Kotlin stdlib collection CLASS constructors: no such JS globals — `new HashSet()` is a
+        // ReferenceError. Zero args (or a single Int-literal capacity hint) → empty native
+        // container; a single collection/map argument → the native copy constructor.
+        val collectionKind = KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[rawCallee]
+        if (collectionKind != null && e.isStdlibEligibleCall()) {
+            val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
+            val copyArg =
+                singleArg
+                    ?.takeIf { it !is org.jetbrains.kotlin.psi.KtConstantExpression }
+                    ?.let { asExpression(it, context) }
+            return when (collectionKind) {
+                "mutableSetOf" -> if (copyArg != null) "new Set($copyArg)" else "new Set()"
+                "mutableMapOf" -> if (copyArg != null) "new Map($copyArg)" else "new Map()"
+                else -> if (copyArg != null) "Array.from($copyArg)" else "[]"
+            }
+        }
+
         // Kotlin stdlib exception/throwable types map to the JS built-in Error (JS has no
         // `Exception`/`IllegalStateException`/… globals, so `new Exception(...)` would throw
         // a ReferenceError before it could even be thrown).
@@ -1909,3 +2448,18 @@ class JsExpressionTranspiler(
     /** Emits a `functionName(args)` call. */
     private fun emitPrintCall(functionName: String, args: String): String = "$functionName($args)"
 }
+
+/** Kotlin primitive names → the JS `typeof` string that proves them at runtime (#132). */
+internal val KOTLIN_TYPE_TO_JS_TYPEOF: Map<String, String> =
+    mapOf(
+        "String" to "string",
+        "CharSequence" to "string",
+        "Int" to "number",
+        "Long" to "number",
+        "Short" to "number",
+        "Byte" to "number",
+        "Float" to "number",
+        "Double" to "number",
+        "Number" to "number",
+        "Boolean" to "boolean",
+    )

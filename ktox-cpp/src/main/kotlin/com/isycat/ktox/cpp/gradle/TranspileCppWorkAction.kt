@@ -83,7 +83,10 @@ abstract class TranspileCppWorkAction : WorkAction<TranspileCppWorkParameters> {
                     } catch (e: KtoxUnsupportedException) {
                         throw e
                     } catch (e: Exception) {
-                        logger.warn("Failed to transpile ${ktFile.absolutePath}: ${e.message}")
+                        // A file that fails to transpile MUST fail the build: warning and continuing
+                        // deploys an output with the file silently MISSING - every class in it is
+                        // nil at runtime with no error pointing here.
+                        throw RuntimeException("Failed to transpile ${ktFile.absolutePath}: ${e.message}", e)
                     }
                 }
             }

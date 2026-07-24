@@ -4,7 +4,9 @@ import com.isycat.ktox.js.JsOutputChecker
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
@@ -27,6 +29,18 @@ abstract class CheckJsOutputTask : DefaultTask() {
     @get:InputDirectory
     @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val jsDirectory: DirectoryProperty
+
+    /**
+     * Success marker: a task with no declared output is NEVER up-to-date, so this check
+     * re-ran (seconds of `node --check` across every file) on every build — including
+     * no-op builds. The marker makes gradle skip it while [jsDirectory] is unchanged.
+     */
+    @get:OutputFile
+    abstract val markerFile: RegularFileProperty
+
+    init {
+        markerFile.convention(project.layout.buildDirectory.file("ktox/checkJsOutput.ok"))
+    }
 
     @TaskAction
     fun check() {
@@ -55,6 +69,10 @@ abstract class CheckJsOutputTask : DefaultTask() {
                 "checkJsOutput: ${failures.size} of $checked emitted JS file(s) failed to parse:\n" +
                     failures.joinToString("\n") { "  - $it" },
             )
+        }
+        markerFile.get().asFile.apply {
+            parentFile?.mkdirs()
+            writeText("checked=$checked\n")
         }
         logger.lifecycle("[ktox] checkJsOutput: $checked JS file(s) parse clean")
     }

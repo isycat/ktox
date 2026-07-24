@@ -23,10 +23,130 @@ _G.ktox_lib_loaded = true
 
 -- ktox_require: deduplicated require. Calls require() at most once per path.
 local _ktox_required = {}
+-- -------------------------------------------------------------------------
+-- Kotlin exception model
+-- -------------------------------------------------------------------------
+-- `throw IllegalStateException(msg)` lowers to error(ktox_exception(...)): a typed error VALUE
+-- carrying the type name, its supertype chain, and the message. Catch clauses type-match via
+-- ktox_exception_matches; catch parameters normalize via ktox_exception_wrap so `e.message`
+-- works for plain-string lua errors too.
+
+local _ktox_exception_mt = {
+    __tostring = function(e)
+        return (e.__ktox_exception or "Exception") .. ": " .. tostring(e.message)
+    end,
+}
+
+function ktox_exception(typeName, message, supertypes)
+    return setmetatable(
+        {__ktox_exception = typeName, __supertypes = supertypes or {}, message = message},
+        _ktox_exception_mt
+    )
+end
+
+-- Whether a caught error matches a Kotlin catch clause's declared type. Exception/Throwable are
+-- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
+-- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
+function ktox_exception_matches(err, typeName)
+    if typeName == "Exception" or typeName == "Throwable" then return true end
+    if type(err) ~= "table" then return false end
+    if err.__ktox_exception ~= nil then
+        return err.__ktox_exception == typeName or err.__supertypes[typeName] == true
+    end
+    local cls = _G[typeName]
+    if cls ~= nil then return ktox_isinstance(err, cls) end
+    return false
+end
+
+-- Normalizes a caught error for the catch parameter: table errors pass through; plain-string
+-- lua errors gain a .message (and tostring) so Kotlin `e.message` reads work.
+function ktox_exception_wrap(err)
+    if type(err) == "table" then return err end
+    return ktox_exception("Exception", tostring(err), {Throwable = true})
+end
+
+-- Base classes for TRANSPILED user exception types. `throw IllegalStateException(msg)` lowers
+-- to a ktox_exception VALUE (above), but a user `class FooError(msg) : Exception(msg)` transpiles
+-- as a REGULAR class whose emitted `setmetatable({}, {__index = Exception})` and `Exception:new()`
+-- need these stdlib bases to exist as globals — without them the subclass ctor indexes a nil
+-- `Exception` at load (pocket2 shared/Errors.lua). Throwable/RuntimeException alias the same root
+-- so any of the common Kotlin bases resolves; subclasses override :new/:toString as usual.
+Exception = {}
+Exception.__index = Exception
+function Exception:new(message)
+    return setmetatable({message = message}, self)
+end
+function Exception:toString()
+    return (self.__ktox_exception or "Exception") .. ": " .. tostring(self.message)
+end
+Exception.__tostring = function(e) return e:toString() end
+
+Throwable = Exception
+RuntimeException = Exception
+
+-- Kotlin `as?` safe-cast guards (KTOX-ISSUES #10). ktox_as_type checks the lua primitive
+-- type; ktox_as_instance checks class identity via ktox_isinstance. Both yield nil on
+-- mismatch, matching Kotlin's safe-cast semantics.
+function ktox_as_type(v, t)
+    if type(v) == t then return v end
+    return nil
+end
+
+function ktox_as_instance(v, cls)
+    if cls ~= nil and ktox_isinstance(v, cls) then return v end
+    return nil
+end
+
+-- Tracks module load state: "loading" while the module body runs, true when done. A require
+-- RE-ENTERING a module that is still loading is a CYCLE. Valid Kotlin allows mutually-
+-- referencing files (on the JVM a partially-initialized class IS observable during circular
+-- static init, not an error), and emissions resolve cross-file symbols through GLOBALS at
+-- call time — so the second entry safely CONTINUES with the module half-loaded, CommonJS-
+-- style. The residual hazard is an INCLUDE-TIME read of a half-loaded module (extending its
+-- class, iterating its config val): a re-entry used to silently return nil and make those
+-- invisible (KTOX-ISSUES #30), then hard-errored on every cycle, which also rejected the
+-- harmless call-time-resolved majority (KTOX-ISSUES #53). Now the diagnostic prints the
+-- chain once per cycle edge so include-time hazards stay findable without rejecting valid
+-- Kotlin.
+local _ktox_require_stack = {}
+local _ktox_cycle_warned = {}
+local _ktox_cycle_names = {}
+
+-- ktox_current_module: the module path currently being loaded by ktox_require, or nil outside
+-- one. This is the only way to learn a chunk's own path in a VM with no debug library (Dota's
+-- CLIENT vscript VM), where `debug.getinfo(n, "S").source` is unavailable.
+function ktox_current_module()
+    return _ktox_require_stack[#_ktox_require_stack]
+end
+
 function ktox_require(path)
-    if _ktox_required[path] then return end
+    local state = _ktox_required[path]
+    if state == true then return end
+    if state == "loading" then
+        -- Valid Kotlin: symbols resolve through globals at call time, so continuing
+        -- half-loaded is safe (see the note above). Cycle edges are COLLECTED and printed
+        -- as ONE summary line when the root require finishes -- a line per module was a
+        -- wall of boot noise in every VM.
+        if not _ktox_cycle_warned[path] then
+            _ktox_cycle_warned[path] = true
+            table.insert(_ktox_cycle_names, path)
+        end
+        return
+    end
+    _ktox_required[path] = "loading"
+    table.insert(_ktox_require_stack, path)
+    local ok, err = pcall(require, path)
+    table.remove(_ktox_require_stack)
+    if not ok then
+        _ktox_required[path] = nil
+        error(err, 0)
+    end
     _ktox_required[path] = true
-    return require(path)
+    if #_ktox_require_stack == 0 and #_ktox_cycle_names > 0 then
+        print("[ktox] " .. #_ktox_cycle_names .. " circular require(s), continuing half-loaded: "
+            .. table.concat(_ktox_cycle_names, ", "))
+        _ktox_cycle_names = {}
+    end
 end
 
 -- -------------------------------------------------------------------------
@@ -42,15 +162,71 @@ end
 -- sourceMap:   range-keyed table {["N"]=K, ["N-M"]=K, ...} where N/M are Lua
 --              line numbers and K is the corresponding Kotlin line number.
 -- Called once per module, at module load time.
+-- Message-only stand-in for debug.traceback, for VMs that ship no debug library (Dota's CLIENT
+-- vscript VM is one). It cannot produce a stack, but it MUST honour the real signature: an error
+-- handler that calls debug.traceback and gets nil back raises "error in error handling", which
+-- replaces the actual error message with nothing at all.
+local function ktox_fallbackTraceback(...)
+    local message = ...
+    -- The real signature takes an optional leading coroutine.
+    if type(message) == "thread" then message = select(2, ...) end
+    local noStack = "stack traceback:\n\t[unavailable: this VM has no debug library]"
+    if message == nil then return noStack end
+    -- Non-string, non-number messages are returned untouched, as the real one does.
+    if type(message) ~= "string" and type(message) ~= "number" then return message end
+    return tostring(message) .. "\n" .. noStack
+end
+
+-- Chunk names reach us in several shapes: a full `@D:/.../scripts/vscripts/pocket/Board.lua`
+-- from debug.getinfo, a bare `Board.lua`, or a ktox_require module path. Normalising both the
+-- registration key and the lookup to one form ("pocket/Board.lua") is what lets a traceback in
+-- ANY of those shapes still resolve to its Kotlin file.
+function ktox_normalise_chunk(name)
+    if name == nil then return "" end
+    local s = tostring(name)
+    s = s:gsub("^@", "")
+    s = s:gsub("\\", "/")
+    -- No leading slash required: the chunk name may already be relative ("scripts/vscripts/x.lua").
+    s = s:gsub(".*scripts/vscripts/", "")
+    return s
+end
+
 function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
+    -- A VM with no debug library cannot name its own chunk, so `fileName` arrives EMPTY and
+    -- every module would overwrite one blank key, losing the whole registry. ktox_require knows
+    -- the path there, so production keeps full file→Kotlin mapping for error messages.
+    local key = ktox_normalise_chunk(fileName)
+    if key == "" then
+        local current = ktox_current_module()
+        if current then key = current .. ".lua" end
+    end
     _G.ktox_sourcemap = _G.ktox_sourcemap or {}
-    _G.ktox_sourcemap[fileName] = {ktFile = kotlinFile, map = sourceMap, ktPkg = kotlinPkg}
+    _G.ktox_sourcemap[key] = {ktFile = kotlinFile, map = sourceMap, ktPkg = kotlinPkg}
     if _G.ktox_originalTraceback == nil then
-        if not (debug and debug.traceback) then
-            print("WARNING: debug.traceback is not defined in this environment. Source traceback will not function.")
-            return nil
+        if debug ~= nil and debug.traceback then
+            -- The normal path (server VM, tools mode): wrap the REAL traceback, so stacks keep
+            -- their frames and every frame gets Kotlin line mapping. Untouched by the below.
+            _G.ktox_originalTraceback = debug.traceback
+        else
+            -- Dota's CLIENT vscript VM in PRODUCTION ships no debug library. Installing a
+            -- message-only fallback (rather than bailing out) keeps the host's error handler
+            -- working, so a real error still reports its MESSAGE — which carries `file.lua:line`
+            -- and so still gets Kotlin-mapped by the wrapper below. Only the STACK is lost.
+            if debug == nil then
+                -- Creating the table is a trade: code testing `if debug then debug.sethook(…)`
+                -- would now reach a nil call. Nothing in ktox does that (every site tests the
+                -- FUNCTION), and without it the host's handler fails and the error is replaced
+                -- by "error in error handling" — no message at all.
+                print("ktox: this VM has no debug library - installing a message-only traceback"
+                    .. " (error messages keep Kotlin line mapping; stacks are unavailable).")
+                _G.debug = {}
+            else
+                print("ktox: this VM has no debug.traceback - installing a message-only fallback"
+                    .. " (error messages keep Kotlin line mapping; stacks are unavailable).")
+            end
+            debug.traceback = ktox_fallbackTraceback
+            _G.ktox_originalTraceback = ktox_fallbackTraceback
         end
-        _G.ktox_originalTraceback = debug.traceback
         debug.traceback = function(...)
             local tb = _G.ktox_originalTraceback(...)
             if type(tb) ~= "string" then return tb end
@@ -65,7 +241,9 @@ function ktox_sourcemap_traceback(fileName, kotlinFile, sourceMap, kotlinPkg)
 
             -- Rewrite stack trace lines: FileName.lua:Line: in ... -> pkg(FileName.kt:Line): in ...
             return (tb:gsub("(%S+)%.lua:(%d+)", function(file, line)
-                local entry = _G.ktox_sourcemap[tostring(file) .. ".lua"]
+                -- Normalised the same way as the registration key, so a chunk named by an
+                -- absolute path still finds the entry a module path registered (and vice versa).
+                local entry = _G.ktox_sourcemap[ktox_normalise_chunk(tostring(file) .. ".lua")]
                 if entry then
                     local n = tonumber(line)
                     for key, val in pairs(entry.map) do
@@ -130,6 +308,11 @@ else
 end
 
 -- Kotlin `also`: calls fn(obj), then returns obj.
+-- Kotlin `String[i]` (0-based): one char = one-char string. Single evaluation of i.
+function ktox_charAt(s, i)
+    return string.sub(s, i + 1, i + 1)
+end
+
 function ktox_also(obj, fn)
     fn(obj)
     return obj
@@ -144,6 +327,12 @@ end
 function ktox_takeIf(obj, fn)
     if fn(obj) then return obj end
     return nil
+end
+
+-- Kotlin `takeUnless`: returns obj when fn(obj) is falsy, otherwise nil.
+function ktox_takeUnless(obj, fn)
+    if fn(obj) then return nil end
+    return obj
 end
 
 -- Kotlin `apply`: calls fn(obj) with obj as the receiver (`self`), then returns obj.
@@ -172,6 +361,13 @@ function ktox_elvis(a, b)
     if a ~= nil then return a else return b end
 end
 
+-- Kotlin elvis `?:` with a SIDE-EFFECTING right-hand side: Kotlin evaluates the RHS only
+-- when the LHS is null, so an RHS containing any call arrives as a thunk (a plain
+-- ktox_elvis argument would run it eagerly — `x ?: error("missing")` threw always).
+function ktox_elvis_lazy(a, fallback)
+    if a ~= nil then return a else return fallback() end
+end
+
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).
@@ -185,24 +381,77 @@ end
 --   AnimalClass      = setmetatable({}, …) or plain {}
 --                       getmetatable → {__index = …} or nil (no further parent)
 function ktox_isinstance(obj, cls)
-    if obj == nil then return false end
+    if obj == nil or cls == nil then return false end
     local mt = getmetatable(obj)
-    while mt ~= nil do
-        if mt == cls then return true end
-        -- Each class table's metatable is an anonymous proxy {__index = ParentClass}.
-        -- Walk through it to reach the parent class table.
-        local proxy = getmetatable(mt)
-        if proxy == nil then break end
-        local parent = proxy.__index
-        if parent == nil or parent == mt then break end
-        mt = parent
+    if mt == nil then return false end
+    -- Two instance shapes exist:
+    --  * ktox instances: the metatable IS the class table (Class.__index = Class).
+    --  * host-`class()` / engine-created instances (dota modifiers, abilities): the
+    --    metatable is an ANONYMOUS {__index = Class} wrapper — comparing it against the
+    --    class never matched, so EVERY runtime is-check on an engine-made instance was
+    --    silently false (pocket2 #88: battle listeners never registered, battledata
+    --    lookups always nil).
+    local c = mt
+    if c ~= cls and type(c) == "table" then
+        local target = rawget(c, "__index")
+        if type(target) == "table" and target ~= c then c = target end
+    end
+    local seen = {}
+    while type(c) == "table" and not seen[c] do
+        if c == cls then return true end
+        seen[c] = true
+        -- Parent link: host classes store __base__; ktox classes chain through the class
+        -- table's metatable {__index = ParentClass} proxy (which ktox also sets on host
+        -- classes for source subclassing).
+        local nxt = rawget(c, "__base__")
+        if nxt == nil then
+            local cmt = getmetatable(c)
+            if cmt ~= nil then nxt = cmt.__index end
+        end
+        if nxt == c then break end
+        c = nxt
     end
     return false
 end
 
 -- -------------------------------------------------------------------------
+-- Deferred native-class extension installs
+-- -------------------------------------------------------------------------
+-- Extensions on HOST class tables (`function CDOTA_BaseNPC:valid()`) can load before the
+-- host defines the class global (engine VMs create them at different times, and foreign
+-- VMs never do). The emission installs immediately when the global exists, else registers
+-- here; ktox_flush_global_installs retries at safe points (the dota runtime calls it from
+-- its engine-lifecycle hooks, by which time entities — and their classes — exist).
+ktox_pending_global_installs = ktox_pending_global_installs or {}
+
+function ktox_defer_global_install(globalName, installer)
+    table.insert(ktox_pending_global_installs, { globalName, installer })
+end
+
+function ktox_flush_global_installs()
+    if #ktox_pending_global_installs == 0 then return end
+    local remaining = {}
+    for _, entry in ipairs(ktox_pending_global_installs) do
+        if _G[entry[1]] ~= nil then
+            entry[2]()
+        else
+            table.insert(remaining, entry)
+        end
+    end
+    ktox_pending_global_installs = remaining
+end
+
+-- -------------------------------------------------------------------------
 -- Range constructors
 -- -------------------------------------------------------------------------
+
+-- ktox_range: builds an array of integers [start, stop] (inclusive both ends).
+-- Equivalent to Kotlin's `start..stop` in expression position.
+function ktox_range(start, stop)
+    local t, n = {}, 0
+    for i = start, stop do n = n + 1; t[n] = i end
+    return t
+end
 
 -- ktox_rangeUntil: builds an array of integers [start, stop) (exclusive upper bound).
 -- Equivalent to Kotlin's `start until stop`.
@@ -236,9 +485,9 @@ function ktox_forEach(t, fn)
     for i = 1, #t do fn(t[i]) end
 end
 
--- forEachIndexed: calls fn(index, value) for each element.
+-- forEachIndexed: calls fn(index, value) for each element (KOTLIN 0-based index, #93).
 function ktox_forEachIndexed(t, fn)
-    for i = 1, #t do fn(i, t[i]) end
+    for i = 1, #t do fn(i - 1, t[i]) end
 end
 
 -- -------------------------------------------------------------------------
@@ -254,6 +503,33 @@ function ktox_add(t, a, b)
         table.insert(t, a + 1, b)
     end
     return true
+end
+
+-- addUnique: Kotlin MutableSet.add — appends only when absent (Set semantics on the
+-- insertion-ordered array representation). Returns true when the element was added.
+function ktox_addUnique(t, value)
+    for i = 1, #t do
+        if t[i] == value then return false end
+    end
+    table.insert(t, value)
+    return true
+end
+
+-- setOf/mutableSetOf: builds an insertion-ordered array WITHOUT duplicates (Set semantics).
+-- Takes the elements as ONE table literal: a vararg call breaks past ~200 elements
+-- ("function or expression too complex" — Lua 5.1's per-call register limit), while a
+-- table constructor has no such limit (KTOX-ISSUES #56).
+function ktox_setOf(input)
+    local r, n = {}, 0
+    for i = 1, #input do
+        local v = input[i]
+        local seen = false
+        for j = 1, n do
+            if r[j] == v then seen = true; break end
+        end
+        if not seen then n = n + 1; r[n] = v end
+    end
+    return r
 end
 
 -- addAll: appends every element of `other` to `t`. Returns true.
@@ -274,13 +550,46 @@ function ktox_remove(t, value)
 end
 
 -- removeAt: removes the element at a 0-based index and returns it.
+-- removeFirst/removeLast: Kotlin THROWS NoSuchElementException on an empty list;
+-- the OrNull variants answer nil.
+function ktox_removeFirst(t)
+    if #t == 0 then error("ktox_removeFirst: list is empty") end
+    return table.remove(t, 1)
+end
+
+function ktox_removeFirstOrNull(t)
+    if #t == 0 then return nil end
+    return table.remove(t, 1)
+end
+
+function ktox_removeLast(t)
+    if #t == 0 then error("ktox_removeLast: list is empty") end
+    return table.remove(t)
+end
+
+function ktox_removeLastOrNull(t)
+    if #t == 0 then return nil end
+    return table.remove(t)
+end
+
 function ktox_removeAt(t, index)
     return table.remove(t, index + 1)
 end
 
--- clear: empties the list in place, preserving the table reference.
+-- removeKey: Kotlin MutableMap.remove(key) — deletes BY KEY and returns the previous value
+-- (or nil). The array-backed ktox_remove scans for an equal VALUE and silently no-ops on a
+-- hash-part map (KTOX-ISSUES #54); map-typed receivers route here instead.
+function ktox_removeKey(t, key)
+    local prev = t[key]
+    t[key] = nil
+    return prev
+end
+
+-- clear: empties the container in place, preserving the table reference. Wipes EVERY key
+-- (pairs), not just the array part: MutableMap.clear routes here too, and `#t`-based
+-- clearing left a map's hash part fully populated (KTOX-ISSUES #54).
 function ktox_clear(t)
-    for i = #t, 1, -1 do t[i] = nil end
+    for k in pairs(t) do t[k] = nil end
 end
 
 -- -------------------------------------------------------------------------
@@ -295,11 +604,11 @@ function ktox_map(t, fn)
     return r
 end
 
--- mapIndexed: like map but fn receives (index, value).
+-- mapIndexed: like map but fn receives (index, value) — KOTLIN 0-based index (#93).
 function ktox_mapIndexed(t, fn)
     local n = #t
     local r = {}
-    for i = 1, n do r[i] = fn(i, t[i]) end
+    for i = 1, n do r[i] = fn(i - 1, t[i]) end
     return r
 end
 
@@ -313,12 +622,12 @@ function ktox_filter(t, fn)
     return r
 end
 
--- filterIndexed: like filter but fn receives (index, value).
+-- filterIndexed: like filter but fn receives (index, value) — KOTLIN 0-based index (#93).
 function ktox_filterIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if fn(i, v) then n = n + 1; r[n] = v end
+        if fn(i - 1, v) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -456,7 +765,10 @@ end
 -- -------------------------------------------------------------------------
 
 -- find / firstOrNull: returns the first element where fn(value) is truthy, or nil.
+-- Kotlin's no-predicate `firstOrNull()` is the first element (nil fn — every other member
+-- of the family already tolerated it; ktox_find crashed the caller instead).
 function ktox_find(t, fn)
+    if fn == nil then return t[1] end
     for i = 1, #t do
         local v = t[i]
         if fn(v) then return v end
@@ -563,21 +875,30 @@ function ktox_reversed(t)
 end
 
 -- sortedBy: returns a sorted copy keyed by fn(element) ascending.
-function ktox_sortedBy(t, fn)
+-- STABLE sort core: Kotlin's sorted*/sortedWith are STABLE (equal elements keep their
+-- source order) but lua's table.sort is NOT — sort an index array with an index
+-- tie-break, then project (#145: sort ties were nondeterministic).
+function ktox_stable_sorted(t, less)
     local n = #t
+    local ord = {}
+    for i = 1, n do ord[i] = i end
+    table.sort(ord, function(a, b)
+        if less(t[a], t[b]) then return true end
+        if less(t[b], t[a]) then return false end
+        return a < b
+    end)
     local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return fn(a) < fn(b) end)
+    for i = 1, n do r[i] = t[ord[i]] end
     return r
+end
+
+function ktox_sortedBy(t, fn)
+    return ktox_stable_sorted(t, function(a, b) return fn(a) < fn(b) end)
 end
 
 -- sortedByDescending: returns a sorted copy keyed by fn(element) descending.
 function ktox_sortedByDescending(t, fn)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return fn(a) > fn(b) end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return fn(a) > fn(b) end)
 end
 
 -- -------------------------------------------------------------------------
@@ -645,6 +966,17 @@ end
 -- • list + scalar → list with scalar appended
 -- • map  + map    → merged map (right-hand entries win)
 -- • map  + pair   → map with the pair {key, value} inserted
+-- Statically-classified `MutableList += element`: ALWAYS appends. The kind-sniffing
+-- ktox_plusAssign MAP-MERGED a string-keyed table element (a class instance) into an
+-- EMPTY list, so the list stayed size 0 (#168).
+function ktox_listAppend(t, v)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    r[n + 1] = v
+    return r
+end
+
 function ktox_plus(t1, t2)
     if type(t2) ~= "table" then
         -- List + scalar: append element.
@@ -779,6 +1111,14 @@ function ktox_drop(t, n)
     return r
 end
 
+-- subList: the [from, to) slice, with Kotlin's 0-based/end-exclusive bounds mapped
+-- onto Lua's 1-based inclusive indexing.
+function ktox_subList(t, from, to)
+    local r, j = {}, 0
+    for i = from + 1, math.min(to, #t) do j = j + 1; r[j] = t[i] end
+    return r
+end
+
 -- joinToString: joins elements to a string with optional separator and transform.
 function ktox_joinToString(t, separator, fn)
     if separator == nil then separator = ", " end
@@ -889,6 +1229,11 @@ function ktox_elementAtOrNull(t, index)
     return t[index + 1]
 end
 
+-- getOrNull: returns the element at 0-based index, or nil if out of bounds.
+function ktox_getOrNull(t, index)
+    return t[index + 1]
+end
+
 -- indexOfFirst: returns the 0-based index of the first element matching fn, or -1.
 function ktox_indexOfFirst(t, fn)
     for i = 1, #t do
@@ -960,7 +1305,7 @@ end
 function ktox_filterIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        if fn(i, t[i]) then n = n + 1; dst[n] = t[i] end
+        if fn(i - 1, t[i]) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end
@@ -992,7 +1337,7 @@ end
 -- mapIndexedTo: like mapIndexed, appending results to dst, and returns dst.
 function ktox_mapIndexedTo(t, dst, fn)
     local n = #dst
-    for i = 1, #t do n = n + 1; dst[n] = fn(i, t[i]) end
+    for i = 1, #t do n = n + 1; dst[n] = fn(i - 1, t[i]) end
     return dst
 end
 
@@ -1010,7 +1355,7 @@ end
 function ktox_mapIndexedNotNull(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local v = fn(i, t[i])
+        local v = fn(i - 1, t[i])
         if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
@@ -1020,7 +1365,7 @@ end
 function ktox_mapIndexedNotNullTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local v = fn(i, t[i])
+        local v = fn(i - 1, t[i])
         if v ~= nil then n = n + 1; dst[n] = v end
     end
     return dst
@@ -1036,11 +1381,11 @@ function ktox_flatMapTo(t, dst, fn)
     return dst
 end
 
--- flatMapIndexed: flatMap with 1-based index argument.
+-- flatMapIndexed: flatMap with the KOTLIN 0-based index argument (#93).
 function ktox_flatMapIndexed(t, fn)
     local r, n = {}, 0
     for i = 1, #t do
-        local sub = fn(i, t[i])
+        local sub = fn(i - 1, t[i])
         for j = 1, #sub do n = n + 1; r[n] = sub[j] end
     end
     return r
@@ -1050,7 +1395,7 @@ end
 function ktox_flatMapIndexedTo(t, dst, fn)
     local n = #dst
     for i = 1, #t do
-        local sub = fn(i, t[i])
+        local sub = fn(i - 1, t[i])
         for j = 1, #sub do n = n + 1; dst[n] = sub[j] end
     end
     return dst
@@ -1060,10 +1405,10 @@ end
 -- Additional folding / scanning
 -- -------------------------------------------------------------------------
 
--- foldIndexed: fold with 1-based index passed as first lambda argument.
+-- foldIndexed: fold with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_foldIndexed(t, init, fn)
     local acc = init
-    for i = 1, #t do acc = fn(i, acc, t[i]) end
+    for i = 1, #t do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1075,12 +1420,12 @@ function ktox_reduceOrNull(t, fn)
     return acc
 end
 
--- reduceIndexed: reduce with 1-based index passed as first lambda argument.
+-- reduceIndexed: reduce with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_reduceIndexed(t, fn)
     local n = #t
     if n == 0 then error("ktox_reduceIndexed: empty collection cannot be reduced", 2) end
     local acc = t[1]
-    for i = 2, n do acc = fn(i, acc, t[i]) end
+    for i = 2, n do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1088,7 +1433,7 @@ end
 function ktox_reduceIndexedOrNull(t, fn)
     if #t == 0 then return nil end
     local acc = t[1]
-    for i = 2, #t do acc = fn(i, acc, t[i]) end
+    for i = 2, #t do acc = fn(i - 1, acc, t[i]) end
     return acc
 end
 
@@ -1100,11 +1445,11 @@ function ktox_runningFold(t, init, fn)
     return r
 end
 
--- runningFoldIndexed: runningFold with 1-based index passed as first lambda argument.
+-- runningFoldIndexed: runningFold with the KOTLIN 0-based index passed first (#93).
 function ktox_runningFoldIndexed(t, init, fn)
     local r = {init}
     local acc = init
-    for i = 1, #t do acc = fn(i, acc, t[i]); r[i + 1] = acc end
+    for i = 1, #t do acc = fn(i - 1, acc, t[i]); r[i + 1] = acc end
     return r
 end
 
@@ -1298,30 +1643,18 @@ end
 
 -- sorted: returns a sorted copy of the sequence using natural (ascending) ordering.
 function ktox_sorted(t)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return a < b end)
 end
 
 -- sortedDescending: returns a sorted copy in descending natural ordering.
 function ktox_sortedDescending(t)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return a > b end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return a > b end)
 end
 
 -- sortedWith: returns a sorted copy using the given comparator.
 -- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
 function ktox_sortedWith(t, cmp)
-    local n = #t
-    local r = {}
-    for i = 1, n do r[i] = t[i] end
-    table.sort(r, function(a, b) return cmp(a, b) < 0 end)
-    return r
+    return ktox_stable_sorted(t, function(a, b) return cmp(a, b) < 0 end)
 end
 
 -- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
@@ -1621,6 +1954,27 @@ end
 -- -------------------------------------------------------------------------
 
 -- containsKey: true if the map has a non-nil value for key.
+-- get: Kotlin Map.get — plain key lookup (maps use raw keys; never a method call).
+function ktox_get(m, key)
+    return m[key]
+end
+
+-- getValue: Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
+function ktox_getValue(m, key)
+    local v = m[key]
+    if v == nil then
+        error("ktox_getValue: key '" .. tostring(key) .. "' is missing from the map")
+    end
+    return v
+end
+
+-- put: Kotlin MutableMap.put — writes the key, returning the PREVIOUS value (Kotlin contract).
+function ktox_put(m, key, value)
+    local old = m[key]
+    m[key] = value
+    return old
+end
+
 function ktox_containsKey(m, key)
     return m[key] ~= nil
 end
@@ -1700,10 +2054,11 @@ function ktox_values(m)
     return r
 end
 
--- entries: returns an array of {key, value} pairs.
+-- entries: returns an array of {key = k, value = v} records — matching the transpiler's
+-- emission of Kotlin `Map.Entry.key` / `.value` property reads on the elements.
 function ktox_entries(m)
     local r, n = {}, 0
-    for k, v in pairs(m) do n = n + 1; r[n] = {k, v} end
+    for k, v in pairs(m) do n = n + 1; r[n] = {key = k, value = v} end
     return r
 end
 

@@ -1,0 +1,136 @@
+package com.isycat.ktox.core
+
+import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.resolve.BindingContext
+import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
+import org.jetbrains.kotlin.types.KotlinType
+import java.util.Collections
+import java.util.WeakHashMap
+
+/**
+ * The COMPILER-BACKED type oracle. Types are never ambiguous in successfully compiled
+ * Kotlin — the frontend has already proven every expression's type — so resolution
+ * questions are answered here from real K1 analysis ([BindingContext]) rather than
+ * re-derived with PSI-walking heuristics. The heuristic paths remain only as fallback
+ * for PSI subtrees SYNTHESIZED or REWRITTEN by the lowering (those don't exist in the
+ * analyzed tree, so the oracle answers null for them).
+ *
+ * Wiring: each [KotlinParser] registers an analysis provider for the PSI [Project] it
+ * owns; analysis runs lazily over the parser's full parsed-file set (including
+ * resolution-only sources of local project dependencies) on the first query, and is
+ * re-computed only when new files are parsed afterwards. [prime] forces the analysis
+ * BEFORE the lowering mutates a tree — the computed context stays keyed to the pristine
+ * node identities.
+ */
+object KtoxAnalysis {
+    // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
+    // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
+    // entry (and its recorded analysis) forever. The owning [KotlinParser] keeps the only
+    // strong reference to its provider; when the parser goes away, the entry evicts.
+    private val providers: MutableMap<Project, java.lang.ref.WeakReference<(KtElement) -> BindingContext?>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /**
+     * Called by [KotlinParser] to install its lazy analysis for the PSI project it owns.
+     * The provider resolves the CONTAINING TOP-LEVEL DECLARATION of the passed element on
+     * demand and returns the trace context. The caller MUST hold [provider] strongly for
+     * as long as it wants the oracle wired (only a [java.lang.ref.WeakReference] is
+     * retained here).
+     */
+    fun registerProvider(
+        project: Project,
+        provider: (KtElement) -> BindingContext?,
+    ) {
+        providers[project] = java.lang.ref.WeakReference(provider)
+    }
+
+    /** Called by [KotlinParser.close] to drop the analysis wiring promptly. */
+    fun unregisterProvider(project: Project) {
+        providers.remove(project)
+    }
+
+    /**
+     * Force the analysis of [element]'s containing top-level declaration NOW. The lowering
+     * calls this per declaration before mutating it: analysis of a half-rewritten
+     * declaration would see non-compiling Kotlin, and a later lazy trigger would do
+     * exactly that.
+     */
+    fun prime(element: KtElement) {
+        providers[element.project]?.get()?.invoke(element)
+    }
+
+    private val batchPrimers: MutableMap<Project, java.lang.ref.WeakReference<(Collection<org.jetbrains.kotlin.psi.KtFile>) -> Unit>> =
+        Collections.synchronizedMap(WeakHashMap())
+
+    /** Registered by the parser alongside its provider — see [KotlinParser.primeAllDeclarations]. */
+    fun registerBatchPrimer(
+        project: Project,
+        primer: (Collection<org.jetbrains.kotlin.psi.KtFile>) -> Unit,
+    ) {
+        batchPrimers[project] = java.lang.ref.WeakReference(primer)
+    }
+
+    /**
+     * Force the analysis of EVERY top-level declaration of [files] in one batched analyzer
+     * pass on the parser that owns them (files parse under one [KotlinParser]'s project; a
+     * different transpiler instance can still prime them through this registry). The
+     * per-declaration on-demand path pays full analyzer machinery per call — batching a
+     * real project's 1000+ declarations is the difference between ~14s and one pass.
+     */
+    fun primeAll(files: Collection<org.jetbrains.kotlin.psi.KtFile>) {
+        files.groupBy { it.project }.forEach { (project, group) ->
+            val batch = batchPrimers[project]?.get()
+            if (batch != null) {
+                batch(group)
+            } else {
+                group.forEach { file -> file.declarations.forEach { prime(it) } }
+            }
+        }
+    }
+
+    /** The analysis context owning [expr]'s tree, or null when its parser never registered. */
+    fun contextOf(expr: KtExpression): BindingContext? = providers[expr.project]?.get()?.invoke(expr)
+
+    /**
+     * The PROVEN type of [expr] as a Kotlin FQN string with `?` for nullable
+     * (`com.isycat.pocket.shared.PlayerScore?`) and no type arguments — the SMART-CAST
+     * (narrowed) type when the frontend recorded one, else the expression type. Null when
+     * [expr] is not part of the analyzed tree (a lowering-synthesized node), the type is
+     * an error type (didn't resolve against the analysis classpath), or analysis is
+     * unavailable.
+     */
+    fun typeFqnOf(expr: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.typeFqnOf") {
+            val context = contextOf(expr) ?: return@count null
+            val type =
+                context[BindingContext.SMARTCAST, expr]?.defaultType
+                    ?: context.getType(expr)
+                    ?: return@count null
+            fqnOf(type)
+        }
+
+    /**
+     * The RESOLVED type of a TYPE REFERENCE as a base FQN, typealiases EXPANDED
+     * (`VectorWeak` → `kotlin.collections.List`). Compiled signatures erase aliases, so
+     * anything that must agree with a JAR-FACE view of a declaration — extension free-face
+     * naming, receiver routing — keys on this, never on the reference's source text (#127:
+     * the lib emitted `VectorWeak_N_ext_*` definitions while consumers called the
+     * classpath-derived `List_N_ext_*`).
+     */
+    fun typeFqnOfTypeReference(ref: org.jetbrains.kotlin.psi.KtTypeReference): String? =
+        KtoxTiming.count("KtoxAnalysis.typeFqnOfTypeReference") {
+            val context = providers[ref.project]?.get()?.invoke(ref) ?: return@count null
+            val type = context[BindingContext.TYPE, ref] ?: return@count null
+            fqnOf(type)
+        }
+
+    private fun fqnOf(type: KotlinType): String? {
+        val descriptor = type.constructor.declarationDescriptor ?: return null
+        if (descriptor.name.isSpecial) return null
+        val fqn = descriptor.fqNameSafe.asString()
+        if (fqn.isEmpty() || fqn.contains('<')) return null
+        return if (type.isMarkedNullable) "$fqn?" else fqn
+    }
+}

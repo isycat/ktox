@@ -8,7 +8,6 @@ import com.isycat.ktox.lua.transpiler.LuaVersion
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.Input
-import org.gradle.work.DisableCachingByDefault
 import org.gradle.workers.WorkQueue
 import java.io.File
 
@@ -23,7 +22,10 @@ import java.io.File
  * Library-source handling (JAR extraction, explicit-source copying, descriptor
  * generation) is provided by the [KtoxTranspileTask] base class.
  */
-@DisableCachingByDefault
+// CACHEABLE: emission is deterministic for identical (sources, classpath, params) —
+// verified byte-identical across serial/parallel runs — so `clean` builds restore from
+// the build cache instead of re-transpiling (the single biggest `clean syncAddon` cost).
+@org.gradle.api.tasks.CacheableTask
 abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
     override val languageType: LanguageType = LanguageType.LUA
     override val outputFileExtension: String = "lua"
@@ -91,6 +93,7 @@ abstract class TranspileKotlinToLuaTask : KtoxTranspileTask() {
             p.removedFiles.from(removedFiles)
             p.incremental.set(incremental)
             p.sourceDirectories.from(sourceDirectories)
+            p.resolutionSources.from(resolutionSources)
             p.classpath.from(classpath)
             p.outputDirectory.set(outputDirectory)
             p.libraryResourcesDirectory.set(libraryResourcesDirectory)

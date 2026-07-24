@@ -128,6 +128,32 @@ ktox_test("ktox_drop skips first n elements", function()
     ktox_assert_eq(result[1], 3)
 end)
 
+-- subList: Kotlin's bounds are 0-based and END-EXCLUSIVE, mapped onto Lua's 1-based inclusive
+-- indexing, so subList(1, 3) is the SECOND and THIRD elements.
+ktox_test("ktox_subList returns the from..to-1 slice", function()
+    local result = ktox_subList({1, 2, 3, 4, 5}, 1, 3)
+    ktox_assert_eq(#result, 2)
+    ktox_assert_eq(result[1], 2)
+    ktox_assert_eq(result[2], 3)
+end)
+
+ktox_test("ktox_subList from zero takes the leading elements", function()
+    local result = ktox_subList({1, 2, 3, 4, 5}, 0, 2)
+    ktox_assert_eq(#result, 2)
+    ktox_assert_eq(result[1], 1)
+    ktox_assert_eq(result[2], 2)
+end)
+
+ktox_test("ktox_subList clamps an end past the list length", function()
+    local result = ktox_subList({1, 2, 3}, 1, 99)
+    ktox_assert_eq(#result, 2)
+    ktox_assert_eq(result[2], 3)
+end)
+
+ktox_test("ktox_subList returns empty when from equals to", function()
+    ktox_assert_eq(#ktox_subList({1, 2, 3}, 2, 2), 0)
+end)
+
 ktox_test("ktox_contains finds an element in a list", function()
     ktox_assert_true(ktox_contains({1, 2, 3}, 2))
     ktox_assert_false(ktox_contains({1, 2, 3}, 9))
@@ -187,9 +213,12 @@ ktox_test("ktox_associateBy maps key to element", function()
 end)
 
 ktox_test("ktox_mapIndexed provides index and value", function()
+    -- The lambda receives KOTLIN's 0-based index, not the Lua loop counter (KTOX-ISSUES #93),
+    -- so the first element pairs with index 0.
     local result = ktox_mapIndexed({10, 20, 30}, function(i, v) return i + v end)
-    ktox_assert_eq(result[1], 11)  -- 1 + 10
-    ktox_assert_eq(result[2], 22)  -- 2 + 20
+    ktox_assert_eq(result[1], 10)  -- 0 + 10
+    ktox_assert_eq(result[2], 21)  -- 1 + 20
+    ktox_assert_eq(result[3], 32)  -- 2 + 30
 end)
 
 ktox_test("ktox_toList returns a shallow copy", function()

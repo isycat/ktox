@@ -570,14 +570,15 @@ class TranspilerIterableFunctionsTest {
     }
 
     @Test
-    fun `setOf emits Lua table literal`() {
+    fun `setOf emits the dedupe set factory`() {
+        // A plain table literal silently loses Set semantics (`setOf("a","b","a")` must have 2
+        // elements) — set factories build through ktox_setOf (pocket2 KTOX-ISSUES #31).
         val lua = transpileSource(
             """
             fun test(): Set<String> = setOf("a", "b")
             """.trimIndent()
         )
-        assertContains(lua, """{"a", "b"}""")
-        assertFalse(lua.contains("setOf("), "setOf must not appear in Lua output")
+        assertContains(lua, """ktox_setOf({"a", "b"})""")
     }
 
     @Test
@@ -707,6 +708,53 @@ class TranspilerIterableFunctionsTest {
     // -------------------------------------------------------------------------
     // Range expressions (until / downTo as non-for-loop expressions)
     // -------------------------------------------------------------------------
+
+    @Test
+    fun `withIndex destructuring for-loop destructures the record per element`() {
+        // pairs() over the record ARRAY binds k to array indices and v to {index, value}
+        // records — u:method() then explodes on a plain table (pocket2 #77).
+        val lua = transpileSource(
+            """
+            fun test(xs: List<String>): Int {
+                var n = 0
+                for ((i, u) in xs.withIndex()) {
+                    n = n + i + u.length
+                }
+                return n
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for _, __ktox_e in ipairs(ktox_withIndex(xs)) do")
+        assertContains(lua, "local i = __ktox_e[1]")
+        assertContains(lua, "local u = __ktox_e[2]")
+    }
+
+    @Test
+    fun `map destructuring for-loop still iterates pairs directly`() {
+        val lua = transpileSource(
+            """
+            fun test(m: Map<String, Int>): Int {
+                var n = 0
+                for ((k, v) in m) {
+                    n = n + v
+                }
+                return n
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "for k, v in pairs(m) do")
+    }
+
+    @Test
+    fun `rangeTo as expression emits ktox_range with all elements`() {
+        val lua = transpileSource(
+            """
+            fun test(): List<String> = (0..5).map { "bench_" + it }
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_map((ktox_range(0, 5))")
+        assertFalse(lua.contains("{0, 5}"), "a..b must not emit as a two-element endpoint table")
+    }
 
     @Test
     fun `until as expression emits ktox_rangeUntil not keyword`() {
@@ -1544,6 +1592,24 @@ class TranspilerIterableFunctionsTest {
                 return ktox_indexOfLast(t, function(it)
                     return it > 0
                 end)
+            end
+            """.trimIndent().trim()
+        )
+    }
+
+    @Test
+    fun `subList emits ktox_subList`() {
+        // Kotlin's bounds are 0-based and end-exclusive; the helper maps them onto Lua's
+        // 1-based inclusive indexing, so the ARGUMENTS pass through unshifted.
+        val lua = transpileSource(
+            """
+            fun test(t: List<Int>) = t.subList(0, 2)
+            """.trimIndent()
+        )
+        assertContains(
+            lua, """
+            function test(t)
+                return ktox_subList(t, 0, 2)
             end
             """.trimIndent().trim()
         )

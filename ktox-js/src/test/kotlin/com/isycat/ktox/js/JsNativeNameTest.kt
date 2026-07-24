@@ -30,6 +30,45 @@ class JsNativeNameTest {
     }
 
     @Test
+    fun `bare member calls inside apply target the scope receiver, not the enclosing this`() {
+        // pocket2 KTOX-ISSUES #139 (the CALL half of #104): `label(...).apply { addClass("x") }`
+        // emitted a BARE GLOBAL call in free functions (a TypeError that killed every
+        // unit-frame update) and hijacked the ENCLOSING class's `this` inside class members
+        // (tooltip type-icon classes stamped onto the player-frame ROOT panel).
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            interface Deco {
+                @NativeName("AddClass")
+                fun addClass(name: String)
+            }
+
+            fun decorate(d: Deco) {
+                d.apply {
+                    addClass("Badge")
+                }
+            }
+
+            class Frame {
+                fun tag(d: Deco) {
+                    d.apply {
+                        addClass("TypeIcon")
+                    }
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, """self.AddClass("Badge")""")
+        assertContains(js, """self.AddClass("TypeIcon")""")
+        assertFalse(js.contains("this.AddClass"), "apply-member call must not hijack the enclosing this:\n$js")
+        assertFalse(
+            Regex("""(?<![.\w])AddClass\(""").containsMatchIn(js),
+            "apply-member call must not emit a bare global call:\n$js",
+        )
+    }
+
+    @Test
     fun `NativeName on function renames call sites`() {
         val js = transpileSource(
             """
@@ -80,7 +119,32 @@ class JsNativeNameTest {
     }
 
     @Test
-    fun `NativeName NONE suppresses function declaration`() {
+    fun `NativeName suppresses implementation-less binding declarations only`() {
+        // A binding to an existing native symbol has NO implementation of its own:
+        // `external fun` or an `externalSource()` body. Those stay suppressed.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+            import com.isycat.ktox.annotations.externalSource
+
+            @NativeName("nativeGetHealth")
+            external fun getHealth(): Int
+
+            @NativeName("nativeGetMana")
+            fun getMana(): Int = externalSource()
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("function nativeGetHealth"), "external fun binding must be suppressed")
+        assertFalse(js.contains("function getHealth"), "external fun binding must be suppressed")
+        assertFalse(js.contains("function nativeGetMana"), "externalSource() binding must be suppressed")
+        assertFalse(js.contains("function getMana"), "externalSource() binding must be suppressed")
+    }
+
+    @Test
+    fun `NativeName on a function with a REAL body emits the definition under the native name`() {
+        // pocket2 KTOX-ISSUES #38: a bodied non-extension @NativeName function is a DEFINITION
+        // to rename, not an extern binding — suppressing it emitted empty files whose call
+        // sites referenced a nil global.
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
@@ -91,9 +155,15 @@ class JsNativeNameTest {
             }
             """.trimIndent(),
         )
-        // NONE (default): definition must NOT be emitted.
-        assertFalse(js.contains("function nativeGetHealth"), "NONE: native function definition must be suppressed")
-        assertFalse(js.contains("function getHealth"), "NONE: Kotlin function definition must be suppressed")
+        assertContains(
+            js,
+            """
+            function nativeGetHealth() {
+                return 100;
+            }
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("function getHealth"), "the Kotlin name must not appear in the definition")
     }
 
     @Test
@@ -162,14 +232,16 @@ class JsNativeNameTest {
 
     @Test
     fun `NativeName NONE suppresses definition and NORMAL emits definition with native name`() {
-        // End-to-end example: NONE suppresses definition, NORMAL emits it, both rename call sites.
+        // End-to-end example: an externalSource() BINDING suppresses its definition, NORMAL
+        // emits it; both rename call sites.
         val js = transpileSource(
             """
             import com.isycat.ktox.annotations.NativeName
             import com.isycat.ktox.annotations.TranspileBehavior
+            import com.isycat.ktox.annotations.externalSource
 
             @NativeName("${'$'}") // or @NativeName("${'$'}", TranspileBehavior.NONE)
-            fun dollar(): String = "hello"
+            fun dollar(): String = externalSource()
 
             @NativeName("d2", TranspileBehavior.NORMAL)
             fun dollarTwo(): String = "!"
@@ -604,5 +676,53 @@ class JsNativeNameTest {
         assertContains(js, "it.SetCatName(\"teacup\")")
         assertContains(js, "it.GetCatName()")
         assertContains(js, ".every(")
+    }
+
+    @Test
+    fun `a compiled plain var is not hijacked by a same-stemmed getX(arg) method`() {
+        // js.Positioned is a COMPILED fixture with a plain `var position` AND a one-arg
+        // `@NativeName("GetPosition") fun getPosition(Boolean)`. The read and the write of the
+        // property must stay plain field access — the arg-taking method is not an accessor.
+        val sourceFile = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                import js.Positioned
+                fun f(p: Positioned, x: String) {
+                    p.position = x
+                    val y = p.position
+                }
+                """.trimIndent(),
+            )
+        }
+        val js = transpiler.transpile(sourceFile, allSourceFiles = listOf(sourceFile))
+        assertContains(js, "p.position = x")
+        assertContains(js, "const y = p.position")
+        assertFalse(js.contains("GetPosition"), "a var read/write must not borrow getPosition(arg):\n$js")
+    }
+
+    @Test
+    fun `a plain var write is not hijacked by a same-stemmed getX method on another type`() {
+        // pocket2: `card.style.position = "..."` emitted `card.style.GetPosition = "..."` — a WRITE
+        // to a plain `var position` was renamed with the @NativeName of an unrelated `getPosition`
+        // METHOD (which even takes an argument, so it is not a getter) on a DIFFERENT type.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            class Sty {
+                var position: String? = null
+            }
+            class Pnl {
+                val style: Sty = Sty()
+                @NativeName("GetPosition")
+                fun getPosition(arg: Boolean): Int = 0
+            }
+            fun f(p: Pnl, x: String) {
+                p.style.position = x
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "p.style.position = x")
+        assertFalse(js.contains("GetPosition = "), "a var write must not use a getX method name:\n$js")
     }
 }

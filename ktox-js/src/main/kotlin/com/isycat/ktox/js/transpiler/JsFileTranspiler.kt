@@ -54,7 +54,18 @@ open class JsFileTranspiler(
      */
     protected open val defaultSkipImportPackages: Set<String> = DEFAULT_SKIP_IMPORT_PACKAGES
 
-    override val operatorOverloadClasses by lazy { file.collectOperatorOverloadClasses() }
+    // Visibility-WIDE (#129): an operator class is usable from any file.
+    override val operatorOverloadClasses by lazy { visibleOperatorOverloadClasses() }
+
+    /** True when the file imports kotlin.random - gates the Random -> Math.random mapping. */
+    val usesKotlinRandom: Boolean by lazy {
+        file.importDirectives.any { it.importedFqName?.asString()?.startsWith("kotlin.random") == true }
+    }
+
+    /** True when the file imports kotlin.math - gates receiver-extension math mappings (pow, roundToInt). */
+    val usesKotlinMath: Boolean by lazy {
+        file.importDirectives.any { it.importedFqName?.asString()?.startsWith("kotlin.math") == true }
+    }
 
     // Convenience accessors so expression transpiler code can read these directly.
     val printlnFunctionName: String get() = envConfig.printlnFunctionName
@@ -84,19 +95,53 @@ open class JsFileTranspiler(
      */
     fun hasTranspiledSymbol(fqn: String): Boolean = symbolIndex.containsKey(fqn)
 
-    private fun collectExtensionFunctions(): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (func in file.declarations.filterIsInstance<KtNamedFunction>()) {
+    /**
+     * Extension names visible on SEVERAL receiver types whose scoped JS names differ — such a
+     * name can't route by simple name; the call site picks by the receiver's inferred type
+     * (pocket2 KTOX-ISSUES #16). Values pair the receiver's base type with the scoped JS name.
+     */
+    internal val ambiguousExtensionFunctions: Map<String, List<Pair<String, String>>> by lazy {
+        extensionFunctionRouting.second
+    }
+
+    private val extensionFunctionRouting: Pair<Map<String, String>, Map<String, List<Pair<String, String>>>> by lazy {
+        val candidates = LinkedHashMap<String, MutableList<Pair<String, String>>>()
+        // Every extension VISIBLE to this file routes — own declarations, same-package files,
+        // imports. Scanning only this file made cross-file extension calls silently emit
+        // method dispatch (KTOX-ISSUES #16).
+        for (func in visibleTopLevelExtensions().filterIsInstance<KtNamedFunction>()) {
             val receiverTypeRef = func.receiverTypeReference ?: continue
             val kotlinName = func.name ?: continue
             // @NativeName extension functions are excluded from the routing map regardless of
             // behavior — call sites route to receiver.NativeName() via resolveCallNativeName.
             if (func.declaredNativeName() != null) continue
-            val jsName = scopedExtensionFunctionName(receiverTypeRef.text, kotlinName)
-            result[kotlinName] = jsName
+            // Alias-EXPANDED receiver text (#127): the face name and routing base must match
+            // what a consumer derives from the COMPILED signature.
+            val receiverText = resolvedReceiverBaseText(receiverTypeRef)
+            val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
+            val jsName = scopedExtensionFunctionName(receiverText, kotlinName)
+            candidates.getOrPut(kotlinName) { mutableListOf() }.add(baseType to jsName)
         }
-        return result
+        // CLASSPATH extensions (Maven-distributed ktox libraries bundle their scoped
+        // `Receiver_N_ext_<name>` functions in the transpiled JS): route imported jar
+        // extensions exactly like source ones (KTOX-ISSUES #16, jar parity).
+        for ((name, receiverFqn) in com.isycat.ktox.core.classpathExtensionFunctions(file)) {
+            val receiverSimple = receiverFqn.substringAfterLast('.')
+            candidates
+                .getOrPut(name) { mutableListOf() }
+                .add(receiverSimple to scopedExtensionFunctionName(receiverSimple, name))
+        }
+        val unambiguous = LinkedHashMap<String, String>()
+        val ambiguous = LinkedHashMap<String, List<Pair<String, String>>>()
+        for ((name, list) in candidates) {
+            val distinct = list.distinct()
+            val single = distinct.singleOrNull()
+            if (single != null) unambiguous[name] = single.second else ambiguous[name] = distinct
+        }
+        unambiguous to ambiguous
     }
+
+    private fun collectExtensionFunctions(): Map<String, String> = extensionFunctionRouting.first
 
     private fun makeExpression(ownerClass: KtClassOrObject?): JsExpressionTranspiler =
         JsExpressionTranspiler(writer, ownerClass, this)
@@ -242,6 +287,12 @@ open class JsFileTranspiler(
 
         override fun transpileDefault(element: KtElement) = fileTranspiler.transpileElement(element)
 
+        override var objectMembersEmitClassStyle: Boolean
+            get() = fileTranspiler.objectMembersEmitClassStyle
+            set(value) {
+                fileTranspiler.objectMembersEmitClassStyle = value
+            }
+
         override fun <T : KtElementTranspiler<*>> getTranspiler(transpilerClass: KClass<T>): T? =
             fileTranspiler.getTranspiler(transpilerClass)
 
@@ -334,6 +385,21 @@ open class JsFileTranspiler(
                     .replace(Regex("[^A-Za-z0-9_]"), "_")
             return "${sanitizedReceiver}_N_ext_$kotlinName"
         }
+
+        /**
+         * The receiver base text to NAME an extension's free face with: the oracle-resolved
+         * type with typealiases EXPANDED (`VectorWeak` → `List`), falling back to the raw
+         * reference text when analysis is unavailable. Consumers route through the COMPILED
+         * receiver (aliases erased), so the declaration must be named from the expansion —
+         * naming it from the alias text left every call site pointing at a function that
+         * was never defined (#127).
+         */
+        fun resolvedReceiverBaseText(receiverTypeRef: org.jetbrains.kotlin.psi.KtTypeReference): String =
+            com.isycat.ktox.core.KtoxAnalysis
+                .typeFqnOfTypeReference(receiverTypeRef)
+                ?.removeSuffix("?")
+                ?.substringAfterLast('.')
+                ?: receiverTypeRef.text
     }
 }
 

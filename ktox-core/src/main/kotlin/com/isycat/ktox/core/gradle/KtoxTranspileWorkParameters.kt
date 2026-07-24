@@ -40,6 +40,9 @@ interface KtoxTranspileWorkParameters : WorkParameters {
     /** Source root directories (needed for computing relative output paths). */
     val sourceDirectories: ConfigurableFileCollection
 
+    /** Kotlin sources of local project dependencies — RESOLUTION context only, never transpiled. */
+    val resolutionSources: ConfigurableFileCollection
+
     /** Directory where transpiled output files are written. */
     val outputDirectory: DirectoryProperty
 
@@ -155,6 +158,7 @@ fun KtoxTranspileWorkParameters.toRunnerParams(
         incremental = incremental.get(),
         classpath = classpath.files,
         sourceDirs = sourceDirectories.files,
+        resolutionOnlySources = resolutionSources.files,
         outDir = outputDirectory.get().asFile,
         libResDir = libraryResourcesDirectory.orNull?.asFile,
         rootNamespace = rootNamespace.get(),

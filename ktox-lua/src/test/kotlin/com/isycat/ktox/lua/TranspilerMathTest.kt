@@ -709,6 +709,31 @@ class TranspilerMathTest {
     }
 
     @Test
+    fun `receiver-style roundToInt routes to ktox_math`() {
+        // kotlin.math declares roundToInt as an EXTENSION on Double/Float, so receiver style is
+        // its normal usage — the bare-call mapping alone left `x.roundToInt()` as colon dispatch
+        // on a NUMBER (runtime crash, found in pocket2's PocketBattleImplV2 output).
+        val lua = transpileSource(
+            """
+            import kotlin.math.roundToInt
+            fun test(x: Double): Int = x.roundToInt()
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.roundToInt(x)")
+    }
+
+    @Test
+    fun `receiver-style pow routes to ktox_math`() {
+        val lua = transpileSource(
+            """
+            import kotlin.math.pow
+            fun test(a: Double, b: Double): Double = a.pow(b)
+            """.trimIndent()
+        )
+        assertContains(lua, "ktox_math.pow(a, b)")
+    }
+
+    @Test
     fun `ceil routes to ktox_math dot ceil`() {
         val lua = transpileSource(
             """

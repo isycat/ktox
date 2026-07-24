@@ -47,7 +47,7 @@ object KotlinInfix {
  */
 object KotlinMetadata {
     /** Kotlin scope functions. */
-    val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf")
+    val SCOPE_FUNCTIONS: Set<String> = setOf("also", "let", "takeIf", "takeUnless")
 
     /** Types that use bitwise operators for infix `and`, `or` */
     val BITWISE_AND_OR_TYPES = setOf("Int", "Long", "Short", "Byte")
@@ -260,8 +260,10 @@ object KotlinMetadata {
             "elementAt",
             "elementAtOrElse",
             "elementAtOrNull",
+            "getOrNull",
             "indexOfFirst",
             "indexOfLast",
+            "subList",
             "minOrNull",
             "maxOrNull",
             "min",
@@ -350,6 +352,10 @@ object KotlinMetadata {
             "addAll",
             "remove",
             "removeAt",
+            "removeFirst",
+            "removeFirstOrNull",
+            "removeLast",
+            "removeLastOrNull",
             "clear",
         )
 
@@ -372,6 +378,20 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin SET factory functions. A subset of [LIST_CONSTRUCTORS] for gating purposes, but
+     * languages must check this set FIRST and build through a set-semantics factory: a plain
+     * array literal silently loses Set dedupe (`setOf("a", "b", "a")` must have 2 elements).
+     */
+    val SET_CONSTRUCTORS: Set<String> =
+        setOf(
+            "setOf",
+            "mutableSetOf",
+            "hashSetOf",
+            "linkedSetOf",
+            "emptySet",
+        )
+
+    /**
      * Kotlin collection / array constructor functions.
      *
      * Examples: `listOf(...)`, `mutableListOf(...)`, `arrayOf(...)`.
@@ -382,11 +402,29 @@ object KotlinMetadata {
             "mutableListOf",
             "setOf",
             "mutableSetOf",
+            "hashSetOf",
+            "linkedSetOf",
             "arrayOf",
             "arrayListOf",
             "emptyList",
             "emptySet",
             "emptyArray",
+        )
+
+    /**
+     * Kotlin stdlib collection CLASS constructors (`HashSet()`, `ArrayList(other)`, …), mapped to
+     * the factory-function family whose emission they must share. Without this, `HashSet<T>()`
+     * emits a constructor call on a class that exists in no target (`HashSet:new()` — nil crash).
+     * An Int-literal single argument is a capacity hint (ignored — targets have no capacity);
+     * any other single argument is the copy constructor.
+     */
+    val COLLECTION_CLASS_CONSTRUCTORS: Map<String, String> =
+        mapOf(
+            "ArrayList" to "mutableListOf",
+            "HashSet" to "mutableSetOf",
+            "LinkedHashSet" to "mutableSetOf",
+            "HashMap" to "mutableMapOf",
+            "LinkedHashMap" to "mutableMapOf",
         )
 
     /**
@@ -420,6 +458,39 @@ object KotlinMetadata {
         )
 
     /**
+     * The Kotlin stdlib exception hierarchy (each type → its supertype chain). Dynamic targets
+     * have no runtime classes for these, so a `throw IllegalStateException(msg)` lowers to a
+     * typed error VALUE carrying this chain, and catch clauses type-match against it.
+     */
+    val EXCEPTION_SUPERTYPES: Map<String, List<String>> = run {
+        val runtime = listOf("RuntimeException", "Exception", "Throwable")
+        mapOf(
+            "Throwable" to emptyList(),
+            "Exception" to listOf("Throwable"),
+            "Error" to listOf("Throwable"),
+            "RuntimeException" to listOf("Exception", "Throwable"),
+            "IllegalStateException" to runtime,
+            "IllegalArgumentException" to runtime,
+            "IndexOutOfBoundsException" to runtime,
+            "NullPointerException" to runtime,
+            "UnsupportedOperationException" to runtime,
+            "ArithmeticException" to runtime,
+            "ClassCastException" to runtime,
+            "ConcurrentModificationException" to runtime,
+            "NoSuchElementException" to runtime,
+            "NumberFormatException" to listOf("IllegalArgumentException") + runtime,
+            "ArrayIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
+            "StringIndexOutOfBoundsException" to listOf("IndexOutOfBoundsException") + runtime,
+        )
+    }
+
+    /** Simple type names that positively identify a MAP receiver (plus [MAP_CONSTRUCTORS] as
+     * factory-inferred "types" — resolveTypeFromProperty reports `val m = mutableMapOf()` as the
+     * callee name). */
+    val MAP_TYPE_NAMES: Set<String> =
+        setOf("Map", "MutableMap", "HashMap", "LinkedHashMap")
+
+    /**
      * Kotlin map extension functions.
      *
      * These are routed through `ktox_FUNCTION(receiver, args)` helpers.
@@ -428,6 +499,8 @@ object KotlinMetadata {
         setOf(
             "containsKey",
             "containsValue",
+            "get",
+            "getValue",
             "getOrDefault",
             "getOrElse",
             "mapValues",
@@ -439,6 +512,7 @@ object KotlinMetadata {
             "isNotEmpty",
             "isNullOrEmpty",
             "getOrPut",
+            "put",
             "putAll",
         )
 
@@ -508,6 +582,7 @@ object KotlinMetadata {
             "filterNot" to "List",
             "filterNotNull" to "List",
             "filterIndexed" to "List",
+            "subList" to "List",
             "sorted" to "List",
             "sortedBy" to "List",
             "sortedByDescending" to "List",
@@ -588,6 +663,22 @@ object KotlinMetadata {
             "rotateLeft",
             "rotateRight",
         )
+
+    /**
+     * ALL kotlin.math extension functions called RECEIVER-style (`x.roundToInt()`, `a.pow(b)`,
+     * `n.countOneBits()`) — routed to `ktox_math.FUNCTION(receiver, args…)`. These are declared
+     * as EXTENSIONS in Kotlin, so receiver-style is their normal usage; the bare-call mapping
+     * alone left `x.roundToInt()` as colon dispatch on a NUMBER — a runtime crash.
+     */
+    val KOTLIN_MATH_RECEIVER_EXTENSION_FUNCTIONS: Set<String> =
+        KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
+            setOf(
+                "roundToInt",
+                "roundToLong",
+                "pow",
+                "withSign",
+                "IEEErem",
+            )
 
     /**
      * Set of common Kotlin types that receive special treatment in transpilers.

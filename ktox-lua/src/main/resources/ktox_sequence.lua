@@ -390,12 +390,14 @@ end
 
 -- sorted / reversed need all elements before they can emit any; they drain
 -- the upstream generator, sort/reverse the buffer, then emit lazily.
+--
+-- All sorts route through ktox_stable_sorted (ktox-lib.lua, loaded before this
+-- module): Kotlin sequence sorts are STABLE, lua's table.sort is not (#145).
 
 function KtoxSequence:sorted()
     local up = self._gen
     return _seq(function()
-        local t = _drain(up())
-        table.sort(t)
+        local t = ktox_stable_sorted(_drain(up()), function(a, b) return a < b end)
         return _tgen(t)
     end)
 end
@@ -403,8 +405,7 @@ end
 function KtoxSequence:sortedDescending()
     local up = self._gen
     return _seq(function()
-        local t = _drain(up())
-        table.sort(t, function(a, b) return a > b end)
+        local t = ktox_stable_sorted(_drain(up()), function(a, b) return a > b end)
         return _tgen(t)
     end)
 end
@@ -412,8 +413,7 @@ end
 function KtoxSequence:sortedBy(fn)
     local up = self._gen
     return _seq(function()
-        local t = _drain(up())
-        table.sort(t, function(a, b) return fn(a) < fn(b) end)
+        local t = ktox_stable_sorted(_drain(up()), function(a, b) return fn(a) < fn(b) end)
         return _tgen(t)
     end)
 end
@@ -421,8 +421,7 @@ end
 function KtoxSequence:sortedByDescending(fn)
     local up = self._gen
     return _seq(function()
-        local t = _drain(up())
-        table.sort(t, function(a, b) return fn(a) > fn(b) end)
+        local t = ktox_stable_sorted(_drain(up()), function(a, b) return fn(a) > fn(b) end)
         return _tgen(t)
     end)
 end
@@ -430,8 +429,9 @@ end
 function KtoxSequence:sortedWith(cmp)
     local up = self._gen
     return _seq(function()
-        local t = _drain(up())
-        table.sort(t, cmp)
+        -- cmp is a Kotlin THREE-WAY comparator (negative/zero/positive) — the raw
+        -- table.sort(t, cmp) form treated any nonzero return as "less" (broken order).
+        local t = ktox_stable_sorted(_drain(up()), function(a, b) return cmp(a, b) < 0 end)
         return _tgen(t)
     end)
 end

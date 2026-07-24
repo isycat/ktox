@@ -141,6 +141,17 @@ abstract class KtFileTranspiler(
     open fun resolveMethodName(func: KtNamedFunction): String = func.nativeName() ?: func.name ?: "unknown"
 
     /**
+     * When `true`, members of a non-companion `object` emit CLASS-style — method shorthand
+     * without object-literal commas. Set (via [TranspilerContext.objectMembersEmitClassStyle])
+     * by override transpilers that re-house an object's members inside a class construct
+     * (e.g. a singleton view object emitted as a hidden impl class) around their
+     * `transpileDefault` member delegation. Lives here because member delegation re-enters
+     * through [transpileElement] with a FRESH per-element context — only file-level state
+     * survives the hop. Backends whose member syntax does not differ ignore it.
+     */
+    var objectMembersEmitClassStyle: Boolean = false
+
+    /**
      * Cache for transpiler instances to prevent repeated instantiation.
      */
     private val transpilerCache =
@@ -217,7 +228,20 @@ abstract class KtFileTranspiler(
         return try {
             transpilerClass.objectInstance ?: transpilerClass.java.getDeclaredConstructor().newInstance()
         } catch (e: Exception) {
-            null
+            // An INTERFACE reaching reflection just means no default is registered — callers
+            // decide (the dispatch path throws "No transpiler found"). A CONCRETE override class
+            // failing to instantiate is a declared override that cannot run: fail loudly here —
+            // returning null would silently fall back to DEFAULT emission and ship degraded
+            // output (no constructor/bootstrap on a view class) with no error anywhere.
+            if (transpilerClass.java.isInterface) {
+                null
+            } else {
+                throw IllegalStateException(
+                    "Transpiler override ${transpilerClass.qualifiedName} could not be instantiated — " +
+                        "the override is declared (via @KtTranspilerOverride) but cannot run",
+                    e,
+                )
+            }
         }
     }
 
@@ -430,12 +454,24 @@ abstract class KtFileTranspiler(
      *
      * Returns the resolved [KtClassTranspiler] if one is found, otherwise `null`.
      */
+    // Memoized per callee NAME: this runs for EVERY call expression during emission, and
+    // the uncached lookup walks project declarations — a generated data file's tens of
+    // thousands of ctor calls made this the single hottest emission frame (JFR: ~9% of a
+    // full pocket2 build). Per-instance map: each file's emission runs on one worker.
+    private val classTranspilerOverrideCache = HashMap<String, java.util.Optional<KtClassTranspiler>>()
+
+    fun findClassTranspilerOverride(callee: String): KtClassTranspiler? =
+        classTranspilerOverrideCache
+            .getOrPut(callee) { java.util.Optional.ofNullable(findClassTranspilerOverrideUncached(callee)) }
+            .orElse(null)
+
     @Suppress("UNCHECKED_CAST")
-    fun findClassTranspilerOverride(callee: String): KtClassTranspiler? {
-        // 1. Search in current project's source files (same-project case).
+    private fun findClassTranspilerOverrideUncached(callee: String): KtClassTranspiler? {
+        // 1. Search in current project's source files (same-project case) — via the shared
+        // project symbol index, not a per-call scan of every file's declaration list.
         val targetClass =
-            allFiles
-                .flatMap { it.declarations }
+            resolution
+                .resolveSymbols(callee)
                 .filterIsInstance<KtClass>()
                 .firstOrNull { it.name == callee }
 
@@ -593,7 +629,29 @@ abstract class KtFileTranspiler(
         // without it (e.g. the static stdlib-lib detection) must NOT resolve — their misses would poison
         // the JVM-global classpath caches for the real transpile that follows.
         if (transpilerClassLoader.get() != null) {
-            KtoxLoweringPass(resolution).lower(file)
+            // Pin THIS run's symbol index to the transpiling thread BEFORE any lowering/emission
+            // so the free-function inference helpers (KtoxSymbolIndex.current()) never observe
+            // another (parallel) task's index or a previous run's PSI.
+            KtoxTiming.count("KtoxSymbolIndex.forFiles") {
+                KtoxSymbolIndex.pinToThread(KtoxSymbolIndex.forFiles(allFiles))
+            }
+            // An ALREADY-LOWERED tree is never re-lowered or re-primed: the core lowering is
+            // target-agnostic (it runs once for every language), so a warm parser
+            // ([KtoxWarmPool]) serves the same lowered PSI to a second task (e.g. the shared
+            // module's JS transpile after its Lua transpile) or a repeat build. The check and
+            // the pass are atomic per FILE — a concurrent task must never emit a tree that
+            // another task is still mid-lowering.
+            synchronized(file) {
+                if (file.getUserData(KtoxLoweringPass.LOWERED) != true) {
+                    // Materialize the K1 type oracle BEFORE the first mutation: analysis must
+                    // see the PRISTINE tree (a lazy trigger mid-lowering would analyze
+                    // half-rewritten Kotlin).
+                    KtoxAnalysis.prime(file)
+                    KtoxTiming.count("KtoxLoweringPass.lower") {
+                        KtoxLoweringPass(resolution).lower(file)
+                    }
+                }
+            }
         }
     }
 
@@ -602,6 +660,76 @@ abstract class KtFileTranspiler(
 
     /** See [KtoxResolution.resolveSymbols]. */
     fun resolveSymbols(name: String): List<KtNamedDeclaration> = resolution.resolveSymbols(name)
+
+    /**
+     * Top-level extension declarations (functions and properties) **visible to [file]** under
+     * Kotlin's scoping rules, in precedence order:
+     * 1. [file]'s own declarations,
+     * 2. non-`private` declarations from same-package files and package-wildcard-imported files,
+     * 3. individually imported declarations from other packages.
+     *
+     * Language modules key their call-site routing maps by SIMPLE name, so on a name collision
+     * the earlier entry is the more local declaration — insert first-wins (`putIfAbsent`), never
+     * overwrite. Scanning only `file.declarations` made every cross-file extension call silently
+     * fall through to plain member dispatch (pocket2 KTOX-ISSUES #16).
+     *
+     * Cross-file files are matched by file name, not identity: the transpiled [file] is a lowered
+     * copy of the indexed tree, so `===` against [allFiles] entries is meaningless (same
+     * convention as [findEmittedClassNameCollision]).
+     */
+    fun visibleTopLevelExtensions(): List<KtCallableDeclaration> {
+        fun extensionsIn(f: KtFile) =
+            f.declarations
+                .filterIsInstance<KtCallableDeclaration>()
+                .filter { (it is KtNamedFunction || it is KtProperty) && it.receiverTypeReference != null }
+
+        val result = ArrayList<KtCallableDeclaration>(extensionsIn(file))
+
+        val ownPath = file.name
+        val ownPackage = file.packageFqName.asString()
+        val importedFqns = mutableSetOf<String>()
+        val wildcardPackages = mutableSetOf<String>()
+        for (import in file.importDirectives) {
+            val fqn = import.importedFqName?.asString() ?: continue
+            if (import.isAllUnder) wildcardPackages.add(fqn) else importedFqns.add(fqn)
+        }
+
+        for (f in allFiles) {
+            if (f.name == ownPath) continue
+            val pkg = f.packageFqName.asString()
+            val wholeFileVisible = pkg == ownPackage || pkg in wildcardPackages
+            for (decl in extensionsIn(f)) {
+                // `private` top-level declarations are file-scoped in Kotlin.
+                if (decl.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)) continue
+                if (!wholeFileVisible) {
+                    val name = decl.name ?: continue
+                    val fqn = if (pkg.isEmpty()) name else "$pkg.$name"
+                    if (fqn !in importedFqns) continue
+                }
+                result.add(decl)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Operator-overload classes visible ACROSS the whole compilation, keyed by simple class
+     * name. [collectOperatorOverloadClasses] alone scans one file, so an operator class
+     * consumed from another file (or module — shared's StatBuffs `operator fun get` read by
+     * the lua module's StatCalculator) silently fell back to raw indexing (#129, the #16
+     * disease for operators). Own-file entries win on a simple-name collision (first-wins),
+     * matching the routing maps' convention.
+     */
+    fun visibleOperatorOverloadClasses(): Map<String, Set<String>> {
+        val result = file.collectOperatorOverloadClasses().toMutableMap()
+        for (f in allFiles) {
+            if (f.name == file.name) continue
+            for ((cls, ops) in f.collectOperatorOverloadClasses()) {
+                result.putIfAbsent(cls, ops)
+            }
+        }
+        return result
+    }
 
     /**
      * Collect all simple names that are **Kotlin object singletons** (non-companion `object`
@@ -619,13 +747,17 @@ abstract class KtFileTranspiler(
      * - Same project, different file (`allFiles`)
      * - External dependency JAR (including Maven Central)
      */
-    fun collectObjectSingletonNames(): Set<String> {
+    fun collectObjectSingletonNames(includeInstanceLike: Boolean = true): Set<String> {
         val result = mutableSetOf<String>()
 
         // Pass 1: PSI scan of every file in the compilation unit.
         for (f in allFiles) {
             for (decl in f.declarations) {
                 if (decl is KtObjectDeclaration && !decl.isCompanion()) {
+                    // An object WITH supertypes is INSTANCE-LIKE (#152): it participates in
+                    // interface/base dispatch, so its members define and dispatch COLON like
+                    // any class instance — dot-static routing would shift arguments.
+                    if (!includeInstanceLike && decl.superTypeListEntries.isNotEmpty()) continue
                     decl.name?.let { result.add(it) }
                 }
             }
@@ -639,7 +771,33 @@ abstract class KtFileTranspiler(
             if (simpleName in result) continue
             val cls = forName(fqn) ?: continue
             if (cls.declaredFields.any { it.name == "INSTANCE" }) {
+                // Same instance-like exclusion for CLASSPATH objects (#152).
+                val instanceLike =
+                    cls.interfaces.isNotEmpty() ||
+                        (cls.superclass != null && cls.superclass != Any::class.java && cls.superclass != Object::class.java)
+                if (!includeInstanceLike && instanceLike) continue
                 result.add(simpleName)
+            }
+        }
+
+        // Pass 3: top-level VAL aliases (`val activeRuleset: RulesetConfig = Gen1Ruleset`) —
+        // the alias IS the object at runtime, so calls through it must keep DOT dispatch:
+        // a colon call against a dot-defined object method shifts every argument by one
+        // (#148). Fixpoint loop covers alias-of-alias chains.
+        var grew = true
+        while (grew) {
+            grew = false
+            for (f in allFiles) {
+                for (decl in f.declarations) {
+                    if (decl !is org.jetbrains.kotlin.psi.KtProperty || decl.isVar) continue
+                    val name = decl.name ?: continue
+                    if (name in result) continue
+                    val init = decl.initializer as? org.jetbrains.kotlin.psi.KtNameReferenceExpression ?: continue
+                    if (init.getReferencedName() in result) {
+                        result.add(name)
+                        grew = true
+                    }
+                }
             }
         }
 
@@ -764,6 +922,13 @@ abstract class KtFileTranspiler(
                     }
 
                 for (className in classNames) {
+                    // Override-alias annotations live in ktox modules (language plugins and
+                    // consumer tracks alike declare them under the com.isycat.ktox namespace).
+                    // Class.forName-LOADING every class of every jar on the worker classpath
+                    // cost seconds per daemon and filled metaspace with tens of thousands of
+                    // classes (kotlin-compiler-embeddable alone) — which is what killed
+                    // long-lived daemons on classpath churn.
+                    if (!className.startsWith("com.isycat.ktox")) continue
                     val cls = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
                     if (!cls.isAnnotation) continue
                     // Support repeatable @KtTranspilerOverride — each instance may have a different

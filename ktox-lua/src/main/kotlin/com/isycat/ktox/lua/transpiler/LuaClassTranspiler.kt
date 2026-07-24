@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -9,6 +10,7 @@ import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtExpression
@@ -61,6 +63,14 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        // A `value class` has NO runtime representation: construction and `.value` reads
+        // erase to identity and `is` discriminates by the underlying runtime type (#132) —
+        // a boxed table here would disagree with every call site.
+        if (cls.hasModifier(KtTokens.VALUE_KEYWORD)) {
+            writer.line("-- value class $name (erased to its underlying value)")
+            writer.line()
+            return
+        }
         val superTypes = cls.superTypeListEntries
         val superClass =
             superTypes
@@ -107,7 +117,11 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         // Class table setup — global (no local) so the class can be required from other files
         if (superClass != null) {
-            writer.line("$name = setmetatable({}, {__index = $superClass})")
+            // __ktox_base_name lets the runtime SELF-HEAL a nil link: under tolerated require
+            // cycles this line can run while the base module is half-loaded (base global still
+            // nil), leaving __index = nil forever (pocket2 #108: BaseCondition was nil when the
+            // status classes wired on the CLIENT VM). ktox_flatten_class re-resolves by name.
+            writer.line("$name = setmetatable({}, {__index = $superClass, __ktox_base_name = \"$superClass\"})")
         } else {
             writer.line("$name = {}")
         }
@@ -120,7 +134,10 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Constructor — emitted as ClassName:new(...)
         val ctor = cls.primaryConstructor
         val ctorParams = ctor?.valueParameters ?: emptyList()
-        val paramNames = ctorParams.joinToString(", ") { it.name ?: "_" }
+        // A ctor param named `self` must not collide with the emitted instance local
+        // (`local self = setmetatable(...)`) — pocket2 #106: `self.self = self` stored the
+        // INSTANCE in the field.
+        val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
 
         writer.beginBlock("function $name:new($paramNames)")
         // Default-value expressions and super-call arguments run BEFORE `self` exists, so sibling
@@ -148,14 +165,31 @@ object LuaClassTranspiler : KtClassTranspiler {
             for (line in ctorDefaults.lines()) writer.line(line)
         }
         if (superClass != null) {
-            val superArgs =
+            val rawArgs =
                 superTypes
                     .filterIsInstance<KtSuperTypeCallEntry>()
                     .firstOrNull()
                     ?.valueArgumentList
                     ?.arguments
-                    ?.joinToString(", ") { ctorContext.expression(it.getArgumentExpression()) }
-                    ?: ""
+                    .orEmpty()
+            // Named/partial arguments must land in the SUPER ctor's declared slots — the old
+            // source-order join silently misbound them (KTOX-ISSUES #14). Interior omitted
+            // defaults become nil (the super ctor applies its own defaults); trailing ones trim.
+            val superParamNames =
+                (
+                    context.expressionTranspiler.resolveSourceSymbol(superClass)
+                        as? KtClass
+                )?.primaryConstructor?.valueParameters?.map { it.name }.orEmpty()
+            val ordered =
+                if (superParamNames.isNotEmpty() && rawArgs.isNotEmpty()) {
+                    KtArgumentReorderer.reorderValueArguments(rawArgs, superParamNames)
+                } else {
+                    rawArgs.map { it.getArgumentExpression() }
+                }
+            val superArgs =
+                ordered
+                    .dropLastWhile { it == null }
+                    .joinToString(", ") { expr -> expr?.let { ctorContext.expression(it) } ?: "nil" }
             writer.line("local self = $superClass:new($superArgs)")
             writer.line("setmetatable(self, $name)")
         } else {
@@ -202,6 +236,13 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Members (methods, properties, companion objects, etc.)
         transpileBodyDeclarations(cls, context)
 
+        // Interface DEFAULT methods: interfaces emit no lua of their own, so an implementing
+        // class must MATERIALIZE every default-bodied interface method it does not override —
+        // otherwise the method is nil on instances (`listener:onBattleEnd(e)` on a listener
+        // that only overrides part of BattleEventListener — pocket2 #87). A default provided
+        // by the class itself or an ancestor SOURCE class wins.
+        emitInterfaceDefaultMethods(cls, name, context)
+
         // Data class: auto-generate equals(), toString(), copy(), componentN()
         if (cls.isData()) {
             emitDataClassMethods(cls, name, ctorParams, context)
@@ -231,6 +272,84 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         writer.line()
+    }
+
+    /**
+     * Emits every default-bodied method of the class's SOURCE interface closure that neither
+     * the class nor its source superclass chain provides, as a method of [className]. The body
+     * transpiles with the INTERFACE as owner scope (its members resolve against `self`, which
+     * dispatches dynamically at runtime).
+     */
+    private fun emitInterfaceDefaultMethods(
+        cls: KtClass,
+        className: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
+        fun resolveClass(name: String): KtClass? =
+            context.expressionTranspiler.resolveSourceSymbol(name) as? KtClass
+
+        val provided = mutableSetOf<String>()
+        val interfaces = mutableListOf<KtClass>()
+        val seen = mutableSetOf<String>()
+        fun collect(
+            node: KtClass,
+            providesMethods: Boolean,
+        ) {
+            if (providesMethods) {
+                node.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.mapNotNullTo(provided) { it.name }
+            }
+            for (entry in node.superTypeListEntries) {
+                val superName =
+                    entry.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.substringBefore('(')
+                        ?.trim() ?: continue
+                if (!seen.add(superName)) continue
+                val superCls = resolveClass(superName) ?: continue
+                if (superCls.isInterface()) {
+                    interfaces.add(superCls)
+                    collect(superCls, providesMethods = false)
+                } else {
+                    collect(superCls, providesMethods = true)
+                }
+            }
+        }
+        collect(cls, providesMethods = true)
+
+        for (iface in interfaces) {
+            val defaults =
+                iface.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.filter { it.bodyExpression != null } ?: continue
+            for (fn in defaults) {
+                val sourceName = fn.name ?: continue
+                if (!provided.add(sourceName)) continue
+                val fnName = resolveNativeName(fn, sourceName) ?: sourceName
+                val ft = luaContext.fileTranspiler
+                val params = ft.buildParamList(fn)
+                val ifaceExpr = ft.makeExpression(iface)
+                val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
+                val paramDefaults = ft.buildParamDefaults(fn, ifaceContext)
+                writer.beginBlock("function $className:$fnName($params)")
+                if (paramDefaults.isNotEmpty()) {
+                    for (line in paramDefaults.lines()) writer.line(line)
+                }
+                when (val body = fn.bodyExpression) {
+                    is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
+                    null -> {}
+                    else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
+                }
+                writer.endBlock()
+                writer.line()
+            }
+        }
     }
 
     private fun emitOperatorMetamethods(
@@ -307,7 +426,12 @@ object LuaClassTranspiler : KtClassTranspiler {
                 ?.mapNotNull { it.name }
                 ?.toSet()
                 ?: emptySet()
-        val fields = ctorParams.mapNotNull { it.name }
+        // A ctor param carrying @NativeName is STORED under its native key (the constructor writes
+        // `self.<native> = <param>`), so every synthesized member must READ that key too. Reading the
+        // SOURCE name yields nil: copy() silently dropped the field, componentN() returned nil, and
+        // equals() compared nil to nil so the field could never differ. Params/locals keep the
+        // source name — only the `self.` field access is renamed.
+        val fields = ctorParams.map { p -> resolveNativeName(p, p.name ?: "") ?: p.name ?: "_" }
 
         // equals()
         if (KotlinInfix.EQUALS !in definedMethods) {
@@ -339,9 +463,9 @@ object LuaClassTranspiler : KtClassTranspiler {
         if (KotlinInfix.COPY !in definedMethods) {
             val params = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.beginBlock("function $name:copy($params)")
-            for (param in ctorParams) {
+            for ((index, param) in ctorParams.withIndex()) {
                 val pName = param.name ?: "_"
-                writer.line("if $pName == nil then $pName = self.$pName end")
+                writer.line("if $pName == nil then $pName = self.${fields[index]} end")
             }
             val args = ctorParams.joinToString(", ") { it.name ?: "_" }
             writer.line("return $name:new($args)")
@@ -353,7 +477,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             val compName = "component${index + 1}"
             if (compName !in definedMethods) {
                 writer.beginBlock("function $name:$compName()")
-                writer.line("return self.${param.name}")
+                writer.line("return self.${fields[index]}")
                 writer.endBlock()
             }
         }
@@ -438,7 +562,10 @@ object LuaClassTranspiler : KtClassTranspiler {
             }
         }
 
-        writer.line("local $name = {}")
+        // A GLOBAL, like classes/objects: the old `local` table made every cross-file
+        // reference (which requires the file, then reads the global) silently nil
+        // (KTOX-ISSUES #29).
+        writer.line("$name = {}")
         writer.line()
 
         enum.body?.enumEntries?.forEach { entry ->
@@ -469,7 +596,91 @@ object LuaClassTranspiler : KtClassTranspiler {
 
             writer.line("$name.$kotlinName = $value")
         }
+
+        // `.ordinal` sidecar: entry values are their wire strings (identity at runtime),
+        // so the declaration index lives in a value-keyed table — `x.ordinal` reads emit
+        // `$name.__ktox_ordinal[x]` (LuaExpressionTranspiler routes on the receiver's
+        // resolved enum type).
+        val ordinalPairs =
+            enum.body?.enumEntries?.mapIndexedNotNull { index, entry ->
+                val kotlinName = entry.name ?: return@mapIndexedNotNull null
+                "[$name.$kotlinName] = $index"
+            } ?: emptyList()
+        if (ordinalPairs.isNotEmpty()) {
+            writer.line("$name.__ktox_ordinal = { ${ordinalPairs.joinToString(", ")} }")
+        }
+        // Ctor-property sidecars: `stat.wire` reads route through
+        // `$name.__ktox_prop_wire[stat]` — the entry itself is a raw wire string at
+        // runtime, so declared ctor vals live beside ordinal (#131: `it.wire` read nil
+        // off the string and fromWire's find never matched).
+        enum.primaryConstructor?.valueParameters?.forEachIndexed { pIdx, param ->
+            if (!param.hasValOrVar()) return@forEachIndexed
+            val pName = param.name ?: return@forEachIndexed
+            val pairs =
+                enum.body?.enumEntries?.mapNotNull { entry ->
+                    val entryName = entry.name ?: return@mapNotNull null
+                    val arg =
+                        PsiTreeUtil
+                            .getChildOfType(entry, KtInitializerList::class.java)
+                            ?.children
+                            ?.filterIsInstance<KtSuperTypeCallEntry>()
+                            ?.firstOrNull()
+                            ?.valueArgumentList
+                            ?.arguments
+                            ?.getOrNull(pIdx)
+                            ?.getArgumentExpression() ?: return@mapNotNull null
+                    "[$name.$entryName] = ${context.expression(arg)}"
+                } ?: emptyList()
+            if (pairs.isNotEmpty()) {
+                writer.line("$name.__ktox_prop_$pName = { ${pairs.joinToString(", ")} }")
+            }
+        }
+        // `values()`: the entries in declaration order — `Enum.values()` call sites emit
+        // verbatim, so the function must exist on the enum table (#130: BuffStat.values()
+        // was a nil call in-game; the load harness never constructs stats).
+        val entryRefs =
+            enum.body?.enumEntries?.mapNotNull { entry -> entry.name?.let { "$name.$it" } } ?: emptyList()
+        if (entryRefs.isNotEmpty()) {
+            writer.line("function $name.values() return { ${entryRefs.joinToString(", ")} } end")
+        }
         writer.line()
+
+        // Companion members: statics on the enum table. The enum emitter previously stopped
+        // at entries+sidecars, so `BuffStat.fromWire(...)` call sites referenced a function
+        // that was never DEFINED (#131; the stats-flow sim caught it before a live run this
+        // time). Deliberately NOT transpileBodyDeclarations: enum ENTRIES are KtClass nodes
+        // in PSI and would emit as broken inner classes.
+        enum.body
+            ?.declarations
+            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+            ?.firstOrNull { it.isCompanion() }
+            ?.declarations
+            ?.filterIsInstance<KtNamedFunction>()
+            ?.forEach { fn ->
+                // Emitted HERE, not via transpileDefault: the registry path rebuilds a
+                // file-level context whose expression transpiler carries no owner class,
+                // so the function transpiler dropped the member face entirely.
+                val fnName = fn.declaredNativeName() ?: fn.name ?: return@forEach
+                if (fn.valueParameters.any { it.hasDefaultValue() }) {
+                    throw com.isycat.ktox.core.KtoxUnsupportedException(
+                        "enum companion function '$fnName' has default parameter values — not yet wired (#131)",
+                    )
+                }
+                val params = fn.valueParameters.mapNotNull { it.name }.joinToString(", ")
+                when (val body = fn.bodyExpression) {
+                    is org.jetbrains.kotlin.psi.KtBlockExpression -> {
+                        writer.beginBlock("function $name.$fnName($params)")
+                        (context.expressionTranspiler as LuaExpressionTranspiler).transpileBlock(body, context)
+                        writer.endBlock()
+                    }
+                    null -> writer.line("function $name.$fnName($params) end")
+                    else -> {
+                        writer.beginBlock("function $name.$fnName($params)")
+                        writer.line("return ${context.expression(body)}")
+                        writer.endBlock()
+                    }
+                }
+            }
     }
 
     override fun transpileConstructorCall(
@@ -489,10 +700,11 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        val rhs = luaSafeLocalName(paramName)
         if (access.isFunctionCall) {
-            writer.line("self:${access.name}($paramName)")
+            writer.line("self:${access.name}($rhs)")
         } else {
-            writer.line("self.${access.name} = $paramName")
+            writer.line("self.${access.name} = $rhs")
         }
     }
 }

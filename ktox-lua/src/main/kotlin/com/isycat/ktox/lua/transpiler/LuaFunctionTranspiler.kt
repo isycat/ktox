@@ -31,7 +31,7 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
         // Handle special top-level functions (if no owner class)
         if (owner == null) {
-            // `fun defaultScript()` (no parameters) is the Lua script entry point â€”
+            // `fun defaultScript()` (no parameters) is the Lua script entry point —
             // emit its body as top-level Lua statements without a function wrapper.
             if (element.name == "defaultScript" && element.valueParameters.isEmpty()) {
                 val body = element.bodyExpression as? KtBlockExpression ?: return
@@ -94,8 +94,13 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
 
         // Determine the transpilation style based on the context
         if (owner != null) {
-            // Member function: dispatch based on companion/object status
-            val isStatic = element.parent?.parent is KtObjectDeclaration
+            // Member function: dispatch based on companion/object status. An object WITH
+            // supertypes is INSTANCE-LIKE (#152) — its members define COLON so interface-typed
+            // vals/params dispatch correctly; plain objects and companions stay dot-static.
+            val objectOwner = element.parent?.parent as? KtObjectDeclaration
+            val isStatic =
+                objectOwner != null &&
+                    (objectOwner.isCompanion() || objectOwner.superTypeListEntries.isEmpty())
             val separator = if (isStatic) "." else ":"
 
             when (val body = element.bodyExpression) {
@@ -119,9 +124,15 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // Extension function: dispatch on receiver type.
             val receiverText = receiverTypeRef.text
             val prefix = LuaFileTranspiler.luaExtensionPrefix(receiverText)
-            if (prefix != null) {
-                // Primitive receiver: emit as `function prefix_name(self, ...)`
-                val luaName = "${prefix}_$kotlinName"
+            // NATIVE-class and value-class receivers emit the same FREE form as primitives
+            // (`function <Native>_<name>(self, ...)`): host class tables may never exist as
+            // globals (an install onto one load-crashed the module when the global was nil,
+            // pocket2 #95; a deferred install left the method nil in foreign VMs, #86) and
+            // value-class instances are raw numbers/strings (#92). Call sites route through
+            // the extension routing map exactly like extension properties.
+            val nativeReceiver = if (prefix == null) element.declaredReceiverNativeType() else null
+            if (prefix != null || nativeReceiver != null) {
+                val luaName = "${prefix ?: nativeReceiver}_$kotlinName"
                 val extParams = fileTranspiler.buildExtensionParamList(element)
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
@@ -141,14 +152,10 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     }
                 }
             } else {
-                // Class receiver: emit as `function ClassName:name(...)` (colon style). Use the receiver
-                // type's @NativeName so the method lands on the engine class table
-                // that instances actually use — calls emit `inst:name(...)` and resolve via that metatable.
-                // Falls back to the source name for plain Kotlin classes (no @NativeName).
-                val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
-                // Resolved ONCE by the lowering (DECLARED_RECEIVER_NATIVE stamp); the source name is
-                // correct for plain Kotlin receivers.
-                val baseType = element.declaredReceiverNativeType() ?: baseTypeRaw
+                // SOURCE-class receiver: emit as `function ClassName:name(...)` (colon style) —
+                // ktox class tables always exist, so the install is safe and calls dispatch
+                // via the instance metatable.
+                val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
                         writer.beginBlock("function $baseType:$kotlinName($params)")

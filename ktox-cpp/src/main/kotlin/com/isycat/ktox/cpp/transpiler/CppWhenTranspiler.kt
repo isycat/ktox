@@ -23,7 +23,6 @@ object CppWhenTranspiler : KtWhenTranspiler {
     ): String {
         val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return ""
         val writer = context.writer as? CppWriter ?: return ""
-        val subject = e.subjectExpression?.let { expr.asExpression(it, context) }
 
         if (!inline.value) {
             // Expression context: emit as an IIFE lambda
@@ -33,11 +32,14 @@ object CppWhenTranspiler : KtWhenTranspiler {
             val innerExpr = CppExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("[&]()")
+            // Subject renders inside the IIFE so a bound subject's declaration lands in scope.
+            val subject = transpileSubject(e, innerCtx)
             transpileWhenBody(e, innerCtx, subject, innerExpr, innerWriter, asReturn = true)
             innerWriter.endBlock("()")
             return innerWriter.toString().trim()
         }
 
+        val subject = transpileSubject(e, context)
         transpileWhenBody(e, context, subject, expr, writer, asReturn = false)
         return ""
     }
@@ -105,6 +107,13 @@ object CppWhenTranspiler : KtWhenTranspiler {
             if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
             writer.endBlock()
             first = false
+        }
+        // A when-EXPRESSION with no else: an out-of-vocabulary runtime value must be LOUD
+        // (Kotlin throws NoWhenBranchMatchedException), never fall off the lambda (#150).
+        if (asReturn && entries.none { it.isElse }) {
+            writer.beginBlock("else")
+            writer.line("throw std::runtime_error(\"NoWhenBranchMatched\");")
+            writer.endBlock()
         }
     }
 

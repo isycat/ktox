@@ -231,10 +231,30 @@ class TranspilerLanguageCoverageTest {
                     else if (c == Color::BLUE) {
                         return "blue";
                     }
+                    else {
+                        throw std::runtime_error("NoWhenBranchMatched");
+                    }
                 }();
             }
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun `when with a bound subject variable renders the binding as a local`() {
+        // #154: `when (val x = f())` — the subject is a KtProperty, not an expression;
+        // it binds as an ordinary local (inside the IIFE on the expression path).
+        val cpp = transpileSource(
+            """
+            fun label(x: Int): String =
+                when (val doubled = x * 2) {
+                    4 -> "four"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        )
+        assertContains(cpp, "const auto doubled = x * 2;")
+        assertContains(cpp, "doubled == 4")
     }
 
     // -------------------------------------------------------------------------

@@ -1,7 +1,6 @@
 package com.isycat.ktox.lua.gradle
 
 import com.isycat.ktox.core.KtoxLibrarySources
-import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.gradle.KtoxTranspileRunner
 import com.isycat.ktox.core.gradle.KtoxTranspileTask
@@ -56,22 +55,28 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                 },
             ),
         ) { parsedFiles, filesToProcess ->
-            val transpiler =
-                KotlinToLuaTranspiler(
-                    p.classpath.files,
-                    failOnUnsupported = p.failOnUnsupported.get(),
-                    luaVersion = p.luaVersion.get(),
-                )
+            if (filesToProcess.isEmpty()) return@run
 
-            if (filesToProcess.isEmpty()) {
-                transpiler.close()
-                return@run
-            }
+            // The language transpiler never parses (it operates on the runner's PSI) — a
+            // stateless environment + classpath loader, pooled per configuration (#44).
+            val transpilerKey =
+                "lua|${com.isycat.ktox.core.KtoxWarmPool.classpathSignature(p.classpath.files)}|" +
+                    "${p.failOnUnsupported.get()}|${p.luaVersion.get()}"
+            val transpiler =
+                com.isycat.ktox.core.KtoxWarmPool.acquire(transpilerKey, emptyList()) {
+                    // Stable jar copies: a pooled transpiler must never pin a dependency
+                    // project's build/libs jar (its clean would fail on Windows).
+                    KotlinToLuaTranspiler(
+                        com.isycat.ktox.core.KtoxWarmPool.stableClasspath(p.classpath.files),
+                        failOnUnsupported = p.failOnUnsupported.get(),
+                        luaVersion = p.luaVersion.get(),
+                    )
+                }
 
             // luaRelativePath → (kotlinRelativePath, dense line-mapping list)
             val allMappings = mutableMapOf<String, Pair<String, List<Pair<Int, Int>>>>()
 
-            transpiler.use {
+            try {
                 val allParsedList = parsedFiles.values.toList()
 
                 // Build the cross-file symbol index from ALL parsed files so that
@@ -93,48 +98,53 @@ abstract class TranspileLuaWorkAction : WorkAction<TranspileLuaWorkParameters> {
                     )
                 val symbolIndex = projectSymbolIndex + librarySymbolIndex
 
-                // filesToProcess is already filtered by includePackages (step 2.6 in runner)
-                filesToProcess.forEach { sourceFile ->
-                    try {
-                        val ktFile = parsedFiles[sourceFile] ?: return@forEach
-                        // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
+                // The system property overrides the Gradle config for CI environments
+                // where annotations should be disabled globally without editing build scripts.
+                val effectiveEmitAnnotations =
+                    System.getProperty("ktox.lua.emitLuaLsAnnotations")?.let { it != "false" }
+                        ?: p.emitLuaLsAnnotations.get()
+
+                // filesToProcess is already filtered by includePackages (step 2.6 in runner).
+                // (excludeFileAnnotations filtering happens in the shared runner - step 2.7.)
+                // Two-phase batch: serial K1 prime + lowering, PARALLEL emission — see
+                // [KotlinToLuaTranspiler.transpileBatchWithMapping].
+                val batchInputs =
+                    filesToProcess.mapNotNull { sourceFile ->
+                        val ktFile = parsedFiles[sourceFile] ?: return@mapNotNull null
                         val relativePath =
                             KtoxTranspileTask.resolveRelativePath(
                                 sourceFile,
                                 sourceDirs,
                                 rootPkg,
                             )
-                        // The system property overrides the Gradle config for CI environments
-                        // where annotations should be disabled globally without editing build scripts.
-                        val effectiveEmitAnnotations =
-                            System.getProperty("ktox.lua.emitLuaLsAnnotations")?.let { it != "false" }
-                                ?: p.emitLuaLsAnnotations.get()
-                        val result =
-                            transpiler.transpileWithMapping(
-                                ktFile,
-                                skipPackages,
-                                rootPkg,
-                                symbolIndex,
-                                relativePath,
-                                allParsedList,
-                                effectiveEmitAnnotations,
-                            )
-                        val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
-                        val outFile = File(outDir, luaRelative)
-                        if (result.content.isNotBlank()) {
-                            outFile.parentFile?.mkdirs()
-                            outFile.writeText(result.content)
-                            allMappings[luaRelative] = relativePath to result.mapping
-                        } else if (outFile.exists()) {
-                            // The source now emits nothing - its previous output is stale.
-                            outFile.delete()
-                        }
-                    } catch (e: KtoxUnsupportedException) {
-                        throw e
-                    } catch (e: Exception) {
-                        logger.warn("Failed to transpile ${sourceFile.absolutePath}: ${e.message}")
+                        ktFile to relativePath
+                    }
+                val results =
+                    transpiler.transpileBatchWithMapping(
+                        files = batchInputs,
+                        skipRequirePackages = skipPackages,
+                        rootNamespace = rootPkg,
+                        symbolIndex = symbolIndex,
+                        allParsedFiles = allParsedList,
+                        emitLuaLsAnnotations = effectiveEmitAnnotations,
+                    )
+                results.forEach { (relativePath, result) ->
+                    val luaRelative = relativePath.removeSuffix(".kt") + ".lua"
+                    val outFile = File(outDir, luaRelative)
+                    if (result.content.isNotBlank()) {
+                        outFile.parentFile?.mkdirs()
+                        outFile.writeText(result.content)
+                        allMappings[luaRelative] = relativePath to result.mapping
+                    } else if (outFile.exists()) {
+                        // The source now emits nothing - its previous output is stale.
+                        outFile.delete()
                     }
                 }
+                if (com.isycat.ktox.core.KtoxTiming.enabled) {
+                    com.isycat.ktox.core.KtoxTiming.dumpCounters("lua")
+                }
+            } finally {
+                com.isycat.ktox.core.KtoxWarmPool.release(transpiler)
             }
 
             // Write the consolidated YAML source map only on full builds (an

@@ -299,6 +299,98 @@ C concat(C a, const C& b) {
     return a;
 }
 
+// indexOfFirst / indexOfLast: index of the first/last element matching the predicate, or -1.
+template<typename C, typename F>
+int32_t indexOfFirst(const C& container, F predicate) {
+    int32_t index = 0;
+    for (const auto& item : container) {
+        if (predicate(item)) return index;
+        ++index;
+    }
+    return -1;
+}
+
+template<typename C, typename F>
+int32_t indexOfLast(const C& container, F predicate) {
+    int32_t index = 0, found = -1;
+    for (const auto& item : container) {
+        if (predicate(item)) found = index;
+        ++index;
+    }
+    return found;
+}
+
+// subList: the [from, to) slice, clamped to the container's bounds.
+template<typename C>
+C subList(const C& container, int32_t from, int32_t to) {
+    const int32_t n = static_cast<int32_t>(container.size());
+    const int32_t lo = std::max(0, from), hi = std::min(n, to);
+    C result;
+    for (int32_t i = lo; i < hi; ++i) result.push_back(container[i]);
+    return result;
+}
+
+// plus: Kotlin's `+` on a collection. The container overload appends every element (and is the
+// same operation as `concat`); the element overload appends one. Both COPY — Kotlin's `plus` is
+// non-mutating.
+template<typename C>
+C plus(C a, const C& b) {
+    a.insert(a.end(), b.begin(), b.end());
+    return a;
+}
+
+template<typename C, typename T>
+C plus(C a, const T& element) {
+    a.push_back(element);
+    return a;
+}
+
+// minus: Kotlin's `-` on a collection. A container right-hand side removes EVERY occurrence of
+// each of its elements; a single element removes only the FIRST occurrence.
+template<typename C>
+C minus(const C& a, const C& b) {
+    C result;
+    for (const auto& item : a) {
+        if (std::find(b.begin(), b.end(), item) == b.end()) result.push_back(item);
+    }
+    return result;
+}
+
+template<typename C, typename T>
+C minus(const C& a, const T& element) {
+    C result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && item == element) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+// mapPlus: Kotlin's `+` on a Map. A duplicate key from the right-hand side WINS, matching
+// Kotlin — hence the assignment rather than `insert` (which keeps the existing entry).
+template<typename M>
+M mapPlus(M a, const M& b) {
+    for (const auto& [k, v] : b) a[k] = v;
+    return a;
+}
+
+template<typename M, typename K, typename V>
+M mapPlus(M a, const std::pair<K, V>& entry) {
+    a[entry.first] = entry.second;
+    return a;
+}
+
+// mapMinus: Kotlin's `-` on a Map, dropping the given key (or every key in the container).
+template<typename M, typename K>
+M mapMinus(M a, const K& key) {
+    a.erase(key);
+    return a;
+}
+
 // flatMap: apply block to each element, then flatten results
 template<typename C, typename F>
 auto flatMap(const C& container, F block) {

@@ -1,4 +1,4 @@
-package com.isycat.ktox.lua
+﻿package com.isycat.ktox.lua
 
 import org.junit.After
 import org.junit.Before
@@ -393,7 +393,7 @@ class TranspilerNativeNameExternalTest {
         println(lua)
         assertContains(lua, """
             function getActivePlayers()
-                return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                return ktox_filter(ktox_filter(ktox_filter(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
                     return PlayerResource:IsValidPlayer(it)
                 end), function(it)
                     return it
@@ -414,11 +414,11 @@ class TranspilerNativeNameExternalTest {
 
             local function main()
                 Msg("Hello from Kotlin Dota 2 Lua!")
-                local __ok, __err = pcall(function()
+                local __ok, __r = pcall(function()
                     CustomUI:DynamicHudCreate(1, "", "", "")
                 end)
                 if not __ok then
-                    local e = __err
+                    local e = ktox_exception_wrap(__r)
                     println("Failed to create dynamic HUD. Expected! bs params")
                 end
                 local hero = HeroList:GetHero(0)
@@ -432,7 +432,7 @@ class TranspilerNativeNameExternalTest {
                     local zxc = event
                     println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
                     println("HELLO:) " .. #(getActivePlayers()))
-                    return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter(({0, PlayerResource:GetPlayerCount()}), function(it)
+                    return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
                         return PlayerResource:IsValidPlayer(it)
                     end), function(it)
                         return it

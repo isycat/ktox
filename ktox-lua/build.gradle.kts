@@ -42,6 +42,24 @@ kotlin {
 tasks.named<Test>("test") {
     dependsOn(":ktox-core:test")
     useJUnit()
+    // CI's console otherwise reduces a failure to "AssertionError at line N" — useless
+    // for environment-specific failures that don't reproduce locally.
+    testLogging {
+        events("failed")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        showStackTraces = true
+    }
+    // Every transpiler test instance runs a K1 analysis (the KtoxAnalysis type oracle)
+    // over the test classpath — transient but peaky.
+    maxHeapSize = "3g"
+    // Forward the ktox tuning/diagnostic knobs into the test JVM (throughput guard runs).
+    for (knob in listOf("ktox.timing", "ktox.parallel", "ktox.parallelAnalysis")) {
+        System.getProperty(knob)?.let { systemProperty(knob, it) }
+    }
+    // `-Dktox.jfr=/path/out.jfr` profiles the test JVM (throughput/emission hot spots).
+    System.getProperty("ktox.jfr")?.let {
+        jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile,dumponexit=true")
+    }
 }
 
 tasks.register<Exec>("docs") {

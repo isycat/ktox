@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.declaredReceiverNativeType
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -34,7 +35,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val owner = expressionTranspiler.getOwnerClass()
 
         if (owner != null) {
-            val isStatic = element.parent?.parent is KtObjectDeclaration
+            val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
             transpilePropertyAccessors(
                 element,
                 owner,
@@ -101,13 +102,25 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
                     }
                 } else {
-                    // Class receiver: emit as `function ClassName:name()` (colon style)
-                    val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
+                    // Class receiver. The lowering stamp carries the receiver's @NativeName (and
+                    // resolves type-parameter receivers through their bound). A NATIVE receiver
+                    // emits a FREE getter (`function <Native>_<name>(self)`) — host class tables
+                    // may never exist as globals in the running VM, so a method install can
+                    // never be relied on (#86); reads call the free form. A plain Kotlin-class
+                    // receiver keeps the colon-method style on its own table.
+                    val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
+                    val stamped = element.declaredReceiverNativeType()
+                    val header =
+                        if (stamped != null) {
+                            "function ${stamped}_$kotlinName(self)"
+                        } else {
+                            "function $baseTypeRaw:$kotlinName()"
+                        }
                     when {
                         getter != null && getter.bodyExpression != null -> {
                             val body = getter.bodyExpression!!
                             if (body is KtBlockExpression) {
-                                writer.beginBlock("function $baseType:$kotlinName()")
+                                writer.beginBlock(header)
                                 transpileBodyWithField(
                                     body,
                                     kotlinName,
@@ -117,7 +130,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                                 )
                                 writer.endBlock()
                             } else {
-                                writer.beginBlock("function $baseType:$kotlinName()")
+                                writer.beginBlock(header)
                                 writer.line(
                                     "return ${
                                         asExpressionWithField(
@@ -134,7 +147,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
 
                         element.initializer != null -> {
-                            writer.beginBlock("function $baseType:$kotlinName()")
+                            writer.beginBlock(header)
                             writer.line(
                                 "return ${expressionTranspiler.asExpression(element.initializer!!, context)}",
                             )
@@ -142,7 +155,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
 
                         else -> {
-                            writer.line("function $baseType:$kotlinName() end")
+                            writer.line("$header end")
                         }
                     }
                 }
@@ -175,7 +188,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = expr.getOwnerClass() ?: return
         val className = owner.name ?: return
-        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
@@ -221,7 +234,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         val expr = (context as? LuaFileTranspiler.LuaTranspilerContext)?.expressionTranspiler ?: return
         val owner = expr.getOwnerClass() ?: return
         val className = owner.name ?: return
-        val isStatic = element.parent?.parent is KtObjectDeclaration
+        val isStatic = (element.parent?.parent as? KtObjectDeclaration)?.let { it.isCompanion() || it.superTypeListEntries.isEmpty() } == true // instance-like objects colon (#152)
         val separator = if (isStatic) "." else ":"
         val kotlinName = element.name ?: return
         val nativePropName = element.declaredNativeName()
@@ -314,17 +327,25 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
         // When @get:NativeName IS present (nativeGetName != null), transpileNativeGetter already
         // handled the getter (including any custom body) so we must not emit a duplicate.
         val hasCustomGetter = getter != null && getter.bodyExpression != null
-        val isAbstract = getter == null && prop.initializer == null && delegate == null
+        // Abstractness is the MODIFIER, nothing else: a class-body `val x: T` assigned in `init`
+        // has no initializer either, and it is a plain FIELD (reads emit `self.x`) — emitting a
+        // stub getter for it would just be dead, misleading code.
+        val isAbstract = prop.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD)
         val isInterface = (owner as? KtClass)?.isInterface() == true
         val needsGetter = nativeGetName == null && (hasCustomGetter || isAbstract || isInterface)
 
-        // Static (companion/object) property with initializer and no getter of any kind:
-        // emit as a plain table field `ClassName.prop = value`.
+        // OBJECT property with initializer and no getter of any kind: emit as a plain table
+        // field `ClassName.prop = value`. Keyed on the OWNER being an object — objects have
+        // no constructor to initialize fields in — NOT on the dispatch style: instance-like
+        // objects (#152) define accessors colon-style but still carry their fields on the
+        // table (dropping them left interface-typed field reads nil).
         // Guard: if @get:NativeName is present, transpileNativeGetter already handled the getter;
         // don't emit the static field because the native getter reads from it directly.
-        if (isStatic && !needsGetter && nativeGetName == null && prop.initializer != null) {
+        val isObjectOwner = prop.parent?.parent is KtObjectDeclaration
+        if (isObjectOwner && !needsGetter && nativeGetName == null && prop.initializer != null) {
             writer.line(
-                "$className.$kotlinName = ${expressionTranspiler.asExpression(prop.initializer!!, ctx)}",
+                "${luaMemberRef(className, kotlinName)} = " +
+                    expressionTranspiler.asExpression(prop.initializer!!, ctx),
             )
             writer.line()
             // Fall through to check for an explicit var setter below.
@@ -377,7 +398,8 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             // When @set:NativeName IS present (nativeSetName != null), transpileNativeSetter already
             // handled the setter (including any custom body) so we must not emit a duplicate.
             val hasCustomSetter = setter != null && setter.bodyExpression != null
-            val isAbstractSetter = setter == null && prop.initializer == null && delegate == null
+            // Same rule as the getter above: only the MODIFIER makes a property abstract.
+            val isAbstractSetter = isAbstract
             val needsSetter = nativeSetName == null && (hasCustomSetter || isAbstractSetter || isInterface)
 
             if (needsSetter) {

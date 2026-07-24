@@ -7,6 +7,7 @@ import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class JsBasicTranspilerTest {
     private lateinit var transpiler: KotlinToJsTranspiler
@@ -73,6 +74,29 @@ class JsBasicTranspilerTest {
             )
         assertContains(js, "handler(42)")
         assertFalse(js.contains("_N_ext_invoke"), "function type must invoke directly:\n$js")
+    }
+
+    @Test
+    fun `invoking a lambda-literal local emits a plain call, never a bare invoke global`() {
+        // pocket2 MoveSelector shape (#81): a local `val f = { p: Panel -> … }` has no
+        // resolvable CLASS name, and the old fallback emitted `invoke(f, arg)` — an
+        // Uncaught ReferenceError, since no `invoke` global exists.
+        val js =
+            transpileSource(
+                """
+                fun build(tag: String) {
+                    val createButton = { suffix: String ->
+                        println(tag + suffix)
+                    }
+                    createButton("-remove")
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, """createButton("-remove")""")
+        assertFalse(
+            Regex("""(?<![.\w])invoke\(""").containsMatchIn(js),
+            "#81: bare invoke() global leaked:\n$js",
+        )
     }
 
     @Test
@@ -806,6 +830,134 @@ class JsBasicTranspilerTest {
         )
         assertContains(js, "Math.min(x, 10)")
         assertContains(js, "Math.max(")
+    }
+
+    @Test
+    fun `bare assignmentless elvis return lowers to a null-guard statement`() {
+        // `x ?: return` with NO assignment — the idiomatic early-bail; must guard, never
+        // evaluate as a dangling elvis expression.
+        val js = transpileSource(
+            """
+            fun f(x: String?) {
+                x ?: return
+                println(x)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "if (x == null)")
+        assertFalse(js.contains("__elvis"), "bare `x ?: return` must not render the elvis helper:\n$js")
+    }
+
+    @Test
+    fun `bare assignmentless elvis throw lowers to a null-guard statement`() {
+        val js = transpileSource(
+            """
+            fun f(x: String?) {
+                x ?: throw Exception("missing")
+                println(x)
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "if (x == null)")
+        assertFalse(js.contains("__elvis"), "bare `x ?: throw` must not render the elvis helper:\n$js")
+    }
+
+    @Test
+    fun `a when STATEMENT inside a lambda body stays inside the lambda`() {
+        // #142: a subject-less `when {}` statement mid-lambda routed through the context's
+        // writer — hoisted ABOVE the chain into the enclosing function.
+        val js = transpileSource(
+            """
+            fun score(xs: List<Int>): List<Int> {
+                return xs.map { v ->
+                    var p = 0
+                    when {
+                        v > 10 -> p += 100
+                        else -> p += 1
+                    }
+                    p
+                }
+            }
+            """.trimIndent(),
+        )
+        val mapAt = js.indexOf(".map(")
+        val whenAt = js.indexOf("v > 10")
+        assertTrue(mapAt >= 0 && whenAt >= 0, "#142: expected a map call and the when condition:\n$js")
+        assertTrue(whenAt > mapAt, "#142: the when body escaped the lambda:\n$js")
+    }
+
+    @Test
+    fun `as-safe-cast to a value class discriminates by underlying typeof`() {
+        // #143: value classes elide — `instanceof AccPercent` references an undefined
+        // binding and the cast would be null ALWAYS. Must typeof-discriminate like `is`.
+        val js = transpileSource(
+            """
+            sealed interface Acc
+
+            @JvmInline
+            value class AccPercent(val value: Int) : Acc
+
+            fun f(a: Acc): Int {
+                val p = (a as? AccPercent)?.value
+                return p ?: -1
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "typeof __v === \"number\"")
+        assertFalse(js.contains("instanceof AccPercent"), "#143: no instanceof on an elided value class:\n$js")
+    }
+
+    @Test
+    fun `an else-less when EXPRESSION emits a loud NoWhenBranchMatched fallback`() {
+        // #150: out-of-vocabulary runtime values must throw like Kotlin's
+        // NoWhenBranchMatchedException, never fall through to undefined.
+        val js = transpileSource(
+            """
+            enum class Code {
+                ALPHA,
+                BETA,
+            }
+
+            fun pick(c: Code): Int =
+                when (c) {
+                    Code.ALPHA -> 1
+                    Code.BETA -> 2
+                }
+            """.trimIndent(),
+        )
+        assertContains(js, "NoWhenBranchMatched")
+        assertContains(js, "throw new Error(")
+    }
+
+    @Test
+    fun `when with a bound subject variable renders the binding as a local`() {
+        // #154: `when (val x = f())` — the subject is a KtProperty, not an expression;
+        // it binds as an ordinary local the branches then compare against.
+        val js = transpileSource(
+            """
+            fun label(x: Int): String =
+                when (val doubled = x * 2) {
+                    4 -> "four"
+                    else -> "other"
+                }
+            """.trimIndent(),
+        )
+        assertContains(js, "const doubled = x * 2")
+        assertContains(js, "doubled === 4")
+    }
+
+    @Test
+    fun `Map getValue routes through the loud helper`() {
+        // #144: Kotlin Map.getValue throws on a missing key — a silent `.get()` (undefined)
+        // or an unmapped method call would both be wrong.
+        val js = transpileSource(
+            """
+            fun f(m: Map<String, Int>): Int {
+                return m.getValue("k")
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "ktox_getValue(m, \"k\")")
     }
 
     @Test

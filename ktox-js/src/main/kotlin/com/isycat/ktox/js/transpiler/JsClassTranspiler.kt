@@ -1,9 +1,11 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -11,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 
@@ -36,6 +39,15 @@ object JsClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? JsWriter ?: return
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return
 
+        // A `value class` has NO runtime representation: construction and `.value` reads
+        // erase to identity and `is` discriminates by typeof (#132) — a boxed class here
+        // would disagree with every call site.
+        if (cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) {
+            writer.line("// value class $name (erased to its underlying value)")
+            writer.line()
+            return
+        }
+
         val superClass =
             cls.superTypeListEntries
                 .filterIsInstance<KtSuperTypeCallEntry>()
@@ -43,6 +55,11 @@ object JsClassTranspiler : KtClassTranspiler {
                 ?.typeReference
                 ?.text
                 ?.substringBefore("(")
+                // Kotlin stdlib exception bases have no JS runtime class — a custom
+                // `class AppError(message: String) : Exception(message)` extends the
+                // platform Error (whose constructor takes the message, so the emitted
+                // super(message) call carries through).
+                ?.let { if (it in KotlinMetadata.EXCEPTION_SUPERTYPES) "Error" else it }
 
         val superCtorArgs =
             cls.superTypeListEntries
@@ -50,7 +67,12 @@ object JsClassTranspiler : KtClassTranspiler {
                 .firstOrNull()
                 ?.valueArgumentList
                 ?.arguments
-                ?.joinToString(", ") { it.text }
+                // Transpiled like any expression — raw Kotlin text leaked `!!`, suffixed
+                // literals and Kotlin-only call syntax into the emitted super(...)
+                // (KTOX-ISSUES #24).
+                ?.joinToString(", ") { arg ->
+                    arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
+                }
                 ?: ""
 
         val classHeader = if (superClass != null) "class $name extends $superClass" else "class $name"
@@ -58,15 +80,27 @@ object JsClassTranspiler : KtClassTranspiler {
 
         // Constructor
         val ctorParams = cls.primaryConstructorParameters
-        val initBlocks = cls.body?.declarations?.filterIsInstance<KtAnonymousInitializer>() ?: emptyList()
+        val bodyDeclarations = cls.body?.declarations ?: emptyList()
+        val initBlocks = bodyDeclarations.filterIsInstance<KtAnonymousInitializer>()
+        val initializedProps =
+            bodyDeclarations.filterIsInstance<KtProperty>().filter {
+                // Accessor-BOUND properties (@get:/@set:NativeName → native accessors, no backing
+                // field) cannot honor a field initializer; only plain properties initialize here.
+                it.initializer != null &&
+                    it.replaceReferencesWithLiteral() == null &&
+                    it.declaredNativeName("get") == null &&
+                    it.declaredNativeName("set") == null
+            }
 
-        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty()) {
+        if (ctorParams.isNotEmpty() || superCtorArgs.isNotEmpty() || initBlocks.isNotEmpty() ||
+            initializedProps.isNotEmpty()
+        ) {
             val paramList =
                 ctorParams.joinToString(", ") { param ->
                     val pName = param.name ?: "_"
-                    // Known limitation (docs/known-limitations.md): raw Kotlin default text; a
-                    // non-JS-literal default emits an undefined reference.
-                    val default = param.defaultValue?.text?.let { " = $it" } ?: ""
+                    // Transpiled like any expression — raw Kotlin text leaked suffixed literals
+                    // (`0.03f`) and Kotlin-only call syntax into JS (KTOX-ISSUES #24).
+                    val default = param.defaultValue?.let { " = ${expr.asExpression(it, context)}" } ?: ""
                     "$pName$default"
                 }
             writer.beginBlock("constructor($paramList)")
@@ -77,9 +111,23 @@ object JsClassTranspiler : KtClassTranspiler {
 
             transpileConstructorParamInits(cls, context)
 
-            for (initBlock in initBlocks) {
-                val blockBody = initBlock.body as? KtBlockExpression ?: continue
-                expr.transpileBlock(blockBody, context)
+            // Kotlin runs body property initializers and init blocks INTERLEAVED in declaration
+            // order — walk the body once. Dropping the property initializers here left every
+            // body-declared field `undefined` (pocket2 KTOX-ISSUES #46).
+            for (decl in bodyDeclarations) {
+                when (decl) {
+                    is KtProperty -> {
+                        if (decl !in initializedProps) continue
+                        val pName = decl.declaredNativeName() ?: decl.name ?: continue
+                        val init = decl.initializer ?: continue
+                        writer.line("this.$pName = ${expr.asExpression(init, context)};")
+                    }
+
+                    is KtAnonymousInitializer -> {
+                        val blockBody = decl.body as? KtBlockExpression ?: continue
+                        expr.transpileBlock(blockBody, context)
+                    }
+                }
             }
 
             writer.endBlock()
@@ -101,11 +149,44 @@ object JsClassTranspiler : KtClassTranspiler {
                     is KtProperty -> {
                         // Properties are initialised in the constructor; emit getter/setter only if
                         // an explicit getter or setter body is provided.
+                        // Emitted as METHODS (`getXxx()` / `setXxx(v)`), never ES6 accessors: the
+                        // deployment target is a bare V8 host, and core rewrites every use site to
+                        // the call form — one emission shape across all targets.
                         val pName = decl.declaredNativeName() ?: decl.name ?: continue
+                        val capName = pName.replaceFirstChar { it.uppercaseChar() }
+                        // Member `by lazy` → cached getter METHOD over an instance backing
+                        // field; this walk previously matched nothing for a lazy member, so
+                        // the property emitted NOTHING at all (#133).
+                        val lazyBody =
+                            decl.delegate
+                                ?.expression
+                                ?.let { it as? KtCallExpression }
+                                ?.takeIf { it.calleeExpression?.text == "lazy" }
+                                ?.let { call ->
+                                    call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                                        ?: call.valueArguments.firstOrNull()?.getArgumentExpression()
+                                        as? org.jetbrains.kotlin.psi.KtLambdaExpression
+                                }?.bodyExpression
+                        if (lazyBody != null) {
+                            writer.beginBlock("get$capName()")
+                            writer.beginBlock("if (this.__${pName}_lazy === undefined)")
+                            val stmts = lazyBody.statements
+                            val valueExpr =
+                                if (stmts.size == 1) {
+                                    expr.asExpression(stmts[0], context)
+                                } else {
+                                    expr.asExpression(lazyBody, context)
+                                }
+                            writer.line("this.__${pName}_lazy = $valueExpr;")
+                            writer.endBlock()
+                            writer.line("return this.__${pName}_lazy;")
+                            writer.endBlock()
+                            continue
+                        }
                         val getter = decl.getter
                         val setter = decl.setter
                         if (getter?.bodyExpression != null) {
-                            writer.beginBlock("get $pName()")
+                            writer.beginBlock("get$capName()")
                             val getterBody = getter.bodyExpression!!
                             if (getterBody is KtBlockExpression) {
                                 expr.transpileBlock(getterBody, context)
@@ -116,7 +197,7 @@ object JsClassTranspiler : KtClassTranspiler {
                         }
                         if (setter?.bodyExpression != null) {
                             val paramName = setter.parameter?.name ?: "value"
-                            writer.beginBlock("set $pName($paramName)")
+                            writer.beginBlock("set$capName($paramName)")
                             val setterBody = setter.bodyExpression!!
                             if (setterBody is KtBlockExpression) {
                                 expr.transpileBlock(setterBody, context)
@@ -161,7 +242,48 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.line("const $name = Object.freeze({")
         for (entry in entries) {
             val entryName = entry.name ?: continue
-            writer.line("    $entryName: \"$entryName\",")
+            // Entry value parity with the lua target: the FIRST constructor argument (a
+            // string-backed enum's wire value), else @NativeName, else the entry name.
+            // JS previously always emitted the entry NAME — a string-valued enum crossing
+            // the server/client wire compared unequal between the two VMs.
+            val nativeName = entry.declaredNativeName() ?: entryName
+            val firstArgExpression =
+                org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                    .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
+                    ?.children
+                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    ?.firstOrNull()
+                    ?.valueArgumentList
+                    ?.arguments
+                    ?.firstOrNull()
+                    ?.getArgumentExpression()
+            val value =
+                if (firstArgExpression != null) {
+                    context.expression(firstArgExpression)
+                } else {
+                    "\"$nativeName\""
+                }
+            writer.line("    $entryName: $value,")
+        }
+        // `values()`: the entries in declaration order — `Enum.values()` call sites emit
+        // verbatim, so the function must exist on the enum object (#130: BuffStat.values()
+        // was a nil call in the lua VM; JS had the same latent hole). The self-reference is
+        // resolved at CALL time, after the const binds.
+        val entryNames = entries.mapNotNull { it.name }
+        if (entryNames.isNotEmpty()) {
+            writer.line("    values: function() { return [${entryNames.joinToString(", ") { "$name.$it" }}]; },")
+        }
+        // Companion members join the literal (the object is FROZEN — no late statics):
+        // JsFunctionTranspiler emits enum-companion functions object-literal style (#131).
+        val companion =
+            enum.body
+                ?.declarations
+                ?.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+                ?.firstOrNull { it.isCompanion() }
+        if (companion != null) {
+            writer.indent()
+            context.transpileDefault(companion)
+            writer.dedent()
         }
         writer.line("});")
         writer.line()

@@ -240,6 +240,7 @@ class KotlinToLuaWatchSession(
                     "[ktox dev] Lua:     LuaFileTranspiler = ${System.currentTimeMillis() - tLua}ms  (allFiles=${allParsedFiles.size})",
                 )
             }
+            com.isycat.ktox.core.KtoxTiming.dumpCounters("dev:${file.name}")
 
             val outFile = File(outDir, relativePath.removeSuffix(".kt") + ".lua")
             if (result.content.isBlank() && outFile.exists()) {

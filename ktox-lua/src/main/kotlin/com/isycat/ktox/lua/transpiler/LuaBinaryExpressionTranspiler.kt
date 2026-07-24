@@ -8,6 +8,9 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.resolvesToCollectionType
+import com.isycat.ktox.core.resolvesToListType
+import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -16,6 +19,7 @@ import com.isycat.ktox.core.sourceCalleeName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -58,6 +62,19 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 val ownerClass = expressionTranspiler.getOwnerClass()
                 val resolvedVarType = leftExpr.resolveArrayReceiverType(ownerClass)
 
+                // Indexed store on a SINGLETON OBJECT declaring `operator fun set` (#160):
+                // route through the operator with the DEF-side separator — a raw bracket
+                // write lands on the object's own table while get/set read a backing field.
+                expressionTranspiler.objectIndexOperatorTarget(arrayExpr, "set")?.let { obj ->
+                    val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
+                    val indices =
+                        leftExpr.indexExpressions.joinToString(", ") {
+                            expressionTranspiler.asExpression(it, context)
+                        }
+                    val right = expressionTranspiler.asExpression(e.right, context)
+                    return "${obj.name}${sep}set($indices, $right)"
+                }
+
                 if (resolvedVarType != null &&
                     "set" in (
                         operatorOverloadClasses[resolvedVarType]
@@ -96,13 +113,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     ) {
                         return "$left .. $right"
                     }
-                    // Handle collection/map addition via ktox helpers.
+                    // Handle collection/map addition via ktox helpers. Both the syntactic
+                    // constructor shapes (listOf(...) + x) and TYPE-resolved operands
+                    // (playerUnits + opponentUnits on List-typed properties) must route here —
+                    // a raw `+` on tables is a Lua arithmetic error (#79).
                     when {
-                        e.left.isMapConstructor -> {
+                        e.left.isMapConstructor || e.left?.resolvesToMapType() == true -> {
                             return "ktox_mapPlus($left, $right)"
                         }
 
-                        e.left.isListConstructor || e.right.isListConstructor -> {
+                        e.left.isListConstructor || e.right.isListConstructor ||
+                            e.left?.resolvesToListType() == true ||
+                            e.right?.resolvesToListType() == true -> {
                             return "ktox_plus($left, $right)"
                         }
                     }
@@ -110,7 +132,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.MINUS -> {
-                    if (e.left.isListConstructor || e.left.isMapConstructor) {
+                    if (e.left.isListConstructor || e.left.isMapConstructor ||
+                        e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true
+                    ) {
                         return "ktox_minus($left, $right)"
                     }
                     "-"
@@ -136,27 +160,27 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.EQEQ -> {
-                    "=="
+                    return comparison(left, "==", right)
                 }
 
                 KtTokens.EXCLEQ -> {
-                    "~="
+                    return comparison(left, "~=", right)
                 }
 
                 KtTokens.LT -> {
-                    "<"
+                    return comparison(left, "<", right)
                 }
 
                 KtTokens.GT -> {
-                    ">"
+                    return comparison(left, ">", right)
                 }
 
                 KtTokens.LTEQ -> {
-                    "<="
+                    return comparison(left, "<=", right)
                 }
 
                 KtTokens.GTEQ -> {
-                    ">="
+                    return comparison(left, ">=", right)
                 }
 
                 KtTokens.ANDAND -> {
@@ -207,6 +231,22 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             "$left = ktox_plus($left, $right)"
                         }
 
+                        // Statically-typed LIST receiver: classify element-append vs concat at
+                        // COMPILE time. The runtime kind-sniffing helper MAP-MERGED a
+                        // class-instance element into an EMPTY list - `battles += battle`
+                        // merged the battle's FIELDS and the list stayed size 0 (#168).
+                        e.left?.resolvesToListType() == true -> {
+                            if (rhs != null && rhs.resolvesToCollectionType()) {
+                                "$left = ktox_plus($left, $right)"
+                            } else {
+                                "$left = ktox_listAppend($left, $right)"
+                            }
+                        }
+
+                        e.left?.resolvesToMapType() == true -> {
+                            "$left = ktox_mapPlus($left, $right)"
+                        }
+
                         else -> {
                             "$left = ktox_plusAssign($left, $right)"
                         }
@@ -240,17 +280,47 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         KotlinMetadata.BINARY_OPERATOR_MAP[e.operationReference.text] ?: KotlinInfix.RANGE_TO
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
+                    // Expression-position ranges are Iterables: `(0..5).map {…}` must see ALL six
+                    // elements. For-loop headers and `x in a..b` never reach here (dedicated
+                    // lowerings), so a pair-literal `{lo, hi}` shape is always wrong in this arm.
                     return if (methodName ==
                         KotlinInfix.RANGE_TO
                     ) {
-                        "{$left, $right}"
+                        "ktox_range($left, $right)"
                     } else {
                         "ktox_rangeUntil($left, $right)"
                     }
                 }
 
                 KtTokens.ELVIS -> {
-                    return "ktox_elvis($left, $right)"
+                    // A JUMP RHS (`x ?: return` / `?: continue` / `?: break`) reaching
+                    // EXPRESSION position (an argument, a nested operand) has no lua
+                    // rendering — `ktox_elvis(x, return)` is a syntax error the engine
+                    // only reports at load. Reject at transpile time with the rewrite
+                    // (statement-position jump-elvis has its own dedicated lowering).
+                    val rhs = e.right
+                    // (`?: throw X` stays supported here — a throw lowers to an `error(...)`
+                    // CALL, which is expression-legal lua.)
+                    if (rhs is org.jetbrains.kotlin.psi.KtReturnExpression ||
+                        rhs is org.jetbrains.kotlin.psi.KtContinueExpression ||
+                        rhs is org.jetbrains.kotlin.psi.KtBreakExpression
+                    ) {
+                        throw com.isycat.ktox.core.KtoxUnsupportedException(
+                            "Elvis with a jump RHS (`?: return`/`continue`/`break`) is only supported in " +
+                                "STATEMENT position; here it is nested inside an expression (an argument or " +
+                                "operand), which has no Lua rendering. Bind it first: " +
+                                "`val v = x ?: return` then use `v`. At: ${e.text.take(120)}",
+                        )
+                    }
+                    // Kotlin's `?:` evaluates the RHS ONLY when the LHS is null. A plain
+                    // `ktox_elvis(l, r)` call evaluates r EAGERLY (lua argument semantics) —
+                    // fatal when r has side effects (`x ?: error("missing")` threw always).
+                    // A side-effect-free RHS keeps the cheap eager call.
+                    return if (e.right?.let { hasCallOrSideEffect(it) } == true) {
+                        "ktox_elvis_lazy($left, function() return $right end)"
+                    } else {
+                        "ktox_elvis($left, $right)"
+                    }
                 }
 
                 KtTokens.IN_KEYWORD, KtTokens.NOT_IN -> {
@@ -394,11 +464,60 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
     }
 
     /**
+     * Renders a comparison, parenthesizing any operand that itself renders as a top-level
+     * `and`/`or` chain (safe-call chains, inline-if forms: `guard and value or nil`). Lua's
+     * comparison operators bind TIGHTER than `and`/`or`, so the unparenthesized
+     * `chain or nil == nil` parses as `chain or (nil == nil)` — an always-true guard (#90).
+     */
+    private fun comparison(
+        left: String,
+        op: String,
+        right: String,
+    ): String = "${parenthesizeAndOrChain(left)} $op ${parenthesizeAndOrChain(right)}"
+
+    private fun parenthesizeAndOrChain(operand: String): String =
+        if (hasTopLevelAndOr(operand)) "($operand)" else operand
+
+    /**
+     * Whether the rendered lua in [s] contains an ` and `/` or ` keyword OUTSIDE all brackets
+     * and string literals — i.e. one that would compete with an adjacent comparison operator.
+     */
+    private fun hasTopLevelAndOr(s: String): Boolean {
+        var depth = 0
+        var i = 0
+        while (i < s.length) {
+            when (val c = s[i]) {
+                '(', '{', '[' -> depth++
+                ')', '}', ']' -> depth--
+                '"', '\'' -> {
+                    i++
+                    while (i < s.length && s[i] != c) {
+                        if (s[i] == '\\') i++
+                        i++
+                    }
+                }
+            }
+            if (depth == 0 && (s.startsWith(" and ", i) || s.startsWith(" or ", i))) return true
+            i++
+        }
+        return false
+    }
+
+    /**
      * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator
      * (e.g. `a & b`) for [LuaVersion.LUA_5_3], or the LuaJIT/LuaBitOp `bit` library function
      * (e.g. `bit.band(a, b)`) for [LuaVersion.LUA_5_1] — the latter being the only form that
      * loads under an embedded 5.1 runtime.
      */
+    /**
+     * Whether [expr] is or contains any CALL (function, constructor, qualified) — the
+     * conservative "may have side effects" test that forces the lazy elvis form.
+     */
+    private fun hasCallOrSideEffect(expr: org.jetbrains.kotlin.psi.KtExpression): Boolean =
+        expr is KtCallExpression ||
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildOfType(expr, KtCallExpression::class.java) != null
+
     private fun bitwise(
         left: String,
         right: String,

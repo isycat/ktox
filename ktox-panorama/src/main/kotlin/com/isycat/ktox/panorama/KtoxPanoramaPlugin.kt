@@ -142,14 +142,24 @@ class KtoxPanoramaPlugin : Plugin<Project> {
 
             compileDotaXmlKts.configure { task ->
                 // Compiled classes from the project's main source set are needed so that
-                // the Kotlin script compiler can resolve imported symbols.
-                task.scriptExtraClasspath.from(mainSourceSet.output.classesDirs)
+                // the Kotlin script compiler can resolve imported symbols. The full compile
+                // classpath rides along because rendering CONSTRUCTS @PanoramaView classes
+                // (layout capture runs their constructors, including field initializers), so
+                // any project-dep class a view references must be loadable at render time.
+                task.scriptExtraClasspath.from(mainSourceSet.output.classesDirs, mainSourceSet.compileClasspath)
                 task.dependsOn("compileKotlin")
             }
         }
 
         // compileDotaXmlKts must always run AFTER copyPanoramaLayout — this is enforced
         // below (after copyLayout is registered) via mustRunAfter.
+
+        // checkJsOutput scans the staged scripts tree that compileDotaXmlKts also writes into —
+        // without an explicit ordering Gradle 9's implicit-dependency validation fails the build
+        // when both run in one invocation.
+        project.tasks.matching { it.name == "checkJsOutput" }.configureEach { task ->
+            task.mustRunAfter(compileDotaXmlKts)
+        }
 
         // Benchmark timing for transpileKotlinToV8Js (panorama JS transpilation).
         project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
@@ -228,6 +238,38 @@ class KtoxPanoramaPlugin : Plugin<Project> {
         // cannot delete compiled XML outputs that were generated in a previous run.
         compileDotaXmlKts.configure { task -> task.mustRunAfter(copyLayout) }
 
+        // First-class RAW .js sources (KTOX-ISSUES #3): plain JS under src/main/js deploys
+        // verbatim into the staged scripts tree alongside the transpiled output — registered in
+        // preserveOutputs so the transpiler's orphan sweep keeps it, and auto-included by the
+        // injector like any other script.
+        val rawJsDir = project.layout.projectDirectory.dir("src/main/js")
+        project.tasks.withType(TranspileKotlinToJsTask::class.java).configureEach { task ->
+            task.preserveOutputs.addAll(
+                project.provider {
+                    val base = rawJsDir.asFile
+                    if (!base.isDirectory) {
+                        emptySet()
+                    } else {
+                        base
+                            .walkTopDown()
+                            .filter { it.isFile && it.extension == "js" }
+                            .map { it.relativeTo(base).invariantSeparatorsPath }
+                            .toSet()
+                    }
+                },
+            )
+        }
+        val copyRawJs =
+            project.tasks.register("copyRawJs", org.gradle.api.tasks.Copy::class.java) { task ->
+                task.group = "build"
+                task.description = "Copies raw .js sources (src/main/js) into the staged scripts tree."
+                task.from(rawJsDir) { it.include("**/*.js") }
+                task.into(ext.outputDirectory)
+                task.onlyIf { rawJsDir.asFile.isDirectory }
+                // The transpiler owns (and sweeps) the same output tree — order after it.
+                task.mustRunAfter(project.tasks.withType(TranspileKotlinToJsTask::class.java))
+            }
+
         // injectPanoramaScripts: auto-register the <scripts> block of every layout XML to include
         // all transpiled JS. Runs after the layouts are in place (copy + compile) and after the JS
         // is transpiled, rewriting layoutOutputDir in place. Layout authors never hand-list scripts.
@@ -240,6 +282,9 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 // Depend on the JS transpile so the script set is complete when we enumerate it.
                 task.dependsOn(project.tasks.withType(TranspileKotlinToJsTask::class.java))
                 task.mustRunAfter(project.tasks.withType(TranspileKotlinToJsTask::class.java))
+                // Raw .js must be staged before the script set is enumerated (KTOX-ISSUES #3).
+                task.dependsOn(copyRawJs)
+                task.mustRunAfter(copyRawJs)
                 task.onlyIf {
                     ext.layoutOutputDir
                         .get()

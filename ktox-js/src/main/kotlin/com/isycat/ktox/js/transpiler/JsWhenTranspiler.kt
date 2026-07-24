@@ -31,7 +31,6 @@ object JsWhenTranspiler : KtWhenTranspiler {
     ): String {
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return ""
         val writer = context.writer as? JsWriter ?: return ""
-        val subject = e.subjectExpression?.let { expr.asExpression(it, context) }
 
         if (!inline.value) {
             // Expression context: wrap in IIFE
@@ -41,11 +40,14 @@ object JsWhenTranspiler : KtWhenTranspiler {
             val innerExpr = JsExpressionTranspiler(innerWriter, expr.getOwnerClass(), fileTranspiler)
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             innerWriter.beginBlock("(() =>")
+            // Subject renders inside the IIFE so a bound subject's declaration lands in scope.
+            val subject = transpileSubject(e, innerCtx)
             transpileWhenBody(e, innerCtx, subject, innerExpr, innerWriter, asReturn = true)
             innerWriter.endBlock(")()")
             return innerWriter.toString().trim()
         }
 
+        val subject = transpileSubject(e, context)
         transpileWhenBody(e, context, subject, expr, writer, asReturn = false)
         return ""
     }
@@ -87,9 +89,13 @@ object JsWhenTranspiler : KtWhenTranspiler {
                         }
 
                         is KtWhenConditionIsPattern -> {
-                            val type = cond.typeReference?.text ?: "Object"
+                            // The SAME check `is` expressions emit — bare instanceof is wrong
+                            // for primitives and erased value classes (#132).
                             val neg = if (cond.isNegated) "!" else ""
-                            if (subject != null) "$neg($subject instanceof $type)" else null
+                            val isCheck =
+                                (context.expressionTranspiler as? JsExpressionTranspiler)
+                                    ?.jsIsCheck(subject ?: "it", cond.typeReference?.text ?: "Object")
+                            if (subject != null && isCheck != null) "$neg$isCheck" else null
                         }
 
                         else -> {
@@ -105,6 +111,19 @@ object JsWhenTranspiler : KtWhenTranspiler {
             if (body != null) emitBranchBody(body, asReturn, expr, context, writer)
             writer.endBlock()
             first = false
+        }
+        // A when-EXPRESSION with no else: an out-of-vocabulary runtime value must be LOUD
+        // (Kotlin throws NoWhenBranchMatchedException), never a silent undefined (#150).
+        if (asReturn && entries.none { it.isElse }) {
+            writer.beginBlock("else")
+            writer.line(
+                if (subject != null) {
+                    "throw new Error(\"NoWhenBranchMatched: \" + $subject);"
+                } else {
+                    "throw new Error(\"NoWhenBranchMatched\");"
+                },
+            )
+            writer.endBlock()
         }
     }
 
