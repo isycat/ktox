@@ -291,9 +291,8 @@ private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
     val annotationsMethodNames = getterNames.map { "$it\$annotations" }
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = cl as? URLClassLoader ?: return null
 
-    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+    for (className in scanClassesForPackage(cl, pkg)) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
 
         // Check real getter first (covers `@get:NativeName` use-site annotations).
@@ -364,9 +363,8 @@ private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.M
     val getterNames = topLevelGetterNameCandidates(shortName)
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = cl as? URLClassLoader ?: return null
 
-    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+    for (className in scanClassesForPackage(cl, pkg)) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
         val getter =
             runCatching {
@@ -442,6 +440,65 @@ internal fun processClasspathClassesForPackage(pkg: String): List<String> =
             (System.getProperty("java.class.path")?.split(JFile.pathSeparator) ?: emptyList())
                 .flatMap { entry -> classesInClasspathRoot(JFile(entry), pkg) }
         }
+    }
+
+/**
+ * Loader-agnostic package enumeration for loaders with NO URL list whose classpath may ALSO
+ * not be `java.class.path` (isolated Gradle worker loaders serve their classes while the
+ * process classpath holds only the worker bootstrap jar): [ClassLoader.getResources] on the
+ * package directory yields its roots regardless of loader shape. Memoized like the URL
+ * variant. Returns top-level (non-inner) class FQNs.
+ */
+internal fun classesForPackageViaResources(
+    cl: ClassLoader,
+    pkg: String,
+): List<String> =
+    classesForPackageCache.getOrPut("res:${System.identityHashCode(cl)}:$pkg") {
+        KtoxTiming.count("classesForPackageViaResources(miss)") {
+            val roots = runCatching { cl.getResources(pkg.replace('.', '/')) }.getOrNull()
+            val out = mutableListOf<String>()
+            if (roots != null) {
+                for (url in roots.asSequence()) {
+                    when (url.protocol) {
+                        "file" ->
+                            runCatching { JFile(url.toURI()) }.getOrNull()?.listFiles()?.forEach { f ->
+                                val n = f.name
+                                if (f.isFile && n.endsWith(".class") && !n.contains('$')) {
+                                    val simple = n.removeSuffix(".class")
+                                    out.add(if (pkg.isEmpty()) simple else "$pkg.$simple")
+                                }
+                            }
+
+                        "jar" -> {
+                            val jarPath = url.path.substringAfter("file:").substringBefore("!")
+                            val decoded =
+                                runCatching {
+                                    java.net.URLDecoder.decode(jarPath, "UTF-8")
+                                }.getOrDefault(jarPath)
+                            out.addAll(classesInClasspathRoot(JFile(decoded), pkg))
+                        }
+                    }
+                }
+            }
+            out
+        }
+    }
+
+/**
+ * THE package-scan entry point for symbol resolution: direct URL enumeration when the
+ * loader exposes URLs, else the UNION of the process classpath and the loader's
+ * [ClassLoader.getResources] roots — an isolated worker loader's classes may live in
+ * NEITHER `java.class.path` nor a URL list. Gating any scan on `is URLClassLoader` alone
+ * silently found NOTHING on such workers (the CI-only jar-face resolution failures).
+ */
+internal fun scanClassesForPackage(
+    cl: ClassLoader,
+    pkg: String,
+): List<String> =
+    if (cl is URLClassLoader) {
+        classpathClassesForPackage(cl, pkg)
+    } else {
+        (processClasspathClassesForPackage(pkg) + classesForPackageViaResources(cl, pkg)).distinct()
     }
 
 /** Top-level (non-inner) class FQNs of [pkg] within one classpath root (jar or class dir). */
@@ -537,9 +594,8 @@ private fun expandTypeAliasUncached(fqn: String): String? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val simpleName = fqn.substringAfterLast('.')
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = cl as? URLClassLoader ?: return null
 
-    for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+    for (className in scanClassesForPackage(cl, pkg)) {
         // Package-level typealiases are compiled into file-facade classes (named `<File>Kt`).
         if (!className.endsWith("Kt")) continue
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
@@ -932,52 +988,9 @@ private fun resolveTopLevelPropertyReplaceReferencesWithLiteralUncached(fqn: Str
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
 
-    // Enumerate all (non-inner, non-anonymous) class names in the package.
-    // Two paths: URLClassLoader can be scanned directly; otherwise fall back to
-    // the java.class.path system property (Gradle test worker uses AppClassLoader).
-    val classesToCheck: List<String> =
-        if (cl is URLClassLoader) {
-            classpathClassesForPackage(cl, pkg)
-        } else {
-            val pkgSlash = if (pkg.isEmpty()) "" else pkg.replace('.', '/') + "/"
-            val urls =
-                System
-                    .getProperty("java.class.path")
-                    ?.split(JFile.pathSeparator)
-                    ?.mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                    ?: emptyList()
-            val result = mutableListOf<String>()
-            for (url in urls) {
-                val root = runCatching { JFile(url.toURI()) }.getOrNull() ?: continue
-                if (root.isFile) {
-                    runCatching {
-                        JarFile(root).use { jar ->
-                            jar
-                                .entries()
-                                .toList()
-                                .filter { entry ->
-                                    entry.name.startsWith(pkgSlash) &&
-                                        entry.name.endsWith(".class") &&
-                                        !entry.name.removePrefix(pkgSlash).contains('/') &&
-                                        !entry.name.contains('$')
-                                }.forEach { entry ->
-                                    val simpleName = entry.name.removePrefix(pkgSlash).removeSuffix(".class")
-                                    result.add(if (pkg.isEmpty()) simpleName else "$pkg.$simpleName")
-                                }
-                        }
-                    }
-                } else if (root.isDirectory) {
-                    val pkgDir = if (pkg.isEmpty()) root else JFile(root, pkg.replace('.', '/'))
-                    pkgDir
-                        .listFiles { _, name -> name.endsWith(".class") && !name.contains('$') }
-                        ?.forEach { f ->
-                            val simpleName = f.name.removeSuffix(".class")
-                            result.add(if (pkg.isEmpty()) simpleName else "$pkg.$simpleName")
-                        }
-                }
-            }
-            result
-        }
+    // Enumerate all (non-inner, non-anonymous) class names in the package, whatever the
+    // loader's shape (see scanClassesForPackage).
+    val classesToCheck: List<String> = scanClassesForPackage(cl, pkg)
 
     for (className in classesToCheck) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
@@ -1695,9 +1708,8 @@ fun resolveExtensionMethodReturnTypeFromPackage(
     receiverFqn: String,
 ): String? {
     val cl = transpilerClassLoader.get() ?: return null
-    val urlClassLoader = cl as? URLClassLoader ?: return null
     val receiverClass = forName(receiverFqn) ?: return null
-    for (className in classpathClassesForPackage(urlClassLoader, packageName)) {
+    for (className in scanClassesForPackage(cl, packageName)) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
         val method =
             candidate.methods.firstOrNull { m ->
@@ -1734,9 +1746,8 @@ fun hasStaticExtensionMethodInPackage(
     // during a Gradle worker transpile `transpilerClassLoader` is sometimes unset, in which case the
     // worker's context classloader (also a URLClassLoader) carries the dependency jars.
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-    val urlClassLoader = cl as? URLClassLoader ?: return false
     val receiver = receiverSimpleName.trimEnd('?').substringAfterLast('.')
-    for (className in classpathClassesForPackage(urlClassLoader, packageName)) {
+    for (className in scanClassesForPackage(cl, packageName)) {
         val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
         val found =
             candidate.methods.any { m ->
@@ -1750,37 +1761,6 @@ fun hasStaticExtensionMethodInPackage(
     }
     return false
 }
-
-/**
- * Returns a [URLClassLoader] whose URLs can be enumerated for package scanning (via
- * [classpathClassesForPackage]). When [cl] already is a [URLClassLoader] it is returned as-is. Otherwise
- * — notably the JDK 9+ application class loader (`AppClassLoader`), which is *not* a [URLClassLoader] and
- * exposes no URL list — a fresh [URLClassLoader] is reconstructed from the `java.class.path` system
- * property (delegating to [cl] as parent so class loading still resolves identically). Returns `null` if
- * no classpath is available.
- */
-private fun enumerableClassLoader(cl: ClassLoader): URLClassLoader? {
-    if (cl is URLClassLoader) return cl
-    // MEMOIZED per base loader: a fresh URLClassLoader per call gave every downstream
-    // loader-scoped cache key a NEW identityHashCode — topLevelFunctionReturnTypeCache,
-    // classpathClassesForPackage etc. could never hit, so package scans re-ran per call
-    // (10s+ of a single data-file lowering) and loaders leaked. The map strongly pins its
-    // (1-2) base loaders, which are JVM-lifetime loaders on this path anyway (the JDK 9+
-    // AppClassLoader / Gradle worker loader — a real URLClassLoader returns above).
-    return enumerableLoaderCache.computeIfAbsent(cl) {
-        val cp = System.getProperty("java.class.path")?.takeIf { it.isNotEmpty() } ?: return@computeIfAbsent Optional.empty()
-        val urls =
-            cp
-                .split(JFile.pathSeparator)
-                .filter { it.isNotEmpty() }
-                .mapNotNull { runCatching { JFile(it).toURI().toURL() }.getOrNull() }
-                .toTypedArray()
-        Optional.ofNullable(runCatching { URLClassLoader(urls, cl) }.getOrNull())
-    }.orElse(null)
-}
-
-private val enumerableLoaderCache: ConcurrentHashMap<ClassLoader, Optional<URLClassLoader>> =
-    ConcurrentHashMap()
 
 /**
  * Resolves the canonical FQN of the return type of a bare (receiver-less) function call
@@ -1838,13 +1818,12 @@ fun resolveTopLevelMethodsFromClasspath(
     functionName: String,
 ): List<Method> {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return emptyList()
-    val urlClassLoader = enumerableClassLoader(cl) ?: return emptyList()
     val packages = candidatePackagesFor(file, functionName)
     val key = loaderScopedKey("${packages.joinToString(";")}#methods#$functionName")
     topLevelMethodsCache[key]?.let { return it }
     val result = mutableListOf<Method>()
     for (pkg in packages) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
             runCatching {
@@ -1876,12 +1855,11 @@ fun resolveTopLevelPropertyGenericType(
     propertyName: String,
 ): java.lang.reflect.Type? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = enumerableClassLoader(cl) ?: return null
     val getterName = "get${propertyName.replaceFirstChar { it.uppercaseChar() }}"
     // Candidate packages derive from the PROPERTY name (that's what the import names) — the
     // getter only exists in the bytecode.
     for (pkg in candidatePackagesFor(file, propertyName)) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
             runCatching {
@@ -1947,7 +1925,6 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
             file.importDirectives.joinToString(";") { it.importedFqName?.asString().orEmpty() + if (it.isAllUnder) ".*" else "" },
         )
     classpathExtensionFunctionsCache[cacheKey]?.let { return it }
-    val urlClassLoader = enumerableClassLoader(cl) ?: return emptyList()
     val result = mutableListOf<Pair<String, String>>()
     val seen = mutableSetOf<Pair<String, String>>()
 
@@ -1955,7 +1932,7 @@ fun classpathExtensionFunctions(file: KtFile): List<Pair<String, String>> {
         pkg: String,
         nameFilter: String?,
     ) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
             // ONLY @KtoxLibrarySource facades route: they are the jars that bundle transpiled
@@ -2015,7 +1992,6 @@ fun resolveTopLevelFunctionReturnType(
     functionName: String,
 ): String? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = enumerableClassLoader(cl) ?: return null
 
     val candidatePackages =
         buildList {
@@ -2046,7 +2022,7 @@ fun resolveTopLevelFunctionReturnType(
     val result =
         run {
             for (pkg in candidatePackages) {
-                for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+                for (className in scanClassesForPackage(cl, pkg)) {
                     // Top-level functions live only on `<File>Kt` facade classes.
                     if (!className.endsWith("Kt")) continue
                     val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
@@ -2091,7 +2067,6 @@ fun resolveImportedExtensionNativeName(
     argTypeFqns: List<String?>,
 ): String? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = enumerableClassLoader(cl) ?: return null
     val receiverClass = forName(receiverFqn.trimEnd('?')) ?: return null
 
     // A member of the receiver that matches the args wins (Kotlin semantics) — never hijack it.
@@ -2124,7 +2099,7 @@ fun resolveImportedExtensionNativeName(
         }.distinct()
 
     for (pkg in candidatePackages) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
             // Extension / top-level functions live only on `<File>Kt` facade classes.
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
@@ -2169,7 +2144,6 @@ fun resolveImportedExtensionPropertyGetterInfo(
     receiverFqn: String,
 ): Pair<String, String>? {
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
-    val urlClassLoader = enumerableClassLoader(cl) ?: return null
     val receiverClass = forName(receiverFqn.trimEnd('?')) ?: return null
     val cap = propName.replaceFirstChar { it.uppercaseChar() }
     val getterNames =
@@ -2210,7 +2184,7 @@ fun resolveImportedExtensionPropertyGetterInfo(
         }.distinct()
 
     for (pkg in candidatePackages) {
-        for (className in classpathClassesForPackage(urlClassLoader, pkg)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
             // Extension properties live only on `<File>Kt` facade classes.
             if (!className.endsWith("Kt")) continue
             val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
@@ -2340,17 +2314,15 @@ fun resolveNativeName(
                             val actualClass = runCatching { forNameOrPropertyType(receiverFqn) }.getOrNull()
                             val receiverSimpleName = actualClass?.simpleName ?: receiverFqn.substringAfterLast('.')
                             val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-                            if (cl is URLClassLoader) {
-                                for (pkg in importedPkgs) {
-                                    val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
-                                    for (ktClass in ktClasses) {
-                                        resolveExtensionNativeNameInKtClass(
-                                            ktClass,
-                                            name,
-                                            receiverSimpleName,
-                                            useSiteTarget,
-                                        )?.let { return@run it }
-                                    }
+                            for (pkg in importedPkgs) {
+                                val ktClasses = scanClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+                                for (ktClass in ktClasses) {
+                                    resolveExtensionNativeNameInKtClass(
+                                        ktClass,
+                                        name,
+                                        receiverSimpleName,
+                                        useSiteTarget,
+                                    )?.let { return@run it }
                                 }
                             }
                             null
@@ -2379,17 +2351,9 @@ fun resolveNativeName(
 
             // 2. Try to resolve as a top-level function in a Kt file (compiled to XxxKt class)
             val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-            if (cl is URLClassLoader) {
-                val ktClasses = classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
-                for (fullKtClassName in ktClasses) {
-                    resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
-                }
-            } else {
-                // Fallback for non-URLClassLoader: the memoized process-classpath index.
-                val ktClasses = processClasspathClassesForPackage(pkg).filter { it.endsWith("Kt") }
-                for (fullKtClassName in ktClasses) {
-                    resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
-                }
+            val ktClasses = scanClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
+            for (fullKtClassName in ktClasses) {
+                resolveNativeNameFromClasspath(fullKtClassName, member, useSiteTarget)?.let { return it }
             }
         }
     }
@@ -2657,12 +2621,7 @@ private fun existsOnClasspathUncached(fqn: String): Boolean {
     val member = if (lastDot != -1) fqn.substring(lastDot + 1) else fqn
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader
-    val ktClasses: List<String> =
-        if (cl is URLClassLoader) {
-            classpathClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
-        } else {
-            processClasspathClassesForPackage(pkg).filter { it.endsWith("Kt") }
-        }
+    val ktClasses: List<String> = scanClassesForPackage(cl, pkg).filter { it.endsWith("Kt") }
 
     for (fullKtClassName in ktClasses) {
         val clazz = forName(fullKtClassName) ?: continue
