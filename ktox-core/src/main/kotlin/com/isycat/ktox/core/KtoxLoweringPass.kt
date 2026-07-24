@@ -1644,13 +1644,41 @@ class KtoxLoweringPass(
         receiverExpr: KtExpression?,
     ) {
         if (source != "invoke" || receiverExpr == null) return
-        val fqn = KtoxAnalysis.typeFqnOf(receiverExpr)?.trimEnd('?') ?: return
-        if (fqn.startsWith("kotlin.Function") ||
-            fqn.startsWith("kotlin.reflect.KFunction") ||
-            fqn.startsWith("kotlin.coroutines.SuspendFunction")
+        val fqn = KtoxAnalysis.typeFqnOf(receiverExpr)?.trimEnd('?')
+        if (fqn != null && (
+                fqn.startsWith("kotlin.Function") ||
+                    fqn.startsWith("kotlin.jvm.functions.") ||
+                    fqn.startsWith("kotlin.reflect.KFunction") ||
+                    fqn.startsWith("kotlin.coroutines.SuspendFunction")
+            )
         ) {
             call.putUserData(FUNCTION_VALUE_INVOKE, true)
+            return
         }
+        // PSI fallback for oracle misses (a @KtoxDataFile config property skips full
+        // analysis): the receiver names a source property/param whose DECLARED type is a
+        // FUNCTION type - `abilityData.powerCalculator?.invoke(a, d)` emitted a `:invoke`
+        // METHOD call on the function value (index-a-function crash) without this.
+        val propName =
+            when (receiverExpr) {
+                is KtNameReferenceExpression -> receiverExpr.getReferencedName()
+                is KtQualifiedExpression ->
+                    (receiverExpr.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                else -> null
+            } ?: return
+        val declaresFunctionType =
+            resolution.resolveSymbols(propName).any { decl ->
+                val typeRef =
+                    when (decl) {
+                        is KtProperty -> decl.typeReference
+                        is org.jetbrains.kotlin.psi.KtParameter -> decl.typeReference
+                        else -> null
+                    }
+                var element = typeRef?.typeElement
+                if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
+                element is org.jetbrains.kotlin.psi.KtFunctionType
+            }
+        if (declaresFunctionType) call.putUserData(FUNCTION_VALUE_INVOKE, true)
     }
 
     /** Renames the callee of `recv.func(args)` / `recv?.func(args)` to its core-resolved final name. */

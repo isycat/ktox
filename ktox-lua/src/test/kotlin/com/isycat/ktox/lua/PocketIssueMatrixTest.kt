@@ -2718,6 +2718,34 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 158b - safe invoke through a QUALIFIED function-typed ctor property`() {
+        // pocket2 DamageCalculator: `abilityData.powerCalculator?.invoke(a, d)` — the
+        // oracle misses @KtoxDataFile config receivers, so the temp-chain step emitted
+        // `__t0:invoke(...)` (index-a-function crash). The PSI declared-type fallback
+        // classifies the ctor val's FUNCTION type.
+        val lua = transpileTwo(
+            "Config.kt" to
+                """
+                class MoveData(
+                    val basePower: Int,
+                    val powerCalculator: ((Int, Int) -> Int)? = null,
+                )
+                """,
+            "Calc.kt" to
+                """
+                class Calc(
+                    private val moveData: MoveData,
+                ) {
+                    fun power(a: Int, d: Int): Int =
+                        moveData.powerCalculator?.invoke(a, d) ?: moveData.basePower
+                }
+                """,
+        )
+        assertFalse(lua.contains(":invoke("), "#158b: no method-form invoke on the function value:\n$lua")
+        assertContains(lua, "__t0(a, d)", message = "#158b: the temp-chain step calls the function directly:\n$lua")
+    }
+
+    @Test
     fun `issue 159 - bare accessor-property use inside an object targets the object table`() {
         // pocket2 PocketGameStateMachine: `var state get()/set()` on a plain object, assigned
         // bare inside a member (`state = t.targetState`). The write emitted `self:setState(x)`
