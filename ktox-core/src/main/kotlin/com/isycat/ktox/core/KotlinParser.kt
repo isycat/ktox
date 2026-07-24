@@ -55,7 +55,12 @@ open class KotlinParser(
         run {
             val files = classpath.filter { it.exists() }
             if (files.isEmpty()) {
-                KotlinParser::class.java.classLoader
+                // The CALLER's context loader, not this class's defining loader: harnesses
+                // (Gradle test workers) may load the consumer's classes in a CHILD of the
+                // loader that holds ktox itself, and a parent cannot see downward — scans
+                // and forName against the defining loader then resolve to NOTHING for
+                // classes that are right there on the caller's classpath.
+                Thread.currentThread().contextClassLoader ?: KotlinParser::class.java.classLoader
             } else {
                 URLClassLoader(
                     files.map { it.toURI().toURL() }.toTypedArray(),
