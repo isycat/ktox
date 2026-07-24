@@ -2831,9 +2831,13 @@ class PocketIssueMatrixTest {
                 """,
             "Consumer.kt" to
                 """
-                class UnitCfg(
+                open class BaseCfg(
                     val types: List<String>,
                 )
+
+                class UnitCfg(
+                    types: List<String>,
+                ) : BaseCfg(types)
 
                 fun describe(cfg: UnitCfg): List<String> = cfg.types
 

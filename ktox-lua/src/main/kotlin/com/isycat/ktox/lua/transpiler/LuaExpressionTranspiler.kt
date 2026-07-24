@@ -546,9 +546,25 @@ class LuaExpressionTranspiler(
         name: String,
     ): Boolean {
         val base = inferredReceiverBaseType(receiverExpr) ?: return false
-        val cls = resolveSourceSymbol(base) as? KtClassOrObject ?: return false
-        return cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == name } == true ||
-            cls.body?.declarations?.any { (it as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.name == name } == true
+        // The walk covers the SOURCE superclass chain: an INHERITED member shadows the
+        // extension exactly like an own member (#167: PocketUnitFullConfiguration inherits
+        // `types` — the own-declarations-only check let `val PocketUnit.types` hijack the
+        // config field read and call FindAllModifiers on a plain data table).
+        var cls = resolveSourceSymbol(base) as? KtClassOrObject ?: return false
+        val seen = mutableSetOf<String>()
+        while (true) {
+            if (cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == name } == true ||
+                cls.body?.declarations?.any { (it as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.name == name } == true
+            ) {
+                return true
+            }
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolveSourceSymbol(superName) as? KtClassOrObject
+                } ?: return false
+        }
     }
 
     /**
