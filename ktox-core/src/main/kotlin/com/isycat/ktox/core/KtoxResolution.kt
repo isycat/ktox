@@ -1526,10 +1526,19 @@ class KtoxResolution(
             .firstOrNull()
             ?.let { cls -> if (ownerChainContains(cls, extBase)) return true }
         // Classpath assignability for compiled receiver types.
-        val recvClass = runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?')) }.getOrNull()
         val extClass =
             resolveFqn(extBase, file)?.let { runCatching { forNameOrPropertyType(it) }.getOrNull() }
+        val recvClass = runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?')) }.getOrNull()
         if (recvClass != null && extClass != null) return extClass.isAssignableFrom(recvClass)
+        // A SOURCE receiver whose chain EXITS to the classpath (PocketUnit :
+        // BaseNPCCreature(jar)): hop to the compiled supertype root and match there —
+        // the module's own classes are NOT on the transpiler classpath, so direct
+        // assignability can never see them.
+        classpathSupertypeRoot(receiverFqn)?.let { rootFqn ->
+            if (rootFqn.substringAfterLast('.').substringBefore('<').trim() == extBase) return true
+            val rootClass = runCatching { forNameOrPropertyType(rootFqn) }.getOrNull()
+            if (rootClass != null && extClass != null) return extClass.isAssignableFrom(rootClass)
+        }
         return false
     }
 
