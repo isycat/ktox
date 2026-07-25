@@ -1946,6 +1946,48 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 155 - interface default methods materialize on implementing OBJECTS`() {
+        // pocket2 NoPassive shape: an `object` whose whole body IS the interface's defaults.
+        // Objects inherit nothing at runtime, and only the CLASS path materialized defaults,
+        // so the object emitted an EMPTY table and every call on it was nil.
+        val lua = transpileSource(
+            """
+            interface Behavior {
+                fun multiplier(): Float = 1f
+
+                fun blocks(): Boolean = false
+            }
+
+            object Neutral : Behavior
+
+            object PartlyCustom : Behavior {
+                override fun blocks(): Boolean = true
+            }
+            """,
+        )
+        assertContains(
+            lua,
+            "function Neutral:multiplier()",
+            message = "#155: an object taking a default wholesale must materialize it:\n$lua",
+        )
+        assertContains(
+            lua,
+            "function Neutral:blocks()",
+            message = "#155: EVERY un-overridden default must materialize on the object:\n$lua",
+        )
+        assertContains(
+            lua,
+            "function PartlyCustom:multiplier()",
+            message = "#155: a partial implementor still needs the rest:\n$lua",
+        )
+        assertFalse(
+            Regex("""function PartlyCustom:blocks[\s\S]{0,400}function PartlyCustom:blocks""")
+                .containsMatchIn(lua),
+            "#155: the object's own override must not be duplicated:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 83 - a cross-file native-receiver extension property reads as a FREE getter`() {
         // ktox-dota-lib's `val BaseNPC.valid get() = …` shape: the extension lives in another
         // file/module and the receiver is a NATIVE class. Reads emitted a FIELD access

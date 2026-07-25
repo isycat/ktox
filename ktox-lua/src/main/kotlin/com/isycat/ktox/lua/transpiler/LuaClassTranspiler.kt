@@ -13,6 +13,7 @@ import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtInitializerList
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -280,8 +281,10 @@ object LuaClassTranspiler : KtClassTranspiler {
      * transpiles with the INTERFACE as owner scope (its members resolve against `self`, which
      * dispatches dynamically at runtime).
      */
-    private fun emitInterfaceDefaultMethods(
-        cls: KtClass,
+    /** Shared with [LuaObjectTranspiler]: an `object X : SomeInterface` needs the same
+     * materialization a class does — it inherits nothing at runtime either (#155). */
+    internal fun emitInterfaceDefaultMethods(
+        cls: KtClassOrObject,
         className: String,
         context: TranspilerContext,
     ) {
@@ -294,7 +297,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         val interfaces = mutableListOf<KtClass>()
         val seen = mutableSetOf<String>()
         fun collect(
-            node: KtClass,
+            node: KtClassOrObject,
             providesMethods: Boolean,
         ) {
             if (providesMethods) {

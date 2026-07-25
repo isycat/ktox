@@ -26,6 +26,11 @@ object LuaObjectTranspiler : KtObjectTranspiler {
         writer.line()
 
         transpileObjectMembers(element, context)
+
+        // Interface DEFAULT methods, exactly as for classes: an object inherits nothing at
+        // runtime, so `object X : SomeInterface` with only defaults emitted an EMPTY table
+        // and every call on it was nil (#155).
+        LuaClassTranspiler.emitInterfaceDefaultMethods(element, name, context)
         writer.line()
     }
 }
