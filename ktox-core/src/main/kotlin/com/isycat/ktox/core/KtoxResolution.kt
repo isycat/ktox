@@ -662,7 +662,17 @@ class KtoxResolution(
                 // failed (pocket2 KTOX-ISSUES #8 family: `originalTarget.forcePlayActivityOnce`
                 // where `originalTarget: BaseNPC?` lives on the base ability class).
                 KtoxTiming.count("grf.inheritedMemberProp") { inheritedMemberPropertyType(ref.getReferencedName(), ownerClass) }
-            } ?: (receiver as? KtNameReferenceExpression)?.getReferencedName() // Guess if it's a class/object name
+            } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
+                // LAST RESORT: the name may BE a class/object (`Registry.get(k)`). It may not be a
+                // LOCAL BINDING though — a lambda parameter or local val is never a type name, and
+                // package-prefixing one below fabricates a plausible-looking FQN for a receiver
+                // whose type is simply unknown. That fabrication is worse than the null: it
+                // silently disarms the unrenamed-emission guard and hands resolution over to
+                // by-name import scanning, which made emitted output depend on unrelated imports
+                // (#180 — `u.addNoDraw()` emitted lowercase, nil in engine, once an unused import
+                // was deleted).
+                if (receiver.bindsToLocalDeclaration(ref.getReferencedName())) null else ref.getReferencedName()
+            }
 
         if (receiverType == null) return null
 

@@ -47,6 +47,7 @@ import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 
 /** Integer type names (Kotlin + JVM-primitive forms) for [KtExpressionTranspiler.producesInteger]. */
 private val INTEGER_TYPE_NAMES = setOf("Int", "Long", "Short", "Byte", "int", "long", "short", "byte")
@@ -976,23 +977,34 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     fun resolveSourceSymbols(name: String): List<KtNamedDeclaration> = resolution()?.resolveSymbols(name) ?: emptyList()
 
     /**
-     * The source `object` a bare indexed receiver names, when that object declares
-     * operator [op] — `Registry[k]` / `Registry[k] = v` must route through the declared
-     * operator; raw bracket syntax on the object's own table/instance silently bypasses
-     * it (#160: BattleListenerRegistry writes landed on the object table while `get`
-     * read the backing map — every lookup missed). Null when the receiver is not that
-     * shape (locals shadow; class instances resolve via the type-based operator routing).
+     * The source `object` an indexed receiver names, when that object declares operator
+     * [op] — `Registry[k]` / `Registry[k] = v` must route through the declared operator;
+     * raw bracket syntax on the object's own table/instance silently bypasses it (#160:
+     * BattleListenerRegistry writes landed on the object table while `get` read the
+     * backing map — every lookup missed). Both the QUALIFIED receiver (`Registry[k]` from
+     * outside) and the object's own `this[k]` resolve here: `this` inside the declaring
+     * object is the same table, and missing it left an unroutable raw index that reads nil
+     * forever (#171). Null when the receiver is not that shape (locals shadow; class
+     * instances resolve via the type-based operator routing).
      */
     fun objectIndexOperatorTarget(
         arrayExpr: KtExpression?,
         op: String,
     ): KtObjectDeclaration? {
-        val ref = arrayExpr as? KtNameReferenceExpression ?: return null
-        val name = ref.getReferencedName()
-        if (ref.isShadowedByLocalBinding(name)) return null
         val obj =
-            resolveSourceSymbols(name).filterIsInstance<KtObjectDeclaration>().firstOrNull()
-                ?: return null
+            when (arrayExpr) {
+                is KtThisExpression -> arrayExpr.getStrictParentOfType<KtClassOrObject>() as? KtObjectDeclaration
+                is KtNameReferenceExpression -> {
+                    val name = arrayExpr.getReferencedName()
+                    if (arrayExpr.isShadowedByLocalBinding(name)) {
+                        null
+                    } else {
+                        resolveSourceSymbols(name).filterIsInstance<KtObjectDeclaration>().firstOrNull()
+                    }
+                }
+
+                else -> null
+            } ?: return null
         val declares =
             obj.body
                 ?.declarations

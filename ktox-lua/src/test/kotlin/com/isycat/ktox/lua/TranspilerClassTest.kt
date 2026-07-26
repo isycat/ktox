@@ -274,8 +274,9 @@ class TranspilerClassTest {
         assertContains(
             lua, """
             -- Interface: Speakable
-            local Speakable = {}
+            Speakable = {}
             Speakable.__index = Speakable
+            Speakable.__ktox_class_name = "Speakable"
 
             function Speakable:speak() end
         """.trimIndent().trim()

@@ -1826,21 +1826,24 @@ class LuaExpressionTranspiler(
      *
      * `as?` has RUNTIME semantics in Kotlin (nil on mismatch) and used to silently drop the check
      * (KTOX-ISSUES #10) — it now guards every CHECKABLE type: lua-primitive types via
-     * `ktox_as_type` and transpiled source classes (a runtime identity exists) via
-     * `ktox_as_instance`. Erased/extern/interface targets keep the type-only pass-through.
+     * `ktox_as_type`, and transpiled source classes AND INTERFACES via `ktox_as_instance`
+     * (implementors record their transitive interface closure, so a marker check is exact —
+     * #176). Extern and generic-container targets keep the type-only pass-through.
      */
     override fun transpileBinaryWithTypeRHS(
         e: KtBinaryExpressionWithTypeRHS,
         context: TranspilerContext,
     ): String {
         val left = transpileExpression(e.left, context)
-        // CORE classified the cast: a primitive kind or a source class gets a runtime guard;
-        // erased targets keep the type-only pass-through (KTOX-ISSUES #10).
+        // CORE classified the cast; erased targets keep the pass-through (KTOX-ISSUES #10).
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "ktox_as_type($left, \"$kind\")"
         }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "ktox_as_instance($left, $cls)"
+        }
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
+            return "ktox_as_instance($left, $iface)"
         }
         return left
     }
@@ -2165,89 +2168,110 @@ class LuaExpressionTranspiler(
                 }
             }
 
-            is KtNameReferenceExpression -> {
-                val propName = selector.getReferencedName()
-
-                // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom
-                // getter bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead)
-                // and pushes the result through the emit hooks. Only Lua-specific stdlib lowerings and the
-                // plain field default remain here — gated on core's STDLIB_ELIGIBLE classification (a user
-                // member claiming a stdlib-ish name must stay a plain member access).
-                // Gate only the NAME-GUESS stdlib entries on core's classification; the extension-
-                // property maps below are RESOLVED-backed (populated from user source) and stay.
-                val stdlibEligible = e.isStdlibEligibleMember()
-                when {
-                    stdlibEligible && propName in KotlinMetadata.LENGTH_PROPERTIES -> {
-                        "#($receiver)"
-                    }
-
-                    // `KClass.simpleName` → the transpiler-injected class-name field, so a function body
-                    // can turn a class parameter into its registered name (e.g. a library overload
-                    // `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(…,
-                    // modifier.simpleName, …)`). The field is written by class transpilers that opt in
-                    // (e.g. engine-bound classes via their class transpiler).
-                    stdlibEligible && propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
-                        "$receiver.__ktox_class_name"
-                    }
-
-                    stdlibEligible && propName in KTOX_TABLE_PROPERTIES -> {
-                        "ktox_$propName($receiver)"
-                    }
-
-                    // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
-                    stdlibEligible && KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
-                        "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
-                    }
-
-    // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
-                    // the declaration index lives in the enum's __ktox_ordinal sidecar.
-                    propName == "ordinal" && resolvedEnumClassOf(e.receiverExpression) != null -> {
-                        "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
-                    }
-
-                    // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire
-                    // string at runtime, so declared ctor vals live in per-property sidecars
-                    // exactly like ordinal (#131: `it.wire` in fromWire read nil off a string
-                    // and the find never matched).
-                    resolvedEnumClassOf(e.receiverExpression) != null &&
-                        enumDeclaresCtorProperty(resolvedEnumClassOf(e.receiverExpression)!!, propName) -> {
-                        "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_prop_$propName[$receiver]"
-                    }
-
-                    // Primitive extension property: receiver.propName → luaName(receiver).
-                    // A receiver whose own type declares the name keeps MEMBER access (#95).
-                    extensionProperties[propName] != null &&
-                        !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
-                        "${extensionProperties[propName]}($receiver)"
-                    }
-
-                    // Class extension property: receiver.kotlinName → receiver:luaName()
-                    classExtensionProperties[propName] != null &&
-                        !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
-                        "$receiver:${classExtensionProperties[propName]}()"
-                    }
-
-                    else -> {
-                        // Same name visible as an extension property on several receiver types →
-                        // pick by the receiver's inferred type (KTOX-ISSUES #16).
-                        val ambiguous =
-                            fileTranspiler?.ambiguousExtensionProperties?.get(propName)?.let { candidates ->
-                                resolveAmbiguousExtension(propName, candidates, e.receiverExpression, selector)
-                            }
-                        when {
-                            ambiguous == null -> luaMemberRef(receiver, propName)
-                            ambiguous.isPrimitiveReceiver -> "${ambiguous.emittedName}($receiver)"
-                            else -> "$receiver:${ambiguous.emittedName}()"
-                        }
-                    }
-                }
-            }
+            is KtNameReferenceExpression -> renderPropertyRead(e, selector, receiver)
 
             else -> {
                 "$receiver.${transpileExpression(selector, context)}"
             }
         }
     }
+
+    /**
+     * Renders a plain property READ `receiver.prop` — the stdlib lowerings, the enum sidecars and
+     * the extension-property faces — with [receiver] already rendered.
+     *
+     * SHARED by the plain-dot fallback, the safe-call flat fallback and the temp-chain step
+     * renderer: an extension property reached through `?.` must resolve to the SAME free/method
+     * face a direct read does. The safe paths used to emit a RAW FIELD read (`__t0.asPocketUnit`),
+     * silently nil at runtime while the direct read called the free getter (#173).
+     *
+     * NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom getter
+     * bodies never reach here — CORE resolves them (transpileResolvedMemberRead) and pushes the
+     * result through the emit hooks. Only Lua-specific stdlib lowerings and the plain field default
+     * remain — gated on core's STDLIB_ELIGIBLE classification (a user member claiming a stdlib-ish
+     * name must stay a plain member access). The extension-property maps are RESOLVED-backed
+     * (populated from user source), so they are not gated.
+     */
+    private fun renderPropertyRead(
+        e: KtQualifiedExpression,
+        selector: KtNameReferenceExpression,
+        receiver: String,
+    ): String {
+        val propName = selector.getReferencedName()
+        val stdlibEligible = e.isStdlibEligibleMember()
+        return when {
+            stdlibEligible && propName in KotlinMetadata.LENGTH_PROPERTIES -> {
+                "#($receiver)"
+            }
+
+            // `KClass.simpleName` → the transpiler-injected class-name field, so a function body
+            // can turn a class parameter into its registered name (e.g. a library overload
+            // `fun BaseNPC.addNewModifier(..., modifier: KClass<…>, …) = addNewModifier(…,
+            // modifier.simpleName, …)`). The field is written by class transpilers that opt in
+            // (e.g. engine-bound classes via their class transpiler).
+            stdlibEligible && propName == "simpleName" && isKClassReceiver(e.receiverExpression) -> {
+                "$receiver.__ktox_class_name"
+            }
+
+            stdlibEligible && propName in KTOX_TABLE_PROPERTIES -> {
+                "ktox_$propName($receiver)"
+            }
+
+            // Kotlin Pair.first / Pair.second → Lua numeric index [1] / [2]
+            stdlibEligible && KotlinMetadata.PAIR_INDEX_PROPERTIES[propName] != null -> {
+                "$receiver[${KotlinMetadata.PAIR_INDEX_PROPERTIES[propName]}]"
+            }
+
+            // Enum `.ordinal`: entry values are their wire STRINGS at runtime, so
+            // the declaration index lives in the enum's __ktox_ordinal sidecar.
+            propName == "ordinal" && resolvedEnumClassOf(e.receiverExpression) != null -> {
+                "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
+            }
+
+            // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire
+            // string at runtime, so declared ctor vals live in per-property sidecars
+            // exactly like ordinal (#131: `it.wire` in fromWire read nil off a string
+            // and the find never matched).
+            resolvedEnumClassOf(e.receiverExpression) != null &&
+                enumDeclaresCtorProperty(resolvedEnumClassOf(e.receiverExpression)!!, propName) -> {
+                "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_prop_$propName[$receiver]"
+            }
+
+            // Primitive extension property: receiver.propName → luaName(receiver).
+            // A receiver whose own type declares the name keeps MEMBER access (#95).
+            extensionProperties[propName] != null &&
+                !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
+                "${extensionProperties[propName]}($receiver)"
+            }
+
+            // Class extension property: receiver.kotlinName → receiver:luaName()
+            classExtensionProperties[propName] != null &&
+                !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
+                "$receiver:${classExtensionProperties[propName]}()"
+            }
+
+            else -> {
+                // Same name visible as an extension property on several receiver types →
+                // pick by the receiver's inferred type (KTOX-ISSUES #16).
+                val ambiguous =
+                    fileTranspiler?.ambiguousExtensionProperties?.get(propName)?.let { candidates ->
+                        resolveAmbiguousExtension(propName, candidates, e.receiverExpression, selector)
+                    }
+                when {
+                    ambiguous == null -> luaMemberRef(receiver, propName)
+                    ambiguous.isPrimitiveReceiver -> "${ambiguous.emittedName}($receiver)"
+                    else -> "$receiver:${ambiguous.emittedName}()"
+                }
+            }
+        }
+    }
+
+    /** [renderPropertyRead] for the temp-chain step renderer, which lives outside this class. */
+    internal fun renderChainPropertyRead(
+        qualified: KtQualifiedExpression,
+        selector: KtNameReferenceExpression,
+        receiver: String,
+    ): String = renderPropertyRead(qualified, selector, receiver)
 
     /**
      * Language-specific fallback for safe dot-qualified expressions.
@@ -2441,9 +2465,11 @@ class LuaExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 // Identity, enum-constant, @NativeName accessor and rename cases never reach this fallback —
-                // CORE resolves them (transpileResolvedMemberRead) and pushes through the emit hooks. Only
-                // the plain guarded field read remains.
-                "$receiver and ${luaMemberRef(receiver, selector.getReferencedName())}"
+                // CORE resolves them (transpileResolvedMemberRead) and pushes through the emit hooks. The
+                // rest goes through the SAME renderer the plain-dot fallback uses, so an extension
+                // property keeps its free/method face behind a `?.` instead of degrading to a raw
+                // field read (#173).
+                "$receiver and ${renderPropertyRead(e, selector, receiver)}"
             }
 
             else -> {
@@ -2643,6 +2669,16 @@ class LuaExpressionTranspiler(
             e.isStdlibEligibleCall()
         ) {
             return if (args.isEmpty()) "{}" else "ktox_setOf({$args})"
+        }
+
+        // listOfNotNull → compacting factory. VARARGS, not a table literal (unlike every other
+        // constructor here): `{a, nil, c}` has an UNDEFINED length in lua, which is precisely the
+        // hazard this factory exists to remove; `select("#", ...)` counts the holes exactly.
+        // Emitting the bare name was a nil global call at runtime (pocket2 KTOX-ISSUES #177).
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS &&
+            e.isStdlibEligibleCall()
+        ) {
+            return if (args.isEmpty()) "{}" else "ktox_listOfNotNull($args)"
         }
 
         // Kotlin collection / array constructors → Lua table literal {args}.

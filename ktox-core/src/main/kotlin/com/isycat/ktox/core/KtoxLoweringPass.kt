@@ -79,11 +79,21 @@ class KtoxLoweringPass(
 
         /**
          * The FINAL (native) class name of an `as?` safe-cast target that is a transpiled SOURCE
-         * class — a runtime identity exists, so languages render an instance guard. Erased targets
-         * (interfaces, externs, generic containers) get neither stamp and keep the type-only cast.
+         * class — a runtime identity exists, so languages render an instance guard. Externs and
+         * generic containers get no stamp and keep the type-only cast.
          */
         val SAFE_CAST_CLASS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.class")
+
+        /**
+         * The FINAL (native) name of an `as?` safe-cast target that is a transpiled SOURCE
+         * INTERFACE. Interface membership is a per-LANGUAGE capability: lua records the
+         * transitive interface closure on every implementor, so a marker check is exact; a
+         * language without that record renders the type-only pass-through instead. Kept apart
+         * from [SAFE_CAST_CLASS] so no emitter mistakes an interface for a real class table.
+         */
+        val SAFE_CAST_INTERFACE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.interface")
 
         /**
          * CLASSIFICATION tag: this qualified call invokes a FUNCTION-TYPED PROPERTY of the receiver
@@ -257,10 +267,11 @@ class KtoxLoweringPass(
                 KotlinMetadata.SCALAR_MINMAX_FUNCTIONS.keys +
                 KotlinMetadata.KOTLIN_MATH_FUNCTIONS +
                 KotlinMetadata.LIST_CONSTRUCTORS +
+                KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS +
                 KotlinMetadata.SEQUENCE_CONSTRUCTORS +
                 KotlinMetadata.MAP_CONSTRUCTORS +
                 KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS.keys +
-                setOf("listOfNotNull", "println", "print", "repeat")
+                setOf("println", "print", "repeat")
 
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
@@ -1713,9 +1724,9 @@ class KtoxLoweringPass(
 
     /**
      * Classifies an `as?` safe-cast by its target's runtime checkability (KTOX-ISSUES #10): a
-     * primitive kind or a transpiled source class stamps the guard for language emitters; erased
-     * targets (interfaces, externs, generic containers) stay a type-only pass-through. Plain `as`
-     * is a type-only cast by design (shape casts on erased targets) and is never stamped.
+     * primitive kind, a transpiled source class, or a transpiled source INTERFACE (#176) stamps
+     * the guard for language emitters; externs and generic containers stay a type-only
+     * pass-through. Plain `as` is a type-only cast by design and is never stamped.
      */
     private fun classifySafeCast(e: org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
         if (e.operationReference.text != "as?") return
@@ -1724,14 +1735,19 @@ class KtoxLoweringPass(
             e.putUserData(SAFE_CAST_PRIMITIVE, it)
             return
         }
-        val cls =
+        val source =
             resolution
                 .resolveSymbols(simple)
                 .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
-                .firstOrNull {
-                    !it.isInterface() &&
-                        !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD)
-                }
+                .firstOrNull { !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD) }
+        if (source != null && source.isInterface()) {
+            // `x is Iface` and `x as? Iface` must agree: both consult the implementor's
+            // recorded interface closure. Dropping the check here made `as?` a silent
+            // pass-through that read as a type guard (pocket2 KTOX-ISSUES #176).
+            e.putUserData(SAFE_CAST_INTERFACE, source.nativeName() ?: simple)
+            return
+        }
+        val cls = source
         if (cls != null) {
             // A VALUE CLASS erases to its underlying value — no runtime class exists to
             // instance-check against (the class-form check reads a nil global and returns
@@ -1777,13 +1793,46 @@ class KtoxLoweringPass(
      * receivers, and extension claims all pass through untouched — their source names are
      * legitimate emissions.
      */
+    /**
+     * The UNKNOWN-RECEIVER half of the same guarantee, for the one receiver shape that has no other
+     * legitimate route: a LOCAL BINDING (lambda parameter, local val, loop variable) whose type
+     * nothing could resolve. It is a VALUE, so no type-path or object-name reading of it exists;
+     * the compiled Kotlin proves the member exists; and if no source declaration anywhere carries
+     * the name, its only possible origin is an extern surface whose rename we just failed to find.
+     * Emitting the source name there is nil at runtime — and silently so: this guard's old
+     * pass-through is exactly what shipped `u:addNoDraw()`, with the emitted name depending on
+     * whether the file happened to import an unrelated extern (#180).
+     *
+     * Deliberately NOT extended to `this`, to qualified paths (`Clock.System.now()`), or to
+     * property chains: those reach the emitters through routes of their own, and an untypeable
+     * value receiver is the shape that provably cannot.
+     */
+    private fun enforceUntypedReceiverCall(
+        source: String,
+        e: KtQualifiedExpression,
+    ) {
+        val receiver = e.receiverExpression as? KtNameReferenceExpression ?: return
+        if (!receiver.bindsToLocalDeclaration(receiver.getReferencedName())) return
+        // A name ANY source declaration claims stays legal: Lua dispatches by name, so a member of
+        // an untypeable SOURCE value legitimately emits its own name.
+        if (resolution.resolveSymbols(source).isNotEmpty()) return
+        throw KtoxUnsupportedException(
+            "Member call '$source' on local `${receiver.getReferencedName()}`, whose type is " +
+                "UNRESOLVED (${e.containingKtFile.name}: `${e.text.take(120)}` line ${e.kotlinLine()}) " +
+                "— no source declaration carries that name, so it can only come from an extern " +
+                "surface. Emitting the source name would be nil at runtime.",
+        )
+    }
+
     private fun enforceExternCallResolution(
         call: KtCallExpression,
         source: String,
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
     ) {
-        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return
+        val receiverFqn =
+            resolution.getReceiverFqn(e.receiverExpression, owner)
+                ?: return enforceUntypedReceiverCall(source, e)
         // A SOURCE symbol scoped to the receiver's type claims the call — a plain member of a
         // source class emits by its own name, legitimately (`mod.tick()` on a smart-cast
         // source modifier).

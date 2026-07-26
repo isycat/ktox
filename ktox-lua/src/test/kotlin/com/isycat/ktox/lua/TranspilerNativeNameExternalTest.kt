@@ -850,6 +850,13 @@ class TranspilerNativeNameExternalTest {
         // potato and parent are real vals, getPotatoM and GetParentM are real methods,
         // parentN is a superficial val with a @NativeName getter named GIVEMEParntNativeOKAY
         // i.e. .parentN doesn't exist, nor does getParentN(); only GIVEMEParntNativeOKAY()
+        //
+        // The two `it`-rooted statements are DELIBERATELY invalid Kotlin — nothing binds `it` there
+        // — so those receivers have no type at all. They used to rename anyway, via a last-resort
+        // scan that matched the member name against every explicit import of the file. That scan is
+        // gone (#180): it is unsound (an unrelated imported type must not lend a rename) and it made
+        // emitted output depend on which imports a file happens to carry, so deleting an unused
+        // import silently changed a call's name. Only genuinely typed receivers rename now.
         val expected =
             """
             function meta(metaAf)
@@ -863,16 +870,16 @@ class TranspilerNativeNameExternalTest {
                         return __t1
                     end
                 end)
-                println(it:GIVEMEParntNativeOKAY())
+                println(it.parentN)
                 ktox_safe_call(it.parent, function(it)
-                    return println(it.parent:getParentM().parent:GIVEMEParntNativeOKAY():getPotatoM())
+                    return println(it.parent:getParentM().parent.parentN:getPotatoM())
                 end)
             end
             """.trimIndent()
 
         assertTrue(
             lua.contains(expected),
-            "Should contain CScriptHeroList:GetHero(0) call with proper indentation, but found:\n$lua",
+            "Typed receivers must rename and untypeable ones must not, but found:\n$lua",
         )
     }
 }

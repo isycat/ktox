@@ -23,6 +23,7 @@ object LuaObjectTranspiler : KtObjectTranspiler {
 
         // Object declarations are global singletons so they can be accessed from other files.
         writer.line("$name = {}")
+        emitInterfaceMembership(element, name, context)
         writer.line()
 
         transpileObjectMembers(element, context)

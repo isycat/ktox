@@ -963,6 +963,8 @@ class JsExpressionTranspiler(
         // CORE classified the cast: `as?` has RUNTIME semantics (null on mismatch,
         // KTOX-ISSUES #10) — a primitive kind renders a typeof guard, a source class an
         // instanceof guard. Erased targets (and every plain `as`) keep the type-only cast.
+        // SAFE_CAST_INTERFACE is deliberately NOT consumed (#176): a js class records no
+        // interface membership, so `instanceof` an interface would be false for every value.
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "((__v) => typeof __v === \"$kind\" ? __v : null)($left)"
         }
@@ -2150,7 +2152,7 @@ class JsExpressionTranspiler(
                 calleeName == "generateSequence" -> return "ktox_generateSequence($args)"
 
                 // listOfNotNull → compact filter expression
-                calleeName == "listOfNotNull" ->
+                calleeName in KotlinMetadata.NOT_NULL_LIST_CONSTRUCTORS ->
                     return if (args.isEmpty()) "[]" else "[$args].filter((it) => it != null)"
 
                 // println / print — map to the target-specific output function

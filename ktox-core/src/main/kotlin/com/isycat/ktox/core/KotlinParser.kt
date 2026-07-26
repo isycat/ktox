@@ -226,6 +226,13 @@ open class KotlinParser(
     // incremental builds analyze just the changed file's declarations.
     private val analysisFiles = LinkedHashMap<String, KtFile>()
 
+    // Paths whose BODIES are never analyzed (@file:KtoxDataFile). Membership of the module is a
+    // SEPARATE question from body resolution: a data file's DECLARATIONS (its classes and the
+    // declared signatures of its top-level vals) are what every other file's inference keys on,
+    // and dropping the file from the module made those declarations descriptor-less — every type
+    // inferred from one collapsed to null, silently (#179). Guarded by the [analysisFiles] lock.
+    private val bodyExcludedFiles = mutableSetOf<String>()
+
     @Volatile
     private var analysisDirty = true
 
@@ -381,12 +388,12 @@ open class KotlinParser(
         val topLevel =
             topLevelDeclarationOf(element)
                 ?: return session.trace.bindingContext
-        // A declaration OUTSIDE the analysis set (@file:KtoxDataFile) can never resolve —
-        // analyzeDeclarations throws NoDescriptorForDeclarationException per declaration
-        // (the dev watcher's warning storm) and pays real time doing it.
-        val inAnalysisSet =
-            synchronized(analysisFiles) { analysisFiles.containsKey(topLevel.containingKtFile.name) }
-        if (!inAnalysisSet) return session.trace.bindingContext
+        // A BODY-EXCLUDED declaration (@file:KtoxDataFile) is never body-resolved: that resolution
+        // is the whole cost (#45) and buys nothing for a data table. Its declaration SIGNATURES
+        // still resolve — the file is in the module — so references from other files keep types.
+        val bodyExcluded =
+            synchronized(analysisFiles) { topLevel.containingKtFile.name in bodyExcludedFiles }
+        if (bodyExcluded) return session.trace.bindingContext
         if (session.analyzedDeclarations.add(topLevel)) {
             val started = System.nanoTime()
             try {
@@ -412,16 +419,20 @@ open class KotlinParser(
      * The per-declaration on-demand path ([bindingContextFor]) pays the full
      * LazyTopDownAnalyzer machinery per call — ~12ms of overhead per declaration on a real
      * project, dwarfing the actual body resolution. Batch pre-priming turns 1000+ tiny
-     * analyzer invocations into one. Files outside the analysis set (@file:KtoxDataFile)
-     * are skipped; a failing batch degrades to the per-declaration path so one broken
-     * declaration doesn't lose the rest.
+     * analyzer invocations into one. Body-excluded files (@file:KtoxDataFile) are skipped;
+     * a failing batch degrades to the per-declaration path so one broken declaration doesn't
+     * lose the rest.
      */
     @Synchronized
     fun primeAllDeclarations(files: Collection<KtFile>) {
         val session = ensureAnalysisSession() ?: return
         val declarations =
             files
-                .filter { file -> synchronized(analysisFiles) { analysisFiles.containsKey(file.name) } }
+                .filter { file ->
+                    synchronized(analysisFiles) {
+                        analysisFiles.containsKey(file.name) && file.name !in bodyExcludedFiles
+                    }
+                }
                 .flatMap { it.declarations }
                 .filter { session.analyzedDeclarations.add(it) }
         if (declarations.isEmpty()) return
@@ -545,23 +556,22 @@ open class KotlinParser(
         psiFactory
             .createFile(path, normalizedText)
             .also { ktFile ->
-                // @file:KtoxDataFile marks declarative data — excluded from the K1 oracle's
-                // analysis set (full analysis pays tower call resolution PER STATEMENT; a
-                // generated 10k-line data table costs tens of seconds for zero resolution
-                // value). Its types resolve from declared source signatures instead, and
-                // cross-file references to its declarations degrade to the same
-                // declared-signature fallback.
+                // @file:KtoxDataFile marks declarative data whose BODIES are never analyzed (full
+                // analysis pays tower call resolution PER STATEMENT; a generated 10k-line data
+                // table costs tens of seconds for zero resolution value). The file still JOINS the
+                // module: K1 resolves declaration signatures lazily and only for what is actually
+                // referenced, so a class declared beside the table (`class AITeamConfig(...)`) keeps
+                // a descriptor and every chain seeded by it keeps a type. Removing the file instead
+                // made those references resolve to NOTHING, and each collapsed type silently
+                // degraded to a fabricated receiver name (#179).
                 val isDataFile =
                     ktFile.fileAnnotationList
                         ?.annotationEntries
                         ?.any { it.shortName?.asString() == "KtoxDataFile" } == true
                 synchronized(analysisFiles) {
-                    if (isDataFile) {
-                        analysisFiles.remove(path)
-                    } else {
-                        analysisFiles[path] = ktFile
-                        analysisDirty = true
-                    }
+                    analysisFiles[path] = ktFile
+                    analysisDirty = true
+                    if (isDataFile) bodyExcludedFiles.add(path) else bodyExcludedFiles.remove(path)
                 }
             }
 
@@ -698,7 +708,10 @@ open class KotlinParser(
     override fun close() {
         KtoxAnalysis.unregisterProvider(env.project)
         analysisSession = null
-        synchronized(analysisFiles) { analysisFiles.clear() }
+        synchronized(analysisFiles) {
+            analysisFiles.clear()
+            bodyExcludedFiles.clear()
+        }
         (classpathClassLoader as? URLClassLoader)?.close()
         Disposer.dispose(disposable)
     }

@@ -33,16 +33,16 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
         // ktox-core resolves @NativeName BEFORE calling language module methods.
         if (element.isDefinitionSuppressed()) return
         val name = element.nativeName() ?: element.name ?: return
-        // Classes AND enums emit FLAT globals — nested/private scoping is erased, so a second
-        // class with the same name ANYWHERE in the source set silently clobbers the first at
-        // require time (KTOX-ISSUES #12). Reject loudly until classes get real lexical scoping.
-        if (!element.isInterface()) {
-            element
-                .findEmittedClassNameCollision(name) { context.expressionTranspiler.resolveSourceSymbols(it) }
-                ?.let { other ->
-                    throw KtoxUnsupportedException.forCollidingClassNames(element, name, other)
-                }
-        }
+        // Classes, enums AND interfaces emit FLAT globals — nested/private scoping is erased, so a
+        // second declaration with the same name ANYWHERE in the source set silently clobbers the
+        // first at require time (KTOX-ISSUES #12). Interfaces joined the global namespace with #175
+        // (a file-local interface table is invisible to cross-file `is` checks), so the same rule
+        // applies to them. Reject loudly until declarations get real lexical scoping.
+        element
+            .findEmittedClassNameCollision(name) { context.expressionTranspiler.resolveSourceSymbols(it) }
+            ?.let { other ->
+                throw KtoxUnsupportedException.forCollidingClassNames(element, name, other)
+            }
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> transpileEnumClassDeclaration(element, name, context)

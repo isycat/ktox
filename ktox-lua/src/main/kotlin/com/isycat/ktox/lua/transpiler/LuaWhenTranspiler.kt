@@ -43,7 +43,9 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             return innerWriter.toString().trim()
         }
 
-        val subject = transpileSubject(e, context)
+        // Every condition form splices the subject into a lua operator context (`==`, a range
+        // comparison, an isinstance argument), so an and/or-chain subject is guarded ONCE here.
+        val subject = transpileSubject(e, context)?.let(::parenthesizeAndOrChain)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return
@@ -106,7 +108,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
     ) {
         val expressionTranspiler = context.expressionTranspiler
         val writer = context.writer
-        val subject = transpileSubject(e, context)
+        val subject = transpileSubject(e, context)?.let(::parenthesizeAndOrChain)
 
         fun transpileEntry(entry: KtWhenEntry) {
             val expr = entry.expression ?: return
@@ -191,7 +193,11 @@ object LuaWhenTranspiler : KtWhenTranspiler {
         return when (cond) {
             is KtWhenConditionWithExpression -> {
                 if (subject != null) {
-                    "$subject == ${expressionTranspiler.asExpression(cond.expression, context)}"
+                    // The implicit subject equality is a lua comparison like any other: a branch
+                    // that renders as an `and`/`or` chain (a safe call — `when (id) { a?.id -> }`)
+                    // MUST be parenthesized or `==` steals its first operand and the branch is
+                    // permanently false (#172). The subject is already guarded by transpile().
+                    "$subject == ${parenthesizeAndOrChain(expressionTranspiler.asExpression(cond.expression, context))}"
                 } else {
                     expressionTranspiler.asExpression(cond.expression, context)
                 }

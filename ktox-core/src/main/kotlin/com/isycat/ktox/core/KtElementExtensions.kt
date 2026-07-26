@@ -341,6 +341,62 @@ private val LOCAL_VAR_TYPE_MEMO:
     org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.localVarTypeMemo")
 
 /**
+ * Whether [varName] is bound by a LOCAL DECLARATION visible at this expression — a lambda
+ * parameter (implicit `it` included), a function/accessor/catch parameter, a local `val`/`var`,
+ * a destructuring entry, a `when` subject variable, or a loop variable.
+ *
+ * The point is to separate "I could not TYPE this name" from "this name might be a class or
+ * object". A local binding is never a type name, so the receiver-name guess in
+ * `KtoxResolution.getReceiverFqn` must not fire for one: guessing turns an UNKNOWN receiver into a
+ * confidently WRONG fully-qualified name, which then disarms the unrenamed-emission guard and
+ * leaves the emitted output depending on unrelated imports (#180).
+ *
+ * Deliberately name-only — the type is irrelevant here — and the walk stops at the enclosing class
+ * (members and top-level declarations are not local bindings).
+ */
+fun KtExpression.bindsToLocalDeclaration(varName: String): Boolean {
+    fun binds(declaration: KtNamedDeclaration?): Boolean = declaration?.name == varName
+
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
+    while (current != null) {
+        when (current) {
+            is KtBlockExpression ->
+                for (stmt in current.statements) {
+                    if (stmt.textOffset >= textOffset) break
+                    when (stmt) {
+                        // Not in scope inside its OWN initializer — that reference reads the outer
+                        // binding, exactly as [resolveLocalVariableTypeInner] treats it.
+                        is KtProperty -> if (binds(stmt) && !stmt.textRange.contains(textOffset)) return true
+                        is KtDestructuringDeclaration -> if (stmt.entries.any(::binds)) return true
+                        else -> Unit
+                    }
+                }
+            // An implicit `it` exists only when the literal declares no parameters of its own.
+            is KtFunctionLiteral ->
+                if (current.valueParameters.any(::binds) ||
+                    (varName == "it" && current.valueParameters.isEmpty())
+                ) {
+                    return true
+                }
+            is KtNamedFunction -> if (current.valueParameters.any(::binds)) return true
+            is KtPropertyAccessor -> if (current.valueParameters.any(::binds)) return true
+            is KtCatchClause -> if (binds(current.catchParameter)) return true
+            is KtForExpression ->
+                if (binds(current.loopParameter) ||
+                    current.destructuringDeclaration?.entries?.any(::binds) == true
+                ) {
+                    return true
+                }
+            is org.jetbrains.kotlin.psi.KtWhenExpression -> if (binds(current.subjectVariable)) return true
+            is KtClassOrObject -> return false
+            else -> Unit
+        }
+        current = current.parent
+    }
+    return false
+}
+
+/**
  * Attempt to resolve the declared type of variable [varName] visible
  * at [context] by scanning enclosing blocks, function parameters, and class properties.
  */

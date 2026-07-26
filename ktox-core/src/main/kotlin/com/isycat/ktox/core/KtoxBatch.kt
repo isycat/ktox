@@ -82,9 +82,9 @@ object KtoxBatch {
                 if (!smallBatch) {
                     // Pre-resolve EVERY parsed declaration (resolution sources included) in ONE
                     // batched analyzer pass: emission queries types across files, and only a
-                    // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are
-                    // outside the analysis set and are skipped. On a warm session this is a
-                    // no-op (every declaration is already in the analyzed set).
+                    // fully-primed trace is read-only. Data files (@file:KtoxDataFile) are in the
+                    // module but body-excluded, so their declarations are skipped here. On a warm
+                    // session this is a no-op (every declaration is already in the analyzed set).
                     val primeStarted = System.nanoTime()
                     KtoxAnalysis.primeAll(allParsedFiles)
                     KtoxTiming.log(primeStarted, "K1 prime (${allParsedFiles.size} files)")

@@ -475,34 +475,6 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         right: String,
     ): String = "${parenthesizeAndOrChain(left)} $op ${parenthesizeAndOrChain(right)}"
 
-    private fun parenthesizeAndOrChain(operand: String): String =
-        if (hasTopLevelAndOr(operand)) "($operand)" else operand
-
-    /**
-     * Whether the rendered lua in [s] contains an ` and `/` or ` keyword OUTSIDE all brackets
-     * and string literals — i.e. one that would compete with an adjacent comparison operator.
-     */
-    private fun hasTopLevelAndOr(s: String): Boolean {
-        var depth = 0
-        var i = 0
-        while (i < s.length) {
-            when (val c = s[i]) {
-                '(', '{', '[' -> depth++
-                ')', '}', ']' -> depth--
-                '"', '\'' -> {
-                    i++
-                    while (i < s.length && s[i] != c) {
-                        if (s[i] == '\\') i++
-                        i++
-                    }
-                }
-            }
-            if (depth == 0 && (s.startsWith(" and ", i) || s.startsWith(" or ", i))) return true
-            i++
-        }
-        return false
-    }
-
     /**
      * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator
      * (e.g. `a & b`) for [LuaVersion.LUA_5_3], or the LuaJIT/LuaBitOp `bit` library function

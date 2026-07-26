@@ -716,7 +716,7 @@ class TranspilerRequireTest {
         )
 
         assertContains(lua, "-- Interface: PoTayToe")
-        assertContains(lua, "local PoTayToe = {}")
+        assertContains(lua, "PoTayToe = {}")
         assertContains(lua, "PoTayToe.__index = PoTayToe")
         assertContains(lua, "function PoTayToe:eat() end")
         assertFalse(lua.contains("local Potato"))

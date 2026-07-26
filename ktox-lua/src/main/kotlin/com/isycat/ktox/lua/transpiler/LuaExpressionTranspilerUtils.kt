@@ -204,7 +204,9 @@ fun LuaExpressionTranspiler.transpileIfExpression(
     if (e.then.isAlwaysTruthyResult()) {
         val then = singleExpression(e.then, context)
         val els = singleExpression(e.`else`, context)
-        return "($cond and $then or $els)"
+        // The CONDITION has to survive the splice too: lua binds `and` tighter than `or`, so a
+        // disjunctive condition loses its first operand and the expression returns a boolean (#181).
+        return "(${parenthesizeOrChain(cond)} and $then or $els)"
     }
     // General form: a closure with the STATEMENT if inside; each branch returns its value,
     // so exactly one branch executes and nil/false results survive.
@@ -352,7 +354,16 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                 }
 
                 is KtNameReferenceExpression -> {
-                    "($prev ~= nil) and $prev.${step.getReferencedName()} or nil"
+                    // Same renderer the direct read uses: an extension property in a temp chain
+                    // must keep its free/method face, not degrade to a raw field read (#173).
+                    val qualified = step.parent as? KtQualifiedExpression
+                    val read =
+                        if (qualified != null) {
+                            renderChainPropertyRead(qualified, step, prev)
+                        } else {
+                            "$prev.${step.getReferencedName()}"
+                        }
+                    "($prev ~= nil) and $read or nil"
                 }
 
                 else -> {

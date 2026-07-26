@@ -396,10 +396,23 @@ function ktox_isinstance(obj, cls)
         local target = rawget(c, "__index")
         if type(target) == "table" and target ~= c then c = target end
     end
+    -- INTERFACES have no runtime link: a class table's single base chain cannot reach them, so a
+    -- marker-interface check was unconditionally false (pocket2 #175: Mold Breaker and
+    -- Neutralizing Gas never suppressed anything). Implementors record the interfaces they
+    -- satisfy BY NAME in __ktox_interfaces; the interface table carries its own name.
+    local wantInterface = rawget(cls, "__ktox_class_name")
     local seen = {}
     while type(c) == "table" and not seen[c] do
         if c == cls then return true end
         seen[c] = true
+        if wantInterface ~= nil then
+            local ifaces = rawget(c, "__ktox_interfaces")
+            if ifaces ~= nil then
+                for i = 1, #ifaces do
+                    if ifaces[i] == wantInterface then return true end
+                end
+            end
+        end
         -- Parent link: host classes store __base__; ktox classes chain through the class
         -- table's metatable {__index = ParentClass} proxy (which ktox also sets on host
         -- classes for source subclassing).
@@ -528,6 +541,18 @@ function ktox_setOf(input)
             if r[j] == v then seen = true; break end
         end
         if not seen then n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- listOfNotNull: the elements, in order, minus the nils. VARARGS rather than the table
+-- literal every other constructor uses — `{a, nil, c}` has an undefined length in lua, so a
+-- table could not tell "dropped a nil" from "the list ends here"; select("#", ...) can.
+function ktox_listOfNotNull(...)
+    local r, n = {}, 0
+    for i = 1, select("#", ...) do
+        local v = select(i, ...)
+        if v ~= nil then n = n + 1; r[n] = v end
     end
     return r
 end

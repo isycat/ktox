@@ -4,8 +4,10 @@ import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
+import com.isycat.ktox.core.KtoxUnsupportedException
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -44,6 +46,15 @@ class PocketIssueMatrixTest {
         val f1 = File(tempDir, first.first).apply { writeText(first.second.trimIndent()) }
         val f2 = File(tempDir, second.first).apply { writeText(second.second.trimIndent()) }
         return transpiler.transpile(f2, allSourceFiles = listOf(f1, f2))
+    }
+
+    /** Transpiles [target] with every entry of [files] in the module (order-independent). */
+    private fun transpileMany(
+        files: List<Pair<String, String>>,
+        target: String,
+    ): String {
+        val written = files.map { (name, text) -> File(tempDir, name).apply { writeText(text.trimIndent()) } }
+        return transpiler.transpile(written.first { it.name == target }, allSourceFiles = written)
     }
 
     @Test
@@ -1988,6 +1999,53 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 178 - interface default PROPERTY getters materialize on implementors`() {
+        // pocket2 PassiveBehavior/HasPerUnitBattleEvents shape: an interface property with a
+        // getter BODY. A call site typed as the interface emits `x:getFoo()`, but only default
+        // METHODS materialized, so every implementor that took the default answered a nil call.
+        val lua = transpileSource(
+            """
+            interface Behavior {
+                val reason: String? get() = null
+
+                val scale: Float get() = 1f
+
+                fun blocks(): Boolean = false
+            }
+
+            object Neutral : Behavior
+
+            class Custom : Behavior {
+                override val reason: String get() = "custom"
+            }
+
+            class FieldBacked(
+                override val scale: Float,
+            ) : Behavior
+            """,
+        )
+        assertContains(
+            lua,
+            "function Neutral:getReason()",
+            message = "#178: an object taking a default property wholesale must materialize it:\n$lua",
+        )
+        assertContains(
+            lua,
+            "function Custom:getScale()",
+            message = "#178: a partial implementor still needs the rest:\n$lua",
+        )
+        assertFalse(
+            Regex("""function Custom:getReason[\s\S]{0,400}function Custom:getReason""")
+                .containsMatchIn(lua),
+            "#178: the class's own override must not be duplicated:\n$lua",
+        )
+        assertFalse(
+            lua.contains("function FieldBacked:getScale()"),
+            "#178: a CONSTRUCTOR `override val` is a field — the default must not shadow it:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 83 - a cross-file native-receiver extension property reads as a FREE getter`() {
         // ktox-dota-lib's `val BaseNPC.valid get() = …` shape: the extension lives in another
         // file/module and the receiver is a NATIVE class. Reads emitted a FIELD access
@@ -3064,5 +3122,434 @@ class PocketIssueMatrixTest {
         assertContains(lua, "IsValidEntity(self)", message = "#166: top-level calls stay free:\n$lua")
         assertFalse(lua.contains("self:IsValidEntity"), "#166: no inapplicable member hijack:\n$lua")
         assertContains(lua, "CBaseEntity_tagged(self, \"hp:\")", message = "#166: sibling-extension calls route the free face:\n$lua")
+    }
+
+    @Test
+    fun `issue 171 - indexed access through this inside an object routes through the operator`() {
+        // pocket2 BattleListenerRegistry.opponentOf: `this[unit]?.opposingActive(unit)` emitted a
+        // RAW bracket read on the object's own table (keys: byUnit/set/get/...), so the lookup was
+        // nil forever and every entry passive received a nil opponent — silently. #160 fixed the
+        // QUALIFIED receiver; the object's own `this` receiver was still unrouted.
+        val lua =
+            transpileSource(
+                """
+                class Host {
+                    fun ping(): Int = 1
+                }
+
+                object Registry {
+                    private var byId = mutableMapOf<Int, Host>()
+
+                    operator fun set(id: Int, host: Host) { byId[id] = host }
+
+                    operator fun get(id: Int): Host? = byId[id]
+
+                    fun pingOf(id: Int): Int? = this[id]?.ping()
+                }
+                """,
+            )
+        assertContains(lua, "Registry.get(id)", message = "#171: `this[k]` calls the operator:\n$lua")
+        assertFalse(lua.contains("Registry[id]"), "#171: no raw bracket read on the object table:\n$lua")
+    }
+
+    @Test
+    fun `issue 172 - a when branch that renders as an and-or chain is parenthesized`() {
+        // pocket2 PocketBattleImplV2.opposingActive: `when (unit.entityIndex) { active?.entityIndex
+        // -> … }` emitted `id == self.left and self.left.id`. Lua binds `==` tighter than `and`, so
+        // it compared the id NUMBER to the unit HANDLE — always false, no error, opposingActive nil
+        // for every unit.
+        val lua =
+            transpileSource(
+                """
+                class Node(val id: Int)
+
+                class Graph {
+                    var left: Node? = null
+                    var right: Node? = null
+
+                    fun other(id: Int): Node? =
+                        when (id) {
+                            left?.id -> right
+                            right?.id -> left
+                            else -> null
+                        }
+                }
+                """,
+            )
+        assertContains(lua, "id == (self.left and self.left.id)", message = "#172: guarded branch:\n$lua")
+        assertContains(lua, "id == (self.right and self.right.id)", message = "#172: guarded elseif:\n$lua")
+    }
+
+    @Test
+    fun `issue 173 - an extension property read through a safe call keeps its free face`() {
+        // pocket2 ImposterPassive: `opponent?.asPocketUnit` emitted the RAW FIELD `__t0.asPocketUnit`
+        // (nil at runtime) while the direct read `holder.asPocketUnit` correctly called the free
+        // getter. The safe-call fallback and the temp-chain renderer both skipped the
+        // extension-property routing the plain-dot fallback applies.
+        val lua =
+            transpileSource(
+                """
+                class Wire
+
+                class Holder {
+                    val label: String = "l"
+                }
+
+                val Any?.asWire: Wire? get() = this as? Wire
+
+                val Holder.tag: String get() = "t"
+
+                fun direct(a: Any): Wire? = a.asWire
+
+                fun safe(a: Any?): Wire? = a?.asWire
+
+                fun safeMember(h: Holder?): String? = h?.tag
+
+                fun chained(h: Holder?): String? = h?.tag?.uppercase()
+                """,
+            )
+        assertContains(lua, "return a and any_asWire(a)", message = "#173: safe read uses the free face:\n$lua")
+        assertContains(lua, "return h and h:tag()", message = "#173: safe read uses the method face:\n$lua")
+        assertFalse(lua.contains(".asWire"), "#173: no raw extension-property field read:\n$lua")
+        assertFalse(lua.contains("__t0.tag"), "#173: no raw field read in the temp chain:\n$lua")
+    }
+
+    @Test
+    fun `issue 174 - a source-originated member keeps its own name over a same-named engine hook`() {
+        // pocket2 MoxiePassive: `override fun onKill(attacker: BaseNPC)` (overriding the PROJECT's
+        // PassiveBehavior.onKill) emitted as `OnKill` because ModifierLua declares an unrelated
+        // @NativeName("OnKill") hook of the same name and arity. Every lowercase call site then hit
+        // the empty base — dead code, no error. A source supertype that ORIGINATES the member
+        // shadows the engine hook; a source supertype that itself OVERRIDES it keeps the rename.
+        val lua =
+            transpileSource(
+                """
+                interface OwnBehavior {
+                    fun onKill(attacker: String) {}
+                }
+
+                abstract class BaseMod :
+                    EngineHookFixture,
+                    OwnBehavior {
+                    override fun onCreated() {}
+                }
+
+                class Killer : BaseMod() {
+                    override fun onKill(attacker: String) {}
+                }
+
+                class Spawner : BaseMod() {
+                    override fun onCreated() {}
+                }
+                """,
+            )
+        assertContains(lua, "function Killer:onKill(attacker)", message = "#174: source-owned hook keeps its name:\n$lua")
+        assertFalse(lua.contains("Killer:OnKill"), "#174: no engine-hook hijack:\n$lua")
+        assertContains(lua, "function BaseMod:OnCreated()", message = "#174: a real engine override still renames:\n$lua")
+        assertContains(lua, "function Spawner:OnCreated()", message = "#174: two-level engine override still renames:\n$lua")
+    }
+
+    @Test
+    fun `issue 174 - source origination is decided by signature, level order and ctor properties`() {
+        // Three ways the origination check answered wrongly, all independent of which member is
+        // being emitted:
+        //  (a) it matched by NAME only, so an unrelated source OVERLOAD of a different arity vetoed
+        //      a genuine engine-hook rename — disagreeing with the arity-aware classpath lookup it
+        //      guards;
+        //  (b) it scanned class BODIES only, so `class Foo(override val bar: X)` was invisible and a
+        //      ctor-property origination lost to the engine accessor;
+        //  (c) it walked DEPTH-first, so the supertype LIST ORDER decided the verdict and a nearer
+        //      engine hook lost to a deeper source declaration. A source `override` is a relay and
+        //      the walk must continue THROUGH it to whatever it actually overrides.
+        val lua =
+            transpileSource(
+                """
+                interface WideBehavior {
+                    fun onKill(attacker: String, weapon: String) {}
+                }
+
+                class Sniper :
+                    EngineHookFixture,
+                    WideBehavior {
+                    override fun onKill(event: Any) {}
+                }
+
+                open class NamedBase(open val name: String)
+
+                class NamedThing :
+                    NamedBase("base"),
+                    ModifierLuaFixture {
+                    override val name: String get() = "thing"
+                }
+
+                interface DeepCreate {
+                    fun onCreated() {}
+                }
+
+                interface OwnRelay : DeepCreate
+
+                class Mixed :
+                    EngineHookFixture,
+                    OwnRelay {
+                    override fun onCreated() {}
+                }
+
+                interface DeepOwn {
+                    fun onKill(event: Any) {}
+                }
+
+                interface MidOwn :
+                    DeepOwn,
+                    EngineHookFixture {
+                    override fun onKill(event: Any) {}
+                }
+
+                class Relayer : MidOwn {
+                    override fun onKill(event: Any) {}
+                }
+                """,
+            )
+        // (a) a different-arity source overload is a DIFFERENT member and vetoes nothing.
+        assertContains(lua, "function Sniper:OnKill(event)", message = "#174: arity-aware origination:\n$lua")
+        assertFalse(lua.contains("Sniper:onKill"), "#174: arity mismatch must not veto the rename:\n$lua")
+        // (b) NamedBase originates `name` as a CONSTRUCTOR property; the engine accessor must not win.
+        assertContains(lua, "function NamedThing:getName()", message = "#174: ctor-property origination:\n$lua")
+        assertFalse(lua.contains("NamedThing:GetName"), "#174: ctor-property origination shadows the accessor:\n$lua")
+        // (c) the NEAREST level decides: the engine hook is a DIRECT supertype, the source origination
+        //     sits a level deeper behind OwnRelay.
+        assertContains(lua, "function Mixed:OnCreated()", message = "#174: nearest level wins:\n$lua")
+        assertFalse(lua.contains("Mixed:onCreated"), "#174: a deeper source origination cannot win:\n$lua")
+        // ...and a source `override` at a nearer level relays: the walk continues to the source origin.
+        assertContains(lua, "function Relayer:onKill(event)", message = "#174: source override is a relay:\n$lua")
+        assertFalse(lua.contains("Relayer:OnKill"), "#174: relayed source origination still shadows:\n$lua")
+    }
+
+    @Test
+    fun `issue 175 - marker interfaces are globals and implementors record their membership`() {
+        // pocket2 SuppressesPassives / PiercesPassives: emitted as file-LOCALS below the function
+        // reading them, and no class recorded implementing them — so `x is SuppressesPassives`
+        // compared against a nil global and was false forever (Neutralizing Gas and Mold Breaker
+        // were structurally dead).
+        val lua =
+            transpileSource(
+                """
+                interface Marker
+
+                interface SubMarker : Marker
+
+                open class Base
+
+                class Marked :
+                    Base(),
+                    SubMarker
+
+                fun check(b: Base): Boolean = b is Marker
+                """,
+            )
+        assertContains(lua, "Marker = {}", message = "#175: the interface table is a global:\n$lua")
+        assertFalse(lua.contains("local Marker = {}"), "#175: no file-local interface table:\n$lua")
+        assertContains(lua, "Marker.__ktox_class_name = \"Marker\"", message = "#175: identity key:\n$lua")
+        assertContains(
+            lua,
+            "Marked.__ktox_interfaces = {\"SubMarker\", \"Marker\"}",
+            message = "#175: membership records the transitive interface closure:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 176 - as-safe to a source interface emits a real membership guard`() {
+        // pocket2 PassiveModifier.accepts: `event as? UnitInteractionEvent ?: return true` reads
+        // as a type guard but emitted a bare assignment, so EVERY event took the interaction
+        // branch. `is` consults __ktox_interfaces (#175); `as?` silently did not.
+        val lua =
+            transpileSource(
+                """
+                interface Marker
+
+                class Payload : Marker
+
+                fun narrow(v: Any): Marker? = v as? Marker
+                """,
+            )
+        assertContains(lua, "ktox_as_instance(v, Marker)", message = "#176: interface as? is guarded:\n$lua")
+    }
+
+    @Test
+    fun `issue 177 - listOfNotNull lowers to the compacting factory, not a nil global`() {
+        // pocket2 PocketBattleImplV2.deployUnits: `listOfNotNull(player, opponent)` emitted the
+        // BARE name — a nil global call on the first switch-in of every battle. A table literal
+        // is not the fix either: `{a, nil}` has an undefined length in lua.
+        val lua =
+            transpileSource(
+                """
+                fun entering(a: String?, b: String?): List<String> = listOfNotNull(a, b)
+                """,
+            )
+        assertContains(lua, "ktox_listOfNotNull(a, b)", message = "#177: compacting factory:\n$lua")
+    }
+
+    /** A plain `as` is a shape cast by design and must stay free of runtime checks. */
+    @Test
+    fun `issue 176 - unchecked as to an interface stays a type-only cast`() {
+        val lua =
+            transpileSource(
+                """
+                interface Marker
+
+                fun narrow(v: Any): Marker = v as Marker
+                """,
+            )
+        assertFalse(lua.contains("ktox_as_instance"), "#176: plain `as` adds no guard:\n$lua")
+    }
+
+    @Test
+    fun `issue 179 - a data-file-declared seed type still types the whole inference chain`() {
+        // pocket2 BattleCoordinator.startRound: `PVE_ROUNDS[round]?.let { … }`, where the map's VALUE
+        // type (AITeamConfig) is declared in a @file:KtoxDataFile file. Those files were DELETED from
+        // the K1 analysis module, so that class had no descriptor anywhere and EVERY type inferred
+        // from it collapsed to null — by the tail of the chain the lambda parameter had no type, and
+        // the extern-inherited `addNoDraw()` emitted lowercase (a nil method in-engine). A data file
+        // is now a module MEMBER whose BODIES are skipped: the 10k-line table still costs nothing,
+        // but the classes declared beside it keep their signatures.
+        //
+        // Only reproducible ACROSS FILES with a real `@file:KtoxDataFile` — a single-file fixture
+        // types this chain fine.
+        val lua =
+            transpileMany(
+                listOf(
+                    "SeedData.kt" to
+                        """
+                        @file:com.isycat.ktox.annotations.KtoxDataFile
+
+                        class SeedUnit(val id: String)
+
+                        class SeedTeam(val units: List<SeedUnit>)
+
+                        val SEED_ROUNDS: Map<Int, SeedTeam> = mapOf()
+                        """,
+                    "Test.kt" to
+                        """
+                        interface SeedPocketUnit : SameNameNPCPlus
+
+                        class SeedBoard(val benchUnits: MutableList<SeedPocketUnit>)
+
+                        fun spawn(u: SeedUnit): SeedPocketUnit = error(u.id)
+
+                        fun startRound(round: Int) {
+                            SEED_ROUNDS[round]?.let { team ->
+                                team.units
+                                    .map { u -> spawn(u) }
+                                    .toMutableList()
+                                    .let { SeedBoard(it) }
+                                    .also { it.benchUnits.forEach { u -> u.removeSelf() } }
+                            }
+                        }
+                        """,
+                ),
+                target = "Test.kt",
+            )
+        assertContains(lua, "u:RemoveSelf()", message = "#179: the chain's tail receiver is typed:\n$lua")
+        assertFalse(lua.contains("u:removeSelf"), "#179: no unrenamed extern-inherited call:\n$lua")
+    }
+
+    @Test
+    fun `issue 180 - an untypeable local receiver fails loudly and borrows no rename from imports`() {
+        // The silent half of #179. With the receiver untyped, resolution fell through to a by-name
+        // scan over the file's imports, so an UNRELATED imported type decided the emitted name — and
+        // deleting an unused import flipped `AddNoDraw` back to `addNoDraw` in a real project. The
+        // scan is gone; an untypeable VALUE receiver is now a hard error instead, because emitting
+        // either spelling is a guess. `game.ImportBaitNPC` is the bait: it declares
+        // @NativeName("Vanish") vanish(), the very name being called, and must lend nothing.
+        fun source(imports: String) =
+            """
+            $imports
+            fun run() {
+                mysteryEach { u -> u.vanish() }
+            }
+            """
+
+        val bare = assertFailsWith<KtoxUnsupportedException> { transpileSource(source("")) }
+        val baited = assertFailsWith<KtoxUnsupportedException> { transpileSource(source("import game.ImportBaitNPC")) }
+        assertContains(bare.message ?: "", "vanish", message = "#180: the failure names the member")
+        assertContains(bare.message ?: "", "UNRESOLVED", message = "#180: the failure names the cause")
+        assertContains(
+            baited.message ?: "",
+            "vanish",
+            message = "#180: an unrelated import cannot rescue an untypeable receiver",
+        )
+    }
+
+    @Test
+    fun `issue 180 - a typed source receiver still renames its extern-inherited member`() {
+        // The other direction of the same rule, in the same run: a member INHERITED from an extern,
+        // called on a receiver typed as a SOURCE interface extending that extern, MUST rename — and
+        // must do so from the RECEIVER's type, with no import scan involved.
+        val lua =
+            transpileSource(
+                """
+                interface TypedPocketUnit : SameNameNPCPlus
+
+                fun hide(units: List<TypedPocketUnit>) {
+                    units.forEach { u -> u.removeSelf() }
+                }
+                """,
+            )
+        assertContains(lua, "u:RemoveSelf()", message = "#180: extern-inherited call renames:\n$lua")
+        assertFalse(lua.contains("u:removeSelf"), "#180: never the source name:\n$lua")
+    }
+
+    @Test
+    fun `issue 181 - a disjunctive condition is parenthesized inside the and-or ternary`() {
+        // pocket2 ThickFat/Reckless shape: `if (a || b) 0.5f else 1f` emitted
+        // `a or b and 0.5 or 1`. Lua binds `and` tighter than `or`, so a true `a`
+        // short-circuits the whole expression to the BOOLEAN true, and the caller's
+        // `1 * true` throws "attempt to perform arithmetic on a boolean".
+        val lua =
+            transpileSource(
+                """
+                fun weakness(fire: Boolean, ice: Boolean): Float = if (fire || ice) 0.5f else 1f
+                """,
+            )
+        assertContains(
+            lua,
+            "(fire or ice) and 0.5 or 1",
+            message = "#181: the disjunction must be parenthesized before the ternary's `and`:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 181 - a conjunctive condition needs no extra parentheses`() {
+        // The other half: `&&` shares lua `and`'s precedence and associativity, so the
+        // compact form is already sound and must not grow noise.
+        val lua =
+            transpileSource(
+                """
+                fun technician(power: Float): Float = if (power >= 1f && power <= 60f) 1.5f else 1f
+                """,
+            )
+        assertContains(
+            lua,
+            "power >= 1 and power <= 60 and 1.5 or 1",
+            message = "#181: a conjunction stays unparenthesized:\n$lua",
+        )
+    }
+
+    @Test
+    fun `issue 181 - an or already contained by parentheses adds none`() {
+        // The rule is about the RENDERED lua, not the Kotlin shape: a disjunction that is
+        // already bracketed cannot compete with the ternary's `and`, so it must not be
+        // wrapped again — `(a or b) and c and 1.5 or 1` already groups correctly.
+        val lua =
+            transpileSource(
+                """
+                fun pinch(fire: Boolean, ice: Boolean, low: Boolean): Float =
+                    if ((fire || ice) && low) 1.5f else 1f
+                """,
+            )
+        assertContains(
+            lua,
+            "(fire or ice) and low and 1.5 or 1",
+            message = "#181: a contained `or` needs no second wrapper:\n$lua",
+        )
     }
 }

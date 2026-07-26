@@ -127,6 +127,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             writer.line("$name = {}")
         }
         writer.line("$name.__index = $name")
+        emitInterfaceMembership(cls, name, context)
 
         // Operator metamethods (e.g. __add, __sub) for any `operator fun` in the class.
         emitOperatorMetamethods(cls, name, context)
@@ -276,10 +277,14 @@ object LuaClassTranspiler : KtClassTranspiler {
     }
 
     /**
-     * Emits every default-bodied method of the class's SOURCE interface closure that neither
-     * the class nor its source superclass chain provides, as a method of [className]. The body
-     * transpiles with the INTERFACE as owner scope (its members resolve against `self`, which
-     * dispatches dynamically at runtime).
+     * Emits every default-bodied method AND default-getter property of the class's SOURCE
+     * interface closure that neither the class nor its source superclass chain provides, as a
+     * member of [className]. The body transpiles with the INTERFACE as owner scope (its members
+     * resolve against `self`, which dispatches dynamically at runtime).
+     *
+     * Properties matter for the same reason methods do: a call site typed as the interface emits
+     * `x:getFoo()` for a property the interface gives a getter body, so an implementor that does
+     * not override it must carry that getter or the read is a nil call (#178).
      */
     /** Shared with [LuaObjectTranspiler]: an `object X : SomeInterface` needs the same
      * materialization a class does — it inherits nothing at runtime either (#155). */
@@ -294,6 +299,10 @@ object LuaClassTranspiler : KtClassTranspiler {
             context.expressionTranspiler.resolveSourceSymbol(name) as? KtClass
 
         val provided = mutableSetOf<String>()
+        // Separate namespace: a property `foo` and a function `foo()` do not shadow each other,
+        // and a CONSTRUCTOR `override val` counts as provided (it emits a field, not a getter —
+        // materializing the interface default over it would answer the default forever).
+        val providedProperties = mutableSetOf<String>()
         val interfaces = mutableListOf<KtClass>()
         val seen = mutableSetOf<String>()
         fun collect(
@@ -305,6 +314,14 @@ object LuaClassTranspiler : KtClassTranspiler {
                     ?.declarations
                     ?.filterIsInstance<KtNamedFunction>()
                     ?.mapNotNullTo(provided) { it.name }
+                node.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.mapNotNullTo(providedProperties) { it.name }
+                node.primaryConstructor
+                    ?.valueParameters
+                    ?.filter { it.hasValOrVar() }
+                    ?.mapNotNullTo(providedProperties) { it.name }
             }
             for (entry in node.superTypeListEntries) {
                 val superName =
@@ -345,6 +362,28 @@ object LuaClassTranspiler : KtClassTranspiler {
                     for (line in paramDefaults.lines()) writer.line(line)
                 }
                 when (val body = fn.bodyExpression) {
+                    is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
+                    null -> {}
+                    else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
+                }
+                writer.endBlock()
+                writer.line()
+            }
+            val defaultProperties =
+                iface.body
+                    ?.declarations
+                    ?.filterIsInstance<KtProperty>()
+                    ?.filter { it.getter?.bodyExpression != null } ?: continue
+            for (prop in defaultProperties) {
+                val sourceName = prop.name ?: continue
+                if (!providedProperties.add(sourceName)) continue
+                val getterName =
+                    prop.declaredNativeName("get") ?: prop.declaredNativeName()
+                        ?: "get${sourceName.replaceFirstChar { it.uppercaseChar() }}"
+                val ifaceExpr = luaContext.fileTranspiler.makeExpression(iface)
+                val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
+                writer.beginBlock("function $className:$getterName()")
+                when (val body = prop.getter?.bodyExpression) {
                     is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
                     null -> {}
                     else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
@@ -498,8 +537,15 @@ object LuaClassTranspiler : KtClassTranspiler {
             writer.line("---@class $name")
         }
         writer.line("-- Interface: $name")
-        writer.line("local $name = {}")
+        // GLOBAL, like classes: an interface is a cross-file symbol, and a runtime `is` check
+        // elsewhere (or in a function declared ABOVE this line) read a nil global against the
+        // file-local table and answered false forever (#175).
+        writer.line("$name = {}")
         writer.line("$name.__index = $name")
+        // Identity key for ktox_isinstance: implementors record the interfaces they satisfy BY
+        // NAME (a table reference would be nil under require cycles / declaration order).
+        writer.line("$name.__ktox_class_name = \"$name\"")
+        emitInterfaceMembership(iface, name, context)
         writer.line()
 
         iface.body?.let { body ->

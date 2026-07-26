@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.psi.KtEnumEntry
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
@@ -680,11 +681,143 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.resolveInheritedNativeName(
     if (!hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)) return null
     val fname = name ?: return null
     val owner = containingClassOrObject ?: return null
+    val arity = valueParameters.size
+    // A SOURCE supertype that ORIGINATES this member (declares it WITHOUT `override`) is what this
+    // override actually overrides — it SHADOWS any same-named classpath engine hook, which must not
+    // lend its @NativeName (#174: `MoxiePassive.onKill(BaseNPC)` overrides the project's own
+    // PassiveBehavior.onKill, but the name matched ModifierLua's @NativeName("OnKill") hook and the
+    // method emitted as `OnKill` — every lowercase call site silently hit the empty base). A source
+    // declaration that is ITSELF an `override` is a relay and the walk continues past it.
+    // Matched on (name, arity) like the classpath lookup below: an unrelated source overload of a
+    // different arity is a different member and must not veto a genuine engine-hook rename.
+    val originates =
+        owner.originatesInSource(
+            resolveSource,
+            classpathDeclares = { cls -> cls.methods.any { it.name == fname } },
+        ) { it is KtNamedFunction && it.name == fname && it.valueParameters.size == arity }
+    if (originates) return null
     // Class.getMethods() includes inherited public methods, so an annotation on a grand-supertype is found
     // too. A method @NativeName never contains '(' (only property getters do), so no filtering needed.
-    return owner
-        .collectClasspathSupertypes(resolveSource)
-        .firstNotNullOfOrNull { cls -> cls.methods.firstOrNull { it.name == fname }?.nativeName() }
+    val classpath = owner.collectClasspathSupertypes(resolveSource)
+    // Signature-aware first (an engine type can overload a hook name); by-name is the historic
+    // fallback for the many cases where the Kotlin arity legitimately differs from the JVM one.
+    return classpath.firstNotNullOfOrNull { cls ->
+        cls.methods.firstOrNull { it.name == fname && it.parameterCount == arity }?.nativeName()
+    } ?: classpath.firstNotNullOfOrNull { cls -> cls.methods.firstOrNull { it.name == fname }?.nativeName() }
+}
+
+/**
+ * Whether the NEAREST supertype level of [this] that declares the member ORIGINATES it in SOURCE —
+ * i.e. this project's own types own the member, so no same-named classpath engine hook may lend its
+ * `@NativeName` to an override of it (#174).
+ *
+ * Walked in LEVEL ORDER, deliberately. A depth-first walk let the SUPERTYPE LIST ORDER decide the
+ * verdict (`class X : Relay, OwnBehavior` answering differently from `class X : OwnBehavior,
+ * Relay`), and it stepped over classpath supertypes entirely, so a NEARER engine hook lost to a
+ * DEEPER source declaration.
+ *
+ * Per level, in order: a source declaration WITHOUT `override` originates the member — stop, the
+ * rename is suppressed. Otherwise a classpath declaration means this level relays a real engine
+ * member — stop, the rename applies. A source declaration WITH `override` is itself a relay, so the
+ * walk continues to whatever it overrides.
+ *
+ * [sourceMatches] tests a source PSI declaration, [classpathDeclares] a loaded supertype. Never
+ * consulted from a CALL-SITE path: renaming an inherited extern member at a call site is decided by
+ * the receiver's type (see `KtoxResolution.resolveCallNativeName`), and conflating the two is what
+ * this split exists to prevent.
+ */
+private fun org.jetbrains.kotlin.psi.KtClassOrObject.originatesInSource(
+    resolveSource: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject?,
+    classpathDeclares: (Class<*>) -> Boolean,
+    sourceMatches: (org.jetbrains.kotlin.psi.KtDeclaration) -> Boolean,
+): Boolean {
+    val seen = mutableSetOf<String>()
+
+    // What a source type DECLARES: its body PLUS primary-constructor `val`/`var` parameters — a
+    // body-only scan cannot see `class Foo(override val bar: X)`.
+    fun declaredMembers(
+        cls: org.jetbrains.kotlin.psi.KtClassOrObject,
+    ): List<org.jetbrains.kotlin.psi.KtDeclaration> =
+        cls.body?.declarations.orEmpty() +
+            cls.primaryConstructor?.valueParameters?.filter { it.hasValOrVar() }.orEmpty()
+
+    /** One supertype level: the source types to keep walking, and whether a classpath type declares it. */
+    fun supertypesOf(classes: List<org.jetbrains.kotlin.psi.KtClassOrObject>):
+        Pair<List<org.jetbrains.kotlin.psi.KtClassOrObject>, Boolean> {
+        val sources = mutableListOf<org.jetbrains.kotlin.psi.KtClassOrObject>()
+        var declaredOnClasspath = false
+        for (cls in classes) {
+            for (entry in cls.superTypeListEntries) {
+                val simple =
+                    entry.typeReference
+                        ?.typeElement
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.trim()
+                        ?.trimEnd('?') ?: continue
+                if (!seen.add(simple)) continue
+                // A type that loads is classpath (its getMethods() already spans ITS whole chain);
+                // one that does not is assumed source-defined, exactly as collectClasspathSupertypes
+                // assumes.
+                val loaded = forNameOrPropertyType(resolveFqn(simple, cls.containingKtFile) ?: simple)
+                if (loaded != null) {
+                    declaredOnClasspath = declaredOnClasspath || classpathDeclares(loaded)
+                } else {
+                    resolveSource(simple)?.let { sources += it }
+                }
+            }
+        }
+        return sources to declaredOnClasspath
+    }
+
+    var (level, classpathAtLevel) = supertypesOf(listOf(this))
+    while (level.isNotEmpty() || classpathAtLevel) {
+        val declarations = level.mapNotNull { declaredMembers(it).firstOrNull(sourceMatches) }
+        if (declarations.any { !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD) }) return true
+        if (classpathAtLevel) return false
+        val next = supertypesOf(level)
+        level = next.first
+        classpathAtLevel = next.second
+    }
+    return false
+}
+
+/**
+ * Every SOURCE interface [this] implements, transitively (an implemented interface's own interface
+ * supertypes included), under their EMITTED names.
+ *
+ * Class tables carry a single-base link, so an interface contributes nothing to an instance's
+ * runtime chain and `x is SomeInterface` was unconditionally FALSE for every marker interface
+ * (#175 — Mold Breaker / Neutralizing Gas were structurally dead). Emitting this list onto the
+ * class table gives the runtime is-check something to consult. Superclass levels are deliberately
+ * NOT folded in: the runtime walks the class chain and reads each level's own list.
+ */
+fun org.jetbrains.kotlin.psi.KtClassOrObject.implementedSourceInterfaceNames(
+    resolveSourceSymbols: (String) -> List<KtNamedDeclaration>,
+): List<String> {
+    val names = LinkedHashSet<String>()
+    val seen = mutableSetOf<String>()
+
+    fun visit(cls: org.jetbrains.kotlin.psi.KtClassOrObject) {
+        for (entry in cls.superTypeListEntries) {
+            val simple =
+                entry.typeReference
+                    ?.typeElement
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.trim()
+                    ?.trimEnd('?') ?: continue
+            if (!seen.add(simple)) continue
+            val iface =
+                resolveSourceSymbols(simple).filterIsInstance<KtClass>().firstOrNull()?.takeIf { it.isInterface() }
+                    ?: continue
+            names.add(iface.nativeName() ?: iface.name ?: continue)
+            visit(iface)
+        }
+    }
+
+    visit(this)
+    return names.toList()
 }
 
 /**
@@ -747,6 +880,16 @@ fun org.jetbrains.kotlin.psi.KtProperty.resolveInheritedAccessorNativeName(
             listOf("get$cap", isName)
         }
     val owner = containingClassOrObject ?: return null
+    // Same shadowing rule as [resolveInheritedNativeName]: a source supertype that ORIGINATES this
+    // property (declares it without `override`) is what this override overrides, so a same-named
+    // classpath engine accessor must not lend its @NativeName (#174). Primary-constructor
+    // properties count as declarations — `class Foo(override val bar: X)` originates `bar` too.
+    val originates =
+        owner.originatesInSource(
+            resolveSource,
+            classpathDeclares = { cls -> cls.methods.any { it.name in accessorNames } },
+        ) { (it is KtProperty || it is KtParameter) && (it as KtNamedDeclaration).name == pname }
+    if (originates) return null
     return owner.collectClasspathSupertypes(resolveSource).firstNotNullOfOrNull { cls ->
         accessorNames.firstNotNullOfOrNull { an -> cls.methods.firstOrNull { it.name == an }?.nativeName() }
     }
@@ -2358,22 +2501,13 @@ fun resolveNativeName(
         }
     }
 
-    // Last-resort fallback: scan all explicit (non-star) imports as candidate receiver types.
-    // This handles cases where the receiver type cannot be resolved from local scope (e.g.
-    // `it.prop` where `it` is an undefined or ambiguous name), yet the property carries a
-    // @NativeName annotation on a directly imported class.  We also reach this when
-    // receiverFqn was a best-guess identifier that failed the classpath lookup.
-    // We return the first matching NativeName found across all imported class types.
-    if (file != null) {
-        for (importDirective in file.importDirectives) {
-            if (importDirective.isAllUnder) continue
-            val importedFqn = importDirective.importedFqName?.asString() ?: continue
-            // Skip if we already tried this exact FQN as receiverFqn above.
-            if (importedFqn == receiverFqn) continue
-            resolveNativeNameFromClasspath(importedFqn, name, useSiteTarget)?.let { return it }
-        }
-    }
-
+    // NOTE: there is deliberately NO by-name scan over the file's imports here. It used to run as
+    // a last resort for receivers that could not be typed, lending a rename from ANY imported type
+    // that happened to declare a member of the same name. That is unsound (the receiver need not be
+    // that type) and, worse, load-bearing in the wrong direction: it made emitted output a function
+    // of which imports the file happens to carry, so deleting an unused import silently changed a
+    // call from `AddNoDraw` to `addNoDraw` (#180). An untypeable receiver is now reported by
+    // KtoxLoweringPass rather than guessed at.
     return null
 }
 

@@ -75,3 +75,17 @@ interface RenamedNPC {
     @NativeName("RemoveSelf")
     fun removeSelf()
 }
+
+/**
+ * #174 fixture: the engine-modifier shape — a classpath interface whose hooks carry
+ * `@NativeName`, reached by source subclasses through their own bases. A project interface that
+ * happens to declare a member of the SAME NAME (see the matrix test) must not have its override
+ * renamed to the engine hook.
+ */
+interface EngineHookFixture {
+    @NativeName("OnKill")
+    fun onKill(event: Any) {}
+
+    @NativeName("OnCreated")
+    fun onCreated() {}
+}

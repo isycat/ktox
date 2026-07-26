@@ -144,7 +144,7 @@ class TranspilerLuaLsAnnotationsTest {
             lua, """
             ---@class Drawable
             -- Interface: Drawable
-            local Drawable = {}
+            Drawable = {}
             Drawable.__index = Drawable
         """.trimIndent().trim()
         )

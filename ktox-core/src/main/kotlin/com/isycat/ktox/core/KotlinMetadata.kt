@@ -412,6 +412,13 @@ object KotlinMetadata {
         )
 
     /**
+     * Kotlin list factories that DROP nulls. Kept OUT of [LIST_CONSTRUCTORS]: those render as a
+     * plain array/table literal, which keeps the nulls — and an embedded nil makes a Lua list's
+     * length undefined, exactly what this factory exists to prevent.
+     */
+    val NOT_NULL_LIST_CONSTRUCTORS: Set<String> = setOf("listOfNotNull")
+
+    /**
      * Kotlin stdlib collection CLASS constructors (`HashSet()`, `ArrayList(other)`, …), mapped to
      * the factory-function family whose emission they must share. Without this, `HashSet<T>()`
      * emits a constructor call on a class that exists in no target (`HashSet:new()` — nil crash).
