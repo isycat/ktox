@@ -7,6 +7,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isStdlibEligibleCall
@@ -281,6 +282,24 @@ fun LuaExpressionTranspiler.transpileExpression(
 ): String = asExpression(e, context)
 
 /**
+ * Guards one temp-chain step: [call] runs only when [prev] is non-nil.
+ *
+ * A step core typed as Boolean routes through the false-preserving helper — the compact
+ * `and`/`or` idiom degrades a `false` result to `nil`, which is the same silent-wrong-value
+ * failure the flat safe fallback already avoids this way.
+ */
+private fun guardStep(
+    prev: String,
+    call: String,
+    step: KtCallExpression,
+): String =
+    if (step.isBooleanResultCall()) {
+        "ktox_safe_result($prev, function() return $call end)"
+    } else {
+        "($prev ~= nil) and $call or nil"
+    }
+
+/**
  * Emit the `do...end` block for a null-safe chain, calling [onFinalVar]
  * with the name of the last `__tN` local so the caller can emit the
  * assignment or call.
@@ -328,18 +347,30 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                             }
                         step.destructuringLambdaArg?.putUserData(stamp, true)
                     }
+                    // The extension ROUTING decision, taken from the SOURCE receiver's type by the
+                    // same renderer the direct and flat-safe paths use — never from `prev`, an
+                    // untypeable temp. Decided before the arguments are rendered; it does not
+                    // render them.
+                    val extensionName =
+                        (step.parent as? KtQualifiedExpression)?.let { extensionSelectorName(it, step) }
                     val args = transpileArgs(step, context)
                     if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
                         val effectiveName = entryRouted ?: name
                         val effectivePrev =
                             if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
-                        "($prev ~= nil) and ${ktoxCall(effectiveName, effectivePrev, args)} or nil"
+                        guardStep(prev, ktoxCall(effectiveName, effectivePrev, args), step)
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
                     } else if (step.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                         // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the prior temp
                         // IS the function — a `:invoke()` method call is a nil method at runtime.
-                        "($prev ~= nil) and $prev($args) or nil"
+                        guardStep(prev, "$prev($args)", step)
+                    } else if (extensionName != null) {
+                        // Same renderer the direct and flat-safe calls use: an extension FUNCTION in
+                        // a temp chain must keep its emitted FREE face, not degrade to a method call
+                        // on the temp (#184 — the FUNCTION half of #173's property fix). Ordered
+                        // after the stdlib branches exactly as the flat path orders them.
+                        guardStep(prev, freeExtensionCall(extensionName, prev, args), step)
                     } else if (step.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true ||
                         (step.parent as? KtExpression)?.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true
                     ) {
@@ -347,9 +378,13 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         // QUALIFIED node (the step's parent), and the temp is the ARGUMENT, not a
                         // method receiver: the colon form is a nil method at runtime (#169).
                         val callArgs = if (args.isEmpty()) prev else "$prev, $args"
-                        "($prev ~= nil) and $name($callArgs) or nil"
+                        guardStep(prev, "$name($callArgs)", step)
+                    } else if (step.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
+                        // A function-typed PROPERTY invocation: the colon form would inject the temp
+                        // as the stored lambda's first argument (KTOX-ISSUES #11).
+                        guardStep(prev, "$prev.$name($args)", step)
                     } else {
-                        "($prev ~= nil) and $prev:$name($args) or nil"
+                        guardStep(prev, "$prev:$name($args)", step)
                     }
                 }
 

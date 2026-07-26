@@ -2118,30 +2118,8 @@ class LuaExpressionTranspiler(
                     }
                     return ktoxCall(effectiveName, effectiveReceiver, transpileArgs(selector, context))
                 }
-                // Primitive extension function: emit as luaName(receiver, args)
-                // Resolved-backed: populated from USER source extension functions (plus kotlin.math
-                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
-                // own type declares the name keeps MEMBER dispatch (#95); a KClass-overload pair
-                // (lib extension sharing a native member's name) routes ONLY on a ::class argument.
-                val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null &&
-                    !receiverMemberShadowsExtension(e.receiverExpression, funcName) &&
-                    classLiteralGatePasses(funcName, selector)
-                ) {
-                    val args = transpileArgs(selector, context)
-                    return if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
-                }
-                // Same name visible on several receiver types → pick by the receiver's inferred
-                // type (KTOX-ISSUES #16).
-                fileTranspiler?.ambiguousExtensionFunctions?.get(funcName)?.let { candidates ->
-                    resolveAmbiguousExtension(funcName, candidates, e.receiverExpression, selector)?.let { cand ->
-                        val extArgs = transpileArgs(selector, context)
-                        return if (extArgs.isEmpty()) {
-                            "${cand.emittedName}($receiver)"
-                        } else {
-                            "${cand.emittedName}($receiver, $extArgs)"
-                        }
-                    }
+                extensionSelectorName(e, selector)?.let { extName ->
+                    return freeExtensionCall(extName, receiver, transpileArgs(selector, context))
                 }
                 val args = transpileArgs(selector, context)
                 // Static receivers (singletons / companion objects) use dot syntax.
@@ -2272,6 +2250,54 @@ class LuaExpressionTranspiler(
         selector: KtNameReferenceExpression,
         receiver: String,
     ): String = renderPropertyRead(qualified, selector, receiver)
+
+    /**
+     * The emitted FREE-function name a selector CALL routes to when its callee is an EXTENSION, or
+     * null when it is not extension-routed and the caller's own member/static/stdlib rendering
+     * applies.
+     *
+     * SHARED by the plain-dot fallback, the flat safe fallback and the temp-chain step renderer —
+     * the call-side twin of [renderPropertyRead], and for the same reason (#173/#184). Routing is a
+     * property of the SOURCE receiver's TYPE, so it is decided from [qualified]'s receiver
+     * expression; the RENDERED receiver never participates, because inside a temp chain it is an
+     * untypeable `__tN`. The temp-chain renderer used to re-implement call rendering with no routing
+     * at all, so an extension FUNCTION reached through `?.` emitted `__t0:findModifier(x)` — a nil
+     * METHOD at runtime — while the 17 direct call sites in the same build emitted the free face.
+     *
+     * Only the NAME is shared: each caller renders the arguments itself, exactly once, because
+     * argument transpilation emits lambda bodies and carries the collection-routing stamps.
+     *
+     * Both maps are RESOLVED-backed (populated from user/library source extension declarations plus
+     * kotlin.math's int extensions), not name guesses, so neither is STDLIB_ELIGIBLE-gated. A
+     * receiver whose own type declares the name keeps MEMBER dispatch (#95/#163/#167); a
+     * KClass-overload pair (a lib extension sharing a native member's name) routes ONLY on a
+     * `::class` argument (#100/#126); a name visible on several receiver types picks by the
+     * receiver's inferred type (#16).
+     */
+    internal fun extensionSelectorName(
+        qualified: KtQualifiedExpression,
+        selector: KtCallExpression,
+    ): String? {
+        val funcName =
+            (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        primitiveExtensionFunctions[funcName]?.let { extLuaName ->
+            if (!receiverMemberShadowsExtension(qualified.receiverExpression, funcName) &&
+                classLiteralGatePasses(funcName, selector)
+            ) {
+                return extLuaName
+            }
+        }
+        val candidates = fileTranspiler?.ambiguousExtensionFunctions?.get(funcName) ?: return null
+        return resolveAmbiguousExtension(funcName, candidates, qualified.receiverExpression, selector)
+            ?.emittedName
+    }
+
+    /** The emitted call shape of an extension's free face: the receiver is its FIRST ARGUMENT. */
+    internal fun freeExtensionCall(
+        name: String,
+        receiver: String,
+        args: String,
+    ): String = if (args.isEmpty()) "$name($receiver)" else "$name($receiver, $args)"
 
     /**
      * Language-specific fallback for safe dot-qualified expressions.
@@ -2406,32 +2432,13 @@ class LuaExpressionTranspiler(
                 ) {
                     return "$receiver ~= nil and tostring($receiver) or nil"
                 }
-                // Primitive extension function: emit as luaName(receiver, args)
-                // Resolved-backed: populated from USER source extension functions (plus kotlin.math
-                // int extensions) — not a name guess, so no STDLIB_ELIGIBLE gate. A receiver whose
-                // own type declares the name keeps MEMBER dispatch (#95).
-                val extLuaName = primitiveExtensionFunctions[funcName]
-                if (extLuaName != null &&
-                    !receiverMemberShadowsExtension(e.receiverExpression, funcName) &&
-                    classLiteralGatePasses(funcName, selector)
-                ) {
-                    val args = transpileArgs(selector, context)
-                    val call =
-                        if (args.isEmpty()) "$extLuaName($receiver)" else "$extLuaName($receiver, $args)"
-                    return "$receiver ~= nil and $call or nil"
-                }
-                // Same name visible on several receiver types → pick by the receiver's inferred
-                // type (KTOX-ISSUES #16).
-                fileTranspiler?.ambiguousExtensionFunctions?.get(funcName)?.let { candidates ->
-                    resolveAmbiguousExtension(funcName, candidates, e.receiverExpression, selector)?.let { cand ->
-                        val extArgs = transpileArgs(selector, context)
-                        val call =
-                            if (extArgs.isEmpty()) {
-                                "${cand.emittedName}($receiver)"
-                            } else {
-                                "${cand.emittedName}($receiver, $extArgs)"
-                            }
-                        return "$receiver ~= nil and $call or nil"
+                extensionSelectorName(e, selector)?.let { extName ->
+                    val call = freeExtensionCall(extName, receiver, transpileArgs(selector, context))
+                    return if (selector.isBooleanResultCall()) {
+                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
+                        "ktox_safe_result($receiver, function() return $call end)"
+                    } else {
+                        "$receiver ~= nil and $call or nil"
                     }
                 }
                 val args = transpileArgs(selector, context)

@@ -36,6 +36,9 @@ class KtoxResolution(
         val CLASSPATH_ORIGIN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathOrigin")
 
+        /** `Function0`…`FunctionN` and their reflective `KFunctionN` twins — how the oracle names a lambda. */
+        private val FUNCTION_TYPE_NAME = Regex("""K?(?:Suspend)?Function\d+""")
+
         private val IS_CHECKED_NAMES: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Set<String>> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.isCheckedNames")
 
@@ -170,6 +173,161 @@ class KtoxResolution(
     fun classpathSupertypeRoot(receiverFqn: String): String? {
         val cls = sourceClassByFqn(receiverFqn) ?: return null
         return classpathSupertypeRootOf(cls, mutableSetOf())
+    }
+
+    /**
+     * The CLASSPATH extern type that a BARE call to [name] with [arity] arguments binds through when
+     * it is written on the implicit `this` of the enclosing class [owner] — Kotlin's THIRD
+     * implicit-receiver shape, after the scope-lambda receiver (#139) and the extension receiver
+     * (#166). Null when the owner's own SOURCE chain declares the name (that member owns the call)
+     * or when no compiled supertype declares it.
+     *
+     * This is the only route left for the shape: with no receiver expression there is no
+     * [getReceiverFqn] to resolve against, so the rename used to be lent by a by-name scan over the
+     * file's imports — deleted as unsound in #180, which silently un-renamed every inherited-panel
+     * call written on `this` (pocket2 KTOX-ISSUES #182).
+     *
+     * Every compiled supertype is considered, not just the nearest root: a class can reach an extern
+     * through more than one supertype, and this is the same set the lua emitter's own inherited-name
+     * lookup walks — the two must not be able to disagree.
+     *
+     * Arity-gated so a same-named top-level function of a DIFFERENT signature keeps its own call;
+     * the arity gate is relaxed only when NO source declaration anywhere carries the name, where
+     * default/vararg parameters legitimately shift the JVM arity and nothing else could have
+     * compiled.
+     */
+    fun implicitThisExternRoot(
+        owner: KtClassOrObject,
+        name: String,
+        arity: Int,
+    ): String? {
+        if (sourceChainDeclaresFunction(owner, name, mutableSetOf())) return null
+        val supertypes =
+            owner.collectClasspathSupertypes { resolveSymbols(it).filterIsInstance<KtClassOrObject>().firstOrNull() }
+        fun declaredIn(cls: Class<*>): List<Method> =
+            (runCatching { cls.methods }.getOrNull() ?: emptyArray()).filter {
+                !Modifier.isStatic(it.modifiers) && (it.name == name || it.name.startsWith("$name-"))
+            }
+        supertypes.firstOrNull { declaredIn(it).any { m -> m.parameterCount == arity } }?.let { return it.name }
+        // Default/vararg parameters shift the JVM arity; with NO source declaration of the name
+        // anywhere, the inherited member is the only thing the call could have compiled against.
+        if (resolveSymbols(name).isNotEmpty()) return null
+        return supertypes.firstOrNull { declaredIn(it).isNotEmpty() }?.name
+    }
+
+    /**
+     * Whether a BARE reference to [name] inside the body of class [owner] binds an EXTENSION
+     * declared on the owner's OWN type or any supertype — Kotlin's implicit `this` reaching an
+     * extension member, the sibling of [implicitThisExternRoot]'s inherited-member route.
+     *
+     * The route was never wired, so every such reference emitted a receiverless GLOBAL: the read is
+     * `nil` in every VM, indistinguishable from a legitimate global, which is how ten pocket2 sites
+     * of ktox-dota-lib's `val ModifierLua.serverParent` shipped silently — the pokeball scale, the
+     * bench/reserve normalization and Eviolite's stat grant all became dead code behind
+     * `val parent = serverParent ?: return` (KTOX-ISSUES #185). #153 fixed this shape inside an
+     * EXTENSION body and #182 fixed inherited-member CALLS; the extension member read from a CLASS
+     * body is the cell both left open.
+     *
+     * [isCall] selects the FUNCTION half (arity-gated) from the PROPERTY half. Narrow by
+     * construction: a MEMBER of the owner's own chain wins (Kotlin's rule), a same-named TOP-LEVEL
+     * non-extension declaration keeps its own binding, and the extension's declared receiver must
+     * POSITIVELY match the owner's type — through its classpath supertype ROOT for a published
+     * library, since the module's own classes are never loadable on the transpiler classpath.
+     */
+    fun bareBindsOwnerExtension(
+        owner: KtClassOrObject,
+        name: String,
+        isCall: Boolean,
+        argCount: Int,
+    ): Boolean {
+        val ownerFqn = owner.fqName?.asString() ?: return false
+        val symbols = resolveSymbols(name)
+        // A same-named TOP-LEVEL non-extension declaration keeps its own binding: this rule only
+        // ever claims a name that nothing else in scope could be naming.
+        if (symbols.any {
+                it is KtCallableDeclaration && it.receiverTypeReference == null && it.containingClassOrObject == null
+            }
+        ) {
+            return false
+        }
+        // Kotlin resolves a MEMBER before any extension — the owner's own chain claims the name.
+        if (isCall) {
+            if (sourceChainDeclaresFunction(owner, name, mutableSetOf())) return false
+            if (classpathSupertypesOf(owner).any { cls ->
+                    (runCatching { cls.methods }.getOrNull() ?: emptyArray()).any { it.name == name }
+                }
+            ) {
+                return false
+            }
+        } else if (receiverTypeDeclaresProperty(ownerFqn, name)) {
+            return false
+        }
+        // A SOURCE extension whose declared receiver matches the owner's type or supertype chain.
+        if (symbols.filterIsInstance<KtCallableDeclaration>().any { decl ->
+                decl.receiverTypeReference != null &&
+                    (if (isCall) decl is KtNamedFunction && decl.acceptsArgCount(argCount) else decl is KtProperty) &&
+                    receiverMatchesExtensionReceiver(ownerFqn, decl)
+            }
+        ) {
+            return true
+        }
+        // …then the IMPORTED COMPILED extension (a published library's `<File>Kt` facade static with
+        // the receiver as its first parameter), matched through the owner's classpath supertype root.
+        val rootFqn = classpathSupertypeRoot(ownerFqn) ?: return false
+        if (!isCall) return resolveImportedExtensionPropertyGetterInfo(file, name, rootFqn) != null
+        val rootClass = runCatching { forNameOrPropertyType(rootFqn) }.getOrNull() ?: return false
+        return resolveTopLevelMethodsFromClasspath(file, name).any { m ->
+            Modifier.isStatic(m.modifiers) &&
+                m.parameterCount >= 1 &&
+                argCount + 1 <= m.parameterCount &&
+                m.parameterTypes[0].isAssignableFrom(rootClass)
+        }
+    }
+
+    /**
+     * Whether an EXTENSION PROPERTY named [name] is visible from this file at all — a source
+     * declaration with a receiver, or a compiled `<File>Kt` facade getter taking exactly the
+     * receiver (`static Foo getServerParent(ModifierLua)`). NO receiver matching: this is the
+     * loudness gate for [KtoxLoweringPass], which must be able to say "the extension exists and we
+     * failed to bind it" rather than shipping a nil global. A ZERO-parameter facade getter is a
+     * plain top-level `val`, not an extension, and does not count.
+     */
+    fun visibleExtensionPropertyNamed(name: String): Boolean =
+        resolveSymbols(name).any { it is KtProperty && it.receiverTypeReference != null } ||
+            classpathExtensionPropertyExists(file, name)
+
+    /** Whether any SOURCE declaration names [name] as a NON-extension callable (member or top-level). */
+    fun sourceDeclaresNonExtensionCallable(name: String): Boolean =
+        resolveSymbols(name).any { it is KtCallableDeclaration && it.receiverTypeReference == null }
+
+    /** [collectClasspathSupertypes] with this resolution's source lookup. */
+    private fun classpathSupertypesOf(owner: KtClassOrObject): List<Class<*>> =
+        owner.collectClasspathSupertypes { resolveSymbols(it).filterIsInstance<KtClassOrObject>().firstOrNull() }
+
+    /** Whether [argCount] arguments are applicable to this declaration (defaults may be omitted). */
+    private fun KtNamedFunction.acceptsArgCount(argCount: Int): Boolean =
+        argCount <= valueParameters.size && argCount >= valueParameters.count { it.defaultValue == null }
+
+    /** True when [cls] or any of its SOURCE supertypes declares a member function named [name]. */
+    private fun sourceChainDeclaresFunction(
+        cls: KtClassOrObject,
+        name: String,
+        seen: MutableSet<String>,
+    ): Boolean {
+        if (!seen.add(cls.fqName?.asString() ?: cls.name ?: return false)) return false
+        if (cls.body?.declarations?.filterIsInstance<KtNamedFunction>()?.any { it.name == name } == true) return true
+        return cls.superTypeListEntries.any { entry ->
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim()
+                    ?.trimEnd('?')
+            val sourceSuper =
+                superName?.let { resolveSymbols(it).filterIsInstance<KtClassOrObject>().firstOrNull() }
+            sourceSuper != null && sourceChainDeclaresFunction(sourceSuper, name, seen)
+        }
     }
 
     private fun classpathSupertypeRootOf(
@@ -1080,14 +1238,27 @@ class KtoxResolution(
         // (`entIndexToHScript(...)` narrowed to PocketUnit) resolved member calls against the
         // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
         val receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
+        // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
+        // when several methods share the name); null when the caller didn't supply the arguments.
+        val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
+        // A BARE call inside a class binds Kotlin's implicit `this`, so there is no receiver
+        // expression to type — and a member the class INHERITS from its classpath (extern) supertype
+        // root has no source symbol either, so every other route below resolves nothing and the
+        // SOURCE name ships (`this.setHasClass(...)`, a panorama TypeError). Resolve it against the
+        // root, ahead of the by-name symbol lookup: Kotlin binds the inherited member over any
+        // same-named top-level or imported function, so that member's rename is the correct one.
+        // A MISS falls through untouched — the rule only ever ADDS the rename it alone can find
+        // (pocket2 KTOX-ISSUES #182).
+        if (receiverExpr == null && receiverFqn == null && ownerClass != null) {
+            implicitThisExternRoot(ownerClass, funcName, args?.size ?: 0)?.let { root ->
+                resolveNativeName(null, funcName, root, null, file, argTypeFqns)?.let { return it }
+            }
+        }
         // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from
         // an UNRELATED type (@NativeName mandate: resolve by the receiver's type, not by bare name). Falls
         // back to a name lookup only when there is no receiver (a top-level / same-object call).
         val rawResolved =
             KtoxTiming.count("rcnn.resolveSymbolForReceiver") { resolveSymbolForReceiver(funcName, receiverFqn) }
-        // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
-        // when several methods share the name); null when the caller didn't supply the arguments.
-        val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
         // Overload resolution across a source/imported function and a same-named classpath member: if the
         // resolved source symbol is a function whose parameter types do NOT match the call's arguments
         // (a known reference-type mismatch), drop it so resolveNativeName falls through to the matching
@@ -1255,6 +1426,13 @@ class KtoxResolution(
         if (params.size != argTypeFqns.size) return false
         for (i in params.indices) {
             val argFqn = argTypeFqns[i] ?: continue
+            // A FUNCTION TYPE is incomparable by simple name on either side: `() -> Any?` has no
+            // dotted tail to reduce, and the oracle types the argument as `FunctionN`. So every
+            // lambda / function-value argument read as a KNOWN mismatch and dropped the resolved
+            // callee — carrying its @NativeName away with it, which is how `ktoxTimersCall(cb)`
+            // emitted its SOURCE name and killed the timer pump on the first callback (#187).
+            // Incomparable is not KNOWN-wrong: the compiler already type-checked this call.
+            if (isFunctionTypeParam(params[i]) || isFunctionTypeName(argFqn)) continue
             val argSimple = argFqn.substringAfterLast('.').trimEnd('?')
             val paramSimple =
                 params[i]
@@ -1277,6 +1455,18 @@ class KtoxResolution(
             return true
         }
         return false
+    }
+
+    /** Whether [param] is declared with a function type (`() -> Unit`), nullable wrapper included. */
+    private fun isFunctionTypeParam(param: KtParameter): Boolean {
+        val element = param.typeReference?.typeElement
+        return element is KtFunctionType || (element as? KtNullableType)?.innerType is KtFunctionType
+    }
+
+    /** Whether [typeFqn] names a Kotlin function type — `kotlin.Function0`, `kotlin.reflect.KFunction1`, … */
+    private fun isFunctionTypeName(typeFqn: String): Boolean {
+        val simple = typeFqn.substringBefore('<').trimEnd('?').substringAfterLast('.')
+        return FUNCTION_TYPE_NAME.matches(simple) || typeFqn.contains("->")
     }
 
     /**

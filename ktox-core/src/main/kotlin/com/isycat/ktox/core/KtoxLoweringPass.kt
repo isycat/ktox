@@ -1106,7 +1106,43 @@ class KtoxLoweringPass(
                 return ref.replace(factory.createExpression("this.$name"))
             }
         }
+        // Kotlin's implicit `this` reaching an EXTENSION PROPERTY declared on the owner's own type
+        // or a supertype (ktox-dota-lib's `val ModifierLua.serverParent`, read bare inside a
+        // `ModifierLua` subclass). Qualifying hands it to the same machinery the explicit-receiver
+        // read uses, which emits the free getter; the bare form emitted a nil GLOBAL — silently,
+        // and for ten pocket2 sites at once (#185).
+        if (resolution.bareBindsOwnerExtension(owner, name, isCall = false, argCount = 0)) {
+            return ref.replace(factory.createExpression("this.$name"))
+        }
+        enforceBareExtensionRead(ref, name, owner)
         return null
+    }
+
+    /**
+     * The PROPERTY sibling of [enforceBareExternCall], and the reason #185 could ship silently: a
+     * BARE identifier inside a class whose ONLY visible declaration anywhere is an EXTENSION
+     * PROPERTY, but whose receiver the rule above could not bind to the owner's type. Every emitter
+     * renders that as a naked GLOBAL — `nil` in every VM, and indistinguishable from a legitimate
+     * global, so `val parent = serverParent ?: return` silently turned ten modifier bodies into
+     * dead code. The compiled Kotlin proves the reference resolves to something; if nothing but an
+     * extension carries the name, a miss here is a ktox resolution hole, not a global read.
+     */
+    private fun enforceBareExtensionRead(
+        ref: KtNameReferenceExpression,
+        name: String,
+        owner: KtClassOrObject,
+    ) {
+        // Anything else that can legitimately claim the bare name keeps it: a non-extension source
+        // callable (top-level or member, anywhere) or a member of the owner's own type chain.
+        if (resolution.sourceDeclaresNonExtensionCallable(name)) return
+        owner.fqName?.asString()?.let { if (resolution.receiverTypeDeclaresProperty(it, name)) return }
+        if (!resolution.visibleExtensionPropertyNamed(name)) return
+        throw KtoxUnsupportedException(
+            "Bare read of '$name' inside '${owner.name}' (${ref.containingKtFile.name} line ${ref.kotlinLine()}) " +
+                "— the only declaration of that name visible here is an EXTENSION PROPERTY, and its " +
+                "receiver could not be bound to the enclosing type. A ktox resolution hole; emitting " +
+                "the bare name would be a nil global at runtime.",
+        )
     }
 
     /** Whether a claiming declaration is in scope for a BARE (receiver-less) reference at a call
@@ -1338,6 +1374,12 @@ class KtoxLoweringPass(
                     return qualifyBareScopeMemberCall(call)
                 }
             }
+            // The CALL half of #185: an EXTENSION FUNCTION declared on the enclosing CLASS's own
+            // type or a supertype, called bare on Kotlin's implicit `this`. #166 covers the same
+            // binding inside an EXTENSION body; from a class body it emitted a receiverless global.
+            if (owner != null && resolution.bareBindsOwnerExtension(owner, source, true, call.valueArguments.size)) {
+                return qualifyBareScopeMemberCall(call)
+            }
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
@@ -1356,6 +1398,7 @@ class KtoxLoweringPass(
             }
             classifyStdlibBareCall(call, source, owner)
             classifyLocalInvoke(call, source)
+            if (call.getUserData(STDLIB_ELIGIBLE) != true) enforceBareExternCall(call, source, owner)
             return null
         }
         if (final == source) return null
@@ -1821,6 +1864,65 @@ class KtoxLoweringPass(
                 "UNRESOLVED (${e.containingKtFile.name}: `${e.text.take(120)}` line ${e.kotlinLine()}) " +
                 "— no source declaration carries that name, so it can only come from an extern " +
                 "surface. Emitting the source name would be nil at runtime.",
+        )
+    }
+
+    /**
+     * The IMPLICIT-`this` half of the same guarantee: a BARE call inside a class that inherits the
+     * callee from its classpath (extern) supertype root, where the rename resolved to NOTHING. The
+     * Kotlin compiled, so the member exists; the emitters render the implicit receiver either way,
+     * so the source name would ship as a live nil method — silently, which is exactly how 22
+     * panorama call sites shipped `this.setHasClass(...)` for an engine `SetHasClass` (#182).
+     *
+     * A member the root declares WITHOUT `@NativeName` keeps its own name legitimately, so only an
+     * all-`@NativeName` name set is a failure.
+     */
+    private fun enforceBareExternCall(
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ) {
+        if (localCallableShadows(call, source)) return
+        enforceBareSourceExternCall(call, source)
+        if (owner == null) return
+        val root = resolution.implicitThisExternRoot(owner, source, call.valueArguments.size) ?: return
+        val cls = forNameOrPropertyType(root) ?: return
+        val named =
+            (runCatching { cls.methods }.getOrNull() ?: return)
+                .filter { it.name == source || it.name.startsWith("$source-") }
+        fun hasNativeName(m: java.lang.reflect.Method): Boolean =
+            m.annotations.any { it.annotationClass.java.name.endsWith(".NativeName") }
+        if (named.isEmpty() || !named.all(::hasNativeName)) return
+        throw KtoxUnsupportedException(
+            "Bare call '$source' on the implicit `this` of '${owner.name}' binds a member inherited " +
+                "from extern '$root', which carries @NativeName — but the rename did not resolve " +
+                "(${call.containingKtFile.name} line ${call.kotlinLine()}). A ktox resolution hole; " +
+                "emitting the source name would be nil at runtime.",
+        )
+    }
+
+    /**
+     * The SOURCE-declaration half: a bare call whose only visible declarations are top-level
+     * functions that ALL carry `@NativeName`, where the rename still resolved to nothing. Overload
+     * selection can drop a resolved symbol for reasons that have nothing to do with the rename —
+     * a function-typed parameter read as an arg mismatch (#187) — and the emitters then ship the
+     * source name as a nil global, silently, which is how the timer pump died.
+     *
+     * An unannotated same-named declaration anywhere means the bare name is legitimately callable,
+     * so only an all-`@NativeName` set is a failure.
+     */
+    private fun enforceBareSourceExternCall(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        val candidates = resolution.resolveSymbols(source).filterIsInstance<KtNamedFunction>()
+        if (candidates.isEmpty()) return
+        if (!candidates.all { it.containingClassOrObject == null && it.receiverTypeReference == null }) return
+        if (!candidates.all { it.declaredNativeName() != null }) return
+        throw KtoxUnsupportedException(
+            "Bare call '$source' (${call.containingKtFile.name} line ${call.kotlinLine()}) resolves only " +
+                "to top-level @NativeName declarations, but the rename did not resolve. A ktox " +
+                "resolution hole; emitting the source name would be nil at runtime.",
         )
     }
 

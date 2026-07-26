@@ -1251,21 +1251,8 @@ class JsExpressionTranspiler(
                 ) {
                     transpileKotlinRandomCall(funcName, selector, context)?.let { return it }
                 }
-                // If this is a visible extension function, emit as free call: funcName(receiver, args)
-                if (funcName in fileTranspiler.extensionFunctions) {
-                    val jsName = fileTranspiler.extensionFunctions[funcName] ?: funcName
-                    val args = buildCallArgList(selector, context)
-                    return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
-                }
-                // Same name visible on several receiver types → pick by the receiver's inferred
-                // type (KTOX-ISSUES #16).
-                fileTranspiler.ambiguousExtensionFunctions[funcName]?.let { candidates ->
-                    resolveAmbiguousExtensionName(funcName, candidates, e.receiverExpression, selector)?.let { jsName ->
-                        val args = buildCallArgList(selector, context)
-                        return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
-                    }
-                }
-                transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
+                renderExtensionSelectorCall(receiver, funcName, selector, context, e.receiverExpression)
+                    ?: transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }
 
             is KtNameReferenceExpression -> {
@@ -1277,6 +1264,34 @@ class JsExpressionTranspiler(
                 "$receiver.${selector?.text ?: ""}"
             }
         }
+    }
+
+    /**
+     * Renders a selector CALL whose callee is an EXTENSION as the free call the extension emits
+     * (`Receiver_N_ext_name(receiver, args)`), or null when the callee is not extension-routed and
+     * the caller's own [transpileDotCall] rendering applies.
+     *
+     * SHARED by the plain-dot fallback and the safe-call fallback. The safe path used to delegate
+     * straight to [transpileDotCall] — one level BELOW this routing — so `panel?.someExtension()`
+     * emitted `panel.someExtension()`, a TypeError, while the direct call emitted the free face
+     * (#184; the lua emitter had the identical hole in its temp-chain renderer).
+     */
+    private fun renderExtensionSelectorCall(
+        receiver: String,
+        funcName: String,
+        selector: KtCallExpression,
+        context: TranspilerContext,
+        receiverExpr: KtExpression,
+    ): String? {
+        fun freeCall(jsName: String): String {
+            val args = buildCallArgList(selector, context)
+            return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+        }
+        fileTranspiler.extensionFunctions[funcName]?.let { return freeCall(it) }
+        // Same name visible on several receiver types → pick by the receiver's inferred
+        // type (KTOX-ISSUES #16).
+        val candidates = fileTranspiler.ambiguousExtensionFunctions[funcName] ?: return null
+        return resolveAmbiguousExtensionName(funcName, candidates, receiverExpr, selector)?.let { freeCall(it) }
     }
 
     /**
@@ -1318,12 +1333,15 @@ class JsExpressionTranspiler(
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 // ONE selector-rendering path (#140): the selector of a safe call renders exactly
-                // as it renders anywhere else — [transpileDotCall], which already covers stdlib
-                // lowerings, scope-function inlining, and plain (core-renamed) member calls —
-                // wrapped in the null guard. Keeping a SECOND raw path here meant safe-called
-                // stdlib kept its Kotlin name (`units?.forEachIndexed` was a TypeError, with the
-                // Kotlin (index, element) param order), while lua/cpp rendered the same construct
-                // correctly through their single paths.
+                // as the plain-dot fallback renders it — [renderExtensionSelectorCall] for an
+                // extension callee, else [transpileDotCall] (stdlib lowerings, scope-function
+                // inlining, plain core-renamed member calls) — wrapped in the null guard. Keeping a
+                // SECOND raw path here meant safe-called stdlib kept its Kotlin name
+                // (`units?.forEachIndexed` was a TypeError, with the Kotlin (index, element) param
+                // order). #140 delegated to transpileDotCall, one level BELOW the extension routing,
+                // so a safe-called extension still emitted method dispatch on the receiver (#184).
+                renderExtensionSelectorCall(receiver, funcName, selector, context, e.receiverExpression)
+                    ?.let { return "($receiver != null ? $it : null)" }
                 val innerWriter = writer.createInnerWriter().also { it.indent() }
                 val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
                 val innerCtx = context.makeInner(innerWriter, innerExpr)

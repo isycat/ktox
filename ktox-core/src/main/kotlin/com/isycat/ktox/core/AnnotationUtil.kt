@@ -2281,6 +2281,47 @@ fun resolveImportedExtensionPropertyGetter(
  * The free name is `<ReceiverNative>_<propName>` — the same composition the declaration emitter
  * uses — unless the compiled getter carries its own `@NativeName`, which wins verbatim.
  */
+/**
+ * Whether ANY compiled `<File>Kt` facade visible from [file] declares an extension-property getter
+ * named for [propName] — [resolveImportedExtensionPropertyGetterInfo] without the receiver gate.
+ *
+ * LOUDNESS gate only (#185): it answers "an extension property of this name exists and we failed to
+ * bind its receiver", which is what separates a ktox resolution hole from a legitimate global read.
+ * Never use it to ROUTE — a receiver-free match is exactly the guess #163 outlawed.
+ */
+fun classpathExtensionPropertyExists(
+    file: org.jetbrains.kotlin.psi.KtFile,
+    propName: String,
+): Boolean {
+    val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return false
+    val cap = propName.replaceFirstChar { it.uppercaseChar() }
+    val getterNames =
+        if (propName.startsWith("is") && propName.getOrNull(2)?.isUpperCase() == true) {
+            listOf(propName)
+        } else {
+            listOf("get$cap", "is$cap")
+        }
+    for (pkg in candidatePackagesFor(file, propName)) {
+        for (className in scanClassesForPackage(cl, pkg)) {
+            if (!className.endsWith("Kt")) continue
+            val candidate = runCatching { Class.forName(className, false, cl) }.getOrNull() ?: continue
+            val hit =
+                runCatching {
+                    candidate.methods.any { m ->
+                        java.lang.reflect.Modifier
+                            .isStatic(m.modifiers) &&
+                            m.name in getterNames &&
+                            // The compiled extension getter's SOLE parameter is the receiver; a
+                            // zero-parameter getter is a plain top-level `val`, not an extension.
+                            m.parameterCount == 1
+                    }
+                }.getOrDefault(false)
+            if (hit) return true
+        }
+    }
+    return false
+}
+
 fun resolveImportedExtensionPropertyGetterInfo(
     file: org.jetbrains.kotlin.psi.KtFile,
     propName: String,
@@ -2507,7 +2548,9 @@ fun resolveNativeName(
     // that type) and, worse, load-bearing in the wrong direction: it made emitted output a function
     // of which imports the file happens to carry, so deleting an unused import silently changed a
     // call from `AddNoDraw` to `addNoDraw` (#180). An untypeable receiver is now reported by
-    // KtoxLoweringPass rather than guessed at.
+    // KtoxLoweringPass rather than guessed at. The one shape the scan HAD been covering — a bare
+    // call on the implicit `this` of a class that inherits the member from a classpath extern —
+    // resolves against that extern root instead, in KtoxResolution.implicitThisExternRoot (#182).
     return null
 }
 

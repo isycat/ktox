@@ -3552,4 +3552,213 @@ class PocketIssueMatrixTest {
             message = "#181: a contained `or` needs no second wrapper:\n$lua",
         )
     }
+
+    @Test
+    fun `issue 182 - a bare call on the implicit this renames its inherited extern member`() {
+        // The lua direction of the JS regression: Kotlin's THIRD implicit-receiver shape — a bare
+        // call inside a class that INHERITS the member from a classpath extern. It has no receiver
+        // expression to type, so #180's deletion of the by-name import scan left it without a
+        // rename route. Lua's emitter happened to carry its own inherited-name lookup and survived;
+        // the decision now lives in the LOWERING, where both languages read it (#182).
+        // `EngineHookFixture` is first in the supertype list and declares NO `removeSelf`: the rule
+        // must weigh EVERY compiled supertype, not just the nearest one the walk reaches.
+        val lua =
+            transpileSource(
+                """
+                class Hider : EngineHookFixture, SameNameNPCPlus {
+                    fun hide() {
+                        removeSelf()
+                    }
+                }
+                """,
+            )
+        assertContains(lua, "self:RemoveSelf()", message = "#182: extern-inherited bare call renames:\n$lua")
+        assertFalse(lua.contains("removeSelf"), "#182: never the source name:\n$lua")
+    }
+
+    @Test
+    fun `issue 182 - an object's bare call to its OWN member stays an object-qualified call`() {
+        // The negative that keeps the rule narrow: with no classpath supertype there is no extern
+        // root to resolve against, so a singleton's own member call keeps its source name AND its
+        // object receiver — it must not be dragged onto an instance `self`.
+        val lua =
+            transpileSource(
+                """
+                object Bench {
+                    fun clear() {}
+
+                    fun reset() {
+                        clear()
+                    }
+                }
+                """,
+            )
+        assertContains(lua, "Bench.clear()", message = "#182: an object's own member call:\n$lua")
+        assertFalse(lua.contains("self:clear()"), "#182: not rebound onto an instance receiver:\n$lua")
+    }
+
+    @Test
+    fun `issue 184 - an extension keeps its free face through a safe call, function and property alike`() {
+        // pocket2 PocketBoard: `u.valid?.findModifier(X::class)?.trigger()` emitted
+        // `__t0:findModifier(PendingEvolutionModifier)` — a nil METHOD on the temp — while the 17
+        // DIRECT call sites in the same build emitted `CDOTA_BaseNPC_findModifier(u, X)`. The
+        // temp-chain renderer re-implemented call rendering and carried no extension routing at
+        // all; #173 had delegated the PROPERTY step to the shared renderer and left the CALL step
+        // with its private copy. All four cells are pinned because each is independently reachable.
+        val lua =
+            transpileSource(
+                """
+                import fixture.lib.FxBuff
+                import fixture.lib.fxFindBuff
+                import fixture.lib.fxValid
+
+                class Board {
+                    fun directFn(a: SameNameNPC): FxBuff? = a.fxFindBuff("evo")
+
+                    fun directProp(b: SameNameNPC): SameNameNPC? = b.fxValid
+
+                    fun safeProp(c: SameNameNPC?): SameNameNPC? = c?.fxValid
+
+                    fun tick(u: SameNameNPC) {
+                        u.fxValid?.fxFindBuff("evo")?.trigger()
+                    }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            """SameNameNPC_fxFindBuff(a, "evo")""",
+            message = "#184 (a) extension FUNCTION, direct:\n$lua",
+        )
+        assertContains(lua, "SameNameNPC_fxValid(b)", message = "#184 (c) extension PROPERTY, direct:\n$lua")
+        assertContains(
+            lua,
+            "c ~= nil and SameNameNPC_fxValid(c) or nil",
+            message = "#184 (d) extension PROPERTY, via ?.:\n$lua",
+        )
+        // (b) — the live shape. A MULTI-STEP chain is what reaches the temp-chain renderer; a
+        // single-step `?.` on a plain name takes the flat path, which already routed correctly,
+        // so a single-step pin would go green against the broken code.
+        assertContains(
+            lua,
+            """SameNameNPC_fxFindBuff(__t0, "evo")""",
+            message = "#184 (b) extension FUNCTION, via ?. in a temp chain:\n$lua",
+        )
+        assertFalse(lua.contains(":fxFindBuff("), "#184: never method dispatch on an extension:\n$lua")
+        assertFalse(lua.contains(":fxValid(") || lua.contains(".fxValid"), "#184: no raw property face:\n$lua")
+    }
+
+    @Test
+    fun `issue 185 - a bare implicit-this extension member binds the receiver, not a global`() {
+        // pocket2 BattleQueueModifier: `val parent = serverParent ?: return` — ktox-dota-lib's
+        // `val ModifierLua.serverParent`, read on Kotlin's implicit `this` from a subclass body.
+        // It emitted the bare identifier, a nil GLOBAL in every VM, so the guard was ALWAYS taken
+        // and `parent.modelScale = 1f` became dead code: every pokeball rendered at its Pokemon's
+        // per-unit KV scale instead of the uniform 1. Ten sites in five files, all silent — the
+        // #63/#180/#182 loudness mandate guards bare extern CALLS, not extension-member reads.
+        val lua =
+            transpileSource(
+                """
+                import fixture.lib.FxModifierBase
+                import fixture.lib.fxServerParent
+                import fixture.lib.fxTag
+
+                class QueueModifier : FxModifierBase {
+                    fun apply(): String {
+                        val parent = fxServerParent ?: return ""
+                        parent.removeSelf()
+                        return fxTag("q")
+                    }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "FxModifierBase_fxServerParent(self)",
+            message = "#185: the bare extension PROPERTY read binds `this`:\n$lua",
+        )
+        assertContains(
+            lua,
+            """FxModifierBase_fxTag(self, "q")""",
+            message = "#185: the bare extension FUNCTION call binds `this`:\n$lua",
+        )
+        assertFalse(lua.contains("= fxServerParent"), "#185: never a bare nil global read:\n$lua")
+        assertFalse(lua.contains("= fxTag(\"q\")"), "#185: never a bare nil global call:\n$lua")
+    }
+
+    @Test
+    fun `issue 185 - a same-named top-level declaration keeps its own bare binding`() {
+        // The narrowness negative: the rule may only claim a name nothing else in scope is naming.
+        val lua =
+            transpileSource(
+                """
+                import fixture.lib.FxModifierBase
+                import fixture.lib.fxTag
+
+                fun fxTag(prefix: String, times: Int): String = prefix.repeat(times)
+
+                class Tagger : FxModifierBase {
+                    fun tag(): String = fxTag("q", 2)
+                }
+                """,
+            )
+        assertContains(lua, """fxTag("q", 2)""", message = "#185: the top-level function keeps the call:\n$lua")
+        assertFalse(lua.contains("FxModifierBase_fxTag"), "#185: no extension hijack:\n$lua")
+    }
+
+    @Test
+    fun `issue 185 - an unbindable extension-only bare read fails loudly`() {
+        // The loudness half. `Unrelated` has no classpath supertype, so the extension's receiver
+        // cannot be bound — and nothing else declares the name. Emitting the bare identifier would
+        // be a nil global, indistinguishable at runtime from a legitimate one, which is exactly how
+        // this cost a live game session.
+        val error =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    import fixture.lib.fxServerParent
+
+                    class Unrelated {
+                        fun read(): SameNameNPC? = fxServerParent
+                    }
+                    """,
+                )
+            }
+        assertContains(error.message ?: "", "fxServerParent", message = "#185: names the offending read")
+    }
+
+    @Test
+    fun `issue 187 - a bare call to a SAME-PACKAGE extern renames like an imported one`() {
+        // ktox-dota-lib's own `Timers.think()` calling `ktoxTimersCall(cb)`
+        // (`@NativeName("ktox_timers_call")`). The declaration moved from an imported types module
+        // into Timers' OWN package, so the call site lost its import — and with it its rename. It
+        // emitted the SOURCE name, a nil global, and the timer pump died on its first callback.
+        // Nothing about a rename depends on an import statement: Kotlin resolves a same-package
+        // top-level declaration without one, and so must ktox.
+        val lua =
+            transpileMany(
+                listOf(
+                    "Runtime.kt" to
+                        """
+                        package app.lib
+
+                        import com.isycat.ktox.annotations.NativeName
+
+                        @NativeName("host_run")
+                        fun hostRun(cb: () -> Any?): Any? = TODO()
+                        """,
+                    "Pump.kt" to
+                        """
+                        package app.lib
+
+                        object Pump {
+                            fun tick(cb: () -> Any?): Any? = hostRun(cb)
+                        }
+                        """,
+                ),
+                target = "Pump.kt",
+            )
+        assertContains(lua, "host_run(cb)", message = "#187: same-package extern renames:\n$lua")
+        assertFalse(lua.contains("hostRun("), "#187: never the source name:\n$lua")
+    }
 }

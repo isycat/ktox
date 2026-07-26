@@ -34,6 +34,15 @@ class PocketIssueMatrixTest {
         return transpiler.transpile(file, allSourceFiles = listOf(file))
     }
 
+    /** Transpiles [target] with every entry of [files] in the module (order-independent). */
+    private fun transpileMany(
+        files: List<Pair<String, String>>,
+        target: String,
+    ): String {
+        val written = files.map { (name, text) -> File(tempDir, name).apply { writeText(text.trimIndent()) } }
+        return transpiler.transpile(written.first { it.name == target }, allSourceFiles = written)
+    }
+
     @Test
     fun `kotlin random maps to Math_random in js (import-gated, single-eval args)`() {
         // Parity with ktox-lua's ktox_random: ONE shared source (pocket2's IdGenerator)
@@ -386,5 +395,152 @@ class PocketIssueMatrixTest {
         assertContains(js, "__a[__a.length - 1]", false, "#114 lastOrNull(): " + js)
         assertContains(js, ".findLast(", false, "#114 lastOrNull(predicate) should use findLast: " + js)
         assertContains(js, "__i >= 0 && __i < __a.length", false, "#114 getOrNull(): " + js)
+    }
+
+    @Test
+    fun `issue 182 - a bare call on the implicit this renames its inherited extern member`() {
+        // Kotlin's THIRD implicit-receiver shape, after the scope-lambda receiver (#139) and the
+        // extension receiver (#166): a bare call inside a class that INHERITS the member from a
+        // classpath extern. It has no receiver expression to type, so #180's deletion of the
+        // by-name import scan left it with no rename route at all and 22 pocket2 panorama sites
+        // shipped `this.setHasClass(...)` for an engine `SetHasClass` — panels failed to load.
+        val js = transpileSource(
+            """
+            import js.ExternPanel
+
+            class PopupLayerView : ExternPanel() {
+                fun onLoad() {
+                    setDisableFocusOnMouseDown(true)
+                    addClass("Active")
+                    setHasClass("Expanded", hasClass("Active"))
+                }
+
+                fun reset() {
+                    sizeToChildren()
+                    onLoad()
+                }
+            }
+            """.trimIndent(),
+        )
+        assertContains(js, "this.SetDisableFocusOnMouseDown(true)", false, "#182: " + js)
+        assertContains(js, """this.AddClass("Active")""", false, "#182: " + js)
+        assertContains(js, """this.SetHasClass("Expanded", this.BHasClass("Active"))""", false, "#182: " + js)
+        assertFalse(
+            js.contains("setDisableFocusOnMouseDown") || js.contains("setHasClass") ||
+                js.contains("addClass") || js.contains("hasClass"),
+            "#182: an inherited extern member shipped its SOURCE name (nil at runtime): " + js,
+        )
+        // Negatives, in the same emission: an UNANNOTATED extern member and the class's OWN member
+        // keep their source names — the rule renames only what the extern actually renames.
+        assertContains(js, "this.sizeToChildren()", false, "#182: unannotated extern member: " + js)
+        assertContains(js, "this.onLoad()", false, "#182: the class's own member: " + js)
+    }
+
+    @Test
+    fun `issue 182 - a same-named top-level function of another arity keeps the bare call`() {
+        // The arity gate: the extern declares addClass(String), so a two-argument top-level
+        // `addClass` is a DIFFERENT function and Kotlin binds it, not the inherited member.
+        val js = transpileSource(
+            """
+            import js.ExternPanel
+
+            fun addClass(name: String, times: Int): String = name.repeat(times)
+
+            class Tagged : ExternPanel() {
+                fun tag(): String = addClass("x", 2)
+            }
+            """.trimIndent(),
+        )
+        assertFalse(js.contains("AddClass"), "#182: an unrelated same-named function was renamed: " + js)
+    }
+
+    @Test
+    fun `issue 184 - an extension function keeps its free face through a safe call`() {
+        // The JS twin of the lua temp-chain hole. ALL extension functions route to the free face
+        // `Receiver_N_ext_name(recv, args)`, and that routing lived in transpileDotFallback —
+        // but transpileSafeDotFallback delegated to transpileDotCall, one level BELOW it, whose
+        // tail is plain `receiver.name(args)`. So `panel?.someExtension()` emitted a TypeError
+        // while the identical direct call emitted the free call. The #140 comment on that line
+        // claimed "ONE selector-rendering path"; it pointed at the wrong level.
+        val js = transpileSource(
+            """
+            import com.isycat.ktox.annotations.NativeName
+
+            @NativeName("CPanel")
+            interface Wire {
+                @NativeName("GetId")
+                fun wireId(): String
+            }
+
+            class Tag(val id: String)
+
+            fun Wire.findTag(id: String): Tag? = Tag(id)
+
+            class View {
+                fun directFn(p: Wire): Tag? = p.findTag("a")
+
+                fun safeFn(p: Wire?): Tag? = p?.findTag("b")
+
+                fun chain(s: Wire?): String? = s?.findTag("c")?.id
+            }
+            """,
+        )
+        assertContains(js, """Wire_N_ext_findTag(p, "a")""", false, "#184 direct call routes free: " + js)
+        assertContains(
+            js,
+            """(p != null ? Wire_N_ext_findTag(p, "b") : null)""",
+            false,
+            "#184 a safe call routes free too: " + js,
+        )
+        assertContains(js, """Wire_N_ext_findTag(s, "c")""", false, "#184 multi-step safe chain: " + js)
+        assertFalse(js.contains(".findTag("), "#184: never method dispatch on an extension: " + js)
+    }
+
+    @Test
+    fun `issue 184 - a plain member call through a safe call still renames and dispatches as a member`() {
+        // The narrowness negative: only EXTENSION callees take the free face. An inherited extern
+        // member keeps method dispatch under its rename, through `?.` exactly as directly.
+        val js = transpileSource(
+            """
+            import js.ExternPanel
+
+            fun show(p: ExternPanel?): Boolean? = p?.hasClass("Active")
+            """,
+        )
+        assertContains(js, """p.BHasClass("Active")""", false, "#184: members keep member dispatch: " + js)
+        assertFalse(js.contains("_N_ext_hasClass"), "#184: a member is not an extension: " + js)
+    }
+
+    @Test
+    fun `issue 187 - a bare call to a SAME-PACKAGE extern renames like an imported one`() {
+        // The JS twin, pinned because #182's lesson was that a lua-only pin misses a whole side.
+        // The decision is core's: overload selection compared a FUNCTION-TYPED parameter by simple
+        // name, found no match, and dropped the resolved callee — @NativeName and all — so a bare
+        // call passing a lambda emitted its SOURCE name as a nil global.
+        val js =
+            transpileMany(
+                listOf(
+                    "Runtime.kt" to
+                        """
+                        package app.lib
+
+                        import com.isycat.ktox.annotations.NativeName
+
+                        @NativeName("host_run")
+                        fun hostRun(cb: () -> Any?): Any? = TODO()
+                        """,
+                    "Pump.kt" to
+                        """
+                        package app.lib
+
+                        object Pump {
+                            fun tick(cb: () -> Any?): Any? = hostRun(cb)
+                        }
+                        """,
+                ),
+                target = "Pump.kt",
+            )
+        assertContains(js, "host_run(cb)", false, "#187: same-package extern renames: " + js)
+        assertFalse(js.contains("hostRun("), "#187: never the source name: " + js)
     }
 }
