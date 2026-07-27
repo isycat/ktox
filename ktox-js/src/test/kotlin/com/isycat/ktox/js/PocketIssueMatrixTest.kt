@@ -577,4 +577,29 @@ class PocketIssueMatrixTest {
         assertContains(js, "const b = $bareForm;", false, "#189: the bare read binds the receiver: " + js)
         assertFalse(js.contains("const b = bus"), "#189: never a receiverless global read: " + js)
     }
+
+    @Test
+    fun `issue 192 - a MULTI-STATEMENT if-expression branch keeps its implicit return`() {
+        // The lua half of this shipped invalid output: a truthy THEN branch licensed the compact
+        // ternary on its own, so a multi-statement ELSE was spliced in as a block whose tail had
+        // no return. JS has a real ternary and no such splice, so this pins that the branch
+        // becomes a value-producing form here rather than asserting a specific one.
+        val js =
+            transpileSource(
+                """
+                fun describe(x: String): String = x + "!"
+
+                fun label(x: String?): String {
+                    val s = if (x == null) "<none>" else {
+                        val t = describe(x)
+                        "${'$'}x: ${'$'}t"
+                    }
+                    return s
+                }
+                """,
+            )
+        assertContains(js, "describe(x)", false, "#192: the leading statement survives: " + js)
+        assertContains(js, "return", false, "#192: the branch returns its tail: " + js)
+        assertFalse(js.contains("const s = (x == null ? \"<none>\" : {"), "#192: no object-literal splice: " + js)
+    }
 }

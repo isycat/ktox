@@ -202,7 +202,16 @@ fun LuaExpressionTranspiler.transpileIfExpression(
     // The `cond and a or b` ternary is only SOUND when `a` can never evaluate to nil/false —
     // otherwise `b` runs instead of (or in addition to, for multi-statement IIFE branches) `a`.
     // pocket2 #80: a forEach-tail if/else emitted as and/or ran BOTH board-seeding branches.
-    if (e.then.isAlwaysTruthyResult()) {
+    //
+    // ...and only when both branches ARE a single expression. A multi-statement block has no
+    // inline form in lua, and splicing one in emitted its tail as a bare statement with no
+    // `return` — invalid lua outright (pocket2 #192). The THEN branch was already excluded by
+    // isAlwaysTruthyResult, whose whitelist no block of several statements can satisfy; the
+    // ELSE branch reached the splice unchecked, which is the half that broke.
+    if (e.then.isAlwaysTruthyResult() &&
+        e.then.isSingleExpressionBranch() &&
+        e.`else`.isSingleExpressionBranch()
+    ) {
         val then = singleExpression(e.then, context)
         val els = singleExpression(e.`else`, context)
         // The CONDITION has to survive the splice too: lua binds `and` tighter than `or`, so a
@@ -248,6 +257,16 @@ private fun LuaExpressionTranspiler.ifExpressionBranchBody(
     val writer = getTranspilerWriter()
     return "${writer.indentOf(writer.currentIndent)}return ${asExpression(branch, context)}"
 }
+
+/**
+ * True when [this] branch IS one expression, and so can be spliced into the compact ternary.
+ *
+ * A block of several statements cannot be: lua has no comma operator, so the branch has to
+ * become a closure body with an explicit return — which is precisely what the general form
+ * does, and why an unsplicable branch must fall through to it rather than be inlined.
+ */
+private fun KtExpression?.isSingleExpressionBranch(): Boolean =
+    this !is KtBlockExpression || statements.size == 1
 
 /**
  * True when [this] branch's RESULT can never be nil/false at runtime — the compact and/or

@@ -3358,6 +3358,41 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 192 - a MULTI-STATEMENT if-expression branch keeps its implicit return`() {
+        // The compact `cond and a or b` ternary needs both branches to BE one expression. A
+        // truthy THEN branch used to license the splice on its own, so a multi-statement ELSE
+        // was inlined as a block whose tail is a bare statement with no `return` — not valid
+        // lua at all, which is why this was a build failure rather than the silent-nil class.
+        val lua =
+            transpileSource(
+                """
+                fun describe(x: String): String = x + "!"
+
+                fun label(x: String?): String {
+                    val s = if (x == null) "<none>" else {
+                        val t = describe(x)
+                        "${'$'}x: ${'$'}t"
+                    }
+                    return s
+                }
+                """,
+            )
+        // PARSED, not pattern-matched: the bug was a syntax error, so the only assertion that
+        // could actually have caught it is a lua front end.
+        org.luaj.vm2.lib.jse.JsePlatform.standardGlobals().load(lua, "issue-192.lua")
+        assertContains(lua, "local t = describe(x)", message = "#192: the leading statement survives:\n$lua")
+        assertContains(lua, "(function()", message = "#192: a multi-statement branch takes the closure:\n$lua")
+        // A single-expression pair still takes the compact form: the fix NARROWS the splice
+        // rather than abandoning it.
+        val ternary = transpileSource("""fun pick(b: Boolean): String = if (b) "yes" else "no"""")
+        assertContains(
+            ternary,
+            "and \"yes\" or \"no\"",
+            message = "#192: the ternary is kept where it is valid:\n$ternary",
+        )
+    }
+
+    @Test
     fun `issue 191 - a NON-LOCAL return inside a scope lambda is rejected, not silently localized`() {
         // Kotlin INLINES the scope functions, so a bare `return` there returns from the enclosing
         // FUNCTION. Every target lowers the lambda to a CLOSURE, where the same `return` leaves
