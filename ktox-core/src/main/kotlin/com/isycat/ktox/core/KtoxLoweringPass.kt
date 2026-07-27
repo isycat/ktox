@@ -859,7 +859,50 @@ class KtoxLoweringPass(
         if (source !in SCOPE_FUNCTIONS) return
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        rejectNonLocalReturn(call, source)
         call.putUserData(SCOPE_FUNCTION, source)
+    }
+
+    /**
+     * Rejects a NON-LOCAL `return` inside a scope-function lambda. Kotlin's scope functions are
+     * INLINE, so a bare `return` there returns from the ENCLOSING FUNCTION — but every target
+     * language lowers the lambda to a real closure, where the same `return` leaves only the
+     * closure. The enclosing function then carries on as though the branch never fired.
+     *
+     * Silent and wrong, which is the one outcome ktox does not ship: `weatherOf(move)?.let {
+     * if (!changes) return false }` compiled clean, emitted clean, and vetoed nothing. Labelled
+     * returns (`return@let`, `return@forEach`) ARE closure-local and stay supported.
+     *
+     * A rejection rather than a lowering, matching the jump-elvis constraint it rhymes with: the
+     * rewrite is mechanical and the author is the one who should choose it.
+     */
+    /** The first `return` with NO label anywhere under [root] — Kotlin's non-local return. */
+    private fun firstUnlabelledReturn(root: PsiElement): org.jetbrains.kotlin.psi.KtReturnExpression? {
+        if (root is org.jetbrains.kotlin.psi.KtReturnExpression && root.getLabelName() == null) return root
+        for (child in root.children) {
+            firstUnlabelledReturn(child)?.let { return it }
+        }
+        return null
+    }
+
+    private fun rejectNonLocalReturn(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        val lambda =
+            call.lambdaArguments
+                .firstOrNull()
+                ?.getLambdaExpression()
+                ?.bodyExpression ?: return
+        val offender = firstUnlabelledReturn(lambda) ?: return
+        throw KtoxUnsupportedException(
+            "A bare `return` inside a `$source { … }` lambda is a NON-LOCAL return (Kotlin inlines " +
+                "the lambda), but every target lowers the lambda to a CLOSURE, where it would " +
+                "return from the closure alone and the enclosing function would carry on. Bind the " +
+                "receiver first: `val v = x ?: return` / `if (v != null) { … return … }`, or use a " +
+                "labelled `return@$source` if a closure-local return is what you meant. At: " +
+                offender.text.take(120),
+        )
     }
 
     /**

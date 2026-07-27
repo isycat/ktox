@@ -3358,6 +3358,48 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 191 - a NON-LOCAL return inside a scope lambda is rejected, not silently localized`() {
+        // Kotlin INLINES the scope functions, so a bare `return` there returns from the enclosing
+        // FUNCTION. Every target lowers the lambda to a CLOSURE, where the same `return` leaves
+        // only the closure and the enclosing function carries on — silent and wrong.
+        // `weatherOf(move)?.let { if (!changes) return false }` compiled clean, emitted clean, and
+        // vetoed nothing.
+        val error =
+            assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    fun weatherOf(id: String): String? = if (id == "rain") "rain" else null
+
+                    fun usable(id: String): Boolean {
+                        weatherOf(id)?.let { w ->
+                            if (w == "rain") return false
+                        }
+                        return true
+                    }
+                    """,
+                )
+            }
+        assertContains(error.message ?: "", "NON-LOCAL return", message = "#191: names the construct")
+        // The LABELLED form is closure-local by Kotlin's own rules and stays supported.
+        val lua =
+            transpileSource(
+                """
+                fun weatherOf(id: String): String? = if (id == "rain") "rain" else null
+
+                fun describe(id: String): String {
+                    var out = "clear"
+                    weatherOf(id)?.let { w ->
+                        if (w == "") return@let
+                        out = w
+                    }
+                    return out
+                }
+                """,
+            )
+        assertContains(lua, "out = w", message = "#191: a labelled return keeps working:\n$lua")
+    }
+
+    @Test
     fun `issue 190 - a subclass records its BASE's interfaces too, not only its own`() {
         // The closure must span the SUPERCLASS chain, not just one level's own share.
         // `ktox_isinstance` can walk the class chain when it has one — but an ENGINE-created
