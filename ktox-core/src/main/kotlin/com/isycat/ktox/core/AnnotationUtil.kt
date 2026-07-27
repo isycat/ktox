@@ -783,14 +783,21 @@ private fun org.jetbrains.kotlin.psi.KtClassOrObject.originatesInSource(
 }
 
 /**
- * Every SOURCE interface [this] implements, transitively (an implemented interface's own interface
- * supertypes included), under their EMITTED names.
+ * Every SOURCE interface [this] implements, transitively — through implemented interfaces' own
+ * interface supertypes AND through the SUPERCLASS chain — under their EMITTED names.
  *
  * Class tables carry a single-base link, so an interface contributes nothing to an instance's
  * runtime chain and `x is SomeInterface` was unconditionally FALSE for every marker interface
  * (#175 — Mold Breaker / Neutralizing Gas were structurally dead). Emitting this list onto the
- * class table gives the runtime is-check something to consult. Superclass levels are deliberately
- * NOT folded in: the runtime walks the class chain and reads each level's own list.
+ * class table gives the runtime is-check something to consult.
+ *
+ * The list must be the FULL closure, not one level's own share. `ktox_isinstance` can walk the
+ * class chain when it has one — but on an ENGINE-created handle it does not: the class is
+ * reachable only through `__index` DISPATCH, which resolves `__ktox_interfaces` to the NEAREST
+ * table carrying that key and shadows every inherited list. So a subclass that added one
+ * interface of its own silently DROPPED its base's: `class Overcoat : FlagAbsorbPassive(),
+ * IgnoresWeatherChip` stopped absorbing powder the moment the second interface was added, and
+ * nothing anywhere said so (#190).
  */
 fun org.jetbrains.kotlin.psi.KtClassOrObject.implementedSourceInterfaceNames(
     resolveSourceSymbols: (String) -> List<KtNamedDeclaration>,
@@ -808,11 +815,15 @@ fun org.jetbrains.kotlin.psi.KtClassOrObject.implementedSourceInterfaceNames(
                     ?.trim()
                     ?.trimEnd('?') ?: continue
             if (!seen.add(simple)) continue
-            val iface =
-                resolveSourceSymbols(simple).filterIsInstance<KtClass>().firstOrNull()?.takeIf { it.isInterface() }
-                    ?: continue
-            names.add(iface.nativeName() ?: iface.name ?: continue)
-            visit(iface)
+            val resolved = resolveSourceSymbols(simple).filterIsInstance<KtClass>().firstOrNull() ?: continue
+            if (!resolved.isInterface()) {
+                // A source SUPERCLASS: contributes no name of its own (it is not an interface),
+                // but everything IT implements is implemented here too.
+                visit(resolved)
+                continue
+            }
+            names.add(resolved.nativeName() ?: resolved.name ?: continue)
+            visit(resolved)
         }
     }
 

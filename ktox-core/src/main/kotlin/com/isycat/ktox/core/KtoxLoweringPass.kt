@@ -1037,6 +1037,18 @@ class KtoxLoweringPass(
      * read (`self.shop:sendUpdate()`) while standalone reads converted — incoherent within
      * one file (pocket2 KTOX-ISSUES #48, lua face).
      */
+    /** Whether [ref] sits inside a TYPE REFERENCE (`fun BaseNPC.f()`, `val x: Foo`, `is Bar`)
+     * rather than in expression position. */
+    private fun isInTypePosition(ref: KtNameReferenceExpression): Boolean {
+        var cur: PsiElement? = ref.parent
+        while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+            if (cur is org.jetbrains.kotlin.psi.KtTypeReference) return true
+            if (cur is org.jetbrains.kotlin.psi.KtDeclaration || cur is KtBlockExpression) return false
+            cur = cur.parent
+        }
+        return false
+    }
+
     private fun rewriteBareAccessorRead(
         ref: KtNameReferenceExpression,
         owner: KtClassOrObject?,
@@ -1048,6 +1060,12 @@ class KtoxLoweringPass(
         if (parent is KtCallExpression && parent.calleeExpression === ref) return null
         if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return null
         if (parent is org.jetbrains.kotlin.psi.KtImportDirective) return null
+        // A TYPE POSITION is not a read at all. The name-based rules below cannot tell the
+        // difference — a CLASSPATH type is not a source KtClassOrObject, so the class guard
+        // misses it — and an extension's OWN receiver type reference sits inside that
+        // extension's body by PSI ancestry: `fun BaseNPC.addModifierSelf(…)` had its receiver
+        // rewritten to `this.BaseNPC`, which silently unrouted every call site of it.
+        if (isInTypePosition(ref)) return null
         // An ASSIGNMENT TARGET is a write, owned by the setter path
         // ([qualifyBareScopeMemberWrite] inside rewriteSetterAssignment).
         if (parent is KtBinaryExpression && parent.left === ref &&
@@ -1071,6 +1089,17 @@ class KtoxLoweringPass(
         // accessors (#104's read half).
         resolution.scopeFunctionReceiverFqnAt(ref, owner)?.let { receiverFqn ->
             if (resolution.receiverTypeDeclaresProperty(receiverFqn, name)) {
+                return ref.replace(factory.createExpression("this.$name"))
+            }
+        }
+        // Kotlin's implicit `this` inside an EXTENSION body reaching a property of the extension
+        // RECEIVER — its own member, or another extension on it. The CALL half of this binding has
+        // been qualified since #166; the READ half emitted a receiverless GLOBAL, `nil` in every VM
+        // and indistinguishable from a legitimate global (#153). Owner-independent on purpose: a
+        // TOP-LEVEL extension property has no enclosing class, which is why the owner-scoped rules
+        // below never saw the case at all.
+        extensionReceiverFqnAt(ref)?.let { extFqn ->
+            if (resolution.bareReadBindsExtensionReceiver(extFqn, name)) {
                 return ref.replace(factory.createExpression("this.$name"))
             }
         }
@@ -1448,12 +1477,12 @@ class KtoxLoweringPass(
      * win over the companion member.
      */
     /**
-     * The declared receiver-type FQN of the EXTENSION declaration enclosing [call], or null
-     * when the call is not inside an extension body. A nested plain named function or class
+     * The declared receiver-type FQN of the EXTENSION declaration enclosing [element], or null
+     * when it is not inside an extension body. A nested plain named function or class
      * boundary changes `this`, so the walk stops there.
      */
-    private fun extensionReceiverFqnAt(call: KtCallExpression): String? {
-        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = call
+    private fun extensionReceiverFqnAt(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): String? {
+        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
         while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
             if (cur is KtNamedFunction) {
                 val recv = cur.receiverTypeReference

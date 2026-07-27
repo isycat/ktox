@@ -804,6 +804,13 @@ class KtoxResolution(
                 // (#104: qualified bare member writes) only reach the heuristics.
                 scopeFunctionReceiverFqnAt(receiver, ownerClass)
             } ?: (receiver as? KtThisExpression)?.let {
+                // `this` inside an EXTENSION body is the EXTENSION RECEIVER, and a TOP-LEVEL
+                // extension has no owner class to fall back to — so a synthesized `this.<name>`
+                // there typed to nothing at all, and the free-face routing for a compiled-lib
+                // extension property never fired: `this.valid` emitted a plain field read of a
+                // key the engine handle does not have (#189).
+                enclosingExtensionReceiverFqn(receiver)
+            } ?: (receiver as? KtThisExpression)?.let {
                 ownerClass?.name
             } ?: (receiver as? KtNameReferenceExpression)?.let { ref ->
                 // A bare reference to a TOP-LEVEL property (possibly in ANOTHER file): its declared/
@@ -1719,6 +1726,92 @@ class KtoxResolution(
             }
         }
         return false
+    }
+
+    /**
+     * The declared receiver-type FQN of the EXTENSION declaration enclosing [element], or null
+     * when it is not inside one. A nested plain named function or a class boundary rebinds
+     * `this`, so the walk stops there.
+     */
+    private fun enclosingExtensionReceiverFqn(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): String? {
+        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
+        while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+            if (cur is KtNamedFunction) {
+                cur.receiverTypeReference?.let { recv ->
+                    return resolveFqn(recv.text.substringBefore('<').substringBefore('?').trim(), cur.containingKtFile)
+                }
+                if (cur.name != null) return null
+            }
+            if (cur is org.jetbrains.kotlin.psi.KtPropertyAccessor) {
+                val prop = cur.property
+                prop.receiverTypeReference?.let { recv ->
+                    return resolveFqn(recv.text.substringBefore('<').substringBefore('?').trim(), prop.containingKtFile)
+                }
+            }
+            if (cur is KtClassOrObject) return null
+            cur = cur.parent
+        }
+        return null
+    }
+
+    /**
+     * The PROPERTY sibling of [bareCallBindsExtensionReceiver]: whether a bare READ of [name]
+     * inside an extension body with receiver [receiverFqn] binds that receiver under Kotlin's
+     * implicit-this rule — a property of the receiver type (source or compiled), or a sibling
+     * EXTENSION property on it.
+     *
+     * Without this the read emits a receiverless GLOBAL, which is `nil` in every VM and
+     * indistinguishable from a legitimate global read: an extension property whose getter read
+     * another extension property off the same receiver silently became dead code (pocket2
+     * KTOX-ISSUES #153). The CALL half has been handled since #166.
+     */
+    fun bareReadBindsExtensionReceiver(
+        receiverFqn: String,
+        name: String,
+    ): Boolean {
+        // SOURCE member property, up the supertype chain (cycle-guarded).
+        val recvSimple = receiverFqn.trimEnd('?').substringAfterLast('.').substringBefore('<').trim()
+        var cls = resolveSymbols(recvSimple).filterIsInstance<KtClassOrObject>().firstOrNull()
+        val seen = mutableSetOf<String>()
+        while (cls != null) {
+            val declares =
+                cls.declarations
+                    .filterIsInstance<KtProperty>()
+                    .any { it.name == name && it.receiverTypeReference == null } ||
+                    cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == name } == true
+            if (declares) return true
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
+                }
+        }
+        // COMPILED member property: a getter method or a plain field on the receiver type.
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        val compiled =
+            runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull()
+        if (compiled != null &&
+            (
+                compiled.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
+                    compiled.fields.any { it.name == name }
+            )
+        ) {
+            return true
+        }
+        // Sibling SOURCE extension property on a matching receiver — the #153 shape itself.
+        if (resolveSymbols(name)
+                .filterIsInstance<KtProperty>()
+                .any { it.receiverTypeReference != null && receiverMatchesExtensionReceiver(receiverFqn, it) }
+        ) {
+            return true
+        }
+        // IMPORTED COMPILED extension property (ktox-dota-lib's `val BaseNPC?.valid`): its Kotlin
+        // source is not in this module's index, so only the compiled facade knows it — the same
+        // hole [bareCallBindsExtensionReceiver] closes for calls. Resolved through the SAME
+        // helper the explicit-receiver read uses, so the two forms cannot disagree about which
+        // declaration they found.
+        return resolveImportedExtensionPropertyGetterInfo(file, name, receiverFqn) != null
     }
 
     /**

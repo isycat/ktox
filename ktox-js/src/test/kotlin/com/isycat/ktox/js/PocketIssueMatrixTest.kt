@@ -543,4 +543,38 @@ class PocketIssueMatrixTest {
         assertContains(js, "host_run(cb)", false, "#187: same-package extern renames: " + js)
         assertFalse(js.contains("hostRun("), "#187: never the source name: " + js)
     }
+
+    @Test
+    fun `issue 189 - a bare implicit-this property READ inside an extension binds the receiver`() {
+        // The JS twin. The decision is core's — a bare implicit-this PROPERTY read inside an
+        // extension body was never qualified to the receiver (only the CALL half was, since
+        // #166), so it emitted a receiverless global: undefined here, nil in lua, and in both
+        // cases indistinguishable from a legitimate global read.
+        val js =
+            transpileSource(
+                """
+                class Bus(val ready: Boolean)
+
+                class Ent(val hp: Int)
+
+                val Ent.bus: Bus? get() = if (hp > 0) Bus(true) else null
+
+                val Ent.armed: Boolean
+                    get() {
+                        val b = bus ?: return false
+                        return b.ready
+                    }
+
+                fun explicit(e: Ent): Boolean = e.bus != null
+                """,
+            )
+        // Whatever shape the emitter gives an extension-property read, the BARE one must be the
+        // SAME shape as the explicit one with `this` in the receiver slot. That equivalence is
+        // the whole contract; the bug was that the bare form was a receiverless global instead.
+        val explicitForm = Regex("""return (\S+) != null;""").find(js)?.groupValues?.get(1)
+        assertTrue(explicitForm != null, "#189: the explicit-receiver read did not emit: " + js)
+        val bareForm = "this" + explicitForm!!.removePrefix("e")
+        assertContains(js, "const b = $bareForm;", false, "#189: the bare read binds the receiver: " + js)
+        assertFalse(js.contains("const b = bus"), "#189: never a receiverless global read: " + js)
+    }
 }

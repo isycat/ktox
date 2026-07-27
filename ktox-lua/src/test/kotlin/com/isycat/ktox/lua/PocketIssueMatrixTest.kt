@@ -7,6 +7,7 @@ import java.nio.file.Files
 import com.isycat.ktox.core.KtoxUnsupportedException
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -3357,6 +3358,38 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 190 - a subclass records its BASE's interfaces too, not only its own`() {
+        // The closure must span the SUPERCLASS chain, not just one level's own share.
+        // `ktox_isinstance` can walk the class chain when it has one — but an ENGINE-created
+        // handle reaches its class only through `__index` DISPATCH, which resolves
+        // `__ktox_interfaces` to the NEAREST table carrying the key and shadows every inherited
+        // list. So a subclass that added ONE interface of its own silently dropped its base's:
+        // pocket2's `class Overcoat : FlagAbsorbPassive(), IgnoresWeatherChip` stopped absorbing
+        // powder the moment the second interface was added, and nothing said so.
+        val lua =
+            transpileSource(
+                """
+                interface Absorbs
+
+                interface Marks
+
+                interface Chips
+
+                abstract class Absorber : Absorbs, Marks
+
+                class Coat :
+                    Absorber(),
+                    Chips
+                """,
+            )
+        assertContains(
+            lua,
+            "Coat.__ktox_interfaces = {\"Absorbs\", \"Marks\", \"Chips\"}",
+            message = "#190: the closure spans the superclass chain:\n$lua",
+        )
+    }
+
+    @Test
     fun `issue 176 - as-safe to a source interface emits a real membership guard`() {
         // pocket2 PassiveModifier.accepts: `event as? UnitInteractionEvent ?: return true` reads
         // as a type guard but emitted a bare assignment, so EVERY event took the interaction
@@ -3760,5 +3793,116 @@ class PocketIssueMatrixTest {
             )
         assertContains(lua, "host_run(cb)", message = "#187: same-package extern renames:\n$lua")
         assertFalse(lua.contains("hostRun("), "#187: never the source name:\n$lua")
+    }
+
+    @Test
+    fun `issue 189 - a bare implicit-this property READ inside an extension binds the receiver`() {
+        // The READ half of #166, and the same failure mode as #185 one scope out: pocket2's
+        // `val BaseNPC.activeWeather get() { val e = battleEvents ?: return null; ... }`, where
+        // `battleEvents` is another extension on the same receiver, emitted a BARE global — nil
+        // in every VM, indistinguishable from a legitimate global read, and the whole weather
+        // system silently found no weather. A TOP-LEVEL extension property has no enclosing
+        // class, which is why the owner-scoped rules never saw the case.
+        val lua =
+            transpileSource(
+                """
+                @NativeName("CBaseEntity")
+                interface Ent {
+                    @NativeName("GetHealth")
+                    fun health(): Int
+                }
+
+                class Bus(val ready: Boolean)
+
+                val Ent.bus: Bus? get() = if (health() > 0) Bus(true) else null
+
+                val Ent.armed: Boolean
+                    get() {
+                        val b = bus ?: return false
+                        return b.ready
+                    }
+
+                val Ent.hp: Int get() = health()
+
+                // A MEMBER property of the receiver type, read bare from a sibling extension.
+                class Holder(val slot: Int)
+
+                val Holder.doubledSlot: Int get() = slot * 2
+                """,
+            )
+        assertContains(lua, "CBaseEntity_bus(self)", message = "#189: the bare read binds the receiver:\n$lua")
+        assertFalse(
+            lua.contains("local b = bus"),
+            "#189: never a receiverless global read:\n$lua",
+        )
+        assertContains(lua, "self.slot", message = "#189: a receiver MEMBER read qualifies too:\n$lua")
+    }
+
+    @Test
+    fun `issue 189 - this inside a TOP-LEVEL extension types as the extension receiver`() {
+        // The half the first fix missed, and the reason it must live in RECEIVER TYPING rather
+        // than in the rewrite: qualifying the bare read to `this.<name>` is only half the job —
+        // the receiver still has to be TYPED for the rename and free-face machinery to fire, and
+        // a top-level extension has no owner class to fall back to. `this.valid` (ktox-dota-lib's
+        // extension) rendered `self.valid`: a plain field read of a key the engine handle does
+        // not have. A RENAMED member is the observable proxy for the same typing.
+        val lua =
+            transpileSource(
+                """
+                @NativeName("CBaseEntity")
+                interface Ent {
+                    @get:NativeName("GetName")
+                    val label: String
+                }
+
+                val Ent.tag: String
+                    get() {
+                        val n = label
+                        return n + "!"
+                    }
+
+                val Ent.tagExplicit: String
+                    get() {
+                        val n = this.label
+                        return n + "!"
+                    }
+                """,
+            )
+        assertEquals(
+            2,
+            Regex("""local n = self:GetName\(\)""").findAll(lua).count(),
+            "#189: bare and explicit `this.` must BOTH type the receiver and rename:\n$lua",
+        )
+        assertFalse(lua.contains("self.label"), "#189: never an unrenamed field read:\n$lua")
+    }
+
+    @Test
+    fun `issue 189 - a top-level val of the same name keeps its own bare binding`() {
+        // The other side of the gate: a bare name that is NOT a property of the extension
+        // receiver is an ordinary top-level read and must stay one — hijacking it would have
+        // broken `if (!isServer) return null` in every extension property in pocket2.
+        val lua =
+            transpileSource(
+                """
+                @NativeName("CBaseEntity")
+                interface Ent {
+                    @NativeName("GetHealth")
+                    fun health(): Int
+                }
+
+                @get:NativeName("IsServer")
+                val isServer: Boolean
+                    external get
+
+                val Ent.serverHp: Int
+                    get() {
+                        if (!isServer) return 0
+                        return health()
+                    }
+                """,
+            )
+        assertContains(lua, "IsServer()", message = "#189: the top-level extern keeps its free form:\n$lua")
+        assertFalse(lua.contains("self.isServer"), "#189: no hijack into member form:\n$lua")
+        assertFalse(lua.contains("CBaseEntity_isServer"), "#189: no hijack into an extension face:\n$lua")
     }
 }
