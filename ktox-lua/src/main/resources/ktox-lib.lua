@@ -424,6 +424,21 @@ function ktox_isinstance(obj, cls)
         if nxt == c then break end
         c = nxt
     end
+    -- LAST RESORT: an instance the HOST created, whose class is reachable only through the
+    -- host's own dispatch. A Dota lua modifier is the case that matters — the engine hands
+    -- back a handle whose metatable does not expose the lua class as a plain table, so the
+    -- rawget walk above sees nothing, and every is-check against it was silently false.
+    -- METHOD CALLS on those handles work, which proves an indexed read reaches the class; so
+    -- ask the object the ordinary way rather than picking its metatable apart. A plain table
+    -- answers nil here and is unaffected.
+    local ok, viaIndex = pcall(function() return obj.__ktox_interfaces end)
+    if ok and type(viaIndex) == "table" and wantInterface ~= nil then
+        for i = 1, #viaIndex do
+            if viaIndex[i] == wantInterface then return true end
+        end
+    end
+    local okName, viaName = pcall(function() return obj.__ktox_class_name end)
+    if okName and viaName ~= nil and viaName == rawget(cls, "__ktox_class_name") then return true end
     return false
 end
 
