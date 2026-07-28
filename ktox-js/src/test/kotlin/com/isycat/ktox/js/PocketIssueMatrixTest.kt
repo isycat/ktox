@@ -4,8 +4,10 @@ import org.junit.After
 import org.junit.Before
 import java.io.File
 import java.nio.file.Files
+import com.isycat.ktox.core.KtoxUnsupportedException
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -601,5 +603,79 @@ class PocketIssueMatrixTest {
         assertContains(js, "describe(x)", false, "#192: the leading statement survives: " + js)
         assertContains(js, "return", false, "#192: the branch returns its tail: " + js)
         assertFalse(js.contains("const s = (x == null ? \"<none>\" : {"), "#192: no object-literal splice: " + js)
+    }
+
+    @Test
+    fun `issue 195 - an enum companion constant is assigned after the object, never as a static`() {
+        // `static X = …` is class-body syntax; inside the object literal an enum emits it was a
+        // SyntaxError that took the whole shared bundle down. And the initializer reads the enum,
+        // so it cannot live inside the literal either — that is the const's temporal dead zone.
+        val js =
+            transpileSource(
+                """
+                enum class Prestige(val wire: String) {
+                    DIAMOND("diamond"),
+                    STAR("star"),
+                    CROWN("crown"),
+                    ;
+                    companion object {
+                        val MAX: Int = values().size
+                    }
+                }
+                """,
+            )
+        assertFalse(js.contains("static MAX"), "#195: never a class-body static in an object literal: " + js)
+        assertContains(js, "Prestige.MAX = ", false, "#195: the constant must be assigned: " + js)
+        assertTrue(
+            js.indexOf("};") < js.indexOf("Prestige.MAX = "),
+            "#195: assigned AFTER the object binds, out of the const's dead zone: " + js,
+        )
+        assertTrue(
+            js.indexOf("Prestige.MAX = ") < js.indexOf("Object.freeze(Prestige)"),
+            "#195: statics land before the freeze, or the assignment is a silent no-op: " + js,
+        )
+    }
+
+    @Test
+    fun `issue 198 - minOfOrNull lowers instead of emitting a nonexistent Array method`() {
+        // It was in core's collection-function list with no JS branch, so it fell through to a
+        // plain method call: clean JS, and a TypeError the first time the shop drew a card.
+        val js =
+            transpileSource(
+                """
+                class Unit(val prestige: Int)
+
+                fun lowest(units: List<Unit>): Int = units.minOfOrNull { it.prestige } ?: 0
+                """,
+            )
+        assertFalse(js.contains(".minOfOrNull("), "#198: never a bare Array method: " + js)
+        assertContains(js, "Math.min", false, "#198: lowered to a real min over the mapped values: " + js)
+    }
+
+    @Test
+    fun `issue 198 - a collection function neither Array nor KtoxSequence carries is REJECTED`() {
+        // The guard that makes #198 unrepeatable. `runningFoldIndexed` is in core's list, has no
+        // JS branch, and is on neither prototype — exactly the shape that shipped.
+        assertFailsWith<KtoxUnsupportedException> {
+            transpileSource(
+                """
+                fun sums(xs: List<Int>): List<Int> = xs.runningFoldIndexed(0) { i, acc, x -> acc + x + i }
+                """,
+            )
+        }
+    }
+
+    @Test
+    fun `issue 198 - a function KtoxSequence DOES carry still falls through`() {
+        // The other half of the gate: most collection names deliberately reach plainDotCall,
+        // because KtoxSequence names its operations after Array's. Rejecting those would break
+        // every sequence chain in the addon.
+        val js =
+            transpileSource(
+                """
+                fun firstTwo(xs: List<Int>): List<Int> = xs.asSequence().take(2).toList()
+                """,
+            )
+        assertContains(js, "take(2)", false, "#198: a sequence op keeps its method call: " + js)
     }
 }

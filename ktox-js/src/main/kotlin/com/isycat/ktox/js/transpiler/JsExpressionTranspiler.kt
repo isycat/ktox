@@ -79,6 +79,36 @@ import org.jetbrains.kotlin.psi.KtWhenExpression
 import org.jetbrains.kotlin.psi.KtWhileExpression
 
 /**
+ * Every method a collection call can land on WITHOUT a lowering: `Array.prototype`'s own, plus
+ * `KtoxSequence`'s, which names its operations after Array's on purpose so one emitted method call
+ * serves a list and a lazy sequence alike.
+ *
+ * Read from the shipped runtime rather than re-listed here, so adding an operation to
+ * `ktox_sequence.js` is all it takes for calls to it to be accepted — and so a name that is in
+ * NEITHER can be rejected at transpile time instead of throwing in a VM (#198).
+ */
+private val runtimeCollectionMethods: Set<String> by lazy {
+    val arrayPrototype =
+        setOf(
+            "at", "concat", "copyWithin", "entries", "every", "fill", "filter", "find", "findIndex",
+            "findLast", "findLastIndex", "flat", "flatMap", "forEach", "includes", "indexOf", "join",
+            "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift",
+            "slice", "some", "sort", "splice", "toString", "unshift", "values",
+        )
+    val sequence =
+        JsExpressionTranspiler::class.java
+            .getResourceAsStream("/ktox_sequence.js")
+            ?.bufferedReader()
+            ?.use { reader -> Regex("""^\s+([A-Za-z]\w*)\s*\(""", RegexOption.MULTILINE)
+                .findAll(reader.readText())
+                .map { it.groupValues[1] }
+                .toSet()
+            }
+            ?: error("ktox_sequence.js is missing from the transpiler's resources")
+    arrayPrototype + sequence
+}
+
+/**
  * Kotlin stdlib exception/throwable type names that map to the JS built-in `Error`.
  */
 private val KOTLIN_EXCEPTION_TYPES =
@@ -1783,6 +1813,31 @@ class JsExpressionTranspiler(
                     "($listReceiver, ${funcExpr("it")})"
             }
 
+            // The ...Of... family answers with the SELECTED VALUE where ...By... answers with the
+            // element. Both existed in core's function list and only the ...By... pair was lowered,
+            // so `minOfOrNull` reached the VM as a nonexistent Array method (#198).
+            "minOfOrNull" -> {
+                "((__arr, __sel) => __arr.length === 0 ? null : Math.min(...__arr.map(__sel)))" +
+                    "($listReceiver, ${funcExpr("it")})"
+            }
+
+            "maxOfOrNull" -> {
+                "((__arr, __sel) => __arr.length === 0 ? null : Math.max(...__arr.map(__sel)))" +
+                    "($listReceiver, ${funcExpr("it")})"
+            }
+
+            // Kotlin THROWS on empty for the non-null forms. Matching that is what stops an empty
+            // collection quietly becoming Infinity and travelling somewhere else to fail.
+            "minOf" -> {
+                "((__arr, __sel) => { if (__arr.length === 0) throw new Error(\"minOf on an empty collection\"); " +
+                    "return Math.min(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
+            }
+
+            "maxOf" -> {
+                "((__arr, __sel) => { if (__arr.length === 0) throw new Error(\"maxOf on an empty collection\"); " +
+                    "return Math.max(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
+            }
+
             "sortedByDescending" -> {
                 val key = funcExpr("it")
                 "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
@@ -2032,7 +2087,21 @@ class JsExpressionTranspiler(
                 "${fileTranspiler.printFunctionName}($args)"
             }
 
-            else -> plainDotCall()
+            else -> {
+                // Most Kotlin collection functions DELIBERATELY fall through: KtoxSequence's
+                // prototype names them exactly as Array does, so one method call serves both. A
+                // name neither of them carries has nowhere to land — it emits clean JS that is a
+                // TypeError the first time it runs, and checkJsOutput only parses (#198).
+                if (funcName in KotlinMetadata.ITERABLE_FUNCTIONS && funcName !in runtimeCollectionMethods) {
+                    throw KtoxUnsupportedException(
+                        "Kotlin collection function '$funcName' has no JS lowering, and neither Array nor " +
+                            "KtoxSequence carries that method (${call.containingKtFile.name} line " +
+                            "${call.kotlinLine()}) — emitting it would parse fine and throw at first use. Add a " +
+                            "branch to JsExpressionTranspiler.",
+                    )
+                }
+                plainDotCall()
+            }
         }
     }
 

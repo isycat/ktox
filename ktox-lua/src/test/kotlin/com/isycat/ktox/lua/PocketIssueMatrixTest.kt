@@ -3982,4 +3982,123 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains("self.isServer"), "#189: no hijack into member form:\n$lua")
         assertFalse(lua.contains("CBaseEntity_isServer"), "#189: no hijack into an extension face:\n$lua")
     }
+
+    @Test
+    fun `issue 195 - an enum companion constant is DEFINED on the enum table`() {
+        // The companion walk matched functions only, so `Prestige.MAX` was a nil read at every
+        // call site — and nil arithmetic dies a long way from the enum that caused it.
+        val lua =
+            transpileSource(
+                """
+                enum class Prestige(val wire: String) {
+                    DIAMOND("diamond"),
+                    STAR("star"),
+                    CROWN("crown"),
+                    ;
+                    companion object {
+                        val MAX: Int = values().size
+                    }
+                }
+                """,
+            )
+        assertContains(lua, "Prestige.MAX = ", message = "#195: the constant must be assigned: $lua")
+        // After values(), which its initializer calls.
+        assertTrue(
+            lua.indexOf("function Prestige.values()") < lua.indexOf("Prestige.MAX = "),
+            "#195: a static that reads values() must be assigned after it: $lua",
+        )
+    }
+
+    @Test
+    fun `issue 195 - an enum property that cannot be lowered is REJECTED, not dropped`() {
+        // An entry is a bare wire string at runtime, so a body property's getter has no
+        // per-entry receiver to run against. Dropping it silently is what shipped.
+        assertFailsWith<KtoxUnsupportedException> {
+            transpileSource(
+                """
+                enum class Prestige(val wire: String) {
+                    DIAMOND("diamond"),
+                    ;
+                    val tier: Int get() = ordinal + 1
+                }
+                """,
+            )
+        }
+        assertFailsWith<KtoxUnsupportedException> {
+            transpileSource(
+                """
+                enum class Prestige(val wire: String) {
+                    DIAMOND("diamond"),
+                    ;
+                    companion object {
+                        val MAX: Int get() = values().size
+                    }
+                }
+                """,
+            )
+        }
+    }
+
+    @Test
+    fun `issue 197 - a bare read of a CLASSPATH-INHERITED member binds the extension receiver`() {
+        // `PocketUnit : BaseNPCCreature(jar)`: the source-supertype walk sees no `level`, and the
+        // class lookup only ever looked at the receiver ITSELF, so nothing could see GetLevel. The
+        // bare name emitted as a nil GLOBAL — valid lua that compared a number with nil at runtime.
+        val lua =
+            transpileSource(
+                """
+                @NativeName("CDOTA_BaseNPC")
+                interface Ent {
+                    @get:NativeName("GetLevel")
+                    val level: Int
+                }
+
+                @NativeName("PocketUnit")
+                interface Unit : Ent
+
+                const val CAP = 50
+
+                val Unit.atCap: Boolean
+                    get() = level >= CAP
+                """,
+            )
+        assertContains(lua, "self:GetLevel()", message = "#197: the inherited accessor must bind self: " + lua)
+        assertFalse(
+            Regex("""return level >=""").containsMatchIn(lua),
+            "#197: never a bare global read of the receiver's member: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 199 - a local initialised by an if-EXPRESSION keeps its integer division`() {
+        // producesInteger walks PSI shape and had no branching case, so the local's type was
+        // unknown and Int/Int stayed a float divide — (3-1)/3 came out 0.666 instead of 0.
+        val lua =
+            transpileSource(
+                """
+                fun combinable(quantity: Int, built: Boolean): Int {
+                    val spendable = if (built) quantity else quantity - 1
+                    return spendable / 3
+                }
+                """,
+            )
+        assertContains(lua, "ktox_idiv(spendable, 3)", message = "#199: integer division survives the branch: " + lua)
+        assertFalse(lua.contains("return spendable / 3"), "#199: never a float divide of two ints: " + lua)
+    }
+
+    @Test
+    fun `issue 199 - a FLOAT branch still divides as a float`() {
+        // The conservative half: one non-integer branch and the whole thing stays a plain divide,
+        // so a float is never truncated by this.
+        val lua =
+            transpileSource(
+                """
+                fun ratio(quantity: Int, built: Boolean): Float {
+                    val spendable = if (built) quantity.toFloat() else 1.5f
+                    return spendable / 3
+                }
+                """,
+            )
+        assertFalse(lua.contains("ktox_idiv"), "#199: a float branch must not truncate: " + lua)
+    }
 }

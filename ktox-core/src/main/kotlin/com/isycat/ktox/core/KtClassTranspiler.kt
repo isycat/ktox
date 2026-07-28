@@ -45,7 +45,10 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             }
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
-            element.isEnum() -> transpileEnumClassDeclaration(element, name, context)
+            element.isEnum() -> {
+                element.checkEnumMembersLowerable()
+                transpileEnumClassDeclaration(element, name, context)
+            }
             else -> transpileClassDeclaration(element, name, context)
         }
     }
@@ -183,4 +186,68 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
         val paramName = param.name ?: "_"
         return !resolvePropertyAccess(param, paramName, null, isSetter = true, null).isFunctionCall
     }
+}
+
+/**
+ * An enum's companion `val`/`var` declarations, in declaration order — its STATICS.
+ *
+ * Core classification, because every target renders the same set: a constant hung on the enum's
+ * own table/object beside `values()`. Language modules must emit these AFTER `values()`, since a
+ * static's initializer routinely reads it (`val MAX = values().size`).
+ *
+ * The enum emitters used to walk the companion for [KtNamedFunction] only, so a companion
+ * PROPERTY vanished without a word — nil in Lua, and an illegal `static X = …` inside JS's
+ * frozen object literal (KTOX-ISSUES #195).
+ */
+/**
+ * Whether this object declaration is an ENUM's companion — the one companion whose properties
+ * are NOT the emitting class's to render, because the enum emitter places them itself (an enum
+ * is an object/table, not a class body, so a class-style static declaration is a syntax error
+ * there).
+ */
+fun KtObjectDeclaration.isEnumCompanion(): Boolean =
+    isCompanion() && (parent?.parent as? KtClass)?.isEnum() == true
+
+fun KtClass.enumCompanionProperties(): List<KtProperty> =
+    body
+        ?.declarations
+        ?.filterIsInstance<KtObjectDeclaration>()
+        ?.firstOrNull { it.isCompanion() }
+        ?.declarations
+        ?.filterIsInstance<KtProperty>()
+        ?: emptyList()
+
+/**
+ * Rejects the enum members no target can lower, BEFORE any of them is silently dropped.
+ *
+ * An entry is a bare wire value at runtime (a Lua string, a JS string), not an object, so there
+ * is nothing to hang a per-entry accessor on: declared constructor `val`s work only because they
+ * are lowered to value-keyed sidecar tables built at declaration time. A property declared in the
+ * enum BODY — `val tier: Int get() = ordinal + 1` — has a getter that must run per entry, and a
+ * companion property with no initializer is the same problem one level up.
+ *
+ * Loud, because the alternative is what shipped: the member disappears and every read of it is a
+ * nil that looks exactly like a legitimate one.
+ */
+fun KtClass.checkEnumMembersLowerable() {
+    body
+        ?.declarations
+        ?.filterIsInstance<KtProperty>()
+        ?.firstOrNull()
+        ?.let { prop ->
+            throw KtoxUnsupportedException(
+                "enum '${name}' declares property '${prop.name}' in its BODY (${containingKtFile.name}) — enum " +
+                    "entries are bare wire values at runtime, so only CONSTRUCTOR properties can be lowered " +
+                    "(they become value-keyed sidecars). Move it to a companion constant or a function.",
+            )
+        }
+    enumCompanionProperties()
+        .firstOrNull { it.initializer == null }
+        ?.let { prop ->
+            throw KtoxUnsupportedException(
+                "enum '${name}' companion property '${prop.name}' (${containingKtFile.name}) has no initializer " +
+                    "— an accessor-backed static has nowhere to live on an enum table. Give it an initializer " +
+                    "or make it a companion function.",
+            )
+        }
 }

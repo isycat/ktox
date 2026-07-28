@@ -1587,7 +1587,8 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // No operator overloads → default scalar behaviour
+        // No operator overloads → default scalar behaviour. `x` is an Int local (literal
+        // initializer), so `/=` is Kotlin's TRUNCATING division — Lua's `/` would leave 2.5.
         assertContains(
             lua,
             """
@@ -1596,7 +1597,7 @@ class TranspilerInfixAndExtensionTest {
                 x = ktox_plusAssign(x, 1)
                 x = ktox_minusAssign(x, 2)
                 x = x * 3
-                x = x / 4
+                x = ktox_idiv(x, 4)
                 x = x % 5
             end
             """.trimIndent(),

@@ -418,6 +418,43 @@ fun KtExpression.resolveLocalVariableType(varName: String): String? =
     }
 
 /**
+ * The function-local `val`/`var` DECLARATION that [varName] reads at this position, or null when the
+ * name binds to something else (a parameter, a loop variable, a member, an unresolvable outer symbol).
+ *
+ * [resolveLocalVariableType] answers "what TYPE is it", which is null for an untyped local whose
+ * initializer no inference rule covers; a caller that wants to inspect the initializer ITSELF (e.g.
+ * integer-ness of `val n = if (c) a else b`) needs the declaration node instead. Scope rules match
+ * [resolveLocalVariableTypeInner]'s block scan: only statements ABOVE the reader, and never the
+ * property whose own initializer we are inside (there the name reads the OUTER binding).
+ */
+fun KtExpression.resolveLocalPropertyDeclaration(varName: String): KtProperty? {
+    var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = this
+    while (current != null) {
+        when (current) {
+            is KtBlockExpression ->
+                for (stmt in current.statements) {
+                    if (stmt.textOffset >= textOffset) break
+                    val prop = stmt as? KtProperty ?: continue
+                    if (prop.name != varName || prop.textRange.contains(textOffset)) continue
+                    return prop
+                }
+            // A parameter of the same name SHADOWS any outer local — the name is not a property
+            // here, so stop rather than walking past it into a declaration that is not what runs.
+            is KtFunctionLiteral ->
+                if (current.valueParameters.any { it.name == varName } ||
+                    (varName == "it" && current.valueParameters.isEmpty())
+                ) {
+                    return null
+                }
+            is KtNamedFunction -> if (current.valueParameters.any { it.name == varName }) return null
+            is KtForExpression -> if (current.loopParameter?.name == varName) return null
+        }
+        current = current.parent
+    }
+    return null
+}
+
+/**
  * The RECEIVER-BINDING scope-function call (`x.apply { }` / `x.run { }` / `with(x) { }`)
  * whose lambda REBINDS the implicit `this` at this element, as (scope name, call) — or
  * null when `this` is the member/extension receiver (named-function boundary) or only

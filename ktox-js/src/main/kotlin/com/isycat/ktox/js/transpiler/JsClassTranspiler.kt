@@ -5,6 +5,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -239,7 +240,11 @@ object JsClassTranspiler : KtClassTranspiler {
 
         val entries = enum.body?.enumEntries ?: emptyList()
 
-        writer.line("const $name = Object.freeze({")
+        // Built, THEN frozen — not `Object.freeze({…})` as one expression. A companion constant
+        // routinely reads the enum it belongs to (`val MAX = values().size`), and inside the
+        // literal that read is in `name`'s temporal dead zone; after the const binds it is an
+        // ordinary read, and the freeze still lands before anything else can see the object.
+        writer.line("const $name = {")
         for (entry in entries) {
             val entryName = entry.name ?: continue
             // Entry value parity with the lua target: the FIRST constructor argument (a
@@ -273,8 +278,10 @@ object JsClassTranspiler : KtClassTranspiler {
         if (entryNames.isNotEmpty()) {
             writer.line("    values: function() { return [${entryNames.joinToString(", ") { "$name.$it" }}]; },")
         }
-        // Companion members join the literal (the object is FROZEN — no late statics):
-        // JsFunctionTranspiler emits enum-companion functions object-literal style (#131).
+        // Companion FUNCTIONS join the literal: JsFunctionTranspiler emits enum-companion
+        // functions object-literal style (#131). Companion CONSTANTS deliberately do not —
+        // JsPropertyTranspiler skips them here and they are assigned below, where they can read
+        // the enum (#195).
         val companion =
             enum.body
                 ?.declarations
@@ -285,7 +292,12 @@ object JsClassTranspiler : KtClassTranspiler {
             context.transpileDefault(companion)
             writer.dedent()
         }
-        writer.line("});")
+        writer.line("};")
+        enum.enumCompanionProperties().forEach { prop ->
+            val pName = prop.declaredNativeName() ?: prop.name ?: return@forEach
+            writer.line("$name.$pName = ${context.expression(prop.initializer!!)};")
+        }
+        writer.line("Object.freeze($name);")
         writer.line()
     }
 

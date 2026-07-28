@@ -1789,15 +1789,23 @@ class KtoxResolution(
         }
         // COMPILED member property: a getter method or a plain field on the receiver type.
         val cap = name.replaceFirstChar { it.uppercaseChar() }
-        val compiled =
-            runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull()
-        if (compiled != null &&
-            (
-                compiled.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
-                    compiled.fields.any { it.name == name }
-            )
-        ) {
+
+        fun declares(type: Class<*>?): Boolean =
+            type != null &&
+                (
+                    type.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
+                        type.fields.any { it.name == name }
+                )
+        if (declares(runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull())) {
             return true
+        }
+        // A SOURCE receiver INHERITING the member from a compiled supertype (`PocketUnit :
+        // BaseNPCCreature(jar)`): the walk above sees only source supertypes and the class lookup
+        // only the receiver itself, so nothing here could ever see `GetLevel` — and a bare `level`
+        // inside `val PocketUnit.atLevelCap get() = level >= …` emitted a nil GLOBAL (#197). Same
+        // hop [receiverMatchesExtensionReceiver] already makes for the explicit-receiver form.
+        classpathSupertypeRoot(receiverFqn)?.let { rootFqn ->
+            if (declares(runCatching { forNameOrPropertyType(rootFqn) }.getOrNull())) return true
         }
         // Sibling SOURCE extension property on a matching receiver — the #153 shape itself.
         if (resolveSymbols(name)

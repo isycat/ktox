@@ -6,6 +6,7 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -691,6 +692,14 @@ object LuaClassTranspiler : KtClassTranspiler {
             enum.body?.enumEntries?.mapNotNull { entry -> entry.name?.let { "$name.$it" } } ?: emptyList()
         if (entryRefs.isNotEmpty()) {
             writer.line("function $name.values() return { ${entryRefs.joinToString(", ")} } end")
+        }
+
+        // Companion CONSTANTS, after `values()` because a static's initializer routinely reads
+        // it (`val MAX = values().size`). Core decides which declarations these are and has
+        // already rejected the ones no target can lower (#195).
+        enum.enumCompanionProperties().forEach { prop ->
+            val pName = prop.declaredNativeName() ?: prop.name ?: return@forEach
+            writer.line("$name.$pName = ${context.expression(prop.initializer!!)}")
         }
         writer.line()
 

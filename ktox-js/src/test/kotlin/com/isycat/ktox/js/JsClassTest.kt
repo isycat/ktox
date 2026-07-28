@@ -145,7 +145,7 @@ class JsClassTest {
         assertContains(
             js,
             """
-            const Color = Object.freeze({
+            const Color = {
                 RED: "RED",
                 GREEN: "GREEN",
                 BLUE: "BLUE",
@@ -153,7 +153,8 @@ class JsClassTest {
                 first() {
                     return Color.RED;
                 },
-            });
+            };
+            Object.freeze(Color);
             """.trimIndent(),
         )
     }

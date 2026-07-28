@@ -549,13 +549,30 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtNameReferenceExpression -> {
                 val name = e.getReferencedName()
                 isIntegerTypeName(e.resolveLocalVariableType(name)) ||
-                    (resolveSourceSymbol(name) as? KtProperty)?.let { integerProperty(it) } == true
+                    // A FUNCTION-LOCAL `val` resolves only through the block scan: resolveSourceSymbol
+                    // sees file/class declarations, so without this hop an untyped local's initializer
+                    // was never inspected at all (pocket2 KTOX-ISSUES #199).
+                    (e.resolveLocalPropertyDeclaration(name) ?: resolveSourceSymbol(name) as? KtProperty)
+                        ?.let { integerProperty(it) } == true
             }
             // Qualified property/const (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) or a call result.
             // A `.toInt()`/`.toLong()`/… conversion is integral whatever the receiver's type resolves to.
             is KtDotQualifiedExpression ->
                 isIntegerConversionCall(e.selectorExpression) || isIntegerTypeName(getReceiverFqn(e))
             is KtCallExpression -> isIntegerConversionCall(e) || isIntegerTypeName(getReceiverFqn(e))
+            // A branching expression is integral when EVERY branch is. Without these, `val n = if
+            // (x) a else b` was type-unknown, so `n / 2` stayed a float divide and silently kept
+            // the remainder — an integer expression yielding 0.666 (pocket2 KTOX-ISSUES #199).
+            // An `if` with no `else` is not a value expression; unknown branches stay false, so
+            // the conservative plain `/` is still what an unresolvable case gets.
+            is KtIfExpression -> {
+                val elseBranch = e.`else`
+                elseBranch != null && producesInteger(e.then) && producesInteger(elseBranch)
+            }
+            is KtWhenExpression ->
+                e.entries.isNotEmpty() && e.entries.all { producesInteger(it.expression) }
+            // A branch body is a block; its value is its last statement.
+            is KtBlockExpression -> producesInteger(e.statements.lastOrNull())
             else -> false
         }
 

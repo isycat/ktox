@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isEnumCompanion
 import com.isycat.ktox.core.isExternalBinding
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
@@ -57,6 +58,10 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                 return
             }
             if (isInCompanion && element.initializer != null) {
+                // An ENUM's companion constants belong to the enum emitter: it renders an object
+                // literal, not a class body, so `static X = …` there is a syntax error and the
+                // constant has to be assigned after the object binds (#195).
+                if (objectParent?.isEnumCompanion() == true) return
                 val name = element.declaredNativeName() ?: element.name ?: return
                 writer.line("static $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
