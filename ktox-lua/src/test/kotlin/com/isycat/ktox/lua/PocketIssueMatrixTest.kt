@@ -4213,4 +4213,28 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains("part:isEmpty()"), "#200: never a method call on a lua string: " + lua)
     }
 
+
+    @Test
+    fun `issue 203 - removing a key through a null-safe chain still removes BY KEY`() {
+        // `m.remove(key)` on a positively-typed Map lowers to ktox_removeKey. Through a
+        // null-safe chain the receiver is the CALL, and its type was not being read: the
+        // emitted ktox_remove scans the array part for an equal VALUE and silently no-ops,
+        // so a side condition set on the field could never be taken back off it.
+        val lua =
+            transpileSource(
+                """
+                class Field {
+                    private val mine = mutableMapOf<String, Int>()
+
+                    private fun sideOf(name: String): MutableMap<String, Int>? =
+                        if (name == "mine") mine else null
+
+                    fun clear(name: String, key: String) {
+                        sideOf(name)?.remove(key)
+                    }
+                }
+                """,
+            )
+        assertContains(lua, "ktox_removeKey(", message = "#203: a map key removal must be keyed: " + lua)
+    }
 }

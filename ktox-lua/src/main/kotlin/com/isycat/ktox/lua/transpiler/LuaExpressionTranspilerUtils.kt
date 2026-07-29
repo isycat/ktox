@@ -374,7 +374,15 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         (step.parent as? KtQualifiedExpression)?.let { extensionSelectorName(it, step) }
                     val args = transpileArgs(step, context)
                     if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
-                        val effectiveName = entryRouted ?: name
+                        // Set/Map-aware naming, on exactly `routeToHelper`'s terms and through the
+                        // same renderer the direct and flat-safe paths use: the FIRST step's
+                        // receiver is the chain root, whose type resolves, so `remove` on a Map is
+                        // still the KEYED helper here. Without it a temp chain reached the
+                        // array-backed `ktox_remove`, which scans for an equal VALUE and is a
+                        // silent no-op on a map (pocket2 KTOX-ISSUES #203). Deeper steps act on an
+                        // untypeable temp and keep the collection default.
+                        val effectiveName =
+                            entryRouted ?: if (i == 0) setAwareHelperName(name, chain.root) else name
                         val effectivePrev =
                             if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
                         guardStep(prev, ktoxCall(effectiveName, effectivePrev, args), step)
