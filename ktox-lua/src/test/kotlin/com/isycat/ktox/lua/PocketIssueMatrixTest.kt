@@ -4176,4 +4176,41 @@ class PocketIssueMatrixTest {
         )
     }
 
+
+    @Test
+    fun `issue 200 - an enum ENTRY named after a stdlib call does not claim it`() {
+        // An entry is a VALUE of its own enum and lives nowhere else, so `Kind.ANY` can be read
+        // but `list.any {}` is never it — yet the entry claimed every same-named call in the
+        // module and the stdlib lowering was skipped.
+        val lua =
+            transpileSource(
+                """
+                enum class MoveTarget { any, all, normal }
+
+                fun anyAlive(flags: List<Boolean>): Boolean = flags.any { it }
+                """,
+            )
+        assertContains(lua, "ktox_any(flags,", message = "#200: the stdlib lowering survives the entry: " + lua)
+        assertFalse(lua.contains("flags:any("), "#200: never a method call on a lua table: " + lua)
+    }
+
+    @Test
+    fun `issue 200 - a member named after a stdlib call does not claim a STRING receiver`() {
+        // No user type can declare a member on String, so a String receiver settles it. One
+        // `val isEmpty` anywhere in the module used to turn every `s.isEmpty()` into a method
+        // call lua strings do not have.
+        val lua =
+            transpileSource(
+                """
+                class Targets(val units: List<String>) {
+                    val isEmpty: Boolean get() = units.isEmpty()
+                }
+
+                fun blank(part: String): Boolean = part.isEmpty()
+                """,
+            )
+        assertContains(lua, "ktox_isEmpty(part)", message = "#200: a String receiver stays stdlib: " + lua)
+        assertFalse(lua.contains("part:isEmpty()"), "#200: never a method call on a lua string: " + lua)
+    }
+
 }

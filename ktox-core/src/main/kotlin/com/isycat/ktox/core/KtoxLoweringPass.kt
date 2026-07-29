@@ -257,6 +257,15 @@ class KtoxLoweringPass(
                 )
 
         /**
+         * Receiver types the STDLIB owns outright: a member call on one of these is the stdlib's,
+         * whatever else in the module happens to share the name, because no user declaration can
+         * add a member to them. The collections have their own (structural) check —
+         * `resolvesToCollectionType` — since their receivers are frequently untypeable.
+         */
+        private val STDLIB_OWNED_RECEIVER_TYPES: Set<String> =
+            setOf("String", "CharSequence", "Char", "Int", "Long", "Short", "Byte", "Float", "Double", "Boolean")
+
+        /**
          * Names the language modules dispatch on for NAME-BASED stdlib BARE-call lowerings
          * (collection/map/sequence constructors, scalar min/max, kotlin.math, println/print, bare
          * scope functions). Classified separately from [STDLIB_CALL_NAMES] because bare calls have
@@ -951,6 +960,17 @@ class KtoxLoweringPass(
             return
         }
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
+        // The same escape for the other STDLIB-OWNED receivers. No user type can declare a member
+        // on String, so a positively String-typed receiver settles the question by itself —
+        // without this, one `val isEmpty` on any class anywhere in the module turned every
+        // `s.isEmpty()` in it into a method call lua strings do not have, and the passive
+        // display-name split died on the first unit deployed (pocket2 KTOX-ISSUES #200).
+        if (receiverFqn?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+            in STDLIB_OWNED_RECEIVER_TYPES
+        ) {
+            call.putUserData(STDLIB_ELIGIBLE, true)
+            return
+        }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)
     }
@@ -1268,6 +1288,11 @@ class KtoxLoweringPass(
         when (symbol) {
             null -> false
             is KtNamedFunction -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
+            // An ENUM ENTRY is a value of its own enum and lives nowhere else: `Kind.ANY` can be
+            // read, never `x.any(...)`. It reached the `else` below and claimed every same-named
+            // call in the module, so an entry the move dump calls `any` disabled the stdlib
+            // `any {}` LOWERING everywhere (pocket2 KTOX-ISSUES #200).
+            is org.jetbrains.kotlin.psi.KtEnumEntry -> false
             is KtProperty -> symbol.receiverTypeReference != null || symbol.containingClassOrObject != null
             // A `val`/`var` constructor parameter IS a member property; a plain parameter is only a
             // constructor-scope name (e.g. `class E(message: String) : RuntimeException(message)` — the
