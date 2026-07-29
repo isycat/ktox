@@ -9,6 +9,7 @@ import org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -20,12 +21,13 @@ import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtForExpression
 import org.jetbrains.kotlin.psi.KtFunctionLiteral
+import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
-import org.jetbrains.kotlin.psi.KtCallableDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtPropertyAccessor
@@ -38,6 +40,7 @@ import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
+import org.jetbrains.kotlin.psi.KtWhenExpression
 
 /**
  * Returns the 1-based Kotlin source line number of this PSI element by
@@ -1848,6 +1851,20 @@ fun KtExpression.resolvesToListType(): Boolean {
             if (callee in LIST_CONVERSION_NAMES) return true
             if (callee in LIST_PRESERVING_OPS && e.receiverExpression.resolvesToListType()) return true
         }
+        // A BRANCHING expression is a list when its branches are: an if/when has no resolvable
+        // type of its own, so `xs + (if (p) listOf(y) else emptyList())` read as a list plus an
+        // ELEMENT and nested the branch's list inside the result (pocket2 KTOX-ISSUES #205).
+        // One branch is enough — the other is the empty case by construction.
+        is KtIfExpression ->
+            if (e.then?.resolvesToListType() == true || e.`else`?.resolvesToListType() == true) {
+                return true
+            }
+
+        is KtWhenExpression ->
+            if (e.entries.any { entry -> entry.expression?.resolvesToListType() == true }) {
+                return true
+            }
+
         // A `+` CHAIN over lists is still a list, and chaining is how it is written: `a + b + c`
         // nests, so the OUTER `+`'s left operand is the inner `+` — an expression with no
         // resolvable type of its own, which left the outer one lowering to arithmetic on two
@@ -2033,10 +2050,16 @@ private fun integerConversionInitializerType(initializer: KtExpression?): String
  */
 fun stripNotNullAssertions(expr: KtExpression?): KtExpression? {
     var e = expr
-    while (e is KtPostfixExpression && e.operationReference.text == "!!") {
-        e = e.baseExpression
+    // PARENTHESES carry no meaning past the parser, and a shape check that stops at them sees an
+    // expression with no resolvable type. `xs + (if (p) listOf(y) else emptyList())` then lowered
+    // to an ELEMENT append and nested the whole list inside the result (pocket2 KTOX-ISSUES #205).
+    while (true) {
+        when {
+            e is KtPostfixExpression && e.operationReference.text == "!!" -> e = e.baseExpression
+            e is KtParenthesizedExpression -> e = e.expression
+            else -> return e
+        }
     }
-    return e
 }
 
 /**

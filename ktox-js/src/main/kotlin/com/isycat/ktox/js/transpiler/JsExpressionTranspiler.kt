@@ -832,9 +832,12 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (constantExpression.text == "null") return "null"
+        // Digit separators are stripped rather than passed through: ES2021 accepts them, but
+        // panorama's engine is not ES2021, and a separator carries no value to lose.
         return when (constantExpression.elementType) {
-            KtNodeTypes.INTEGER_CONSTANT -> constantExpression.text.replace(Regex("[uUlL]+$"), "")
-            KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.trimEnd('f', 'F')
+            KtNodeTypes.INTEGER_CONSTANT ->
+                constantExpression.text.replace("_", "").replace(Regex("[uUlL]+$"), "")
+            KtNodeTypes.FLOAT_CONSTANT -> constantExpression.text.replace("_", "").trimEnd('f', 'F')
             KtTokens.NULL_KEYWORD -> "null"
             KtTokens.TRUE_KEYWORD -> "true"
             KtTokens.FALSE_KEYWORD -> "false"

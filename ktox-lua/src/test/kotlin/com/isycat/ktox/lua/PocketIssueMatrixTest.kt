@@ -4237,4 +4237,55 @@ class PocketIssueMatrixTest {
             )
         assertContains(lua, "ktox_removeKey(", message = "#203: a map key removal must be keyed: " + lua)
     }
+
+    @Test
+    fun `issue 205 - a list plus a PARENTHESISED branch is still a concat`() {
+        // The right operand is an if with no resolvable type of its own, so the `+` read as
+        // list-plus-ELEMENT and nested the branch's whole list inside the result — a spread
+        // move's own side then contained a table where a unit belonged.
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String)
+
+                fun side(others: List<Unit>, me: Unit, includeSelf: Boolean): List<Unit> =
+                    others + (if (includeSelf) listOf(me) else emptyList())
+                """,
+            )
+        assertContains(lua, "ktox_plus(", message = "#205: a branch of lists concatenates: " + lua)
+    }
+
+    @Test
+    fun `issue 205 - a when whose branches are lists is a list`() {
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String)
+
+                fun side(others: List<Unit>, me: Unit, mode: Int): List<Unit> =
+                    others + when (mode) {
+                        0 -> listOf(me)
+                        else -> emptyList()
+                    }
+                """,
+            )
+        assertContains(lua, "ktox_plus(", message = "#205: a when of lists concatenates: " + lua)
+    }
+
+    @Test
+    fun `issue 206 - digit separators never reach the output`() {
+        // `1_000_000` is a Kotlin readability convenience with no value; lua has no syntax for
+        // it at all, so the literal was a parse error that took the whole emitted file with it.
+        val lua =
+            transpileSource(
+                """
+                const val BIG = -1_000_000
+                const val WIDE = 1_234.5f
+
+                fun both(): String = "" + BIG + WIDE
+                """,
+            )
+        assertContains(lua, "-1000000", message = "#206: integer separators are stripped: " + lua)
+        assertContains(lua, "1234.5", message = "#206: float separators are stripped: " + lua)
+    }
 }

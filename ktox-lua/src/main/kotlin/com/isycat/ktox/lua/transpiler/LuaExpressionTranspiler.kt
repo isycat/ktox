@@ -32,6 +32,7 @@ import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
+import org.jetbrains.kotlin.KtNodeTypes
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.com.intellij.psi.tree.IElementType
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -1881,7 +1882,17 @@ class LuaExpressionTranspiler(
         constantExpression: KtConstantExpression,
         context: TranspilerContext,
     ): String {
-        val text = constantExpression.text
+        // Digit SEPARATORS are a Kotlin source convenience carrying no value, and Lua has no
+        // syntax for them at all — `1_000_000` is a parse error that takes the whole file with
+        // it, so a perfectly ordinary readable constant broke everything downstream of it.
+        // Numeric literals only: a Char constant may legitimately BE an underscore.
+        val elementType = constantExpression.node.elementType
+        val text =
+            if (elementType == KtNodeTypes.INTEGER_CONSTANT || elementType == KtNodeTypes.FLOAT_CONSTANT) {
+                constantExpression.text.replace("_", "")
+            } else {
+                constantExpression.text
+            }
         return when {
             text == "null" -> {
                 "nil"
@@ -1889,8 +1900,7 @@ class LuaExpressionTranspiler(
 
             // Binary integer literal (Kotlin: 0b1010 or 0B1010) — not valid Lua syntax.
             text.startsWith("0b", ignoreCase = true) -> {
-                val binaryStr = text.drop(2).replace("_", "")
-                binaryStr.toLongOrNull(2)?.toString() ?: text
+                text.drop(2).toLongOrNull(2)?.toString() ?: text
             }
 
             // Unsigned integer suffixes (42u, 42U, 42uL, 42UL) — strip all; Lua has no unsigned.
