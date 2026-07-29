@@ -1848,6 +1848,16 @@ fun KtExpression.resolvesToListType(): Boolean {
             if (callee in LIST_CONVERSION_NAMES) return true
             if (callee in LIST_PRESERVING_OPS && e.receiverExpression.resolvesToListType()) return true
         }
+        // A `+` CHAIN over lists is still a list, and chaining is how it is written: `a + b + c`
+        // nests, so the OUTER `+`'s left operand is the inner `+` — an expression with no
+        // resolvable type of its own, which left the outer one lowering to arithmetic on two
+        // tables (pocket2 KTOX-ISSUES #202).
+        is KtBinaryExpression ->
+            if (e.operationToken == KtTokens.PLUS &&
+                (e.left?.resolvesToListType() == true || e.right?.resolvesToListType() == true)
+            ) {
+                return true
+            }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false

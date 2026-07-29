@@ -4101,4 +4101,79 @@ class PocketIssueMatrixTest {
             )
         assertFalse(lua.contains("ktox_idiv"), "#199: a float branch must not truncate: " + lua)
     }
+
+    @Test
+    fun `issue 202 - a list plus an ELEMENT appends it`() {
+        // ktox_plus concatenates two ARRAYS; an element is usually a table too (an engine handle,
+        // a class instance), which the lib read as a map and merged — appending nothing at all.
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String)
+
+                fun withLeader(rest: List<Unit>, leader: Unit): List<Unit> = rest + leader
+                """,
+            )
+        assertContains(lua, "ktox_listAppend(rest, leader)", message = "#202: an element is APPENDED: " + lua)
+    }
+
+    @Test
+    fun `issue 202 - a chained list plus stays a list concat`() {
+        // `a + b + c` NESTS, so the outer `+`'s left operand is the inner `+` — an expression with
+        // no resolvable type of its own, which left the outer one emitting lua arithmetic.
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String)
+
+                fun everyone(a: List<Unit>, b: List<Unit>, c: List<Unit>): List<Unit> = a + b + c
+                """,
+            )
+        assertContains(lua, "ktox_plus(ktox_plus(a, b), c)", message = "#202: the chain stays a concat: " + lua)
+    }
+
+    @Test
+    fun `issue 202 - a chained list plus an ELEMENT still appends`() {
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String)
+
+                fun everyone(a: List<Unit>, b: List<Unit>, leader: Unit): List<Unit> = a + b + leader
+                """,
+            )
+        assertContains(
+            lua,
+            "ktox_listAppend(ktox_plus(a, b), leader)",
+            message = "#202: an element after a chain is appended, not merged: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 201 - a when-branch whose value is an elvis over a null-safe chain keeps its value`() {
+        // The chain desugars to a statement block, and the branch that was an EXPRESSION became a
+        // `do ... end` followed by a bare `return` — so the whole `when` answered nil, and every
+        // caller read that as "nothing".
+        val lua =
+            transpileSource(
+                """
+                class Unit(val name: String) {
+                    fun alive(): Boolean = true
+                }
+
+                enum class Kind { ONE, TWO }
+
+                fun pick(kind: Kind, chosen: Unit?, others: List<Unit>): Unit? =
+                    when (kind) {
+                        Kind.ONE -> chosen?.takeIf { it.alive() } ?: others.firstOrNull()
+                        Kind.TWO -> others.firstOrNull()
+                    }
+                """,
+            )
+        assertFalse(
+            Regex("""\n\s+return\s*\n""").containsMatchIn(lua),
+            "#201: no branch may fall out with a bare return: " + lua,
+        )
+    }
+
 }

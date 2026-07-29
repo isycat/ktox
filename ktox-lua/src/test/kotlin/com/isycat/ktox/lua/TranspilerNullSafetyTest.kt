@@ -183,20 +183,26 @@ class TranspilerNullSafetyTest {
             }
             """.trimIndent()
         )
+        // An IIFE, not a bare `do` block: the identical shape appears where the call's VALUE is
+        // wanted, and emitting statements there answered nothing at all — a `when` branch of this
+        // shape resolved to nil (#201). As a STATEMENT the wrapper is still just a call, and the
+        // value it hands back is simply unused.
         assertContains(
             lua,
             """
             function test()
-                do
-                    local __t0 = aaa
-                    local __t1 = (__t0 ~= nil) and __t0.bbb or nil
-                    local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil
-                    if __t2 ~= nil then
-                        print(__t2)
-                    else
-                        print("nothing!")
+                (function()
+                    do
+                        local __t0 = aaa
+                        local __t1 = (__t0 ~= nil) and __t0.bbb or nil
+                        local __t2 = (__t1 ~= nil) and ktox_replace(__t1, "a", "b") or nil
+                        if __t2 ~= nil then
+                            return print(__t2)
+                        else
+                            return print("nothing!")
+                        end
                     end
-                end
+                end)()
             end
             """.trimIndent(),
         )

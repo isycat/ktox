@@ -2584,25 +2584,43 @@ class LuaExpressionTranspiler(
 
         val chain = singleArgNullSafeChain(e)
         if (chain != null) {
-            emitNullSafeBlock(chain, context) { finalVar ->
-                val elvisDefault = chain.elvisDefault
-                if (elvisDefault != null) {
-                    writer.beginBlock("if $finalVar ~= nil then")
-                    writer.line("$callee($finalVar)")
-                    writer.dedent()
-                    writer.line("else")
-                    writer.indent()
-                    // `foo(x?.y ?: return)` — a jump elvisDefault is a statement, not an argument: emit
-                    // the jump itself, not `foo(<jump>)`.
-                    if (elvisDefault.isJumpExpression()) {
-                        transpile(elvisDefault, context)
+            val elvisDefault = chain.elvisDefault
+            // A JUMP default (`foo(x?.y ?: return)`) has to stay STATEMENTS: wrapping it in an
+            // IIFE would return from the wrapper instead of the enclosing function.
+            val jumpDefault = elvisDefault != null && elvisDefault.isJumpExpression()
+            if (!jumpDefault) {
+                // Everything else becomes an IIFE that RETURNS the call's value. Emitting these
+                // as statements and answering "" made the call worthless anywhere its value was
+                // wanted — a `when` branch shaped like this answered nil, so every caller read it
+                // as "nothing at all" (pocket2 KTOX-ISSUES #201).
+                val innerWriter = writer.createInnerWriter()
+                val inner = makeInner(innerWriter)
+                val innerCtx = context.makeInner(innerWriter, inner)
+                innerWriter.beginBlock("(function()")
+                inner.emitNullSafeBlock(chain, innerCtx) { finalVar ->
+                    if (elvisDefault != null) {
+                        innerWriter.beginBlock("if $finalVar ~= nil then")
+                        innerWriter.line("return $callee($finalVar)")
+                        innerWriter.dedent()
+                        innerWriter.line("else")
+                        innerWriter.indent()
+                        innerWriter.line("return $callee(${inner.transpileExpression(elvisDefault, innerCtx)})")
+                        innerWriter.endBlock()
                     } else {
-                        writer.line("$callee(${transpileExpression(elvisDefault, context)})")
+                        innerWriter.line("return $callee($finalVar)")
                     }
-                    writer.endBlock()
-                } else {
-                    writer.line("$callee($finalVar)")
                 }
+                innerWriter.endBlock("end)()")
+                return innerWriter.toString().trim()
+            }
+            emitNullSafeBlock(chain, context) { finalVar ->
+                writer.beginBlock("if $finalVar ~= nil then")
+                writer.line("$callee($finalVar)")
+                writer.dedent()
+                writer.line("else")
+                writer.indent()
+                transpile(elvisDefault!!, context)
+                writer.endBlock()
             }
             return ""
         }

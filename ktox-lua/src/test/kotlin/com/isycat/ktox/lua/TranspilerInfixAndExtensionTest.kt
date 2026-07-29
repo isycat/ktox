@@ -899,12 +899,14 @@ class TranspilerInfixAndExtensionTest {
                 fun test(): List<Int> = listOf(1, 2) + 3
                 """.trimIndent(),
             )
-        // Full call: list + scalar
+        // List + ELEMENT is its own overload, and it appends. `ktox_plus` sniffs the right
+        // operand's shape instead, which is right for a scalar and wrong for a table-shaped
+        // element — it map-merged those and appended nothing (#202).
         assertContains(
             lua,
             """
             function test()
-                return ktox_plus({1, 2}, 3)
+                return ktox_listAppend({1, 2}, 3)
             end
             """.trimIndent(),
         )

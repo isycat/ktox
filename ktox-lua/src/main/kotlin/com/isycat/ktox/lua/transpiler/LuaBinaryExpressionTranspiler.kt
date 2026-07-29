@@ -125,6 +125,17 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         e.left.isListConstructor || e.right.isListConstructor ||
                             e.left?.resolvesToListType() == true ||
                             e.right?.resolvesToListType() == true -> {
+                            // `List + element` is a DIFFERENT overload from `List + List`, and
+                            // only the transpiler can tell them apart: at runtime an element is
+                            // usually a table too (an engine handle, an instance), so the lib
+                            // read one as a map and merged it — appending nothing at all, with
+                            // no error anywhere (pocket2 KTOX-ISSUES #202).
+                            val rightIsCollection =
+                                e.right.isListConstructor || e.right.isMapConstructor ||
+                                    e.right?.resolvesToCollectionType() == true
+                            if (!rightIsCollection && e.left?.resolvesToListType() == true) {
+                                return "ktox_listAppend($left, $right)"
+                            }
                             return "ktox_plus($left, $right)"
                         }
                     }
