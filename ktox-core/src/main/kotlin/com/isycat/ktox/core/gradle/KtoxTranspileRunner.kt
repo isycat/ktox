@@ -2,6 +2,7 @@ package com.isycat.ktox.core.gradle
 
 import com.isycat.ktox.core.LanguageType
 import com.isycat.ktox.core.KotlinParser
+import com.isycat.ktox.core.KtoxApiSignature
 import com.isycat.ktox.core.KtoxLibrarySources
 import com.isycat.ktox.core.ktoxLibrarySources
 import org.gradle.api.logging.Logging
@@ -261,8 +262,25 @@ object KtoxTranspileRunner {
             //   - auto-transpile (source = "") → include in the doTranspile set
             //     as normal, but also register the output path in the library
             //     descriptor so consuming projects can find it.
+            // Step 1.5 — DECLARATION-SHAPE check.
+            // What a file emits depends on declarations it can SEE, so a change in one file can
+            // change the correct output of files nobody touched — and an incremental run that
+            // re-emits only the changed file leaves the rest calling an API that no longer
+            // exists, silently. Shapes are hashed; when they move, everything is re-emitted.
+            // Editing a function BODY leaves the hash alone, which is the case the incremental
+            // path is for. See KtoxApiSignature.
+            val apiSignature = KtoxApiSignature.of(parsedFiles)
+            val shapesChanged =
+                params.incremental && KtoxApiSignature.changedSince(params.temporaryDir, apiSignature)
+            if (shapesChanged) {
+                logger.lifecycle(
+                    "[ktox] declaration shapes changed — re-emitting all ${allKtFiles.size} files",
+                )
+            }
+            val effectiveParams = if (shapesChanged) params.copy(incremental = false) else params
+
             val (rawFilesToProcess, filesToRemove, explicitLibraryPaths) =
-                prepareFileSets(params, parsedFiles, outDir, languageType)
+                prepareFileSets(effectiveParams, parsedFiles, outDir, languageType)
             // Resolution-only sources are CONTEXT, never transpile candidates.
             val filesToProcess = rawFilesToProcess - resolutionKtFiles
 
@@ -318,6 +336,10 @@ object KtoxTranspileRunner {
             com.isycat.ktox.core.KtoxTiming.measure("transpile (${filteredFilesToProcess.size} files)") {
                 doTranspile(parsedFiles, filteredFilesToProcess)
             }
+
+            // Recorded only after a successful emission: a run that threw must not convince the
+            // next one that the tree on disk matches these shapes.
+            KtoxApiSignature.write(params.temporaryDir, apiSignature)
 
             // Step 3.5 — Runtime libs required by the deployed output.
             // Companion-lib detection (step 0.5) only sees the current module's `.kt`
