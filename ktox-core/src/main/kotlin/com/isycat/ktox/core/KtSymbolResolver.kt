@@ -144,10 +144,42 @@ object KtSymbolResolver {
         }
     }
 
+    /**
+     * Parameters of a member function called on a CLASSPATH receiver, or null when the call is not
+     * one (no receiver, an untypable receiver, or a type that is not on the classpath).
+     *
+     * Typed by the compiler rather than by the callee's name: a bare name matches any member of
+     * that name anywhere, which is how a named argument once bound against the wrong function
+     * entirely (#207). The receiver's type is the only thing that identifies WHICH member this is.
+     */
+    private fun classpathMemberParams(call: KtCallExpression): List<ResolvedParamInfo>? {
+        val qualified = call.parent as? KtDotQualifiedExpression ?: return null
+        if (qualified.selectorExpression !== call) return null
+        val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression) ?: return null
+        val cls = forName(receiverFqn) ?: return null
+        // getMethods() covers inherited and interface-declared members, which is where the engine
+        // APIs actually live (BaseNPC's are spread across a supertype chain).
+        val method = cls.methods.firstOrNull { it.name == name } ?: return null
+        return functionParams(method)
+    }
+
     private fun resolveViaClasspath(
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
     ): List<ResolvedParamInfo> {
+        // A MEMBER function on a classpath type — which is every engine API there is. Neither
+        // branch below can find one: the callee NAME is not a class and not a top-level facade, so
+        // resolution returned nothing and the caller saw a function with no parameters at all.
+        //
+        // That is invisible for most things and wrong for defaults: with no parameter list there is
+        // nothing to pad against, so an omitted trailing default was dropped from the native call
+        // and the engine got fewer arguments than the Kotlin said it did (KTOX-ISSUES #208).
+        //
+        // The RECEIVER is the way in — ask the compiler what type it is, load that class, and read
+        // the real defaults out of Kotlin metadata.
+        classpathMemberParams(call)?.let { return it }
+
         val calleeText = call.sourceCalleeName() ?: call.calleeExpression?.text ?: return emptyList()
         val fqn = fileTranspiler.resolveFqn(calleeText, fileTranspiler.file) ?: return emptyList()
         val simpleName = fqn.substringAfterLast('.')
