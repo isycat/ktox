@@ -7,6 +7,7 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.primaryConstructor
 import kotlin.reflect.jvm.kotlinFunction
@@ -24,6 +25,22 @@ data class ResolvedParamInfo(
 /**
  * Utility to resolve parameter names from Kotlin calls using PSI and classpath reflection.
  */
+/**
+ * The RECEIVER's simple name for a call that is the selector of `Receiver.call(...)`, else null.
+ *
+ * PSI hangs the receiver off the PARENT rather than the call, so a call expression on its own
+ * cannot tell `ParticleUtil.destroy(...)` from a bare `destroy(...)`. Anything resolving a callee
+ * by short name alone is one same-named function away from answering about the wrong one.
+ *
+ * Only a plain name is returned — an object or class the owner check below can match. A receiver
+ * that is an expression has no name to compare and falls back to the old behaviour.
+ */
+private fun receiverOwnerName(call: KtCallExpression): String? {
+    val parent = call.parent as? KtDotQualifiedExpression ?: return null
+    if (parent.selectorExpression !== call) return null
+    return (parent.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+}
+
 object KtSymbolResolver {
     /**
      * Resolves the parameter names for the function or constructor called by [call].
@@ -49,7 +66,24 @@ object KtSymbolResolver {
             when (val callee = call.calleeExpression) {
                 is KtNameReferenceExpression -> {
                     // The SOURCE callee (lowering stamp) — parameter lists live on the source symbol.
-                    fileTranspiler.resolveSymbol(call.sourceCalleeName() ?: callee.getReferencedName())
+                    val name = call.sourceCalleeName() ?: callee.getReferencedName()
+                    // QUALIFIED FIRST. In `Foo.bar(...)` this call's own callee is the bare `bar`;
+                    // the receiver sits on the PARENT dot-qualified expression, so resolving the
+                    // short name alone matches any `bar` in the module. That is not a near miss:
+                    // the parameter list it returns belongs to another function, named arguments
+                    // are bound by INDEX against it, and the result is silently wrong code.
+                    // `ParticleUtil.destroy(p, immediate = true)` found a one-parameter
+                    // `Particle.destroy(immediate)`, wrote `true` into slot 0 over the particle,
+                    // and emitted `destroy(true)`. Valid Kotlin, wrong Lua, nothing to say so.
+                    // Matched by OWNER rather than by a dotted string: the index is keyed on simple
+                    // names across the whole source set, so this is the only form that answers
+                    // when the receiver's declaration lives in another file — which is the normal
+                    // case and the one a single-file repro will not show you.
+                    receiverOwnerName(call)
+                        ?.let { owner ->
+                            fileTranspiler.resolveSymbols(name).firstOrNull { it.containingClassOrObject?.name == owner }
+                        }
+                        ?: fileTranspiler.resolveSymbol(name)
                 }
 
                 is KtDotQualifiedExpression -> {

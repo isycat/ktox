@@ -4288,4 +4288,34 @@ class PocketIssueMatrixTest {
         assertContains(lua, "-1000000", message = "#206: integer separators are stripped: " + lua)
         assertContains(lua, "1234.5", message = "#206: float separators are stripped: " + lua)
     }
+
+    @Test
+    fun `issue 207 - a named argument does not bind against another function of the same name`() {
+        // Callee resolution used the SHORT name, and PSI puts the receiver on the parent -- so
+        // `ParticleUtil.destroy(p, immediate = true)` resolved against a one-parameter
+        // `Particle.destroy(immediate)` elsewhere in the module. Named arguments bind by INDEX
+        // against the list that resolution returns, so `true` was written into slot 0 OVER the
+        // particle and the call emitted as `destroy(true)`: the real argument silently gone.
+        val lua =
+            transpileSource(
+                """
+                class Particle {
+                    fun destroy(immediate: Boolean) {}
+                }
+
+                object ParticleUtil {
+                    fun destroy(particle: Int, immediate: Boolean = false) {}
+                }
+
+                fun tearDown(ids: List<Int>) {
+                    ids.forEach { ParticleUtil.destroy(it, immediate = true) }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "ParticleUtil.destroy(it, true)",
+            message = "#207: the receiver decides which overload a named argument binds against: " + lua,
+        )
+    }
 }
