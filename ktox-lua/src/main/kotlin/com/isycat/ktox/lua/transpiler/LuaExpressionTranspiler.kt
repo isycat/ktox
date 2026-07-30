@@ -285,6 +285,22 @@ class LuaExpressionTranspiler(
                     // be preserved verbatim and appended after declared parameter slots.
                     result.add(reordered[i])
                 }
+                // TRAILING omitted slots. The aligned loop stops at the last SUPPLIED argument, so a
+                // defaulted parameter at the END was dropped instead of becoming a nil — the same
+                // omission the loop above deliberately preserves when it sits in the MIDDLE.
+                //
+                // For a transpiled callee that is invisible (its body re-applies the default on nil).
+                // An extern has no body: the argument is simply gone by the time the engine sees the
+                // call, and the engine is counting. ApplyDataDrivenModifier says so out loud
+                // ("called with 4 arguments - expected 5"); the rest read the missing slot as nil and
+                // diverge quietly (KTOX-ISSUES #208).
+                //
+                // A trailing lambda owns the last slot(s) and is appended after this list, so those
+                // are left alone — padding them would push a nil in front of the lambda.
+                for (i in reordered.size until paramCount - trailingLambdas.size) {
+                    if (declaredParams[i].hasDefault != true) break
+                    result.add(null)
+                }
                 result
             }
 

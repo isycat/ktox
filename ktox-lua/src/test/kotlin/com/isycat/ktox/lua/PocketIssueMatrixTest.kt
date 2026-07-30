@@ -4318,4 +4318,54 @@ class PocketIssueMatrixTest {
             message = "#207: the receiver decides which overload a named argument binds against: " + lua,
         )
     }
+
+    @Test
+    fun `issue 208 - an omitted trailing defaulted argument still reaches a native call`() {
+        // A defaulted parameter is a Kotlin-source fiction that the call site drops. A transpiled
+        // callee re-applies it in its own body; an EXTERN has no body, so the argument was simply
+        // gone by the time the engine saw the call -- and the engine counts them
+        // ("ApplyDataDrivenModifier called with 4 arguments - expected 5"). An omitted defaulted
+        // slot in the MIDDLE was already preserved as a nil; only the trailing ones were dropped.
+        val lua =
+            transpileSource(
+                """
+                class Engine {
+                    fun apply(caster: String, target: String, name: String, table: Any? = null) {}
+                    fun span(a: String, b: Boolean = false, c: String = "") {}
+                }
+
+                fun cast(e: Engine) {
+                    e.apply("me", "you", "buff")
+                    e.span("x")
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            """apply("me", "you", "buff", nil)""",
+            message = "#208: a trailing defaulted slot must reach the callee as an explicit nil: " + lua,
+        )
+        assertContains(
+            lua,
+            """span("x", nil, nil)""",
+            message = "#208: EVERY trailing defaulted slot is materialized, not just the last: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 208 - a trailing lambda is not pushed behind a padded nil`() {
+        // The lambda owns the last parameter slot and is appended after the value arguments, so
+        // padding must stop short of it -- otherwise the nil lands in front of the function.
+        val lua =
+            transpileSource(
+                """
+                fun schedule(delay: Float, repeats: Boolean = false, action: () -> Unit) {}
+
+                fun go() {
+                    schedule(1.0f) { }
+                }
+                """,
+            )
+        assertContains(lua, "schedule(1.0, nil, function", message = "#208: the lambda stays last: " + lua)
+    }
 }
