@@ -4417,4 +4417,81 @@ class PocketIssueMatrixTest {
             )
         assertContains(lua, "ktox_isEmpty(", message = "#200: String through a member read: " + lua)
     }
+
+    @Test
+    fun `issue 209 - a bare enum entries reads the enum's values table`() {
+        // `entries` is the modern spelling of `values()` and resolves to a SYNTHETIC member, so
+        // nothing in the name machinery had a declaration to find: inside the enum's own companion
+        // it emitted a bare `entries` GLOBAL, and ktox_find iterated nil the first time fromWire
+        // ran. `values()` in the identical position has been correct since #131.
+        val lua =
+            transpileSource(
+                """
+                enum class ItemRequirement(val wire: String) {
+                    ANY("any"), NONE("none") ;
+
+                    companion object {
+                        fun fromWire(wire: String): ItemRequirement =
+                            entries.find { it.wire == wire } ?: error("unknown " + wire)
+                    }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "ItemRequirement.values()",
+            message = "#209: a bare entries must read the enum's values table: " + lua,
+        )
+        assertFalse(
+            Regex("[^.\\w]entries[^\\w]").containsMatchIn(lua),
+            "#209: no bare `entries` global may survive: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 209 - a QUALIFIED enum entries is the same code as values()`() {
+        // The qualified face was WORSE than nil: `ItemRequirement.entries` routed through the map
+        // helper, so ktox_entries swept the enum's own TABLE — the two entries plus the ordinal
+        // sidecar, the ctor-property sidecar and the values FUNCTION, as records. The contract is
+        // simply that the two spellings are one: whatever values() emits, entries emits.
+        val lua =
+            transpileSource(
+                """
+                enum class ItemRequirement(val wire: String) {
+                    ANY("any"), NONE("none")
+                }
+
+                fun viaEntries(): List<String> = ItemRequirement.entries.map { it.wire }
+
+                fun viaValues(): List<String> = ItemRequirement.values().map { it.wire }
+                """,
+            )
+        assertFalse(
+            lua.contains("ktox_entries("),
+            "#209: the enum table must not be swept as a map: " + lua,
+        )
+        fun body(fn: String) = lua.substringAfter("function $fn()").substringBefore("\nend")
+        assertEquals(
+            body("viaValues"),
+            body("viaEntries"),
+            "#209: entries and values() must emit the same code: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 209 - a MAP's entries is untouched`() {
+        // The guard that keeps the rewrite honest: `entries` is a real property on a real receiver
+        // for every Map in the language, and only a receiver NAMING a source enum may be rerouted.
+        val lua =
+            transpileSource(
+                """
+                enum class Wire { A, B }
+
+                fun labels(m: Map<String, Int>): List<String> = m.entries.map { it.key }
+                """,
+            )
+        val body = lua.substringAfter("function labels(m)").substringBefore("\nend")
+        assertContains(body, "ktox_entries(m)", message = "#209: a Map keeps its own entries: " + lua)
+        assertFalse(body.contains("Wire"), "#209: no enum may be dragged in: " + lua)
+    }
 }

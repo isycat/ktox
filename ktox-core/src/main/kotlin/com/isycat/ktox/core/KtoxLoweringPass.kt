@@ -50,6 +50,9 @@ class KtoxLoweringPass(
     private val resolution: KtoxResolution,
 ) {
     companion object {
+        /** Kotlin's synthetic enum-statics property, lowered to the `values()` call (#209). */
+        private const val ENUM_ENTRIES = "entries"
+
         /**
          * The callee's SOURCE name, stamped on a [KtCallExpression] when the lowering renames its callee
          * to the final target name. CORE-INTERNAL resolution metadata: classpath/JVM type inference must
@@ -413,6 +416,7 @@ class KtoxLoweringPass(
             }
         }
         if (node is KtQualifiedExpression) {
+            KtoxTiming.count("lower.rewriteEnumEntries") { rewriteQualifiedEnumEntries(node) }?.let { return it }
             KtoxTiming.count("lower.rewriteSelectorCallee") { rewriteSelectorCallee(node, owner) }
             KtoxTiming.count("lower.rewriteReadAccessor") { rewriteReadAccessor(node, owner) }?.let { effective = it }
         }
@@ -435,6 +439,7 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.classifySafeCast") { classifySafeCast(node) }
         }
         if (node is KtNameReferenceExpression) {
+            KtoxTiming.count("lower.rewriteEnumEntries") { rewriteBareEnumEntries(node, owner) }?.let { return it }
             KtoxTiming.count("lower.rewriteBareAccessorRead") { rewriteBareAccessorRead(node, owner) }
                 ?.let { effective = it }
         }
@@ -1131,6 +1136,80 @@ class KtoxLoweringPass(
         }
         return false
     }
+
+    /**
+     * `Enum.entries` — the modern spelling of `Enum.values()` — read through the SAME values table
+     * every target already emits on the enum.
+     *
+     * `entries` resolves to a SYNTHETIC member: there is no declaration anywhere for the name
+     * machinery to find, so both faces leaked out verbatim — a bare `entries` in an enum's own
+     * scope emitted a nil GLOBAL, and `Foo.entries` matched the MAP-property route and swept the
+     * enum's own table (its entries plus every sidecar and the values function), each silent until
+     * the enclosing function first ran (#209). This is the property sibling of #131's bare
+     * `values()`/`valueOf()` rule, and it rewrites rather than stamps so the result re-enters the
+     * dispatch as the ordinary `Enum.values()` call every language already lowers.
+     *
+     * `Map.entries` is a real property on a real receiver and is untouched: only a receiver that
+     * NAMES a source enum matches here.
+     */
+    private fun rewriteQualifiedEnumEntries(qualified: KtQualifiedExpression): PsiElement? {
+        val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
+        if (selector.getReferencedName() != ENUM_ENTRIES) return null
+        val receiver = qualified.receiverExpression
+        val name =
+            when (receiver) {
+                // A package-qualified `com.example.Foo.entries` names the enum in its own selector;
+                // the rewrite uses the resolved SIMPLE name either way, matching the flat class
+                // globals every target emits (#12).
+                is KtNameReferenceExpression -> receiver.getReferencedName()
+                is KtDotQualifiedExpression ->
+                    (receiver.selectorExpression as? KtNameReferenceExpression)?.getReferencedName()
+                else -> null
+            } ?: return null
+        if (receiver.isLocalVariableName(name)) return null
+        val enumName = sourceEnumNamed(name) ?: return null
+        return qualified.replace(factory.createExpression("$enumName.values()"))
+    }
+
+    /** The bare face of [rewriteQualifiedEnumEntries]: `entries` under Kotlin's implicit enum scope. */
+    private fun rewriteBareEnumEntries(
+        ref: KtNameReferenceExpression,
+        owner: KtClassOrObject?,
+    ): PsiElement? {
+        if (ref.getReferencedName() != ENUM_ENTRIES) return null
+        val parent = ref.parent
+        if (parent is KtQualifiedExpression && parent.selectorExpression === ref) return null
+        if (parent is KtCallExpression && parent.calleeExpression === ref) return null
+        if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return null
+        if (parent is org.jetbrains.kotlin.psi.KtImportDirective) return null
+        if (isInTypePosition(ref)) return null
+        if (ref.isLocalVariableName(ENUM_ENTRIES)) return null
+        // The enclosing enum, companion included — `owner` is already the OUTER class inside a
+        // companion body, and a nested class sees its outers' scope.
+        var scope: KtClassOrObject? = owner
+        while (scope != null) {
+            val enumName = (scope as? KtClass)?.takeIf { it.isEnum() && !it.shadowsEnumEntries() }?.name
+            if (enumName != null) return ref.replace(factory.createExpression("$enumName.values()"))
+            scope = scope.containingClassOrObject
+        }
+        return null
+    }
+
+    /** The source enum declared under [name], unless it declares its own `entries` member. */
+    private fun sourceEnumNamed(name: String): String? =
+        resolution
+            .resolveSymbols(name)
+            .filterIsInstance<KtClass>()
+            .firstOrNull { it.isEnum() && !it.shadowsEnumEntries() }
+            ?.name
+
+    /**
+     * Whether [this] enum (or its companion) declares a member literally named `entries`, which
+     * shadows the synthetic one and owns every reference to the name.
+     */
+    private fun KtClass.shadowsEnumEntries(): Boolean =
+        (declarations + companionObjects.flatMap { it.declarations })
+            .any { it is KtNamedDeclaration && it !is KtClassOrObject && it.name == ENUM_ENTRIES }
 
     private fun rewriteBareAccessorRead(
         ref: KtNameReferenceExpression,

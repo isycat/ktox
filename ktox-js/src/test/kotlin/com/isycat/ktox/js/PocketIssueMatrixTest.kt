@@ -678,4 +678,47 @@ class PocketIssueMatrixTest {
             )
         assertContains(js, "take(2)", false, "#198: a sequence op keeps its method call: " + js)
     }
+
+    @Test
+    fun `issue 209 - enum entries is the enum's values(), bare and qualified`() {
+        // `entries` resolves to a SYNTHETIC member, so the name machinery had no declaration to
+        // find and both faces leaked out verbatim — silent until the function first ran. The fix
+        // is core's, so both language faces inherit it.
+        val js =
+            transpileSource(
+                """
+                enum class ItemRequirement(val wire: String) {
+                    ANY("any"), NONE("none") ;
+
+                    companion object {
+                        fun fromWire(wire: String): ItemRequirement =
+                            entries.find { it.wire == wire } ?: error("unknown " + wire)
+                    }
+                }
+
+                fun wires(): List<String> = ItemRequirement.entries.map { it.wire }
+                """,
+            )
+        assertFalse(
+            Regex("[^.\\w]entries[^\\w]").containsMatchIn(js),
+            "#209: no `entries` reference may survive: " + js,
+        )
+        assertContains(js, "ItemRequirement.values()", false, "#209: it reads the values table: " + js)
+    }
+
+    @Test
+    fun `issue 209 - a MAP's entries is untouched`() {
+        // Only a receiver NAMING a source enum may be rerouted — `entries` is a real property on
+        // every Map in the language.
+        val js =
+            transpileSource(
+                """
+                enum class Wire { A, B }
+
+                fun labels(m: Map<String, Int>): List<String> = m.entries.map { it.key }
+                """,
+            )
+        val body = js.substringAfter("function labels(m)").substringBefore("\n}")
+        assertFalse(body.contains("Wire"), "#209: no enum may be dragged in: " + js)
+    }
 }
