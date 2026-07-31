@@ -1316,6 +1316,11 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
         receiverExpr: KtExpression,
     ): String? {
+        // The maps below are keyed by NAME, so ANY extension of that name in the module claims the
+        // call — including one the compiler never resolved to. A class member sitting beside a
+        // same-named extension was routed into the extension's free face, receiver and all (#210).
+        // The frontend already picked; when it says MEMBER, this rendering does not apply.
+        if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
         fun freeCall(jsName: String): String {
             val args = buildCallArgList(selector, context)
             return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
@@ -1568,17 +1573,32 @@ class JsExpressionTranspiler(
             // trailing block must be excluded here or it renders TWICE — in place AND re-appended
             // below (pocket2 KTOX-ISSUES #52: `p.SetPanelEvent("x") { … }` emitted
             // `SetPanelEvent("x", fn, fn)` and the engine rejected the arity).
+            // DECLARATION order, not source order. A named argument on a method call was emitted
+            // exactly where it was written, so `apply(name = "x")` against
+            // `apply(caster = null, ability = null, name, table = null)` became `apply("x")` — the
+            // name in the caster's slot (#210). The reorderer drops the trailing-syntax lambda
+            // itself (re-appended below) and keeps every other argument, lambda literals included.
+            val reordered =
+                KtArgumentReorderer
+                    .reorderArgumentsWithPlaceholders(call, fileTranspiler)
+                    .toMutableList()
+            if (call.lambdaArguments.isEmpty()) {
+                // An omitted TRAILING slot needs no argument at all — JS applies the default.
+                while (reordered.isNotEmpty() && reordered.last() == null) reordered.removeLast()
+            } else if (reordered.lastOrNull() == null) {
+                // The lambda owns the LAST parameter, so drop exactly its placeholder. No further:
+                // an interior omitted default must survive as `undefined` or the appended block
+                // collapses into that slot instead (KTOX-ISSUES #52).
+                reordered.removeLast()
+            }
             val positional =
-                call.valueArguments
-                    .filterNot { it is KtLambdaArgument }
-                    .joinToString(", ") { arg ->
-                        val argExpr = arg.getArgumentExpression()
-                        if (argExpr is KtLambdaExpression) {
-                            transpileLambda(argExpr, context)
-                        } else {
-                            argExpr?.let { asExpression(it, context) } ?: "undefined"
-                        }
+                reordered.joinToString(", ") { argExpr ->
+                    when (argExpr) {
+                        null -> "undefined"
+                        is KtLambdaExpression -> transpileLambda(argExpr, context)
+                        else -> asExpression(argExpr, context)
                     }
+                }
             val callArgs =
                 if (call.lambdaArguments.isNotEmpty()) {
                     val lambda = lambdaStr(implicitReturn = true)

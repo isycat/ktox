@@ -23,6 +23,16 @@ data class ResolvedParamInfo(
 )
 
 /**
+ * The callee a CALL resolves to, as the FRONTEND bound it — see [KtoxAnalysis.resolvedCallee].
+ * [isExtension] is how the receiver travels: an extension takes it as an argument, a member
+ * dispatches on it, and languages that render the two differently must not decide by name.
+ */
+data class ResolvedCallee(
+    val valueParameters: List<ResolvedParamInfo>,
+    val isExtension: Boolean,
+)
+
+/**
  * Utility to resolve parameter names from Kotlin calls using PSI and classpath reflection.
  */
 /**
@@ -61,6 +71,11 @@ object KtSymbolResolver {
         call: KtCallExpression,
         fileTranspiler: KtFileTranspiler,
     ): List<ResolvedParamInfo> {
+        // The FRONTEND's own answer, stamped before the lowering renamed the callee (#210).
+        // Choosing between same-named overloads is overload resolution, and the name lookup below
+        // cannot do it — `parent.addNewModifier(...)` matches the engine's native member AND a
+        // KClass-typed extension of that name, and it takes whichever the module index yields.
+        call.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.let { return it.valueParameters }
         // Resolve the function/constructor to get its parameter list.
         val resolved =
             when (val callee = call.calleeExpression) {

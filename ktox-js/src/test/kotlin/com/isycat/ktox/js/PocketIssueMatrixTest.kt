@@ -721,4 +721,34 @@ class PocketIssueMatrixTest {
         val body = js.substringAfter("function labels(m)").substringBefore("\n}")
         assertFalse(body.contains("Wire"), "#209: no enum may be dragged in: " + js)
     }
+
+    @Test
+    fun `issue 210 - a named argument binds against the overload the call RESOLVES to`() {
+        // Callee-by-NAME cannot choose between overloads. Bound against the wrong one, a named
+        // argument matches no parameter of that name, falls back to POSITIONAL and lands in slot 0
+        // -- the modifier's NAME written over the caster. Overload resolution is the compiler's job.
+        val js =
+            transpileSource(
+                """
+                fun Engine.apply(caster: String?, ability: String?, modifier: Int, table: Any?) {}
+
+                class Engine {
+                    fun apply(caster: String? = null, ability: String? = null, name: String, table: Any? = null) {}
+                }
+
+                fun cast(e: Engine) {
+                    e.apply(name = "buff")
+                }
+                """,
+            )
+        val body = js.substringAfter("function cast(e)").substringBefore("\n}")
+        // A skipped slot is `undefined` (which fires the JS default) and the trailing one is simply
+        // absent — JS applies its own defaults. What matters is that "buff" is in the THIRD slot,
+        // and that this is the member's dispatch, not the extension's free face.
+        assertContains(
+            body,
+            """e.apply(undefined, undefined, "buff")""",
+            message = "#210: a named argument keeps the slot its own overload gives it: " + js,
+        )
+    }
 }

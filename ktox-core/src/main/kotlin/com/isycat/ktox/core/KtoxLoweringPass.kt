@@ -22,6 +22,7 @@ import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtSuperExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtUnaryExpression
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import kotlin.reflect.full.memberProperties
 import kotlin.reflect.full.primaryConstructor
@@ -61,6 +62,17 @@ class KtoxLoweringPass(
          */
         val SOURCE_CALLEE_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.source.calleeName")
+
+        /**
+         * The callee this call RESOLVES to — the frontend's own overload-resolution answer, stamped
+         * on every call BEFORE the lowering renames anything (afterwards the callee no longer names
+         * a function the binding context can be asked about).
+         *
+         * Read ahead of every name-based callee lookup, none of which can choose between same-named
+         * overloads: they took whichever the module index yielded first (#210).
+         */
+        val RESOLVED_CALLEE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<ResolvedCallee> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.callee")
 
         /**
          * A DOTTED `@NativeName` target for a BARE call (`@NativeName("Timers.CreateTimer")`): the
@@ -359,11 +371,28 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             KtoxAnalysis.prime(declaration)
         }
+        stampResolvedCallParams(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
         lowerChildren(file, owner = null)
         file.putUserData(LOWERED, true)
+    }
+
+    /**
+     * Records the frontend's overload-resolution answer on every call in [file] — see
+     * [RESOLVED_CALL_PARAMS].
+     *
+     * A PRE-pass because it is the last moment the question can be asked: the rewrites below rename
+     * callees to their final target names, and a renamed callee is no longer a node the binding
+     * context knows anything about.
+     */
+    private fun stampResolvedCallParams(file: KtFile) {
+        KtoxTiming.count("lower.stampResolvedCallParams") {
+            file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
+                KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+            }
+        }
     }
 
     /**

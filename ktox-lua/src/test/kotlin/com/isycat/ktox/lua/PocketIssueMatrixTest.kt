@@ -4494,4 +4494,61 @@ class PocketIssueMatrixTest {
         assertContains(body, "ktox_entries(m)", message = "#209: a Map keeps its own entries: " + lua)
         assertFalse(body.contains("Wire"), "#209: no enum may be dragged in: " + lua)
     }
+
+    @Test
+    fun `issue 210 - an overloaded callee takes its parameters from the overload the call RESOLVES to`() {
+        // Resolving a callee BY NAME cannot choose between overloads, and whichever one the module
+        // index yielded owned the parameter list every later decision keyed on. The engine's
+        // AddNewModifier(caster, ability, name, table) sits beside a KClass-typed extension of the
+        // same name that declares no defaults at all, so the omitted trailing slot went unpadded
+        // and the engine counted three arguments where it wanted four.
+        val lua =
+            transpileSource(
+                """
+                fun Engine.apply(caster: String?, ability: String?, name: Int, table: Any?) {}
+
+                class Engine {
+                    fun apply(caster: String? = null, ability: String? = null, name: String, table: Any? = null) {}
+                }
+
+                fun cast(e: Engine) {
+                    e.apply("me", null, "buff")
+                }
+                """,
+            )
+        val body = lua.substringAfter("function cast(e)").substringBefore("\nend")
+        assertContains(
+            body,
+            """apply("me", nil, "buff", nil)""",
+            message = "#210: the defaults are the RESOLVED overload's: " + lua,
+        )
+    }
+
+    @Test
+    fun `issue 210 - a named argument binds against the overload that declares that name`() {
+        // The worse face. The name matched no parameter of the wrongly-picked overload, so binding
+        // fell back to POSITIONAL and the value landed in slot 0:
+        // `addNewModifier(modifierName = "X")` emitted `AddNewModifier("X")`, the modifier's name
+        // in the CASTER slot. Valid lua, entirely the wrong call, nothing anywhere to say so.
+        val lua =
+            transpileSource(
+                """
+                fun Engine.apply(caster: String?, ability: String?, modifier: Int, table: Any?) {}
+
+                class Engine {
+                    fun apply(caster: String? = null, ability: String? = null, name: String, table: Any? = null) {}
+                }
+
+                fun cast(e: Engine) {
+                    e.apply(name = "buff")
+                }
+                """,
+            )
+        val body = lua.substringAfter("function cast(e)").substringBefore("\nend")
+        assertContains(
+            body,
+            """apply(nil, nil, "buff", nil)""",
+            message = "#210: a named argument keeps the slot its own overload gives it: " + lua,
+        )
+    }
 }

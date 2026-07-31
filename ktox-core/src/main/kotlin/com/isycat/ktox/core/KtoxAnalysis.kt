@@ -1,9 +1,11 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.com.intellij.openapi.project.Project
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.resolve.BindingContext
+import org.jetbrains.kotlin.resolve.calls.util.getResolvedCall
 import org.jetbrains.kotlin.resolve.descriptorUtil.fqNameSafe
 import org.jetbrains.kotlin.types.KotlinType
 import java.util.Collections
@@ -109,6 +111,41 @@ object KtoxAnalysis {
                     ?: context.getType(expr)
                     ?: return@count null
             fqnOf(type)
+        }
+
+    /**
+     * The function [call] ACTUALLY resolves to, as the frontend's own overload resolution bound it.
+     *
+     * Looking a callee up by NAME cannot answer this. `parent.addNewModifier(caster, null, "X")`
+     * matches both the engine's native member and a same-named `KClass`-typed extension, and taking
+     * whichever the module index yields first is not a near miss:
+     *  - the extension declares no defaults, so the omitted trailing slot went unpadded and the
+     *    engine counted three arguments where it wanted four;
+     *  - a named argument found no parameter of that name, fell back to positional, and put the
+     *    modifier's NAME in the CASTER slot (`AddNewModifier("PrestigeDiamondModifier")`);
+     *  - and a language that renders an extension as a free function routed a MEMBER call into it.
+     * Valid target code every time, the wrong call every time, and nothing anywhere to say so.
+     * Overload resolution is the compiler's job and it has already done it (#210).
+     *
+     * Null when [call] is not part of the analyzed tree (a lowering-SYNTHESIZED node never was) or
+     * analysis is unavailable — callers fall back to name-based resolution.
+     */
+    fun resolvedCallee(call: KtCallExpression): ResolvedCallee? =
+        KtoxTiming.count("KtoxAnalysis.resolvedCallee") {
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            // A STDLIB callee is not the function that gets called. `s.startsWith(p)` is emitted as
+            // the ktox runtime's own `ktox_startsWith(s, p)`, which has its own arity and its own
+            // parameter names — so Kotlin's (`ignoreCase = false` and all) would pad an argument the
+            // target never had. Overload ambiguity is a USER-code problem; leave the mappings alone.
+            if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            ResolvedCallee(
+                valueParameters =
+                    descriptor.valueParameters.map {
+                        ResolvedParamInfo(it.name.asString(), it.declaresDefaultValue())
+                    },
+                isExtension = descriptor.extensionReceiverParameter != null,
+            )
         }
 
     /**
