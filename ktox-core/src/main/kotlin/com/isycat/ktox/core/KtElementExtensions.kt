@@ -24,6 +24,7 @@ import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtIfExpression
 import org.jetbrains.kotlin.psi.KtLambdaArgument
 import org.jetbrains.kotlin.psi.KtLambdaExpression
+import org.jetbrains.kotlin.psi.KtLoopExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -62,6 +63,37 @@ fun KtExpression.isJumpExpression(): Boolean =
         this is KtThrowExpression ||
         this is KtBreakExpression ||
         this is KtContinueExpression
+
+/**
+ * Whether this loop's body contains a `continue` that targets THIS loop. A `continue` sitting inside
+ * a nested loop belongs to that inner loop instead.
+ *
+ * A target language with no `continue` of its own has to emulate it (lua: `goto continue` plus a
+ * trailing `::continue::` label), and that emulation changes the shape of the emitted loop body —
+ * so the question is answered once, here, rather than re-walked per language.
+ */
+fun KtLoopExpression.bodyContinuesThisLoop(): Boolean {
+    val body = body ?: return false
+    return PsiTreeUtil
+        .findChildrenOfType(body, KtContinueExpression::class.java)
+        .any { PsiTreeUtil.getParentOfType(it, KtLoopExpression::class.java) === this }
+}
+
+/**
+ * Whether this `return` is a DIRECT statement of the body of a loop that also `continue`s — the one
+ * position where a language emulating `continue` with a trailing marker emits that marker BEHIND the
+ * return (KTOX-ISSUES #211, fatal where `return` must END its block).
+ *
+ * A return nested any deeper — an `if`/`when` branch, a `try` body, a lambda — closes its own block
+ * before the marker and is unaffected.
+ */
+fun KtReturnExpression.isDirectStatementOfContinuingLoop(): Boolean {
+    val block = parent as? KtBlockExpression ?: return false
+    // A loop body hangs off a container node, so the loop is not the block's direct parent — the
+    // identity check against `body` is what proves this block IS the body.
+    val loop = PsiTreeUtil.getParentOfType(block, KtLoopExpression::class.java) ?: return false
+    return loop.body === block && loop.bodyContinuesThisLoop()
+}
 
 /**
  * If this expression is an elvis whose right-hand side is a control-flow jump — `lhs ?: return`,

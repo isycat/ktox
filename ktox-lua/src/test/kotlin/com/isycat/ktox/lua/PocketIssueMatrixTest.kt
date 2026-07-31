@@ -4551,4 +4551,113 @@ class PocketIssueMatrixTest {
             message = "#210: a named argument keeps the slot its own overload gives it: " + lua,
         )
     }
+
+    @Test
+    fun `issue 211 - an early return in a loop that also continues is loadable lua`() {
+        // `continue` lowers to `goto continue` plus a `::continue::` label at the END of the loop
+        // body. Lua requires `return` to be the last statement of its block, so an early return
+        // beside a continue emitted the label BEHIND the return and the whole file stopped
+        // loading: `unexpected symbol near '::'`.
+        val lua =
+            transpileSource(
+                """
+                fun megaEvolveOne(side: List<String>) {
+                    for (unit in side) {
+                        val mega = pick(unit) ?: continue
+                        announce(unit, mega)
+                        return
+                    }
+                }
+
+                fun pick(unit: String): String? = null
+
+                fun announce(unit: String, mega: String) {}
+                """,
+            )
+        assertContains(
+            lua,
+            "do return end",
+            message = "#211: the early return must be wrapped so the label can follow it: " + lua,
+        )
+        assertLoads(lua, "#211")
+    }
+
+    @Test
+    fun `issue 211 - the wrapped return still carries its VALUE`() {
+        val lua =
+            transpileSource(
+                """
+                fun firstEven(xs: List<Int>): Int {
+                    for (x in xs) {
+                        if (x % 2 == 1) continue
+                        return x
+                    }
+                    return -1
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "do return x end",
+            message = "#211: the returned value survives the wrap: " + lua,
+        )
+        // The trailing return closes the FUNCTION body, not a labelled loop — it stays bare.
+        assertContains(lua, NL + "    return -1" + NL, message = "#211: no churn outside the loop: " + lua)
+        assertLoads(lua, "#211")
+    }
+
+    @Test
+    fun `issue 211 - a while loop that continues wraps its early return too`() {
+        val lua =
+            transpileSource(
+                """
+                fun scan(xs: List<Int>): Int {
+                    var i = 0
+                    while (i < 10) {
+                        i++
+                        if (i == 3) continue
+                        return i
+                    }
+                    return 0
+                }
+                """,
+            )
+        assertContains(lua, "do return i end", message = "#211: while loops carry the label too: " + lua)
+        assertLoads(lua, "#211")
+    }
+
+    @Test
+    fun `issue 211 - a return NOT beside a continue label is untouched`() {
+        // The wrap is gated on the label actually being emitted: a loop with no continue, and a
+        // return nested inside an `if` (which closes its own block first), both stay bare.
+        val lua =
+            transpileSource(
+                """
+                fun firstHit(xs: List<Int>): Int {
+                    for (x in xs) {
+                        return x
+                    }
+                    for (y in xs) {
+                        if (y == 0) continue
+                        if (y > 5) {
+                            return y
+                        }
+                    }
+                    return 0
+                }
+                """,
+            )
+        assertFalse("do return" in lua, "#211: nothing else gets wrapped: " + lua)
+        assertLoads(lua, "#211")
+    }
+
+    /** The emitted file must LOAD under LuaJ — the same check `checkLuaOutput` runs on the build. */
+    private fun assertLoads(
+        lua: String,
+        issue: String,
+    ) {
+        val file = File(tempDir, "loadcheck.lua").apply { writeText(lua) }
+        val error = LuaOutputChecker.checkFile(file)
+        assertTrue(error == null, "$issue: emitted lua must load, got `$error` in:$NL$lua")
+    }
 }

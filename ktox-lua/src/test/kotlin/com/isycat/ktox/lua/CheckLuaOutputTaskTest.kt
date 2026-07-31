@@ -51,6 +51,23 @@ class CheckLuaOutputTaskTest {
     }
 
     @Test
+    fun `a return ahead of a continue label is rejected (return must end its block)`() {
+        // KTOX-ISSUES #211: the emitted shape a loop with BOTH `continue` and an early `return`
+        // used to produce. `do return end` is the legal form and must still pass.
+        val dir = Files.createTempDirectory("check-lua-goto").toFile()
+        try {
+            val loop = { ret: String -> "function f(xs)\nfor _, x in ipairs(xs) do\ngoto continue\n$ret\n::continue::\nend\nend\n" }
+            File(dir, "wrapped.lua").writeText(loop("do return x end"))
+            taskFor(dir).check()
+            File(dir, "bare.lua").writeText(loop("return x"))
+            val e = assertFailsWith<GradleException> { taskFor(dir).check() }
+            assertTrue("bare.lua" in e.message.orEmpty(), "the failing file must be named: ${e.message}")
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `lua 5_3 bitwise operators are rejected (LuaJIT targets have no such syntax)`() {
         val dir = Files.createTempDirectory("check-lua-53").toFile()
         try {

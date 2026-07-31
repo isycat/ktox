@@ -19,7 +19,9 @@ import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asElvisWithJump
+import com.isycat.ktox.core.bodyContinuesThisLoop
 import com.isycat.ktox.core.extractNullSafeChain
+import com.isycat.ktox.core.isDirectStatementOfContinuingLoop
 import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
@@ -1234,7 +1236,7 @@ class LuaExpressionTranspiler(
         val cond = transpileExpression(expression.condition, context)
         writer.beginBlock("while $cond do")
         expression.body?.let { transpile(it, context) }
-        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
+        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
         writer.endBlock()
     }
 
@@ -1248,7 +1250,7 @@ class LuaExpressionTranspiler(
     ) {
         writer.beginBlock("repeat")
         expression.body?.let { transpile(it, context) }
-        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
+        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
         writer.endBlock("until not (${transpileExpression(expression.condition, context)})")
     }
 
@@ -1287,7 +1289,7 @@ class LuaExpressionTranspiler(
                 }
             }
             expression.body?.let { transpile(it, context) }
-            if (expression.body.bodyContainsContinue()) writer.line("::continue::")
+            if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
             writer.endBlock()
             return
         }
@@ -1385,7 +1387,7 @@ class LuaExpressionTranspiler(
             }
         }
         expression.body?.let { transpile(it, context) }
-        if (expression.body.bodyContainsContinue()) writer.line("::continue::")
+        if (expression.bodyContinuesThisLoop()) writer.line("::continue::")
         writer.endBlock()
     }
 
@@ -1768,8 +1770,26 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val value = e.returnedExpression
+        // A return DIRECTLY inside a try body executes inside the pcall CLOSURE — the value leaves
+        // in a marker table that transpileTry re-raises as a REAL return of the enclosing function
+        // (KTOX-ISSUES #17: the bare return silently returned from the closure only).
         val wrapForTry = e.nearestPcallTryBlock() != null
-        fun render(payload: String): String = if (wrapForTry) "return {$payload}" else "return $payload"
+        // Lua requires `return` to be the LAST statement of its block, and a loop that also
+        // `continue`s carries a `::continue::` label written AFTER its body — so an early return
+        // there emitted `return` with the label behind it, and the whole FILE failed to load
+        // (KTOX-ISSUES #211). `do return end` is a plain statement, legal anywhere in a block,
+        // and is the standard lua idiom for exactly this.
+        val wrapInDo = e.isDirectStatementOfContinuingLoop()
+
+        fun render(payload: String?): String {
+            val statement =
+                when {
+                    wrapForTry -> "return {${payload.orEmpty()}}"
+                    payload == null -> "return"
+                    else -> "return $payload"
+                }
+            return if (wrapInDo) "do $statement end" else statement
+        }
 
         // Inc/dec in RETURN position is an assignment in lua — `return x = x + 1` is a syntax
         // error (KTOX-ISSUES #22). Hoist the mutation into statements; postfix returns the OLD
@@ -1795,17 +1815,7 @@ class LuaExpressionTranspiler(
             }
         }
 
-        // A return DIRECTLY inside a try body executes inside the pcall CLOSURE — wrap the
-        // value in a marker table; transpileTry re-raises it as a REAL return of the enclosing
-        // function (KTOX-ISSUES #17: the bare return silently returned from the closure only).
-        if (wrapForTry) {
-            return if (value == null) "return {}" else "return {${transpileExpression(value, context)}}"
-        }
-        return if (value == null) {
-            "return"
-        } else {
-            "return ${transpileExpression(value, context)}"
-        }
+        return render(value?.let { transpileExpression(it, context) })
     }
 
     /**
@@ -3493,37 +3503,6 @@ class LuaExpressionTranspiler(
                 val name = entry.name ?: "_"
                 writer.line("local $name = $tempVar[${index + 1}]")
             }
-        }
-    }
-
-    /**
-     * Returns true if [this] expression body contains a `continue` statement that directly
-     * targets a loop at the current nesting level (i.e., not a `continue` inside a nested
-     * loop, which targets the inner loop).
-     *
-     * This is used by loop transpilation methods to decide whether to emit a `::continue::`
-     * label at the end of the loop body (required for the Lua `goto continue` emulation).
-     */
-    private fun KtExpression?.bodyContainsContinue(): Boolean {
-        if (this == null) return false
-        val continues =
-            PsiTreeUtil.findChildrenOfType(this, KtContinueExpression::class.java)
-        return continues.any { cont ->
-            // Walk up from the continue to the current expression.
-            // If we pass through any nested loop, this continue targets that loop, not ours.
-            var current: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = cont.parent
-            var isNested = false
-            while (current != null && current != this) {
-                if (current is KtForExpression ||
-                    current is KtWhileExpression ||
-                    current is KtDoWhileExpression
-                ) {
-                    isNested = true
-                    break
-                }
-                current = current.parent
-            }
-            !isNested
         }
     }
 
