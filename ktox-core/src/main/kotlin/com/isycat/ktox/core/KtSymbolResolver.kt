@@ -155,7 +155,13 @@ object KtSymbolResolver {
     private fun classpathMemberParams(call: KtCallExpression): List<ResolvedParamInfo>? {
         val qualified = call.parent as? KtDotQualifiedExpression ?: return null
         if (qualified.selectorExpression !== call) return null
-        val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        // The SOURCE name, not the emitted one: core rewrites a qualified callee to its native
+        // name BEFORE emission, so by now this reads `ApplyDataDrivenModifier` while the Kotlin
+        // member it has to be matched against is `applyDataDrivenModifier`.
+        val name =
+            call.sourceCalleeName()
+                ?: (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                ?: return null
         val receiverFqn = KtoxAnalysis.typeFqnOf(qualified.receiverExpression) ?: return null
         val cls = forName(receiverFqn) ?: return null
         // getMethods() covers inherited and interface-declared members, which is where the engine
