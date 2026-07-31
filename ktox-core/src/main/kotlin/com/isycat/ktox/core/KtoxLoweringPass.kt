@@ -971,8 +971,28 @@ class KtoxLoweringPass(
             call.putUserData(STDLIB_ELIGIBLE, true)
             return
         }
+        // Last, ask the COMPILER what the receiver is. The two escapes above are syntactic, and a
+        // member READ is invisible to both: `resolved.units.isEmpty()` has no local to inspect and
+        // no structural tell, so it fell through to the name-global veto below and any same-named
+        // member anywhere in the module claimed it (pocket2 KTOX-ISSUES #200). The oracle types it
+        // outright, and no user declaration can add a member to a stdlib type.
+        if (receiverExpr != null && KtoxAnalysis.typeFqnOf(receiverExpr).isStdlibOwnedType()) {
+            call.putUserData(STDLIB_ELIGIBLE, true)
+            return
+        }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Whether a compiler-resolved type FQN is one the STDLIB owns outright — the scalars and
+     * CharSequence, plus the collection and sequence families, which are the receivers the
+     * name-based lowerings exist for.
+     */
+    private fun String?.isStdlibOwnedType(): Boolean {
+        val fqn = this?.trimEnd('?')?.substringBefore('<')?.trim() ?: return false
+        if (fqn.substringAfterLast('.') in STDLIB_OWNED_RECEIVER_TYPES) return true
+        return fqn.startsWith("kotlin.collections.") || fqn.startsWith("kotlin.sequences.")
     }
 
     /**

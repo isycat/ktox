@@ -4368,4 +4368,53 @@ class PocketIssueMatrixTest {
             )
         assertContains(lua, "schedule(1.0, nil, function", message = "#208: the lambda stays last: " + lua)
     }
+
+    @Test
+    fun `issue 200 - a collection reached through a MEMBER READ is still the stdlib's`() {
+        // The two escapes that settled #200 are syntactic: a positively-typed local, or a
+        // structural collection tell. A member READ has neither -- `resolved.units.isEmpty()` is
+        // just a dot chain -- so it fell through to the name-global veto, and any same-named
+        // member ANYWHERE in the module claimed it. pocket2 worked around it by binding a typed
+        // local first, which is a workaround for the transpiler, not Kotlin anyone would write.
+        val lua =
+            transpileSource(
+                """
+                class ResolvedTargets(val units: List<String>, val names: List<String>)
+
+                // The poisoners: same names, unrelated types, somewhere else in the module.
+                class Bag {
+                    fun isEmpty(): Boolean = true
+                    fun any(): Boolean = true
+                }
+
+                fun check(resolved: ResolvedTargets): Boolean {
+                    if (resolved.units.isEmpty()) return false
+                    return resolved.names.any { it == "x" }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "ktox_isEmpty(",
+            message = "#200: a member-read collection still lowers isEmpty: " + lua,
+        )
+        assertContains(lua, "ktox_any(", message = "#200: and any {}: " + lua)
+    }
+
+    @Test
+    fun `issue 200 - a member-read STRING is the stdlib's whatever shares the name`() {
+        val lua =
+            transpileSource(
+                """
+                class Holder(val label: String)
+
+                class Other {
+                    fun isEmpty(): Boolean = false
+                }
+
+                fun blank(h: Holder): Boolean = h.label.isEmpty()
+                """,
+            )
+        assertContains(lua, "ktox_isEmpty(", message = "#200: String through a member read: " + lua)
+    }
 }
