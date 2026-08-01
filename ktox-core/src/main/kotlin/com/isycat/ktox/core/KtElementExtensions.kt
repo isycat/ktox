@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
+import org.jetbrains.kotlin.psi.KtCallableReferenceExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -63,6 +64,23 @@ fun KtExpression.isJumpExpression(): Boolean =
         this is KtThrowExpression ||
         this is KtBreakExpression ||
         this is KtContinueExpression
+
+/**
+ * The EXTENSION RECEIVER TYPE FQN this bound `recv::member` reference resolved to, or null when the
+ * frontend bound it to a MEMBER (the ordinary member expansion applies then).
+ *
+ * Language modules render the extension's own FREE face from this — CORE decides WHICH callable the
+ * reference names, each module knows what it emitted for it (#213).
+ */
+fun KtCallableReferenceExpression.referenceExtensionReceiverFqn(): String? =
+    getUserData(KtoxLoweringPass.REFERENCE_EXTENSION_RECEIVER)
+
+/**
+ * Whether this reference's left side is a TYPE (`Npc::poke` — UNBOUND) rather than an EXPRESSION
+ * (`npc::poke`), as the frontend bound it. Null when analysis was unavailable.
+ */
+fun KtCallableReferenceExpression.referenceLhsIsType(): Boolean? =
+    getUserData(KtoxLoweringPass.REFERENCE_LHS_IS_TYPE)
 
 /**
  * Whether this loop's body contains a `continue` that targets THIS loop. A `continue` sitting inside

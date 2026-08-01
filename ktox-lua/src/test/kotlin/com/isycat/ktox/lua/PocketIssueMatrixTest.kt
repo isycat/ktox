@@ -4651,6 +4651,64 @@ class PocketIssueMatrixTest {
         assertLoads(lua, "#211")
     }
 
+    @Test
+    fun `issue 213 - a bound reference to a jar EXTENSION routes to its free face`() {
+        // pocket2 PocketStatsModifier.wearPrestige: `badge.takeIf(parent::hasModifier)`, badge a
+        // KClass. `hasModifier(KClass)` is ktox-dota-lib's EXTENSION beside the engine's STRING
+        // member of the same name; a DIRECT call routes to the jar face (#100), but the BOUND
+        // REFERENCE expansion took the member path and emitted a colon call on an npc handle that
+        // has no such method. Silent — the takeIf just answered nil and the badge never came off.
+        val lua =
+            transpileSource(
+                """
+                import fixture.lib.markPocket
+                import kotlin.reflect.KClass
+
+                fun wear(u: SameNameNPC, badges: List<KClass<out Any>>) {
+                    badges.forEach(u::markPocket)
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(u, ...)",
+            message = "#213: the reference must expand to the extension's FREE face: " + NL + lua,
+        )
+        assertFalse(
+            "u:markPocket" in lua || "u:MarkPocket" in lua,
+            "#213: a colon call lands on a member the handle does not have: " + NL + lua,
+        )
+        assertLoads(lua, "#213")
+    }
+
+    @Test
+    fun `issue 213 - the UNBOUND face of the same reference routes free too`() {
+        // `Type::extension` expands to `function(recv, ...) return recv:name(...) end` — the same
+        // member dispatch, one shape along. The free face already TAKES the receiver first.
+        val lua =
+            transpileSource(
+                """
+                import fixture.lib.markPocket
+                import kotlin.reflect.KClass
+
+                fun wearAll(pairs: List<SameNameNPC>, badge: KClass<out Any>) {
+                    val f: (SameNameNPC, KClass<out Any>) -> Unit = SameNameNPC::markPocket
+                    pairs.forEach { f(it, badge) }
+                }
+                """,
+            )
+        assertContains(
+            lua,
+            "SameNameNPC_markPocket(recv, ...)",
+            message = "#213: the unbound reference must route free as well: " + NL + lua,
+        )
+        assertFalse(
+            "recv:markPocket" in lua || "recv:MarkPocket" in lua,
+            "#213: member dispatch on an unbound extension reference: " + NL + lua,
+        )
+        assertLoads(lua, "#213")
+    }
+
     /** The emitted file must LOAD under LuaJ — the same check `checkLuaOutput` runs on the build. */
     private fun assertLoads(
         lua: String,

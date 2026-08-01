@@ -2352,8 +2352,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     }
                 // `Type::member` — an UNBOUND instance-member reference: the first call
                 // argument IS the receiver (#165: rendering the TYPE as the receiver was a
-                // nil global / argument shift at runtime).
-                typeTarget != null -> transpileUnboundMemberCallableReference(e, name, context)
+                // nil global / argument shift at runtime). The FRONTEND decides, because the
+                // source-symbol lookup above only sees types declared in THIS module — a
+                // CLASSPATH type read as an expression put the type NAME in the receiver
+                // slot (#213). Its lookup stays the fallback for un-analyzed trees.
+                e.referenceLhsIsType() ?: (typeTarget != null) ->
+                    transpileUnboundMemberCallableReference(e, name, context)
                 else ->
                     transpileExplicitReceiverCallableReference(e, asExpression(receiver, context), name, context)
             }

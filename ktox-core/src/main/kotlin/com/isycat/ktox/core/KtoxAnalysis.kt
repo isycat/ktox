@@ -149,6 +149,48 @@ object KtoxAnalysis {
         }
 
     /**
+     * The EXTENSION RECEIVER TYPE of a bound `recv::member` callable reference, as a base FQN with
+     * no nullability marker — or null when the frontend bound the reference to a MEMBER, when the
+     * target is stdlib, or when analysis is unavailable.
+     *
+     * A reference carries no argument list, so the member-vs-extension classification a CALL site
+     * makes has nothing to key on. `parent::hasModifier` names both the engine's `String` member and
+     * ktox-dota-lib's `KClass` extension, and the expansion took the member — a colon call on a
+     * handle with no such method, silent (#213). The frontend already chose; this asks which.
+     */
+    fun extensionReceiverFqnOfReference(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.extensionReceiverFqnOfReference") {
+            val context = contextOf(e) ?: return@count null
+            val descriptor =
+                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
+                        as? org.jetbrains.kotlin.descriptors.CallableDescriptor
+                    ?: return@count null
+            // Same carve-out as [resolvedCallee]: a stdlib callable is not the function that gets
+            // called — it is emitted as the ktox runtime's own helper, with its own face.
+            if (descriptor.fqNameSafe.asString().startsWith("kotlin.")) return@count null
+            val receiverType = descriptor.extensionReceiverParameter?.type ?: return@count null
+            fqnOf(receiverType)?.removeSuffix("?")
+        }
+
+    /**
+     * Whether the left side of a `::` reference is a TYPE (`Npc::poke` — UNBOUND, the first call
+     * argument IS the receiver) rather than an EXPRESSION (`npc::poke` — the receiver is bound).
+     * Null when analysis is unavailable.
+     *
+     * The PSI cannot tell them apart: `Npc` and `npc` are both name references, and deciding by
+     * looking the name up among SOURCE declarations calls every CLASSPATH type an expression — so
+     * `SameNameNPC::poke` rendered the type NAME as the receiver value.
+     */
+    fun referenceLhsIsType(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): Boolean? =
+        KtoxTiming.count("KtoxAnalysis.referenceLhsIsType") {
+            val context = contextOf(e) ?: return@count null
+            val receiver = e.receiverExpression ?: return@count null
+            val lhs = context[BindingContext.DOUBLE_COLON_LHS, receiver] ?: return@count null
+            lhs is org.jetbrains.kotlin.types.expressions.DoubleColonLHS.Type
+        }
+
+    /**
      * The RESOLVED type of a TYPE REFERENCE as a base FQN, typealiases EXPANDED
      * (`VectorWeak` → `kotlin.collections.List`). Compiled signatures erase aliases, so
      * anything that must agree with a JAR-FACE view of a declaration — extension free-face

@@ -18,6 +18,7 @@ import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
+import com.isycat.ktox.core.referenceExtensionReceiverFqn
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.isLocalVariableName
@@ -825,7 +826,47 @@ class JsExpressionTranspiler(
         receiver: String,
         name: String,
         context: TranspilerContext,
-    ): String = "(..._args) => $receiver.$name(..._args)"
+    ): String =
+        extensionReferenceFreeName(e, name)
+            ?.let { "(..._args) => $it($receiver, ..._args)" }
+            ?: "(..._args) => $receiver.$name(..._args)"
+
+    /**
+     * `Type::extension` — the free face ALREADY takes the receiver first, so the unbound reference
+     * is exactly it. Everything else keeps core's loud rejection: JS has no unbound member form.
+     */
+    override fun transpileUnboundMemberCallableReference(
+        e: KtCallableReferenceExpression,
+        name: String,
+        context: TranspilerContext,
+    ): String =
+        extensionReferenceFreeName(e, name)
+            ?.let { "(recv, ..._args) => $it(recv, ..._args)" }
+            ?: super.transpileUnboundMemberCallableReference(e, name, context)
+
+    /**
+     * The scoped free-function name a `::` reference routes to, or null when the reference names a
+     * MEMBER and the plain method expansion is right.
+     *
+     * The reference twin of [renderExtensionSelectorCall]. A reference carries no arguments, so the
+     * name-keyed routing there has nothing to classify with and the expansion took the member every
+     * time — calling a method the object does not have (#213). CORE stamps which callable the
+     * frontend bound; this only has to name what was emitted for it.
+     */
+    private fun extensionReferenceFreeName(
+        e: KtCallableReferenceExpression,
+        name: String,
+    ): String? {
+        val receiverFqn = e.referenceExtensionReceiverFqn() ?: return null
+        fileTranspiler.extensionFunctions[name]?.let { return it }
+        val candidates = fileTranspiler.ambiguousExtensionFunctions[name] ?: return null
+        val receiverSimple = receiverFqn.substringAfterLast('.')
+        return candidates
+            .filter { it.first == receiverSimple }
+            .distinct()
+            .singleOrNull()
+            ?.second
+    }
 
     override fun transpileConstant(
         constantExpression: KtConstantExpression,

@@ -751,4 +751,31 @@ class PocketIssueMatrixTest {
             message = "#210: a named argument keeps the slot its own overload gives it: " + js,
         )
     }
+
+    @Test
+    fun `issue 213 - a bound reference to an EXTENSION routes to its free face`() {
+        // The js face of the lua bug: `recv::member` expanded to a MEMBER call unconditionally, so a
+        // reference to an extension called a method the object does not have. A reference carries no
+        // arguments, so the name-keyed routing a call site uses has nothing to classify with — the
+        // frontend's own binding does.
+        val js =
+            transpileSource(
+                """
+                class Panel
+
+                fun Panel.matches(name: String): Boolean = name.isEmpty()
+
+                fun visible(p: Panel, names: List<String>): List<String> = names.filter(p::matches)
+                """,
+            )
+        assertContains(
+            js,
+            "Panel_N_ext_matches(p,",
+            message = "#213: the reference must expand to the extension's FREE face: " + js,
+        )
+        assertFalse(
+            "p.matches(" in js,
+            "#213: the member call is a TypeError — Panel has no such method: " + js,
+        )
+    }
 }

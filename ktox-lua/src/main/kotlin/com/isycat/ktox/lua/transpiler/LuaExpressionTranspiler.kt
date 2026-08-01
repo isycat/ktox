@@ -23,6 +23,7 @@ import com.isycat.ktox.core.bodyContinuesThisLoop
 import com.isycat.ktox.core.extractNullSafeChain
 import com.isycat.ktox.core.isDirectStatementOfContinuingLoop
 import com.isycat.ktox.core.isJumpExpression
+import com.isycat.ktox.core.referenceExtensionReceiverFqn
 import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isFirstArgRegex
@@ -1145,13 +1146,43 @@ class LuaExpressionTranspiler(
         receiver: String,
         name: String,
         context: TranspilerContext,
-    ): String = "function(...) return $receiver:$name(...) end"
+    ): String =
+        extensionReferenceFreeName(e, name)
+            ?.let { "function(...) return ${freeExtensionCall(it, receiver, "...")} end" }
+            ?: "function(...) return $receiver:$name(...) end"
+
+    /**
+     * The emitted FREE-function name a bound `recv::member` reference routes to, or null when the
+     * plain colon expansion is right — the reference names a MEMBER, or a SOURCE-class-receiver
+     * extension, which dispatches as a colon method by its own name.
+     *
+     * The call-site twin of [extensionSelectorName], with one difference that is the whole of #213:
+     * a reference has no arguments, so neither the `::class` gate nor a member shadow check can run.
+     * CORE stamps which callable the frontend actually bound, which answers both outright.
+     */
+    private fun extensionReferenceFreeName(
+        e: KtCallableReferenceExpression,
+        name: String,
+    ): String? {
+        val receiverFqn = e.referenceExtensionReceiverFqn() ?: return null
+        primitiveExtensionFunctions[name]?.let { return it }
+        val candidates = fileTranspiler?.ambiguousExtensionFunctions?.get(name) ?: return null
+        val receiverSimple = receiverFqn.substringAfterLast('.')
+        return candidates
+            .filter { it.receiverBaseType == receiverSimple }
+            .distinct()
+            .singleOrNull()
+            ?.emittedName
+    }
 
     override fun transpileUnboundMemberCallableReference(
         e: KtCallableReferenceExpression,
         name: String,
         context: TranspilerContext,
-    ): String = "function(recv, ...) return recv:$name(...) end"
+    ): String =
+        extensionReferenceFreeName(e, name)
+            ?.let { "function(recv, ...) return $it(recv, ...) end" }
+            ?: "function(recv, ...) return recv:$name(...) end"
 
     /**
      * Transpiles a local property declaration statement.

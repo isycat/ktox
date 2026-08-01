@@ -75,6 +75,28 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.callee")
 
         /**
+         * The EXTENSION RECEIVER TYPE FQN a bound `recv::member` reference RESOLVES to — present
+         * only when the frontend bound the reference to an extension, stamped in the same pre-pass
+         * and for the same reason as [RESOLVED_CALLEE].
+         *
+         * A reference has no argument list, so the `::class`-argument gate that keeps a
+         * member-colliding extension off a MEMBER call site has nothing to read; the expansion took
+         * the member every time (#213).
+         */
+        val REFERENCE_EXTENSION_RECEIVER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceExtensionReceiver")
+
+        /**
+         * Whether a `::` reference's left side is a TYPE (`Npc::poke`) rather than an EXPRESSION
+         * (`npc::poke`) — the frontend's answer, stamped in the same pre-pass as [RESOLVED_CALLEE].
+         *
+         * Absent when analysis was unavailable; core then falls back to its source-symbol lookup,
+         * which cannot see a CLASSPATH type and so read one as a receiver VALUE.
+         */
+        val REFERENCE_LHS_IS_TYPE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceLhsIsType")
+
+        /**
          * A DOTTED `@NativeName` target for a BARE call (`@NativeName("Timers.CreateTimer")`): the
          * callee identifier cannot be rewritten in the tree (a name reference cannot hold a dot), so
          * the final dotted callee is stamped here and language emitters render `A.b(args)` directly
@@ -371,7 +393,7 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             KtoxAnalysis.prime(declaration)
         }
-        stampResolvedCallParams(file)
+        stampResolvedTargets(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
@@ -380,18 +402,28 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Records the frontend's overload-resolution answer on every call in [file] — see
-     * [RESOLVED_CALL_PARAMS].
+     * Records the frontend's own answers on every call ([RESOLVED_CALLEE]) and every callable
+     * reference ([REFERENCE_EXTENSION_RECEIVER], [REFERENCE_LHS_IS_TYPE]) in [file].
      *
      * A PRE-pass because it is the last moment the question can be asked: the rewrites below rename
      * callees to their final target names, and a renamed callee is no longer a node the binding
      * context knows anything about.
      */
-    private fun stampResolvedCallParams(file: KtFile) {
+    private fun stampResolvedTargets(file: KtFile) {
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
             }
+        }
+        KtoxTiming.count("lower.stampResolvedReferences") {
+            file
+                .collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()
+                .forEach { ref ->
+                    KtoxAnalysis
+                        .extensionReceiverFqnOfReference(ref)
+                        ?.let { ref.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
+                    KtoxAnalysis.referenceLhsIsType(ref)?.let { ref.putUserData(REFERENCE_LHS_IS_TYPE, it) }
+                }
         }
     }
 
@@ -534,6 +566,10 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         val receiver = e.receiverExpression ?: return
+        // The frontend bound this reference to an EXTENSION, not a member — the receiver-scoped
+        // member lookup below would hand back a same-named MEMBER's `@NativeName`, and the emitters
+        // key their extension routing on the KOTLIN name anyway (#213).
+        if (e.getUserData(REFERENCE_EXTENSION_RECEIVER) != null) return
         val source = e.callableReference.getReferencedName()
         val final = resolution.resolveCallNativeName(source, receiver, null, owner) ?: return
         if (final == source) return
