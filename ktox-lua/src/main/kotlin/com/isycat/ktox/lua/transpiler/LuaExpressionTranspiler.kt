@@ -1098,7 +1098,19 @@ class LuaExpressionTranspiler(
             primitiveExtensionFunctions[selectorCall.sourceCalleeName() ?: funcName] == null
         ) {
             val args = transpileArgs(selectorCall, context)
-            writer.line("if $receiver ~= nil then $receiver:$funcName($args) end")
+            val call =
+                if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                    // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the receiver IS the
+                    // function — the colon form indexes the function value at runtime.
+                    "$receiver($args)"
+                } else if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
+                    // A function-typed PROPERTY invocation: the colon form would inject the
+                    // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
+                    "$receiver.$funcName($args)"
+                } else {
+                    "$receiver:$funcName($args)"
+                }
+            writer.line("if $receiver ~= nil then $call end")
             return true
         }
 
