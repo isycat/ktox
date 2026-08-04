@@ -861,12 +861,25 @@ private fun inferExpressionType(
     context: KtExpression,
 ): String? {
     return when (val e = stripNotNullAssertions(expr)) {
-        is KtNameReferenceExpression -> context.resolveLocalVariableType(e.getReferencedName())
+        is KtNameReferenceExpression ->
+            context.resolveLocalVariableType(e.getReferencedName())
+                // A bare MEMBER property read. The local walk answers for locals and params, and
+                // a member's DECLARED type is just as source-visible — but nothing asked for it,
+                // so `private val mine: List<X> get() = …` was an unknown type and `mine + theirs`
+                // lowered to lua ARITHMETIC on two tables (#202's family: getter-backed members
+                // have no initializer for the initializer-walk to read).
+                ?: findDeclaringProperty(context, e.getReferencedName())?.typeReference?.text?.cleanType()
         is KtDotQualifiedExpression -> inferDotQualifiedExpressionType(e, context)
         is KtCallExpression -> {
             val fn = e.sourceCalleeName() ?: return null
             sourceFunctionDeclaredReturnType(e, fn)
                 ?: resolveTopLevelFunctionReturnType(context.containingKtFile, fn)
+                // A GETTER call standing in for a property read. A getter-backed member
+                // (`val mine: List<X> get() = …`) is emitted as `getMine()`, and by the time a
+                // consumer asks what it is, the name of the property is gone — so the type was
+                // unknown and `mine + theirs` lowered to lua ARITHMETIC on two tables. The
+                // property's DECLARED type is right there in source; this is what asks for it.
+                ?: getterBackedPropertyType(e, fn, context)
                 // A constructor call `Foo(...)` (uppercase convention) names its own type.
                 ?: fn.takeIf { it.firstOrNull()?.isUpperCase() == true }?.cleanType()
         }
@@ -879,6 +892,29 @@ private fun inferExpressionType(
 
         else -> null
     }
+}
+
+/**
+ * The DECLARED type of the property a GETTER call reads — `getMine()` → the type of `val mine`.
+ *
+ * A getter-backed member has no initializer for the property walks to read, and by the time it
+ * reaches a consumer it is a call whose name no source function answers, so its type was simply
+ * unknown. That is how `mine + theirs` on two `List<X>` members lowered to lua arithmetic
+ * (pocket2 KTOX-ISSUES #200/#202). Both spellings resolve: the emitted `getMine()` and the source
+ * name itself, since which one a consumer sees depends on where in the pipeline it asks.
+ */
+private fun getterBackedPropertyType(
+    call: KtCallExpression,
+    fn: String,
+    context: KtExpression,
+): String? {
+    if (call.valueArguments.isNotEmpty()) return null
+    val propertyName =
+        when {
+            fn.startsWith("get") && fn.length > 3 -> fn.removePrefix("get").replaceFirstChar { it.lowercaseChar() }
+            else -> fn
+        }
+    return findDeclaringProperty(context, propertyName)?.typeReference?.text?.cleanType()
 }
 
 /**
@@ -1822,13 +1858,22 @@ fun KtExpression.resolvesToSetType(): Boolean {
  * The simple type-name base of [e]'s inferred type — locals/params/members via
  * [resolveLocalVariableType], property reads and call return types via [inferExpressionType]
  * (`event.disables`, `items()`, `map[key]` all resolve), factory-initialized properties as the
- * factory callee name (`val s = mutableSetOf()` → "mutableSetOf"). Null when unknown.
+ * factory callee name (`val s = mutableSetOf()` → "mutableSetOf"), and — for every shape those
+ * heuristics cannot name — the FRONTEND.
+ *
+ * The oracle is the general answer to a whole family (#200/#202/#205 and kin): each was a
+ * receiver the PSI walk could not reach — a getter-backed member property, a chained call, an
+ * expression-bodied fun — and the symptom was never "no collection handling", it was `+`
+ * lowering to lua ARITHMETIC on two tables, `remove` scanning a map for a value, an append
+ * nesting a list inside itself. The heuristics keep the first word: they are cheaper, and they
+ * cover source shapes the frontend cannot type (a factory-initialized local reads as its factory
+ * name). Where they have nothing, this asks.
  */
 private fun collectionTypeBase(
     e: KtExpression,
     context: KtExpression,
 ): String? =
-    inferExpressionType(e, context)
+    (inferExpressionType(e, context) ?: KtoxAnalysis.typeFqnOf(e))
         ?.substringBefore('<')
         ?.substringAfterLast('.')
         ?.trimEnd('?')
