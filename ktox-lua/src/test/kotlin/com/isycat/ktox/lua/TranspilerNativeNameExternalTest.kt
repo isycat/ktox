@@ -423,14 +423,14 @@ class TranspilerNativeNameExternalTest {
                 end
                 local hero = HeroList:GetHero(0)
                 if hero ~= nil then
-                    Msg("First hero found: " .. tostring(hero:GetUnitName()))
+                    Msg("First hero found: " .. hero:GetUnitName())
                     local hp = hero:GetHealth()
                     hero:SetHealth(hero:GetHealth() + 25)
                     Msg("Hero health is now " .. tostring(hp))
                 end
                 ListenToGameEvent("player_chat", function(event)
                     local zxc = event
-                    println("Player " .. tostring(event.playerid) .. " said: " .. tostring(event.text))
+                    println("Player " .. tostring(event.playerid) .. " said: " .. event.text)
                     println("HELLO:) " .. #(getActivePlayers()))
                     return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
                         return PlayerResource:IsValidPlayer(it)
@@ -444,7 +444,7 @@ class TranspilerNativeNameExternalTest {
                         return it
                     end), function(it)
                         println("alive: " .. tostring(it:IsAlive()))
-                        println("hero: " .. tostring(it:GetAssignedHero():GetUnitName()))
+                        println("hero: " .. it:GetAssignedHero():GetUnitName())
                         println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
                         println("isPlayer: " .. tostring(it:IsPlayer()))
                         return println("team: " .. tostring(it:GetTeam()))

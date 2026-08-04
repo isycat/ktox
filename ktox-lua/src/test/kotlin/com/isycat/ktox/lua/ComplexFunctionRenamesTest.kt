@@ -122,9 +122,9 @@ class ComplexFunctionRenamesTest {
 
             local function main()
                 local p = Potato:new()
-                println("My name is " .. tostring(p:GetName()))
+                println("My name is " .. p:GetName())
                 p:SetName("Potato2")
-                println("My name is now " .. tostring(p:GetName()))
+                println("My name is now " .. p:GetName())
                 println(p:getX())
                 println(p:getY())
                 p:setY(23)

@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.Inline
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
@@ -144,16 +145,45 @@ class LuaExpressionTranspiler(
                     (producesString(e.left, nonNullOnly) || producesString(e.right, nonNullOnly))
             is KtDotQualifiedExpression -> {
                 val selector = e.selectorExpression
-                selector is KtCallExpression &&
-                    (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "toString"
+                (
+                    selector is KtCallExpression &&
+                        (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "toString"
+                ) ||
+                    producesStringByType(e, nonNullOnly)
             }
             is KtNameReferenceExpression -> {
                 val name = e.getReferencedName()
                 stringType(e.resolveLocalVariableType(name), nonNullOnly) ||
-                    (resolveSourceSymbol(name) as? KtProperty)?.let { stringProperty(it, nonNullOnly) } == true
+                    (resolveSourceSymbol(name) as? KtProperty)?.let { stringProperty(it, nonNullOnly) } == true ||
+                    producesStringByType(e, nonNullOnly)
             }
-            else -> false
+            // Every shape the syntactic cases cannot name: a String-returning member call, a
+            // when/if whose branches are strings. Without this, `+` on two unambiguous Strings
+            // emitted lua ARITHMETIC and threw at runtime (#154).
+            else -> producesStringByType(e, nonNullOnly)
         }
+
+    /**
+     * Whether [expr] is String-typed, asked of the FRONTEND and — when analysis cannot answer
+     * (a lowering-synthesized node, a standalone transpile) — of the stdlib op's own fixed
+     * return type, which is what makes a chained `s.substring(…).uppercase()` knowable at all.
+     */
+    private fun producesStringByType(
+        expr: KtExpression,
+        nonNullOnly: Boolean,
+    ): Boolean {
+        KtoxAnalysis.typeFqnOf(expr)?.let { fqn ->
+            return if (nonNullOnly) fqn == "kotlin.String" else fqn.removeSuffix("?") == "kotlin.String"
+        }
+        val call =
+            when (expr) {
+                is KtDotQualifiedExpression -> expr.selectorExpression as? KtCallExpression
+                is KtCallExpression -> expr
+                else -> null
+            } ?: return false
+        val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+        return KotlinMetadata.STDLIB_FIXED_RETURN_TYPES[name] == "String"
+    }
 
     /** A type string is `String` (and, when [nonNullOnly], not `String?`). */
     private fun stringType(
