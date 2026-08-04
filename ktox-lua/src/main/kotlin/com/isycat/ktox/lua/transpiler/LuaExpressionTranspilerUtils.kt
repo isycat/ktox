@@ -10,6 +10,7 @@ import com.isycat.ktox.core.hasDestructuringLambdaArg
 import com.isycat.ktox.core.isBooleanResultCall
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
@@ -319,6 +320,48 @@ private fun guardStep(
     }
 
 /**
+ * One SCOPE FUNCTION step of a temp chain (`x?.apply { … } ?: y`), or null when [step] is not
+ * one.
+ *
+ * The direct path and the statement path each rebind the lambda's receiver — `apply`/`run` bind
+ * it as `self`, `let`/`also` pass it as the argument. This path had no branch at all, so the
+ * generic fallback emitted `__t0:apply(function() … end)`: a nil METHOD on the value, with the
+ * body's `self` still bound to whatever enclosed it (#215).
+ */
+private fun LuaExpressionTranspiler.scopeFunctionStep(
+    step: KtCallExpression,
+    prev: String,
+    context: TranspilerContext,
+): String? {
+    val name =
+        when {
+            step.isScopeFunctionCall("apply") -> "apply"
+            step.isScopeFunctionCall("run") -> "run"
+            else -> return null
+        }
+    val lambda =
+        step.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: step.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+            ?: return null
+    val writer = getTranspilerWriter()
+    val outerIndent = writer.indentOf(writer.currentIndent)
+    writer.indent()
+    val body = transpileBody(lambda.bodyExpression, context)
+    writer.dedent()
+    // `apply`/`also` hand the receiver back; `run`/`let` hand the lambda's result back. The
+    // receiver is bound the way each one binds it: `self` for the receiver-scoped pair, the
+    // declared (or implicit `it`) parameter for the argument-scoped pair.
+    return when (name) {
+        "apply" -> "ktox_apply($prev, function(self)\n$body\n${outerIndent}end)"
+        "run" -> "(function(self)\n$body\n${outerIndent}end)($prev)"
+        // `let`/`also`/`takeIf`/`takeUnless` pass the receiver as an ARGUMENT, which the lib
+        // helpers below already render correctly (`ktox_let(__t0, function(it) … end)`) — only
+        // the RECEIVER-scoped pair had no branch, so only they are claimed here.
+        else -> null
+    }
+}
+
+/**
  * Emit the `do...end` block for a null-safe chain, calling [onFinalVar]
  * with the name of the last `__tN` local so the caller can emit the
  * assignment or call.
@@ -372,8 +415,13 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     // render them.
                     val extensionName =
                         (step.parent as? KtQualifiedExpression)?.let { extensionSelectorName(it, step) }
-                    val args = transpileArgs(step, context)
-                    if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
+                    // Rendered BEFORE the arguments: a receiver-scoped lambda is not an argument
+                    // at all, and transpiling it twice would double whatever its body hoists.
+                    val scopeLua = scopeFunctionStep(step, prev, context)
+                    val args = if (scopeLua != null) "" else transpileArgs(step, context)
+                    if (scopeLua != null) {
+                        guardStep(prev, scopeLua, step)
+                    } else if (isKtoxLibFunction(name) && step.isStdlibEligibleCall() && routeToHelper) {
                         // Set/Map-aware naming, on exactly `routeToHelper`'s terms and through the
                         // same renderer the direct and flat-safe paths use: the FIRST step's
                         // receiver is the chain root, whose type resolves, so `remove` on a Map is
