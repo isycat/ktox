@@ -2693,6 +2693,9 @@ class LuaExpressionTranspiler(
 
         val chain = singleArgNullSafeChain(e)
         if (chain != null) {
+            // The temp chain wraps the ARGUMENT; it does not change who owns the CALLEE. Ask the
+            // same question the plain path asks, or this branch emits a bare global (#217).
+            val chainCallee = implicitReceiverCallee(e, calleeRef, calleeName, callee) ?: callee
             val elvisDefault = chain.elvisDefault
             // A JUMP default (`foo(x?.y ?: return)`) has to stay STATEMENTS: wrapping it in an
             // IIFE would return from the wrapper instead of the enclosing function.
@@ -2709,14 +2712,14 @@ class LuaExpressionTranspiler(
                 inner.emitNullSafeBlock(chain, innerCtx) { finalVar ->
                     if (elvisDefault != null) {
                         innerWriter.beginBlock("if $finalVar ~= nil then")
-                        innerWriter.line("return $callee($finalVar)")
+                        innerWriter.line("return $chainCallee($finalVar)")
                         innerWriter.dedent()
                         innerWriter.line("else")
                         innerWriter.indent()
-                        innerWriter.line("return $callee(${inner.transpileExpression(elvisDefault, innerCtx)})")
+                        innerWriter.line("return $chainCallee(${inner.transpileExpression(elvisDefault, innerCtx)})")
                         innerWriter.endBlock()
                     } else {
-                        innerWriter.line("return $callee($finalVar)")
+                        innerWriter.line("return $chainCallee($finalVar)")
                     }
                 }
                 innerWriter.endBlock("end)()")
@@ -2724,7 +2727,7 @@ class LuaExpressionTranspiler(
             }
             emitNullSafeBlock(chain, context) { finalVar ->
                 writer.beginBlock("if $finalVar ~= nil then")
-                writer.line("$callee($finalVar)")
+                writer.line("$chainCallee($finalVar)")
                 writer.dedent()
                 writer.line("else")
                 writer.indent()
@@ -2865,42 +2868,57 @@ class LuaExpressionTranspiler(
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
         if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
 
-        // Inside a singleton `object`, qualify a bare call to one of the object's own
-        // member functions with the object's table name (an unqualified call would hit a
-        // non-existent global). The separator mirrors the DEFINITION side's #152 keying:
-        // a plain object defines DOT members, an instance-like object (supertypes) defines
-        // COLON members — a dot call against a colon def shifts every argument by one.
-        if (calleeRef != null && calleeName != null) {
-            staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
-                val instanceLike =
-                    (ownerClass as? KtObjectDeclaration)
-                        ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
-                val sep = if (instanceLike) ":" else "."
-                return "$objName$sep$resolvedCallee($args)"
-            }
-        }
+        return "${implicitReceiverCallee(e, calleeRef, calleeName, resolvedCallee) ?: resolvedCallee}($args)"
+    }
 
+    /**
+     * How a BARE call must address the member it actually targets — `Sizes.measure`, `Sizes:measure`
+     * or `self:measure` — or null when the callee really is a free function.
+     *
+     * ONE answer for EVERY render path, which is the whole point. This used to be three blocks at
+     * the tail of [transpileFunctionCall], so the null-safe-chain branch — which returns some two
+     * hundred lines earlier to build its temp chain — never reached them and spliced the raw name:
+     * `measure(__t1)`, a lua global nothing defines, beside a correct `Sizes.measure(a)` from the
+     * identical call one argument to the left. The file loads and the call is nil the moment it
+     * runs (KTOX-ISSUES #217). A wrapper does not change who owns the callee, so no branch that
+     * renders a call may answer this question differently — or skip asking it.
+     *
+     * Separators mirror the DEFINITION side's #152 keying: a plain object defines DOT members, an
+     * instance-like one (it has supertypes) defines COLON members, and a dot call against a colon
+     * definition shifts every argument by one.
+     */
+    private fun implicitReceiverCallee(
+        e: KtCallExpression,
+        calleeRef: KtNameReferenceExpression?,
+        calleeName: String?,
+        resolvedCallee: String,
+    ): String? {
+        if (calleeRef == null || calleeName == null) return null
+        // Inside a singleton `object`: an unqualified call would hit a non-existent global.
+        staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
+            val instanceLike =
+                (ownerClass as? KtObjectDeclaration)
+                    ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
+            return "$objName${if (instanceLike) ":" else "."}$resolvedCallee"
+        }
+        if (staticObjectName != null) return null
         // Inside a class, a bare call to a member function targets the implicit receiver and must be
-        // `self:Method(...)`, not a bare global (nil at runtime). `self` is the method's receiver param
-        // (captured as an upvalue inside nested lambdas).
-        if (calleeRef != null && calleeName != null && staticObjectName == null) {
-            // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor → GetSpecialValueFor):
-            // resolveCallNativeName doesn't see inherited members, so resolve the native name explicitly.
-            // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
-            // callee may already carry the final native name.
-            val sourceCallee = e.sourceCalleeName() ?: calleeName
-            ownerInheritedFunctionNativeName(sourceCallee)?.let {
-                rejectSelfBeforeSelf(e)
-                return "self:$it($args)"
-            }
-            // Declared in this class's own body: native name (if any) is already in resolvedCallee.
-            if (ownerDeclaresMemberFunction(sourceCallee)) {
-                rejectSelfBeforeSelf(e)
-                return "self:$resolvedCallee($args)"
-            }
+        // `self:Method(...)`. `self` is the method's receiver param (an upvalue inside nested lambdas).
+        // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
+        // callee may already carry the final native name.
+        val sourceCallee = e.sourceCalleeName() ?: calleeName
+        // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor →
+        // GetSpecialValueFor): the rename doesn't see inherited members, so it resolves here.
+        ownerInheritedFunctionNativeName(sourceCallee)?.let {
+            rejectSelfBeforeSelf(e)
+            return "self:$it"
         }
-
-        return "$resolvedCallee($args)"
+        // Declared in this class's own body: the native name (if any) is already in resolvedCallee.
+        if (ownerDeclaresMemberFunction(sourceCallee)) {
+            rejectSelfBeforeSelf(e)
+            return "self:$resolvedCallee"
+        }
+        return null
     }
 
     /**

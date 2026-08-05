@@ -252,11 +252,14 @@ open class KotlinParser(
     /**
      * [org.jetbrains.kotlin.cli.jvm.compiler.CliBindingTrace] with (a) the NoScopeRecord
      * slice filter (lexical-scope records are IDE-only bloat the CLI trace skips) and
-     * (b) READ-WRITE-locked access, so [primeAllDeclarations] can fan `analyzeDeclarations`
-     * over a thread pool — the serial whole-module body resolve was the dominant
-     * full-build cost (#44) — and the parallel emission workers' type queries never
-     * serialize against each other. Descriptor lazies still serialize on K1's own
-     * LockBasedStorageManager; body resolution (the bulk) parallelizes.
+     * (b) READ-WRITE-locked access, so the parallel EMISSION workers' type queries never
+     * serialize against each other.
+     *
+     * The locking makes every individual record atomic. It does NOT make concurrent
+     * `analyzeDeclarations` safe, and the two were confused for a long time: two workers can
+     * both RESOLVE the same shared descriptor and both try to record it, and a write-once slice
+     * rejects the second whatever lock is held. That is why [primeAllDeclarations] is serial —
+     * see the note there.
      */
     private class KtoxSynchronizedBindingTrace(
         project: org.jetbrains.kotlin.com.intellij.openapi.project.Project,
@@ -404,10 +407,7 @@ open class KotlinParser(
             } catch (e: Throwable) {
                 // The declaration stays marked: a failing declaration would otherwise
                 // re-analyze (and re-fail) on every query against it.
-                System.err.println(
-                    "[ktox] Warning: K1 analysis of '${(topLevel as? KtNamedDeclaration)?.name}' " +
-                        "failed (${e.message}); its types fall back to heuristics",
-                )
+                reportAnalysisFailure((topLevel as? KtNamedDeclaration)?.name, e)
             }
             KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
         }
@@ -437,17 +437,31 @@ open class KotlinParser(
                 .filter { session.analyzedDeclarations.add(it) }
         if (declarations.isEmpty()) return
         val started = System.nanoTime()
-        // Fan the batch across a pool: the synchronized trace makes concurrent
-        // analyzeDeclarations safe, descriptor lazies serialize on K1's own storage lock,
-        // and BODY resolution — the bulk of the cost — runs concurrently.
-        // `-Dktox.parallelAnalysis=false` forces the single-pass path; `=N` forces N workers.
+        // SERIAL by default. Fanning the batch across a pool looked safe — the trace is
+        // synchronized, so no write is lost — but atomic writes are not the property that matters:
+        // two workers RESOLVE the same shared descriptor and both record it, and K1's write-once
+        // slices reject the second. On pocket2 that threw `Rewrite at slice
+        // CONSTRUCTOR_RESOLVED_DELEGATION_CALL` for every exception subclass sharing a supertype
+        // constructor, and each throw dropped a whole chunk of declarations to heuristic typing —
+        // a DIFFERENT set every build. Measured: 27 poisoned declarations parallel, 0 serial.
+        // Batches cannot be partitioned to avoid this: resolving a subclass forces its supertype's
+        // delegation call, so any two batches can collide through a shared base.
+        //
+        // `-Dktox.parallelAnalysis=true` (or `=N` workers) opts back into the fast, UNSOUND path;
+        // it bought ~17% of transpile wall-clock on pocket2, at the cost of silently wrong types.
         val parallelProp = System.getProperty("ktox.parallelAnalysis")
         val workers =
             when {
-                parallelProp == "false" -> 1
-                parallelProp?.toIntOrNull() != null -> parallelProp.toInt().coerceAtLeast(1)
+                parallelProp == null || parallelProp == "false" -> 1
+                parallelProp.toIntOrNull() != null -> parallelProp.toInt().coerceAtLeast(1)
                 else -> (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 6)
             }
+        if (workers > 1) {
+            System.err.println(
+                "[ktox] Warning: ktox.parallelAnalysis is set — concurrent K1 analysis can drop a " +
+                    "declaration's types to heuristics nondeterministically. Unset it if emission looks wrong.",
+            )
+        }
         fun analyze(batch: List<org.jetbrains.kotlin.psi.KtDeclaration>) {
             try {
                 session.analyzer.analyzeDeclarations(
@@ -455,14 +469,14 @@ open class KotlinParser(
                     batch,
                 )
             } catch (e: Throwable) {
-                if (batch.size == 1) {
-                    System.err.println(
-                        "[ktox] Warning: K1 analysis of '${(batch[0] as? KtNamedDeclaration)?.name}' " +
-                            "failed (${e.message}); its types fall back to heuristics",
-                    )
-                } else {
-                    batch.forEach { analyze(listOf(it)) }
-                }
+                // NO RETRY. A batch that throws part-way has already recorded the declarations it
+                // got through, and re-analysing those re-records write-once slices — the retry was
+                // itself a `Rewrite at slice` generator, turning one genuine failure into a whole
+                // chunk of heuristically-typed declarations.
+                reportAnalysisFailure(
+                    batch.mapNotNull { (it as? KtNamedDeclaration)?.name }.joinToString(", ").ifEmpty { "?" },
+                    e,
+                )
             }
         }
         if (workers <= 1 || declarations.size < 8) {
@@ -483,6 +497,32 @@ open class KotlinParser(
             }
         }
         KtoxTiming.add("K1 analyzeDeclaration", System.nanoTime() - started)
+    }
+
+    /**
+     * A top-level declaration whose K1 analysis failed has NO recorded types, and every consumer
+     * that asks about anything inside it gets null and quietly picks its other branch — `x.size`
+     * instead of `#x`, a member read instead of a length, an extension instead of a member. Those
+     * are different MEANINGS, not degraded ones, and the wrong one loads fine and dies at runtime.
+     *
+     * So this fails the build by default. The old stderr warning scrolled past in every build while
+     * the emission it invalidated shipped. `-Dktox.analysisFailureIsFatal=false` restores the warning
+     * for anyone who hits a K1 corner and needs to get a build out — it is a known-unsound build.
+     */
+    private fun reportAnalysisFailure(
+        declarations: String?,
+        cause: Throwable,
+    ) {
+        val message =
+            "ktox: K1 analysis of '${declarations ?: "?"}' failed (${cause.message}). Types inside it " +
+                "cannot be resolved, and every emission decision that asks for one would silently take " +
+                "its fallback branch — a different meaning, not a rougher one. Fix the declaration, or " +
+                "set -Dktox.analysisFailureIsFatal=false to build anyway with heuristic types."
+        if (System.getProperty("ktox.analysisFailureIsFatal") == "false") {
+            System.err.println("[ktox] Warning: $message")
+            return
+        }
+        throw KtoxUnsupportedException(message)
     }
 
     @Synchronized
