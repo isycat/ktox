@@ -380,7 +380,7 @@ class TranspilerControlFlowTest {
             local function main()
                 objectTest()
                 local floaty = Convars:getFloat("blaa")
-                local testFloat = floaty
+                local testFloat = ktox_notNull(floaty)
             end
 
             -- Auto-generated call to main function

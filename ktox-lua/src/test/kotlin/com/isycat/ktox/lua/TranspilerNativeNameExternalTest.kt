@@ -733,7 +733,12 @@ class TranspilerNativeNameExternalTest {
             }
             """.trimIndent(),
         )
-        assertTrue(lua.contains("player0:GetTeam()"), "Should resolve GetTeam() through !! receiver, got:\n$lua")
+        // Since #226 the `!!` is a throwing check rather than an erasure; the native name still
+        // resolves through the wrapped receiver.
+        assertTrue(
+            lua.contains("ktox_notNull(player0):GetTeam()"),
+            "Should resolve GetTeam() through the throwing !! receiver, got:\n$lua",
+        )
         assertFalse(lua.contains("player0.team"), "Should not emit field access for team, got:\n$lua")
     }
 

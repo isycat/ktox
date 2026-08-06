@@ -357,6 +357,14 @@ end
 
 -- Kotlin elvis `?:` operator: returns `a` when a ~= nil, otherwise `b`.
 -- This avoids the `a and a or b` pitfall where `false` is treated as nil.
+-- notNull: Kotlin's `!!` — throw on nil, hand back everything else. The lowering used to
+-- drop the assertion entirely, which turned a guaranteed Kotlin NPE into nil flowing on
+-- into arithmetic and concats far from the cause (#226).
+function ktox_notNull(v)
+    if v == nil then error("non-null assertion failed", 2) end
+    return v
+end
+
 function ktox_elvis(a, b)
     if a ~= nil then return a else return b end
 end

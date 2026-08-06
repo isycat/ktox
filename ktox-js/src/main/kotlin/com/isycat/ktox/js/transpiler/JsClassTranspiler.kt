@@ -293,12 +293,96 @@ object JsClassTranspiler : KtClassTranspiler {
             writer.dedent()
         }
         writer.line("};")
+        // Sidecars, ported from the lua emitter (#131 there, #225 here): an entry's runtime value
+        // is its wire STRING, so `.ordinal`, `.name` and every ctor-property read would be a raw
+        // member access on a primitive — silently undefined. The values live in value-keyed maps
+        // beside the enum, and JsExpressionTranspiler routes the reads through them.
+        if (entryNames.isNotEmpty()) {
+            writer.line(
+                "$name.__ktox_ordinal = { ${entryNames.mapIndexed { i, n -> "[$name.$n]: $i" }.joinToString(", ")} };",
+            )
+            // `.name` is the KOTLIN entry name ("DIAMOND"), which is not the wire value and not
+            // derivable from it — the lua face of this gap left every `.name` read nil there too.
+            writer.line(
+                "$name.__ktox_name = { ${entryNames.joinToString(", ") { "[$name.$it]: \"$it\"" }} };",
+            )
+        }
+        enum.primaryConstructor?.valueParameters?.forEachIndexed { pIdx, param ->
+            if (!param.hasValOrVar()) return@forEachIndexed
+            val pName = param.name ?: return@forEachIndexed
+            val pairs =
+                entries.mapNotNull { entry ->
+                    val entryName = entry.name ?: return@mapNotNull null
+                    val arg =
+                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                            .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
+                            ?.children
+                            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                            ?.firstOrNull()
+                            ?.valueArgumentList
+                            ?.arguments
+                            ?.getOrNull(pIdx)
+                            ?.getArgumentExpression() ?: return@mapNotNull null
+                    // A ctor arg that REFERENCES another enum's entry is constant-folded to that
+                    // entry's runtime value. Panorama has no module system — load order is the
+                    // XML's include order — so `Terrain.__ktox_prop_camouflageType = { …:
+                    // Type.ELECTRIC }` was a ReferenceError whenever Type's file loads later.
+                    // An enum entry is a compile-time constant, so the value can be inlined.
+                    "[$name.$entryName]: ${foldEnumEntryReference(arg, context) ?: context.expression(arg)}"
+                }
+            if (pairs.isNotEmpty()) {
+                writer.line("$name.__ktox_prop_$pName = { ${pairs.joinToString(", ")} };")
+            }
+        }
         enum.enumCompanionProperties().forEach { prop ->
             val pName = prop.declaredNativeName() ?: prop.name ?: return@forEach
             writer.line("$name.$pName = ${context.expression(prop.initializer!!)};")
         }
         writer.line("Object.freeze($name);")
         writer.line()
+    }
+
+    /**
+     * The literal runtime value of an `Enum.ENTRY` reference, or null when [arg] is not one.
+     *
+     * The entry's value follows the same rule as enum emission itself: the FIRST constructor
+     * argument when it is a plain constant, else the entry name. A first argument that is itself
+     * an expression stops the fold (rare, and no worse than before — the reference emits as
+     * written).
+     */
+    private fun foldEnumEntryReference(
+        arg: org.jetbrains.kotlin.psi.KtExpression,
+        context: TranspilerContext,
+    ): String? {
+        val dot = arg as? org.jetbrains.kotlin.psi.KtDotQualifiedExpression ?: return null
+        val className =
+            (dot.receiverExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
+                ?.getReferencedName() ?: return null
+        val entryName =
+            (dot.selectorExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
+                ?.getReferencedName() ?: return null
+        val cls =
+            context.expressionTranspiler.resolveSourceSymbol(className)
+                as? org.jetbrains.kotlin.psi.KtClass ?: return null
+        if (!cls.isEnum()) return null
+        val entry = cls.body?.enumEntries?.firstOrNull { it.name == entryName } ?: return null
+        val firstArg =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
+                ?.children
+                ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                ?.firstOrNull()
+                ?.valueArgumentList
+                ?.arguments
+                ?.firstOrNull()
+                ?.getArgumentExpression()
+        return when (firstArg) {
+            null -> "\"${entry.declaredNativeName() ?: entryName}\""
+            is org.jetbrains.kotlin.psi.KtConstantExpression -> context.expression(firstArg)
+            is org.jetbrains.kotlin.psi.KtStringTemplateExpression ->
+                if (firstArg.hasInterpolation()) null else context.expression(firstArg)
+            else -> null
+        }
     }
 
     override fun transpileConstructorCall(

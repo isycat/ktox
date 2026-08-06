@@ -658,6 +658,14 @@ object LuaClassTranspiler : KtClassTranspiler {
             } ?: emptyList()
         if (ordinalPairs.isNotEmpty()) {
             writer.line("$name.__ktox_ordinal = { ${ordinalPairs.joinToString(", ")} }")
+            // `.name` sidecar: the KOTLIN entry name ("DIAMOND"), which is not the wire value and
+            // not derivable from it. Same gap as ordinal, found from the JS side (#225) — a `.name`
+            // read on an entry indexed the wire string here too and answered nil.
+            val namePairs =
+                enum.body?.enumEntries?.mapNotNull { entry ->
+                    entry.name?.let { "[$name.$it] = \"$it\"" }
+                } ?: emptyList()
+            writer.line("$name.__ktox_name = { ${namePairs.joinToString(", ")} }")
         }
         // Ctor-property sidecars: `stat.wire` reads route through
         // `$name.__ktox_prop_wire[stat]` — the entry itself is a raw wire string at

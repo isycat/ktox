@@ -1455,12 +1455,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     // Heuristic fallback for types not on the analysis classpath (e.g. stdlib or
                     // third-party classes). BindingContext returns false when it cannot resolve the
                     // call; a simple unqualified uppercase name with no type args is treated as a
-                    // constructor call in that case.
-                    e.isConstructorCall() ||
+                    // constructor call in that case. A call the lowering classified as a STDLIB
+                    // bare call is not a constructor UNLESS its lowering IS one — `TODO()` is
+                    // all-uppercase and was emitted as `new TODO()` (#225), while `HashSet()` is
+                    // stdlib-eligible AND lowers on the constructor path (to `new Set()`).
+                    !(
+                        e.isStdlibEligibleCall() &&
+                            callee !in KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS
+                    ) &&
                         (
-                            callee != null &&
-                                callee.firstOrNull()?.isUpperCase() == true &&
-                                e.typeArguments.isEmpty()
+                            e.isConstructorCall() ||
+                                (
+                                    callee != null &&
+                                        callee.firstOrNull()?.isUpperCase() == true &&
+                                        e.typeArguments.isEmpty()
+                                )
                         )
                 }
             }

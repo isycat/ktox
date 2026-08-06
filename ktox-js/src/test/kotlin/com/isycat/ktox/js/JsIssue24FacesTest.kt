@@ -69,7 +69,7 @@ class JsIssue24FacesTest {
     }
 
     @Test
-    fun `not-null assertion inside a super-call argument is erased`() {
+    fun `not-null assertion inside a super-call argument is lowered, not leaked`() {
         val js =
             transpileSource(
                 """
@@ -78,7 +78,13 @@ class JsIssue24FacesTest {
                 class SubView(source: String?) : BaseView(source!!)
                 """,
             )
+        // #24's contract holds — the raw `!!` operator text never survives. Since #226 the
+        // assertion is LOWERED rather than erased: the super argument arrives wrapped in the
+        // throwing null check, which is Kotlin's actual contract for `source!!`.
         assertTrue(!js.contains("!!"), "Kotlin `!!` must never survive into JS:\n$js")
-        assertTrue(js.contains("super(source)"), "the super argument must pass through unwrapped:\n$js")
+        assertTrue(
+            js.contains("super(") && js.contains("non-null assertion failed"),
+            "the super argument must carry the throwing null check:\n$js",
+        )
     }
 }

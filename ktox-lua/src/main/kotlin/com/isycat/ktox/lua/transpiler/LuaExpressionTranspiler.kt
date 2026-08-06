@@ -2362,6 +2362,12 @@ class LuaExpressionTranspiler(
                 "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_ordinal[$receiver]"
             }
 
+            // Enum `.name` (the KOTLIN entry name, "DIAMOND"): same sidecar treatment as ordinal —
+            // it is not the wire value and not derivable from it (#225).
+            propName == "name" && resolvedEnumClassOf(e.receiverExpression) != null -> {
+                "${resolvedEnumClassOf(e.receiverExpression)}.__ktox_name[$receiver]"
+            }
+
             // Enum CONSTRUCTOR-property reads (`stat.wire`): the entry IS a raw wire
             // string at runtime, so declared ctor vals live in per-property sidecars
             // exactly like ordinal (#131: `it.wire` in fromWire read nil off a string
@@ -3192,11 +3198,13 @@ class LuaExpressionTranspiler(
                 "$operand = $operand - 1"
             }
 
+            // Kotlin's `!!` CONTRACT is throw-on-null; the old no-op turned a guaranteed NPE
+            // into nil flowing on into arithmetic and concats far from the cause (#226).
             KtTokens.EXCLEXCL -> {
-                operand
+                "ktox_notNull($operand)"
             }
 
-            // non-null assertion – no-op in Lua
+            // remaining postfix forms pass through
             else -> {
                 "$operand${e.operationReference.text}"
             }

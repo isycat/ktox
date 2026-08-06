@@ -321,8 +321,10 @@ class ValueClassChainTest {
                 """,
             )
         assertTrue(
-            lua.contains("return self.unit.entityId") && !lua.contains("entityId.value"),
-            "value-class .value must lower to identity through a !! chain:\n$lua",
+            // Identity for `.value` still holds; the chain's `!!` now carries the throwing null
+            // check rather than erasing (#226).
+            lua.contains("return ktox_notNull(self.unit).entityId") && !lua.contains("entityId.value"),
+            "value-class .value must stay identity under the throwing !! chain:\n$lua",
         )
     }
 }

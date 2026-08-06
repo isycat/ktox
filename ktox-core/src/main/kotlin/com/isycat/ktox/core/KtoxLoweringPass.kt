@@ -321,7 +321,12 @@ class KtoxLoweringPass(
                 KotlinMetadata.SEQUENCE_CONSTRUCTORS +
                 KotlinMetadata.MAP_CONSTRUCTORS +
                 KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS.keys +
-                setOf("println", "print", "repeat")
+                // `error`/`TODO` throw in Kotlin. Lua gets that for free (`error` is the native
+                // throw), but JS has NO global `error` — the emitted bare call was a ReferenceError
+                // wearing the same message as a working throw, so every fromWire fallback in
+                // panorama died wrong (#225's second half). Classified here so the JS emitter can
+                // lower them; a user function named `error` still claims the call as ever.
+                setOf("println", "print", "repeat", "error", "TODO")
 
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
@@ -1165,10 +1170,31 @@ class KtoxLoweringPass(
         // stdlib declaration) is not a disqualifying claim — the stdlib lowering IS that function.
         val stdlibOwnDeclaration =
             claim?.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true
-        if (claim != null && !stdlibOwnDeclaration && claimReachableFromBareCall(claim, owner)) return
+        if (claim != null && !stdlibOwnDeclaration &&
+            claimReachableFromBareCall(claim, owner) && claimIsInvokable(claim)
+        ) {
+            return
+        }
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression
         if (calleeRef != null && localShadowsCall(calleeRef, source)) return
         call.putUserData(STDLIB_ELIGIBLE, true)
+    }
+
+    /**
+     * Whether a claiming DECLARATION can be the target of a CALL. Kotlin resolves a call past a
+     * non-invokable property straight to the imported/stdlib function, the same way it resolves
+     * past a non-invokable local — `private var round: Int` in the enclosing class does not claim
+     * `round(x)` when `kotlin.math.round` is imported. Before this rule the veto fired anyway and
+     * the call emitted a BARE `round(` (neither `this.round` nor `Math.round`): a ReferenceError
+     * armed behind whatever flag guards the code path (pocket2 KTOX-ISSUES #227).
+     *
+     * A property with a functional type (`val f: () -> Unit`) IS invokable and keeps the veto, as
+     * does one whose declared type cannot be read (conservative, matching [localShadowsCall]).
+     */
+    private fun claimIsInvokable(claim: KtNamedDeclaration): Boolean {
+        if (claim !is KtProperty) return true
+        val declaredType = claim.typeReference?.text ?: return true
+        return declaredType.contains("->")
     }
 
     /**

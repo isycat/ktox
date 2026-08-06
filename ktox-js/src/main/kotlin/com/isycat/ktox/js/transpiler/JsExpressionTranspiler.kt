@@ -1486,18 +1486,21 @@ class JsExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 val resolved = transpileDotProperty(receiver, propName, e.receiverExpression)
-                // transpileDotProperty always returns "$receiver.XXX"; strip the receiver
-                // prefix to get just the member part (e.g. "length", "GetHealth()").
-                // The fallback to propName is intentionally defensive: if resolved ever
-                // does not start with the prefix (unexpected), we still emit a valid
-                // JS property access rather than silently producing malformed output.
                 val prefix = "$receiver."
-                val memberPart =
-                    if (resolved.startsWith(prefix)) resolved.removePrefix(prefix) else propName
-                if (fileTranspiler.useOptionalChaining) {
-                    "$receiver?.$memberPart"
+                if (!resolved.startsWith(prefix)) {
+                    // The lowering produced a NON-member form (an enum sidecar lookup, a Math.*
+                    // wrap, an Array.from) — guard it whole. The old "defensive" fallback here
+                    // re-emitted the raw member instead, silently UNDOING the lowering on every
+                    // safe call: `Prestige.of(t)?.name` kept `.name` while the plain-dot form got
+                    // the sidecar, and the two forms of one expression disagreed at runtime.
+                    "($receiver != null ? $resolved : null)"
                 } else {
-                    "($receiver != null ? $receiver.$memberPart : null)"
+                    val memberPart = resolved.removePrefix(prefix)
+                    if (fileTranspiler.useOptionalChaining) {
+                        "$receiver?.$memberPart"
+                    } else {
+                        "($receiver != null ? $receiver.$memberPart : null)"
+                    }
                 }
             }
 
@@ -2281,6 +2284,19 @@ class JsExpressionTranspiler(
         receiverExpr: KtExpression? = null,
         stdlibEligible: Boolean = true,
     ): String {
+        // Enum-typed receiver: the entry's runtime value is its wire STRING, so `.ordinal`, `.name`
+        // and every ctor-property read route through the enum's value-keyed sidecars — a raw member
+        // access on a primitive is silently undefined (#225; ported from the lua emitter's #131).
+        // Before the stdlib gate on purpose: `it.wire` inside a fromWire lambda is not a stdlib
+        // read, and it was exactly the site that died.
+        resolvedEnumClassOf(receiverExpr)?.let { enumName ->
+            when {
+                propName == "ordinal" -> return "$enumName.__ktox_ordinal[$receiver]"
+                propName == "name" -> return "$enumName.__ktox_name[$receiver]"
+                enumDeclaresCtorProperty(enumName, propName) ->
+                    return "$enumName.__ktox_prop_$propName[$receiver]"
+            }
+        }
         // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
         // the result through the emit hooks. Only JS-specific stdlib lowerings + the plain default remain,
@@ -2306,6 +2322,32 @@ class JsExpressionTranspiler(
                 "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
             else -> "$receiver.$propName"
         }
+    }
+
+    /**
+     * The SOURCE enum class name of [receiverExpr]'s inferred type, or null when the receiver is
+     * not enum-typed. Mirrors the lua emitter's resolver — the K1 oracle answers for call results
+     * (`Prestige.of(tier)`), lambda parameters (`it` in a fromWire find) and locals alike.
+     */
+    private fun resolvedEnumClassOf(receiverExpr: KtExpression?): String? {
+        if (receiverExpr == null) return null
+        val base =
+            com.isycat.ktox.core.KtoxAnalysis
+                .typeFqnOf(receiverExpr)
+                ?.removeSuffix("?")
+                ?.substringAfterLast('.') ?: return null
+        val cls = resolveSourceSymbol(base) as? org.jetbrains.kotlin.psi.KtClass ?: return null
+        return if (cls.isEnum()) cls.name else null
+    }
+
+    /** True when source enum [enumName] declares `val [propName]` in its primary constructor. */
+    private fun enumDeclaresCtorProperty(
+        enumName: String,
+        propName: String,
+    ): Boolean {
+        val cls = resolveSourceSymbol(enumName) as? org.jetbrains.kotlin.psi.KtClass ?: return false
+        return cls.isEnum() &&
+            cls.primaryConstructor?.valueParameters?.any { it.hasValOrVar() && it.name == propName } == true
     }
 
     /** Whether [receiverExpr]'s type positively resolves to a Kotlin Map or Set (JS `.size` containers). */
@@ -2488,6 +2530,21 @@ class JsExpressionTranspiler(
             return "Math.$jsName($args)"
         }
 
+        // Kotlin `error(msg)` / `TODO()` THROW. Lua's native `error` gives that for free; JS has no
+        // global of the name, so the verbatim emission was a ReferenceError — which does stop the
+        // program, but with a message blaming the wrong thing and a habit of being caught by
+        // wrappers that expected an Error (#225). Arrow-IIFE: expression position, no runtime lib.
+        if (calleeName == "error" && e.isStdlibEligibleCall()) {
+            return "((__m) => { throw new Error(__m); })($args)"
+        }
+        if (calleeName == "TODO" && e.isStdlibEligibleCall()) {
+            return if (args.isEmpty()) {
+                "(() => { throw new Error(\"TODO: not implemented\"); })()"
+            } else {
+                "((__m) => { throw new Error(\"TODO: \" + __m); })($args)"
+            }
+        }
+
         return if (args.isEmpty()) "$resolvedCallee()" else "$resolvedCallee($args)"
     }
 
@@ -2568,9 +2625,13 @@ class JsExpressionTranspiler(
         val op = e.operationReference.text
         val base = asExpression(e.baseExpression ?: return "", context)
         return when (op) {
-            "!!" -> base
+            // Kotlin's `!!` CONTRACT is throw-on-null, and dropping it turned a guaranteed NPE
+            // into silent undefined propagation: `ModelScales[unitId]!!.pow(1.4f)` reached
+            // Math.pow as undefined, and the engine was fed the string "NaN" — five times, on a
+            // scheduled retry loop, with no error anywhere (#226). Inline arrow so no runtime
+            // library is required on any JS target; single evaluation of the operand.
+            "!!" -> "((__v) => { if (__v == null) throw new Error(\"non-null assertion failed\"); return __v; })($base)"
 
-            // non-null assertion — JS has no equivalent, emit as-is
             else -> "$base$op"
         }
     }

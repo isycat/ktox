@@ -51,7 +51,10 @@ class JsValueClassChainTest {
                 }
                 """,
             )
-        assertTrue(js.contains("return this.unit.entityId;"), "value-class .value must lower to identity through a !! chain:\n$js")
+        assertTrue(
+            js.contains(".entityId;") && !js.contains(".value") && js.contains("non-null assertion failed"),
+            "value-class .value must stay identity under the throwing !! chain:\n$js",
+        )
     }
 
     @Test
@@ -66,6 +69,11 @@ class JsValueClassChainTest {
                 }
                 """,
             )
-        assertTrue(js.contains("return idx;"), "value-class .value must lower to identity on a !! local:\n$js")
+        // Identity for `.value` still holds — no member access lands on the raw number — while
+        // `idx!!` itself carries the throwing null check (#226).
+        assertTrue(
+            !js.contains(".value") && js.contains("non-null assertion failed"),
+            "value-class .value must stay identity under the throwing !! check:\n$js",
+        )
     }
 }

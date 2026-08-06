@@ -154,6 +154,8 @@ class JsClassTest {
                     return Color.RED;
                 },
             };
+            Color.__ktox_ordinal = { [Color.RED]: 0, [Color.GREEN]: 1, [Color.BLUE]: 2 };
+            Color.__ktox_name = { [Color.RED]: "RED", [Color.GREEN]: "GREEN", [Color.BLUE]: "BLUE" };
             Object.freeze(Color);
             """.trimIndent(),
         )
