@@ -88,25 +88,67 @@ import org.jetbrains.kotlin.psi.KtWhileExpression
  * `ktox_sequence.js` is all it takes for calls to it to be accepted — and so a name that is in
  * NEITHER can be rejected at transpile time instead of throwing in a VM (#198).
  */
-private val runtimeCollectionMethods: Set<String> by lazy {
-    val arrayPrototype =
-        setOf(
-            "at", "concat", "copyWithin", "entries", "every", "fill", "filter", "find", "findIndex",
-            "findLast", "findLastIndex", "flat", "flatMap", "forEach", "includes", "indexOf", "join",
-            "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift",
-            "slice", "some", "sort", "splice", "toString", "unshift", "values",
-        )
-    val sequence =
-        JsExpressionTranspiler::class.java
-            .getResourceAsStream("/ktox_sequence.js")
-            ?.bufferedReader()
-            ?.use { reader -> Regex("""^\s+([A-Za-z]\w*)\s*\(""", RegexOption.MULTILINE)
+/**
+ * What `Array.prototype` actually carries. A `List`/`MutableList` lowers to a bare JS array, so
+ * this — and NOT the union with [sequenceMethods] — is what a list receiver may be handed
+ * verbatim.
+ */
+private val arrayMethods: Set<String> =
+    setOf(
+        "at", "concat", "copyWithin", "entries", "every", "fill", "filter", "find", "findIndex",
+        "findLast", "findLastIndex", "flat", "flatMap", "forEach", "includes", "indexOf", "join",
+        "keys", "lastIndexOf", "map", "pop", "push", "reduce", "reduceRight", "reverse", "shift",
+        "slice", "some", "sort", "splice", "toString", "unshift", "values",
+    )
+
+/**
+ * What `KtoxSequence.prototype` carries — only a receiver that IS one may be handed these.
+ *
+ * Unioning the two sets was the bug: `drop` is on KtoxSequence and not on Array, so a
+ * `MutableList.drop(1)` passed the check and emitted `queue.drop(1)`, clean JS and a TypeError the
+ * first time it ran (KTOX-ISSUES #221). "Some runtime type has this method" is not the question;
+ * "THIS receiver has it" is.
+ */
+private val sequenceMethods: Set<String> by lazy {
+    JsExpressionTranspiler::class.java
+        .getResourceAsStream("/ktox_sequence.js")
+        ?.bufferedReader()
+        ?.use { reader ->
+            Regex("""^\s+([A-Za-z]\w*)\s*\(""", RegexOption.MULTILINE)
                 .findAll(reader.readText())
                 .map { it.groupValues[1] }
                 .toSet()
-            }
-            ?: error("ktox_sequence.js is missing from the transpiler's resources")
-    arrayPrototype + sequence
+        }?.minus(setOf("if", "for", "while", "return", "constructor"))
+        ?: error("ktox_sequence.js is missing from the transpiler's resources")
+}
+
+/**
+ * Whether this receiver expression is a KtoxSequence at runtime rather than a bare JS array — the
+ * type oracle's answer, or a syntactic `asSequence()`/`sequenceOf()` chain when it has none (the
+ * intermediate steps of a chain are synthesized nodes the oracle cannot type).
+ *
+ * The two carry DIFFERENT prototypes, which decides both what may be emitted verbatim and which
+ * Array-shaped lowerings apply (#221).
+ */
+private fun KtExpression.resolvesToSequenceReceiver(): Boolean {
+    val fqn =
+        com.isycat.ktox.core.KtoxAnalysis
+            .typeFqnOf(this)
+            ?.substringBefore('<')
+            ?.removeSuffix("?")
+    if (fqn == "kotlin.sequences.Sequence") return true
+    if (fqn != null) return false
+    var current: KtExpression? = this
+    while (current is KtQualifiedExpression) {
+        val selector = current.selectorExpression
+        val name =
+            ((selector as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
+                ?.getReferencedName()
+        if (name == "asSequence") return true
+        current = current.receiverExpression
+    }
+    return ((current as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
+        ?.getReferencedName() in setOf("sequenceOf", "emptySequence", "generateSequence")
 }
 
 /**
@@ -1626,10 +1668,16 @@ class JsExpressionTranspiler(
             if (call.lambdaArguments.isEmpty()) {
                 // An omitted TRAILING slot needs no argument at all — JS applies the default.
                 while (reordered.isNotEmpty() && reordered.last() == null) reordered.removeLast()
-            } else if (reordered.lastOrNull() == null) {
+            } else if (reordered.isNotEmpty() && reordered.last() == null) {
                 // The lambda owns the LAST parameter, so drop exactly its placeholder. No further:
                 // an interior omitted default must survive as `undefined` or the appended block
                 // collapses into that slot instead (KTOX-ISSUES #52).
+                //
+                // The isNotEmpty() guard is load-bearing: `lastOrNull()` answers null for an EMPTY
+                // list too, and a stdlib callee the reorderer knows no parameters for (`list.removeAll
+                // { … }`) reordered to exactly that — `removeLast()` on an empty list threw
+                // NoSuchElementException with a NULL message, surfacing as `Failed to transpile
+                // View.kt: null`, no line, no expression (KTOX-ISSUES #220).
                 reordered.removeLast()
             }
             val positional =
@@ -1659,6 +1707,19 @@ class JsExpressionTranspiler(
         // spread- or Array.from-based ones) keep the raw receiver.
         val listReceiver =
             if (receiverExpr?.resolvesToSetType() == true) "Array.from($receiver)" else receiver
+
+        // A Sequence is a KtoxSequence object with its own prototype; everything else list-shaped
+        // is a bare JS array. The two carry DIFFERENT methods, so which one this is decides both
+        // whether a name may be emitted verbatim and whether an Array-shaped lowering applies at
+        // all (#221 — `take` is real on KtoxSequence and absent on Array, and vice versa for
+        // `slice`).
+        // The rendered receiver settles it outright when it IS a KtoxSequence expression — by this
+        // point the chain's earlier steps have already emitted, and a lowered/synthesized node the
+        // oracle cannot type is exactly the case the type check misses.
+        val receiverIsSequence =
+            receiver.startsWith("KtoxSequence.") ||
+                receiver.contains("KtoxSequence.of(") ||
+                (receiverExpr != null && receiverExpr.resolvesToSequenceReceiver())
 
         return when (funcName) {
             // Scope functions
@@ -1974,6 +2035,28 @@ class JsExpressionTranspiler(
             "removeLast" -> "ktox_removeLast($receiver)"
             "removeLastOrNull" -> "ktox_removeLastOrNull($receiver)"
 
+            // `splice(i, 1)` returns the REMOVED slice; Kotlin's removeAt answers the element, so
+            // index it. Was emitted verbatim as `arr.removeAt(i)` — a TypeError that skipped the
+            // rest of the panorama script, taking the caller with it (#221).
+            "removeAt" -> "$receiver.splice($args, 1)[0]"
+
+            // In-place, and answering Kotlin's Boolean "did anything go". A filter-and-reassign
+            // cannot stand in: the caller holds the same array. The compacting write-index loop
+            // avoids `splice(0, len, ...kept)`, whose spread blows the stack on a large list.
+            "removeAll", "retainAll" -> {
+                val keep = if (funcName == "removeAll") "!__p(__a[__r])" else "__p(__a[__r])"
+                val predicate = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else args
+                "((__a, __p) => { let __w = 0; for (let __r = 0; __r < __a.length; __r++) " +
+                    "if ($keep) __a[__w++] = __a[__r]; const __changed = __a.length !== __w; " +
+                    "__a.length = __w; return __changed; })($receiver, $predicate)"
+            }
+
+            // Real methods, wrong prototype: KtoxSequence has drop/take and no slice, an Array has
+            // slice and neither of the others, and emitting either onto the wrong one is a
+            // TypeError at first use (#221). A sequence keeps its own method call.
+            "drop" -> if (receiverIsSequence) plainDotCall() else "$receiver.slice($args)"
+            "take" -> if (receiverIsSequence) plainDotCall() else "$receiver.slice(0, $args)"
+
             // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153);
             // an operator-invoke class (untagged) keeps its method dispatch.
             "invoke" -> {
@@ -2152,16 +2235,27 @@ class JsExpressionTranspiler(
             }
 
             else -> {
-                // Most Kotlin collection functions DELIBERATELY fall through: KtoxSequence's
-                // prototype names them exactly as Array does, so one method call serves both. A
-                // name neither of them carries has nowhere to land — it emits clean JS that is a
-                // TypeError the first time it runs, and checkJsOutput only parses (#198).
-                if (funcName in KotlinMetadata.ITERABLE_FUNCTIONS && funcName !in runtimeCollectionMethods) {
+                // Reaching here means NO branch above lowered this name, so it is about to be
+                // emitted verbatim as a method call on the receiver's runtime representation. That
+                // is only correct when that representation actually carries the method.
+                //
+                // A `List`/`MutableList` is a bare JS array; a `Sequence` is a KtoxSequence. The
+                // check used to accept the UNION of both prototypes, so every sequence-only name
+                // (`drop`, `take`, `chunked`, `distinct`, `withIndex`, …) sailed through on a list
+                // receiver and emitted clean JS that throws at first use — and panorama abandons
+                // the whole script on an uncaught throw, so one such call takes the panel and its
+                // caller with it (#221). Mutators were not checked at all (#220/#221).
+                val available = if (receiverIsSequence) sequenceMethods else arrayMethods
+                val kotlinCollectionMember =
+                    funcName in KotlinMetadata.ITERABLE_FUNCTIONS ||
+                        funcName in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS
+                if (kotlinCollectionMember && funcName !in available) {
                     throw KtoxUnsupportedException(
-                        "Kotlin collection function '$funcName' has no JS lowering, and neither Array nor " +
-                            "KtoxSequence carries that method (${call.containingKtFile.name} line " +
-                            "${call.kotlinLine()}) — emitting it would parse fine and throw at first use. Add a " +
-                            "branch to JsExpressionTranspiler.",
+                        "ktox: '$funcName' has no JS lowering and ${if (receiverIsSequence) "KtoxSequence" else "a JS array"} " +
+                            "has no such method — `${call.text.take(120)}` at ${call.containingKtFile.name} line " +
+                            "${call.kotlinLine()}. Emitting it would parse fine and be a TypeError the first time it " +
+                            "runs, which in panorama skips the rest of the script. Add a lowering to " +
+                            "JsExpressionTranspiler, or rewrite the call (a list is read by index and a NEW list assigned).",
                     )
                 }
                 plainDotCall()

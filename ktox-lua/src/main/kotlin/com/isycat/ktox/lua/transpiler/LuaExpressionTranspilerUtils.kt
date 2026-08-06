@@ -119,6 +119,21 @@ fun emitsMapShapedIntermediate(receiverExpr: KtExpression?): Boolean {
 }
 
 /**
+ * Whether the elements a helper will iterate are `ktox_entries` RECORDS — `{key = k, value = v}` —
+ * so a destructured lambda parameter over them reads `.key`/`.value` rather than `[1]`/`[2]`.
+ *
+ * Two different receivers produce them and they must not be confused with each other:
+ *  - `map.entries` has ALREADY rendered as `ktox_entries(m)`; it needs no further materializing,
+ *    and [emitsMapShapedIntermediate] answering true for it double-wrapped the receiver into
+ *    `ktox_entries(ktox_entries(m))` — records of INDEX to record.
+ *  - a map-routed `filter` intermediate is still a map at that point and IS materialized here.
+ *
+ * Indexing `[1]`/`[2]` into either record is nil, which is #219 one layer below where it was found.
+ */
+fun yieldsEntryRecords(receiverExpr: KtExpression?): Boolean =
+    entriesReceiverBase(receiverExpr) != null || emitsMapShapedIntermediate(receiverExpr)
+
+/**
  * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
  * must not append duplicates, but the plain array-backed `ktox_add` would — and `remove` on a
  * Map-typed receiver to the KEYED helper (`ktox_removeKey`): the array-backed `ktox_remove`
@@ -399,8 +414,10 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     // Only the first step can be list-routed (deeper steps default to map);
                     // its receiver is the chain root. A map-represented root needs its entry
                     // records materialized, and the lambda unpacks NAMED records then.
-                    val rootIsMapShaped = i == 0 && emitsMapShapedIntermediate(chain.root)
-                    if (entryRouted == null && LuaExpressionTranspiler.MAP_ENTRY_ROUTING.containsKey(name)) {
+                    val rootIsMapShaped = i == 0 && yieldsEntryRecords(chain.root)
+                    // Not a (k, v) helper → the callback gets ONE element, so a destructured
+                    // parameter unpacks it rather than splitting into positional params (#219).
+                    if ((entryRouted ?: name) !in LuaExpressionTranspiler.TWO_ARG_CALLBACK_HELPERS) {
                         val stamp =
                             if (rootIsMapShaped) {
                                 LuaExpressionTranspiler.ENTRY_RECORD_DESTRUCTURED_LAMBDA

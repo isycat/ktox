@@ -282,7 +282,11 @@ class KtoxLoweringPass(
         private val STDLIB_CALL_NAMES: Set<String> =
             SCOPE_FUNCTIONS +
                 KotlinMetadata.ITERABLE_FUNCTIONS +
-                KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS +
+                // The FULL mutable surface, not just the routed subset: a mutator core does not
+                // classify never reaches the emitters' stdlib branches at all, so it slipped
+                // straight out as a verbatim method call on a native array/table — clean output,
+                // missing method at runtime (#220/#221). Emitters lower it or reject it by name.
+                KotlinMetadata.MUTABLE_COLLECTION_MEMBERS +
                 KotlinMetadata.MAP_FUNCTIONS +
                 KotlinMetadata.STRING_FUNCTIONS +
                 KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +

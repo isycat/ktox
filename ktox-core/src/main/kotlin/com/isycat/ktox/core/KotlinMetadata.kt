@@ -360,6 +360,29 @@ object KotlinMetadata {
         )
 
     /**
+     * The FULL in-place member surface of Kotlin's `Mutable{List,Set,Map,Collection}` — everything
+     * [MUTABLE_COLLECTION_FUNCTIONS] routes PLUS the members no emitter lowers yet.
+     *
+     * This set exists to be REJECTED, not routed. A mutator with no lowering used to reach the
+     * emitters' plain-dot fallback and be emitted verbatim onto the target's native array/table,
+     * which parses clean and is a missing method the first time it runs: `queue.removeAt is not a
+     * function` took out a panorama panel AND its caller, because an uncaught throw skips the rest
+     * of the script (KTOX-ISSUES #220/#221). A name here that an emitter cannot lower must fail the
+     * BUILD; a member that reaches runtime undefined is the worst outcome available.
+     */
+    val MUTABLE_COLLECTION_MEMBERS: Set<String> =
+        MUTABLE_COLLECTION_FUNCTIONS +
+            setOf(
+                // MutableCollection / MutableList
+                "addFirst", "addLast", "removeAll", "retainAll", "removeIf", "replaceAll",
+                "set", "fill", "shuffle", "sort", "sortBy", "sortByDescending", "sortWith",
+                "sortDescending", "reverse", "swap",
+                // MutableMap
+                "put", "putAll", "putIfAbsent", "getOrPut", "merge",
+                "compute", "computeIfAbsent", "computeIfPresent",
+            )
+
+    /**
      * Simple names of the built-in types that the `ktox_<fn>` stdlib helpers operate on (collections,
      * maps, sequences, strings, arrays). Used to disambiguate a stdlib call from a same-named member of
      * a user class: `someList.add(x)` is the collection helper, but `tracker.add(x)` where `tracker` is

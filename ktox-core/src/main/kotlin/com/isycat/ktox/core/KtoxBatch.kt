@@ -205,6 +205,20 @@ object KtoxBatch {
         } catch (e: KtoxUnsupportedException) {
             throw e
         } catch (e: Exception) {
-            throw RuntimeException("Failed to transpile $relativePath: ${e.message}", e)
+            // NEVER "Failed to transpile View.kt: null". A transpiler bug routinely throws a
+            // message-less JDK exception (an empty-list `removeLast()` did, KTOX-ISSUES #220), and
+            // a file name with no line, no expression and no cause left bisecting the file
+            // statement by statement as the only way to find it. Name the exception and the frame
+            // that threw when the exception itself says nothing.
+            val detail =
+                e.message?.takeIf { it.isNotBlank() }
+                    ?: (
+                        e::class.qualifiedName.orEmpty() +
+                            e.stackTrace.firstOrNull { "com.isycat.ktox" in it.className }
+                                ?.let { " at ${it.className.substringAfterLast('.')}.${it.methodName}:${it.lineNumber}" }
+                                .orEmpty() +
+                            " (no message — this is a ktox bug; please report the source it was transpiling)"
+                    )
+            throw RuntimeException("Failed to transpile $relativePath: $detail", e)
         }
 }

@@ -777,6 +777,19 @@ class LuaExpressionTranspiler(
             )
 
         /**
+         * The `ktox_` helpers whose callback is invoked with TWO arguments (key, value) — a
+         * destructured lambda parameter maps straight onto their parameter list.
+         *
+         * EVERY other helper hands its callback ONE element, so a destructured parameter there has
+         * to unpack that element instead. Keying this off [MAP_ENTRY_ROUTING] alone was #219: the
+         * eight names with a map variant were handled and `find`/`firstOrNull`/`sumOf`/… were not,
+         * so `entries.find { (_, v) -> … }` emitted `function(_, v)` against a one-argument
+         * callback and `v` was always nil. Verified against ktox-lib.lua's own call sites.
+         */
+        val TWO_ARG_CALLBACK_HELPERS: Set<String> =
+            MAP_ENTRY_ROUTING.values.toSet() + setOf("mapValues", "mapKeys")
+
+        /**
          * Property names that map to a built-in Lua table-access function
          * `ktox_PROP(receiver)`.  The Lua function name is the property name
          * itself, lower-cased (already lower-case for all entries here).
@@ -1192,6 +1205,30 @@ class LuaExpressionTranspiler(
         extensionReferenceFreeName(e, name)
             ?.let { "function(...) return ${freeExtensionCall(it, receiver, "...")} end" }
             ?: "function(...) return $receiver:$name(...) end"
+
+    /**
+     * A Kotlin collection member that CORE classified as the stdlib's, but which no `ktox_` helper
+     * implements, is about to be emitted as `receiver:name(args)` — a colon call on a plain lua
+     * table, which is a nil method the first time it runs.
+     *
+     * That is the lua face of the JS defect in #220/#221: `list.removeAll { … }` and
+     * `list.sortBy { … }` have no lowering in either target, and emitting them verbatim produces
+     * output that loads clean and dies in a code path a type-checker already blessed. A member that
+     * reaches runtime undefined is the worst outcome available, so it fails the BUILD instead.
+     */
+    private fun rejectUnloweredCollectionMember(
+        call: KtCallExpression,
+        name: String,
+    ) {
+        if (!call.isStdlibEligibleCall() || isKtoxLibFunction(name)) return
+        if (name !in KotlinMetadata.ITERABLE_FUNCTIONS && name !in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS) return
+        throw KtoxUnsupportedException(
+            "ktox: '$name' has no lua lowering and a lua table has no such method — " +
+                "`${call.text.take(120)}` at ${call.containingKtFile.name} line ${call.kotlinLine()}. " +
+                "Emitting it would load fine and be a nil method the first time it runs. Add a " +
+                "ktox_$name helper, or rewrite the call (build a NEW list rather than mutating in place).",
+        )
+    }
 
     /**
      * The emitted FREE-function name a bound `recv::member` reference routes to, or null when the
@@ -2190,16 +2227,22 @@ class LuaExpressionTranspiler(
                             selector.hasDestructuringLambdaArg &&
                                 destructuredLambdaRoutesToMap(e.receiverExpression)
                         }
-                    if (entryRouted == null && MAP_ENTRY_ROUTING.containsKey(funcName)) {
+                    // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE
+                    // element, so a destructured parameter must unpack that element — not become
+                    // two positional parameters. Gating this on MAP_ENTRY_ROUTING meant only the
+                    // eight names with a map variant were stamped, and `entries.find { (_, v) -> … }`
+                    // emitted `function(_, v)` against a one-argument `ktox_find` callback: `v` was
+                    // always nil, and died a frame deep inside the helper (KTOX-ISSUES #219).
+                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
+                    if (effectiveName !in TWO_ARG_CALLBACK_HELPERS) {
                         val stamp =
-                            if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                            if (yieldsEntryRecords(e.receiverExpression)) {
                                 ENTRY_RECORD_DESTRUCTURED_LAMBDA
                             } else {
                                 LIST_DESTRUCTURED_LAMBDA
                             }
                         selector.destructuringLambdaArg?.putUserData(stamp, true)
                     }
-                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
                     // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
                     // trailing `.entries` (whose record array they cannot iterate). Inversely, a
                     // non-map-routed op over a MAP-represented intermediate needs its record
@@ -2251,6 +2294,10 @@ class LuaExpressionTranspiler(
                     // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
                     "$receiver($args)"
                 } else {
+                    // The colon call is the ONLY shape that lands a bare name on a plain table, so
+                    // the rejection belongs here and not before the dot-syntax branches above —
+                    // `Random.shuffle(xs)` is a stdlib MODULE call that shares a mutator's name.
+                    rejectUnloweredCollectionMember(selector, funcName)
                     "$receiver:$nativeName($args)"
                 }
             }
@@ -2505,16 +2552,22 @@ class LuaExpressionTranspiler(
                             selector.hasDestructuringLambdaArg &&
                                 destructuredLambdaRoutesToMap(e.receiverExpression)
                         }
-                    if (entryRouted == null && MAP_ENTRY_ROUTING.containsKey(funcName)) {
+                    // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE
+                    // element, so a destructured parameter must unpack that element — not become
+                    // two positional parameters. Gating this on MAP_ENTRY_ROUTING meant only the
+                    // eight names with a map variant were stamped, and `entries.find { (_, v) -> … }`
+                    // emitted `function(_, v)` against a one-argument `ktox_find` callback: `v` was
+                    // always nil, and died a frame deep inside the helper (KTOX-ISSUES #219).
+                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
+                    if (effectiveName !in TWO_ARG_CALLBACK_HELPERS) {
                         val stamp =
-                            if (emitsMapShapedIntermediate(e.receiverExpression)) {
+                            if (yieldsEntryRecords(e.receiverExpression)) {
                                 ENTRY_RECORD_DESTRUCTURED_LAMBDA
                             } else {
                                 LIST_DESTRUCTURED_LAMBDA
                             }
                         selector.destructuringLambdaArg?.putUserData(stamp, true)
                     }
-                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
                     // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
                     // trailing `.entries` (whose record array they cannot iterate). Inversely, a
                     // non-map-routed op over a MAP-represented intermediate needs its record
