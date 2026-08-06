@@ -2431,6 +2431,13 @@ fun resolveNativeName(
     argTypeFqns: List<String?>? = null,
 ): String? {
     if (resolved != null) {
+        // The LOWERING'S STAMP WINS over a fresh annotation read. It carries the annotation value
+        // when there is one, and core's own naming decisions when there is not — a file-private top
+        // level name is scoped to its file here (#222), and that has to reach the REFERENCES too, not
+        // only the declaration: a rename that moves one and not the other trades a wrong value for a
+        // nil. It is also what the emitters are documented to render rather than re-reading
+        // annotations, which this path was quietly doing.
+        resolved.declaredNativeName(useSiteTarget)?.let { return it }
         if (resolved is KtProperty || resolved is org.jetbrains.kotlin.psi.KtParameter) {
             val annotated = resolved as KtAnnotated
             if (useSiteTarget != null) {

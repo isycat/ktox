@@ -197,31 +197,54 @@ object KtoxPluginSupport {
      * silently fails to register is indistinguishable from a repo that deleted its own data.
      */
     fun registerGeneratedSourceRoot(project: Project) {
-        val generated = project.layout.projectDirectory.dir("src/generated/kotlin")
-        // Whenever the source sets arrive, before or after this plugin: they do not exist until a
-        // java-based plugin has been applied (the Kotlin JVM plugin applies one), and plugin order in
-        // a consumer's `plugins { }` block is not ours to dictate.
-        project.plugins.withType(JavaBasePlugin::class.java) {
-            val mainSourceSet =
-                project.extensions.findByType(SourceSetContainer::class.java)?.findByName("main")
-                    ?: return@withType
-            val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
-            if (kotlinSourceSet != null) {
-                kotlinSourceSet.srcDir(generated)
-                return@withType
-            }
-            // KGP compiles the java source dirs too, so the fallback is not a downgrade. It IS a
-            // surprise when Kotlin is applied and its source set is not where it has always been,
-            // and that is worth one line in the log rather than a hundred unresolved references.
-            if (project.plugins.hasPlugin("org.jetbrains.kotlin.jvm")) {
-                project.logger.warn(
-                    "[ktox] ${project.path}: the Kotlin JVM plugin is applied but `main` has no Kotlin " +
-                        "source set, so src/generated/kotlin is registered as a java source root. " +
-                        "Generated declarations still compile; report this with your KGP version.",
-                )
-            }
-            mainSourceSet.java.srcDir(generated)
+        // AFTER EVALUATION, and only then. Reacting to a plugin is what a first attempt at this did,
+        // and every signal available at apply time is too early to be trusted:
+        //
+        //  * `withType(JavaBasePlugin)` fires when the source set CONTAINER exists. `main` is created
+        //    later, by JavaPlugin — so a project that applies this plugin BEFORE java sees no `main`
+        //    and registers nothing. That is not a corner case: a parent plugin applying a ktox plugin
+        //    to a child from the root's afterEvaluate runs before the child's own
+        //    `plugins { kotlin("jvm") }` line, which is exactly the shape of the build that reported
+        //    this bug.
+        //  * `withType(JavaPlugin)` fires with `main` present but before KGP has attached its `kotlin`
+        //    extension to it — and KGP resets the java source dirs while it configures, which can drop
+        //    a directory added before it ran.
+        //
+        // Once the project is evaluated both plugins have finished, so there is exactly one shape to
+        // handle. Source directories are read lazily by the compile tasks, so this is not late.
+        if (project.state.executed) {
+            addGeneratedSourceRoot(project)
+        } else {
+            project.afterEvaluate { addGeneratedSourceRoot(it) }
         }
+    }
+
+    /** [registerGeneratedSourceRoot]'s one shape, with both plugins applied and configured. */
+    private fun addGeneratedSourceRoot(project: Project) {
+        val generated = project.layout.projectDirectory.dir("src/generated/kotlin")
+        val mainSourceSet =
+            project.extensions.findByType(SourceSetContainer::class.java)?.findByName("main")
+        if (mainSourceSet == null) {
+            // No source sets at all means no java-based plugin, so there is nothing compiling this
+            // project's Kotlin either — nothing to register into and nothing lost by not registering.
+            return
+        }
+        val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+        if (kotlinSourceSet != null) {
+            kotlinSourceSet.srcDir(generated)
+            return
+        }
+        // KGP compiles the java source dirs too, so the fallback is not a downgrade. It IS a surprise
+        // when Kotlin is applied and its source set is not where it has always been, and that is worth
+        // one line in the log rather than a hundred unresolved references in unrelated files.
+        if (project.plugins.hasPlugin("org.jetbrains.kotlin.jvm")) {
+            project.logger.warn(
+                "[ktox] ${project.path}: the Kotlin JVM plugin is applied but `main` has no Kotlin " +
+                    "source set, so src/generated/kotlin is registered as a java source root. " +
+                    "Generated declarations still compile; report this with your KGP version.",
+            )
+        }
+        mainSourceSet.java.srcDir(generated)
     }
 
     /**
@@ -249,6 +272,12 @@ object KtoxPluginSupport {
             val mainSourceSet = sourceSets.findByName("main")
             if (mainSourceSet != null) {
                 val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+                // Belt and braces with [registerGeneratedSourceRoot], which is what actually owns this:
+                // adding a source dir twice adds one source dir, and this line costs nothing while
+                // covering any path that configures a transpile task before the project is evaluated.
+                // It is NOT sufficient on its own — being here, inside a task's configuration action, is
+                // the whole of #224.
+                kotlinSourceSet?.srcDir(project.layout.projectDirectory.dir("src/generated/kotlin"))
                 task.sourceDirectories.from(kotlinSourceSet?.srcDirs ?: mainSourceSet.allSource.srcDirs)
                 if (includeClassesOutput) {
                     task.classpath.from(mainSourceSet.output.classesDirs)

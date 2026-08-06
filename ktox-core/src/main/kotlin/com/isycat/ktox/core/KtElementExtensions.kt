@@ -2567,12 +2567,115 @@ fun KtCallExpression.isBooleanResultCall(): Boolean = getUserData(KtoxLoweringPa
  */
 fun KtNamedDeclaration.declaredNativeName(useSiteTarget: String? = null): String? {
     if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
-        return when (useSiteTarget) {
-            null -> getUserData(KtoxLoweringPass.DECLARED_NATIVE)
-            "get" -> getUserData(KtoxLoweringPass.DECLARED_GET_NATIVE)
-            "set" -> getUserData(KtoxLoweringPass.DECLARED_SET_NATIVE)
-            else -> nativeName(useSiteTarget)
-        }
+        val stamped =
+            when (useSiteTarget) {
+                null -> getUserData(KtoxLoweringPass.DECLARED_NATIVE)
+                "get" -> getUserData(KtoxLoweringPass.DECLARED_GET_NATIVE)
+                "set" -> getUserData(KtoxLoweringPass.DECLARED_SET_NATIVE)
+                else -> nativeName(useSiteTarget)
+            }
+        return stamped ?: filePrivateEmittedName(useSiteTarget)
     }
-    return nativeName(useSiteTarget)
+    return nativeName(useSiteTarget) ?: filePrivateEmittedName(useSiteTarget)
+}
+
+/**
+ * The file-scoped emitted name of a FILE-PRIVATE top-level declaration, or null for anything else.
+ *
+ * `private` at the top level is FILE-scoped in Kotlin, and both dynamic targets erase that: every
+ * top-level declaration lands in one shared namespace — every panorama script in one JS global scope,
+ * every transpiled module in one lua global table. Two files that each declare their own
+ * `private const val PORTRAIT_TALLNESS` therefore emit the same name twice, and the second file to
+ * load either dies whole (`SyntaxError: Identifier 'PORTRAIT_TALLNESS' has already been declared`, so
+ * a panorama view silently does not exist) or, in lua, quietly overwrites the first and hands one file
+ * the other's value. Nothing in either Kotlin file says the other exists; `private` says the opposite.
+ * pocket2 KTOX-ISSUES #222.
+ *
+ * A private declaration cannot be referenced from outside its file, so renaming it is invisible — this
+ * is LOWERED rather than rejected the way colliding class names (#12) and colliding overloads (#9)
+ * are. Those name something other files legitimately reach for; this one nobody can, and rejecting it
+ * would refuse ordinary Kotlin and push global-unique names back into the user's source, which is the
+ * transpiler's problem to solve rather than theirs.
+ *
+ * DERIVED, not stamped, and that is deliberate: a lowering stamp lands on the lowered COPY of the tree
+ * while a call site resolves its callee against the INDEXED copy, so a stamped rename reached the
+ * declaration and not one single reference — the emitted lua declared `helper__Test` and still called
+ * `helper()`. Computing it from the declaration means every copy answers the same, which is the only
+ * property that matters here.
+ *
+ * ONLY WHEN THE NAME IS ACTUALLY TAKEN, which is the difference between fixing this and breaking
+ * builds. Scoping every file-private top-level name unconditionally was tried first: it renamed 117
+ * declarations in one consumer and broke four of its simulations, because hand-written lua and JS
+ * legitimately call into the emitted globals by name. So the rename is reserved for the case that is
+ * already broken — another file emitting the same top-level name — where the alternative is not a
+ * working build but a silent overwrite. A name nobody else claims keeps it.
+ */
+private fun KtNamedDeclaration.filePrivateEmittedName(useSiteTarget: String? = null): String? {
+    if (useSiteTarget != null) return null
+    if (parent !is KtFile) return null
+    if (!hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD)) return null
+    // The two shapes that occupy a name in the target's shared namespace. A private top-level CLASS is
+    // #12's business, and a typealias emits nothing.
+    if (this !is KtProperty && this !is KtNamedFunction) return null
+    // EXTENSIONS are out. Their emitted symbol is already namespaced by the receiver
+    // (`String_shout`, `<Native>_name`), so the bare-name collision this exists to stop barely
+    // applies — and the dispatch machinery BUILDS that name at each call site from receiver plus
+    // name, so renaming the declaration only desynchronizes the two halves. It did exactly that:
+    // a `private fun String.shout()` in another file started claiming a class member's `s.shout()`.
+    if ((this as? org.jetbrains.kotlin.psi.KtCallableDeclaration)?.receiverTypeReference != null) return null
+    // Declarations that emit nothing have no name to protect: an external binding IS the host's own
+    // global, a literal-replaced reference never reads a symbol, a suppressed definition is unwritten.
+    if (this is KtProperty && isExternalBinding()) return null
+    if (replaceReferencesWithLiteral() != null) return null
+    if (isDefinitionSuppressed()) return null
+    val own = name ?: return null
+    return if (topLevelNameIsTakenByAnotherFile(own)) "${own}__${containingKtFile.filePrivateScopeToken()}" else null
+}
+
+/**
+ * Whether another FILE declares a top-level [own] that emits into the same shared namespace.
+ *
+ * The comparison is by file identity rather than PSI identity because the declaration being emitted is
+ * a LOWERED COPY of the indexed tree — `other !== this` is true of a declaration's own indexed twin.
+ * Package plus file name is one file, and it is what both copies agree on.
+ *
+ * With no symbol index pinned there is no source set to ask, so the answer is "not taken": that is the
+ * behaviour this repo has always had, and inventing a rename on a guess would be worse than the bug.
+ */
+private fun KtNamedDeclaration.topLevelNameIsTakenByAnotherFile(own: String): Boolean {
+    val index = KtoxSymbolIndex.current() ?: return false
+    val selfFile = containingKtFile
+    val selfId = "${selfFile.packageFqName.asString()}|${selfFile.name}"
+    return index.declarationsNamed(own).any { other ->
+        other.parent is KtFile &&
+            "${other.containingKtFile.packageFqName.asString()}|${other.containingKtFile.name}" != selfId &&
+            (other as? KtCallableDeclaration)?.receiverTypeReference == null &&
+            (other is KtProperty || other is KtNamedFunction) &&
+            !(other is KtProperty && other.isExternalBinding()) &&
+            other.replaceReferencesWithLiteral() == null &&
+            !other.isDefinitionSuppressed() &&
+            // A name someone chose with @NativeName is not the name this declaration would collide
+            // with — that other declaration emits under its own.
+            other.nativeName() == null
+    }
+}
+
+/**
+ * The token that makes this file's PRIVATE top-level names its own, in a target whose top level is
+ * one shared namespace — see `KtoxLoweringPass.stampFilePrivateName` (#222).
+ *
+ * The base name is there so a reader of the emitted output can see where a symbol came from; the
+ * digest is there because base names are not unique across packages, and two `Util.kt` files each
+ * with a `private fun helper()` would otherwise land on the same emitted name — which is the bug,
+ * not a fix for it. Same package + same base name is one file, so the pair is enough.
+ */
+fun KtFile.filePrivateScopeToken(): String {
+    val base = name.substringAfterLast('/').substringAfterLast('\\').removeSuffix(".kt")
+    val sanitized = base.map { if (it.isLetterOrDigit() || it == '_') it else '_' }.joinToString("")
+    val pkg = packageFqName.asString()
+    if (pkg.isEmpty()) return sanitized
+    // 16 bits, rendered fixed-width: enough to separate the handful of same-named files a source set
+    // has, short enough to keep the emitted name readable.
+    val digest = (pkg.hashCode() and 0xFFFF).toString(16).padStart(4, '0')
+    return "${sanitized}_$digest"
 }

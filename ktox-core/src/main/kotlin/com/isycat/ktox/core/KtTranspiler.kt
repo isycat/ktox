@@ -224,7 +224,11 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         // consult the overridden supertype declaration (following source-defined intermediate bases) so it
         // still emits the engine name (OnSpellStart).
         val name =
-            element.nativeName()
+            // The STAMP, not a fresh annotation read: it holds the annotation's value where there is
+            // one and core's own naming where there is not — a file-private top-level name is scoped
+            // to its own file (#222). An unlowered tree falls through to the annotation inside
+            // declaredNativeName, so this is the same answer everywhere else.
+            element.declaredNativeName()
                 ?: element.resolveInheritedNativeName { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
                 ?: element.name
                 ?: "unknown"

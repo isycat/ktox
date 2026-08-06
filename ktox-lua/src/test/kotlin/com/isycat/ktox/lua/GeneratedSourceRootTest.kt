@@ -19,11 +19,21 @@ import kotlin.test.assertTrue
  * test next door does for the classpath, and why this one was missing.
  */
 class GeneratedSourceRootTest {
+    /**
+     * A ProjectBuilder project is never evaluated on its own, and registration deliberately waits for
+     * evaluation (apply-time plugin signals fire before `main` exists — see registerGeneratedSourceRoot).
+     * A real build always evaluates before a compile task reads its sources, so these tests do too.
+     */
+    private fun evaluated(project: org.gradle.api.Project) =
+        project.also { (it as org.gradle.api.internal.project.ProjectInternal).evaluate() }
+
     private fun projectWithLuaPlugin() =
-        ProjectBuilder.builder().build().also {
-            it.pluginManager.apply("java")
-            it.plugins.apply(KotlinToLuaPlugin::class.java)
-        }
+        evaluated(
+            ProjectBuilder.builder().build().also {
+                it.pluginManager.apply("java")
+                it.plugins.apply(KotlinToLuaPlugin::class.java)
+            },
+        )
 
     @Test
     fun `applying the plugin registers src generated kotlin as a source root`() {
@@ -58,6 +68,30 @@ class GeneratedSourceRootTest {
                     ?.srcDirs
                     ?.contains(expected) == true,
             "src/generated/kotlin must be in a source set kotlinc compiles",
+        )
+    }
+
+    @Test
+    fun `registers the root when this plugin is applied BEFORE the java plugin`() {
+        // pocket2's real order: DotaAddonPlugin applies com.isycat.ktox.lua to the :lua project from
+        // the ROOT's afterEvaluate, which runs before lua/build.gradle.kts applies kotlin("jvm").
+        // A callback that fires when only the source set CONTAINER exists sees no `main` and silently
+        // registers nothing — and the test above cannot catch it, because it applies java first.
+        val project = ProjectBuilder.builder().build()
+        project.plugins.apply(KotlinToLuaPlugin::class.java)
+        project.pluginManager.apply("java")
+        evaluated(project)
+
+        val main =
+            project.extensions
+                .getByType(SourceSetContainer::class.java)
+                .getByName("main")
+        val expected = project.layout.projectDirectory.dir("src/generated/kotlin").asFile
+
+        assertTrue(
+            main.allSource.srcDirs.contains(expected),
+            "the generated root must be registered whatever order the plugins are applied in — " +
+                "found: ${main.allSource.srcDirs}",
         )
     }
 }
