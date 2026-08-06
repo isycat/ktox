@@ -20,6 +20,10 @@ import org.gradle.api.provider.SetProperty
 class V8JsPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToV8Js", KotlinToV8JsExtension::class.java)
+
+        // Here, not in the transpile task's configuration action: a source root is part of the
+        // project model, and a task nobody asked for never runs its configuration.
+        KtoxPluginSupport.registerGeneratedSourceRoot(project)
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/js-v8"))
 
         project.tasks.register("transpileKotlinToV8Js", TranspileKotlinToJsTask::class.java) { task ->

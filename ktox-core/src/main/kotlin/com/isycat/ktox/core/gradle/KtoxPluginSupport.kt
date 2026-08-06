@@ -2,6 +2,7 @@ package com.isycat.ktox.core.gradle
 
 import org.gradle.api.Project
 import org.gradle.api.file.SourceDirectorySet
+import org.gradle.api.plugins.JavaBasePlugin
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.SourceSetContainer
 
@@ -178,6 +179,52 @@ object KtoxPluginSupport {
     }
 
     /**
+     * The generated-sources convention: `src/generated/kotlin` is compiled and transpiled like any
+     * other source directory. An absent directory is inert.
+     *
+     * CALLED AT PLUGIN-APPLY TIME, and that is the whole point. This registration used to live inside
+     * [wireSourceDirectories], which runs in a `tasks.register { }` configuration action — so the
+     * source root only appeared if something asked for the transpile task. `syncAddon` does, and
+     * compiled fine for months; `gradle :module:compileKotlin` on its own does not, and produced 456
+     * "Unresolved reference" errors AT THE USE SITES of every generated declaration, with nothing
+     * wrong in the generated files, nothing changed in the consumer, and no mention of a source root
+     * anywhere in the output. Registering a source root is a fact about the project model, not a side
+     * effect of configuring one task.
+     *
+     * Kotlin's own source set is preferred; the java one is the fallback because KGP compiles those
+     * dirs too. If neither exists there is nothing sane left to do, and the plugin says so rather than
+     * leaving the caller to discover it as a hundred unresolved references later — a source root that
+     * silently fails to register is indistinguishable from a repo that deleted its own data.
+     */
+    fun registerGeneratedSourceRoot(project: Project) {
+        val generated = project.layout.projectDirectory.dir("src/generated/kotlin")
+        // Whenever the source sets arrive, before or after this plugin: they do not exist until a
+        // java-based plugin has been applied (the Kotlin JVM plugin applies one), and plugin order in
+        // a consumer's `plugins { }` block is not ours to dictate.
+        project.plugins.withType(JavaBasePlugin::class.java) {
+            val mainSourceSet =
+                project.extensions.findByType(SourceSetContainer::class.java)?.findByName("main")
+                    ?: return@withType
+            val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
+            if (kotlinSourceSet != null) {
+                kotlinSourceSet.srcDir(generated)
+                return@withType
+            }
+            // KGP compiles the java source dirs too, so the fallback is not a downgrade. It IS a
+            // surprise when Kotlin is applied and its source set is not where it has always been,
+            // and that is worth one line in the log rather than a hundred unresolved references.
+            if (project.plugins.hasPlugin("org.jetbrains.kotlin.jvm")) {
+                project.logger.warn(
+                    "[ktox] ${project.path}: the Kotlin JVM plugin is applied but `main` has no Kotlin " +
+                        "source set, so src/generated/kotlin is registered as a java source root. " +
+                        "Generated declarations still compile; report this with your KGP version.",
+                )
+            }
+            mainSourceSet.java.srcDir(generated)
+        }
+    }
+
+    /**
      * Wires the Kotlin source directories from the project's `main` source set to
      * [task]'s [KtoxTranspileTask.sourceDirectories] and [KtoxTranspileTask.classpath].
      *
@@ -202,9 +249,6 @@ object KtoxPluginSupport {
             val mainSourceSet = sourceSets.findByName("main")
             if (mainSourceSet != null) {
                 val kotlinSourceSet = mainSourceSet.extensions.findByName("kotlin") as? SourceDirectorySet
-                // Generated-sources convention: src/generated/kotlin compiles + transpiles
-                // like any other source dir (registered unconditionally; absent dir is inert).
-                kotlinSourceSet?.srcDir(project.layout.projectDirectory.dir("src/generated/kotlin"))
                 task.sourceDirectories.from(kotlinSourceSet?.srcDirs ?: mainSourceSet.allSource.srcDirs)
                 if (includeClassesOutput) {
                     task.classpath.from(mainSourceSet.output.classesDirs)

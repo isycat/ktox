@@ -24,6 +24,10 @@ import org.gradle.api.provider.SetProperty
 class KotlinToJsPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToJs", KotlinToJsExtension::class.java)
+
+        // Here, not in the transpile task's configuration action: a source root is part of the
+        // project model, and a task nobody asked for never runs its configuration.
+        KtoxPluginSupport.registerGeneratedSourceRoot(project)
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/js"))
 
         project.tasks.register("transpileKotlinToJs", TranspileKotlinToJsTask::class.java) { task ->

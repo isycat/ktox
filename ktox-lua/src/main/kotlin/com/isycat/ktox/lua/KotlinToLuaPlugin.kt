@@ -32,6 +32,10 @@ class KotlinToLuaPlugin : Plugin<Project> {
     override fun apply(project: Project) {
         val extension = project.extensions.create("kotlinToLua", KotlinToLuaExtension::class.java)
 
+        // Here, not in the transpile task's configuration action: a source root is part of the
+        // project model, and a task nobody asked for never runs its configuration.
+        KtoxPluginSupport.registerGeneratedSourceRoot(project)
+
         // Default output directory; overridable via `kotlinToLua { outputDirectory.set(...) }`.
         extension.outputDirectory.convention(project.layout.buildDirectory.dir("generated/lua"))
 
