@@ -1846,9 +1846,17 @@ class KtoxResolution(
             .filterIsInstance<KtClassOrObject>()
             .firstOrNull()
             ?.let { cls -> if (ownerChainContains(cls, extBase)) return true }
-        // Classpath assignability for compiled receiver types.
+        // Classpath assignability for compiled receiver types. The receiver-type NAME is scoped
+        // to the extension's OWN file — `val BaseNPC.battleEvents` names BaseNPC through its
+        // declaring file's imports, and the use-site file has no reason to import a type it
+        // never mentions. Resolving against the use-site file alone left extClass null, so a
+        // source receiver whose chain exits to the classpath BELOW the extension's receiver
+        // type never matched and the bare read leaked out as a nil global (pocket2 #229).
         val extClass =
-            resolveFqn(extBase, file)?.let { runCatching { forNameOrPropertyType(it) }.getOrNull() }
+            sequenceOf(extension.containingKtFile, file)
+                .mapNotNull { f ->
+                    resolveFqn(extBase, f)?.let { runCatching { forNameOrPropertyType(it) }.getOrNull() }
+                }.firstOrNull()
         val recvClass = runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?')) }.getOrNull()
         if (recvClass != null && extClass != null) return extClass.isAssignableFrom(recvClass)
         // A SOURCE receiver whose chain EXITS to the classpath (PocketUnit :

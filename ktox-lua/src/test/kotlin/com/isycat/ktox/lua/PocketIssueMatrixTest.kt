@@ -4718,4 +4718,40 @@ class PocketIssueMatrixTest {
         val error = LuaOutputChecker.checkFile(file)
         assertTrue(error == null, "$issue: emitted lua must load, got `$error` in:$NL$lua")
     }
+
+    @Test
+    fun `issue 229 - a bare extension-property read binds a receiver whose chain exits BELOW the extension's type`() {
+        // pocket2 #229: `val BaseNPC.battleEvents` read BARE inside `fun PocketUnit.alliesOnField()`,
+        // where PocketUnit's supertype chain exits to the classpath at a SUBTYPE of the extension's
+        // receiver. The matcher resolved the receiver-type NAME against the USE-SITE file's imports
+        // -- which never mention it -- so the assignability leg saw no class and the read emitted
+        // as a bare nil GLOBAL, receiverless in every VM.
+        val lua =
+            transpileTwo(
+                "Bus.kt" to
+                    """
+                    import game.CompiledIndexedBeast
+
+                    class EventBus {
+                        fun turn(): Int = 1
+                    }
+
+                    val CompiledIndexedBeast.bus: EventBus? get() = null
+                    """,
+                "Use.kt" to
+                    """
+                    import game.CompiledIndexedCreature
+
+                    interface Poke : CompiledIndexedCreature
+
+                    fun Poke.turnOnBus(): Int = bus?.turn() ?: 0
+                    """,
+            )
+        assertContains(lua, "CCompiledBeast_bus(self)", message = "#229: the bare read must bind the extension receiver: " + lua)
+        assertFalse(
+            Regex("""(?m)=\s*bus|bus\s+and""").containsMatchIn(lua),
+            "#229: never a receiverless global read: " + lua,
+        )
+    }
+
 }
