@@ -527,7 +527,58 @@ class KtoxLoweringPass(
         if (node is org.jetbrains.kotlin.psi.KtCallableReferenceExpression) {
             KtoxTiming.count("lower.rewriteCallableReference") { rewriteCallableReference(node, owner) }
         }
+        if (node is KtDotQualifiedExpression) {
+            KtoxTiming.count("lower.flattenNestedClassifier") { flattenNestedClassifierQualifier(node) }
+                ?.let { effective = it }
+        }
         return effective
+    }
+
+    /**
+     * Flattens `Outer.Nested` to `Nested` when [dot]'s receiver is a source class/object and the
+     * selector names a CLASSIFIER declared inside it.
+     *
+     * Nested scoping is ERASED at emission — a nested class or enum emits as a flat global in both
+     * dynamic targets, exactly as #12 documents (and guards against colliding on). But a QUALIFIED
+     * reference used to emit as written, so `EffectUtil.StatusVerdict.LANDS` rendered a member
+     * chain onto an object that has no such member — a nil index that killed a consumer's battle
+     * timer on the first scored status (pocket2 KTOX-ISSUES #228). Emission flattens, so the
+     * reference flattens: after this rewrite the bare name resolves through the same machinery
+     * every top-level classifier uses, enum sidecars included.
+     *
+     * What deliberately does NOT flatten:
+     *  - ENUM ENTRIES. `Weather.SUN`'s selector is a [KtEnumEntry], which IS-A KtClassOrObject in
+     *    PSI — without the explicit exclusion this rewrite would strip the enum qualifier off
+     *    every entry read in the program.
+     *  - COMPANIONS, which inline into their owner rather than emitting flat.
+     *  - INTERFACES, which emit nothing to reference.
+     *  - A receiver SHADOWED by a local: `val EffectUtil = …; EffectUtil.Thing` is a member read
+     *    on the local, whatever the name suggests.
+     */
+    private fun flattenNestedClassifierQualifier(dot: KtDotQualifiedExpression): KtExpression? {
+        val receiverRef = dot.receiverExpression as? KtNameReferenceExpression ?: return null
+        val receiverName = receiverRef.getReferencedName()
+        if (receiverRef.isLocalVariableName(receiverName)) return null
+        val selectorName =
+            when (val selector = dot.selectorExpression) {
+                is KtNameReferenceExpression -> selector.getReferencedName()
+                is KtCallExpression -> (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
+                else -> null
+            } ?: return null
+        val outer =
+            resolution.resolveSymbols(receiverName).filterIsInstance<KtClassOrObject>().firstOrNull()
+                ?: return null
+        if (outer is org.jetbrains.kotlin.psi.KtEnumEntry) return null
+        val nested =
+            outer.declarations
+                .filterIsInstance<KtClassOrObject>()
+                .firstOrNull { it.name == selectorName } ?: return null
+        if (nested is org.jetbrains.kotlin.psi.KtEnumEntry) return null
+        if ((nested as? org.jetbrains.kotlin.psi.KtObjectDeclaration)?.isCompanion() == true) return null
+        if ((nested as? KtClass)?.isInterface() == true) return null
+        // The selector IS the flattened form — a bare name or a bare call — so it replaces the
+        // whole qualified expression in place.
+        return dot.replace(dot.selectorExpression!!) as KtExpression
     }
 
     /**
