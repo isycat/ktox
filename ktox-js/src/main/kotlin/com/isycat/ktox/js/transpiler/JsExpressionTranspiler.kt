@@ -40,6 +40,7 @@ import org.jetbrains.kotlin.psi.KtBreakExpression
 import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression
 import org.jetbrains.kotlin.psi.KtConstantExpression
@@ -565,6 +566,8 @@ class JsExpressionTranspiler(
             is KtLambdaExpression -> transpileLambda(e, context)
             is KtNamedFunction -> transpileAnonymousFunction(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
+            // Core's shared lowering: `Foo::class` IS the class reference (no runtime KClass).
+            is KtClassLiteralExpression -> transpileClassLiteral(e, context)
             is KtObjectLiteralExpression -> transpileObjectLiteral(e, context)
             is KtArrayAccessExpression -> transpileArrayAccess(e, context)
             is KtBlockExpression -> transpileBlockExpression(e, context)

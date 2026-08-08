@@ -46,12 +46,17 @@ class JsFailOnUnsupportedTest {
 
     @Test
     fun `error message contains location and suppress hint`() {
-        // Use a construct that genuinely remains unsupported (collection literal)
+        // A construct that genuinely remains unsupported: `try` in EXPRESSION position (the JS
+        // dispatch only routes statement-position try). `Foo::class` — the previous specimen —
+        // is supported now: it lowers to the class reference (see JsClassLiteralArgumentTest).
         val ex =
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
                     """
-                    val x = String::class
+                    fun pick(): Int {
+                        val x = try { 1 } catch (e: Exception) { 2 }
+                        return x
+                    }
                     """.trimIndent(),
                 )
             }

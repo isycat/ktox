@@ -5,6 +5,7 @@ import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
@@ -648,14 +649,26 @@ class KtoxLoweringPass(
      * the emission hooks for now).
      */
     /**
-     * Bare `name = rhs` (or `name OP= rhs`) inside a RECEIVER-BINDING scope lambda
-     * (`x.apply { … }` / `x.run { … }` / `with(x) { … }`): when `name` is a member
-     * property of the scope receiver's TYPE and not a local binding, the LHS is
-     * qualified to `this.name` in place so the ordinary qualified setter machinery
-     * (accessor rename, SetX-call synthesis) takes over. Without this, the bare
-     * assignment emitted a GLOBAL write (#104: `abilityIndex = slot - 1` inside
-     * `unit.addAbility(...).apply {}` wrote `_G.abilityIndex` and left the ability
-     * untouched — silently). Returns the new qualified LHS, or null when not applicable.
+     * Bare `name = rhs` (or `name OP= rhs`) whose LHS binds an implicit receiver — two legs,
+     * mirroring the bare-READ chain in [rewriteBareAccessorRead]:
+     *
+     * 1. Inside a RECEIVER-BINDING scope lambda (`x.apply { … }` / `x.run { … }` /
+     *    `with(x) { … }`): when `name` is a member property of the scope receiver's TYPE and
+     *    not a local binding. Without this, the bare assignment emitted a GLOBAL write (#104:
+     *    `abilityIndex = slot - 1` inside `unit.addAbility(...).apply {}` wrote
+     *    `_G.abilityIndex` and left the ability untouched — silently).
+     * 2. A property inherited from a COMPILED supertype of the enclosing class — the WRITE half
+     *    of the #197 read leg ([KtoxResolution.classpathInheritedSetter]). The emission-side
+     *    fallback for this shape is gated on the name resolving to NOTHING in source, so an
+     *    unrelated source class merely SHARING the name switched it off (#230: `enabled = …` in
+     *    a view class extending the compiled Panel emitted a bare JS GLOBAL write because a wire
+     *    class elsewhere declared `enabled`; decoy-free `visible` qualified fine). Gated off the
+     *    owner's SOURCE chain declaring the property — source members keep their ordinary
+     *    lowering (see the increment counter-case on [KtoxResolution.classpathInheritedGetter]).
+     *
+     * Either way the LHS is qualified to `this.name` in place so the ordinary qualified setter
+     * machinery (accessor rename, SetX-call synthesis) takes over. Returns the new qualified
+     * LHS, or null when not applicable.
      */
     /**
      * Bare-statement jump elvis — `x ?: return` / `x ?: throw …` with NO assignment,
@@ -718,16 +731,65 @@ class KtoxLoweringPass(
         param.replace(donor.valueParameters.single())
     }
 
-    private fun qualifyBareScopeMemberWrite(
+    private fun qualifyBareMemberWrite(
         bin: KtBinaryExpression,
         owner: KtClassOrObject?,
     ): KtQualifiedExpression? {
         val ref = bin.left as? KtNameReferenceExpression ?: return null
         val name = ref.getReferencedName()
         if (ref.isLocalVariableName(name)) return null
-        val receiverFqn = resolution.scopeFunctionReceiverFqnAt(ref, owner) ?: return null
-        if (!resolution.receiverTypeDeclaresProperty(receiverFqn, name)) return null
-        return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+        // Scope-receiver leg first — Kotlin's innermost-receiver rule (#104).
+        resolution.scopeFunctionReceiverFqnAt(ref, owner)?.let { receiverFqn ->
+            if (resolution.receiverTypeDeclaresProperty(receiverFqn, name)) {
+                return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+            }
+        }
+        // Classpath-inherited leg (#230), the write twin of rewriteBareAccessorRead's
+        // classpathInheritedGetter leg. A property the owner's SOURCE chain declares stays
+        // bare here — the ordinary member lowering owns it.
+        if (owner != null && !sourceChainDeclaresProperty(owner, name)) {
+            owner.fqName?.asString()?.let { ownerFqn ->
+                if (resolution.classpathInheritedSetter(ownerFqn, name)) {
+                    return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Whether [owner] or any SOURCE supertype declares a member property named [name] — a body
+     * `val`/`var` or a primary-constructor `val`/`var` parameter. The source-membership gate for
+     * [qualifyBareMemberWrite]'s classpath-inherited leg.
+     */
+    private fun sourceChainDeclaresProperty(
+        owner: KtClassOrObject,
+        name: String,
+    ): Boolean {
+        var cls: KtClassOrObject? = owner
+        val seen = mutableSetOf<String>()
+        while (cls != null) {
+            val inBody =
+                cls.declarations
+                    .filterIsInstance<KtProperty>()
+                    .any { it.name == name && it.receiverTypeReference == null }
+            val inCtor =
+                (cls as? org.jetbrains.kotlin.psi.KtClass)
+                    ?.primaryConstructor
+                    ?.valueParameters
+                    ?.any { it.hasValOrVar() && it.name == name } == true
+            if (inBody || inCtor) return true
+            cls = cls.superTypeListEntries
+                .mapNotNull { it.typeReference?.text?.substringBefore('<')?.substringBefore('(')?.trim() }
+                .firstNotNullOfOrNull { superName ->
+                    if (!seen.add(superName)) return@firstNotNullOfOrNull null
+                    resolution
+                        .resolveSymbols(superName)
+                        .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+                        .firstOrNull()
+                }
+        }
+        return false
     }
 
     private fun rewriteSetterAssignment(
@@ -736,7 +798,7 @@ class KtoxLoweringPass(
     ): PsiElement? {
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
-        val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareScopeMemberWrite(bin, owner) ?: return null
+        val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareMemberWrite(bin, owner) ?: return null
         val safe = lhs is KtSafeQualifiedExpression
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
@@ -1375,7 +1437,7 @@ class KtoxLoweringPass(
         // rewritten to `this.BaseNPC`, which silently unrouted every call site of it.
         if (isInTypePosition(ref)) return null
         // An ASSIGNMENT TARGET is a write, owned by the setter path
-        // ([qualifyBareScopeMemberWrite] inside rewriteSetterAssignment).
+        // ([qualifyBareMemberWrite] inside rewriteSetterAssignment).
         if (parent is KtBinaryExpression && parent.left === ref &&
             (
                 parent.operationToken == org.jetbrains.kotlin.lexer.KtTokens.EQ ||
@@ -1725,6 +1787,8 @@ class KtoxLoweringPass(
         }
         classifyScopeFunction(call, source, receiverExpr = null, owner = owner)
         classifyExternalDataConstruction(call, source)
+        // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
+        rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
         val final =
             resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
         if (final == null) {
@@ -2333,6 +2397,47 @@ class KtoxLoweringPass(
         // The member exists unannotated on the extern surface — the source name IS its name.
     }
 
+    /**
+     * `panel.loadLayoutSnippet(UnitCardContents::class)` → `panel.loadLayoutSnippet("UnitCardContents")`
+     * (pocket2 KTOX-ISSUES #231): a `::class` LITERAL argument bound to a `KClass` parameter that a
+     * NATIVE (`@NativeName`) member of the receiver's classpath type DECLARES lowers to the class's
+     * registered simple-name STRING LITERAL — the engine API takes the registered name (the same
+     * simple name the panorama snippet auto-injection registers and Lua's `__ktox_class_name`
+     * carries), and a class reference would reach it otherwise (`Foo::class` lowers to the class
+     * reference everywhere else). Runs BEFORE the callee rename so the lowered tree is EXACTLY the
+     * string-form tree and every emitter renders the two forms identically.
+     *
+     * A Kotlin-semantics decision, owned here: which overloads exist and what a KClass argument can
+     * mean to a native binding is target-independent; emitters only ever see the finished string
+     * literal. Library EXTENSIONS taking KClass (the ktox-dota-lib family) are never rewritten —
+     * [KtoxResolution.nativeMemberKClassLiteralArgPositions] only matches members that declare
+     * `KClass` at the literal's position AND carry `@NativeName` themselves.
+     */
+    private fun rewriteNativeKClassLiteralArgs(
+        call: KtCallExpression,
+        funcName: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        val args = call.valueArguments
+        if (args.none { it.getArgumentExpression() is KtClassLiteralExpression }) return
+        val positions =
+            KtoxTiming.count("lower.nativeKClassLiteralArgs") {
+                resolution.nativeMemberKClassLiteralArgPositions(funcName, receiverExpr, args, owner)
+            }
+        for (i in positions) {
+            val literal = args[i].getArgumentExpression() as? KtClassLiteralExpression ?: continue
+            val simple =
+                literal.receiverExpression
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringAfterLast('.')
+                    ?.trim()
+            if (simple.isNullOrEmpty()) continue
+            literal.replace(factory.createExpression("\"$simple\""))
+        }
+    }
+
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
@@ -2344,6 +2449,8 @@ class KtoxLoweringPass(
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         classifyExplicitInvoke(call, source, e.receiverExpression)
         if (e is KtSafeQualifiedExpression) classifyBooleanResult(e, call, source, owner)
+        // BEFORE the rename resolution, so the resolved tree is exactly the string-form tree (#231).
+        rewriteNativeKClassLiteralArgs(call, source, e.receiverExpression, owner)
         val final =
             resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
         if (final == null) {

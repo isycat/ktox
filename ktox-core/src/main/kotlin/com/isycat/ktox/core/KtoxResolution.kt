@@ -955,6 +955,29 @@ class KtoxResolution(
     }
 
     /**
+     * The WRITE half of [classpathInheritedGetter]: true when [name] is an instance SETTER
+     * accessor reachable ONLY through a COMPILED supertype of the source type [ownerFqn] — the
+     * gate for qualifying a bare implicit-`this` ASSIGNMENT to an inherited engine/DSL property
+     * (#230: `enabled = amount != -1` in a view class extending the compiled `Panel` emitted a
+     * BARE JS GLOBAL write whenever an unrelated source class ALSO declared the name — the
+     * emission-side inherited-member leg is gated on the name resolving to NOTHING). Same
+     * deliberate narrowness as the getter: source members and plain fields keep flowing through
+     * the ordinary lowering.
+     */
+    fun classpathInheritedSetter(
+        ownerFqn: String,
+        name: String,
+    ): Boolean {
+        val root = classpathSupertypeRoot(ownerFqn.substringBefore('<').trimEnd('?')) ?: return false
+        val cls = forNameOrPropertyType(root) ?: return false
+        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        return cls.methods.any { m ->
+            !Modifier.isStatic(m.modifiers) &&
+                (m.name == "set$cap" || m.name.startsWith("set$cap-"))
+        }
+    }
+
+    /**
      * The VALUE type a local gets from indexing a CROSS-FILE top-level collection:
      * [ref] names a local whose initializer is `X[key]`, `X` resolves through the symbol index
      * to a top-level property declared `Map<K, V>` (→ V) or `List<T>`/`Array<T>` (→ T).
@@ -1383,6 +1406,56 @@ class KtoxResolution(
                 ?: return false
         return cls.methods.any {
             !it.name.contains("\$annotations") && (it.name == name || it.name.startsWith("$name-"))
+        }
+    }
+
+    /**
+     * Positions of [args] whose expression is a `::class` LITERAL bound to a `kotlin.reflect.KClass`
+     * parameter DECLARED by a NATIVE (`@NativeName`) member function [funcName] of the receiver's
+     * classpath type — grounded like [classpathDeclaresMemberFunction] (a SOURCE receiver type
+     * resolves through its classpath supertype root; a bare implicit-`this` call through
+     * [implicitThisExternRoot]).
+     *
+     * This is the resolution half of the #231 lowering: a native binding's KClass parameter can only
+     * mean the class's REGISTERED name (the simple name — what the panorama snippet auto-injection
+     * registers and what Lua's `__ktox_class_name` carries), so the lowering replaces the literal
+     * with that name as a string. Scoped to members that themselves carry `@NativeName` AND declare
+     * `KClass` at the literal's position: a library EXTENSION taking KClass (the ktox-dota-lib
+     * overload family) never matches — it receives the class reference and reads the name at
+     * runtime — and the `::class` overload-discrimination gate (#100/#126) is untouched because the
+     * natives it guards declare String, not KClass. Positions map to parameters in SOURCE order
+     * (same convention as [argumentTypeFqns]).
+     */
+    fun nativeMemberKClassLiteralArgPositions(
+        funcName: String,
+        receiverExpr: KtExpression?,
+        args: List<org.jetbrains.kotlin.psi.ValueArgument>,
+        ownerClass: KtClassOrObject?,
+    ): List<Int> {
+        val literalPositions =
+            args.indices.filter { args[it].getArgumentExpression() is KtClassLiteralExpression }
+        if (literalPositions.isEmpty()) return emptyList()
+        val receiverFqn =
+            (
+                if (receiverExpr != null) {
+                    getReceiverFqn(receiverExpr, ownerClass)
+                } else {
+                    ownerClass?.let { implicitThisExternRoot(it, funcName, args.size) }
+                }
+            ) ?: return emptyList()
+        val cls =
+            forNameOrPropertyType(receiverFqn)
+                ?: classpathSupertypeRoot(receiverFqn)?.let { forNameOrPropertyType(it) }
+                ?: return emptyList()
+        val candidates =
+            cls.methods.filter { m ->
+                m.name == funcName &&
+                    m.parameterCount == args.size &&
+                    m.annotations.any { it.annotationClass.simpleName == "NativeName" }
+            }
+        if (candidates.isEmpty()) return emptyList()
+        return literalPositions.filter { i ->
+            candidates.any { it.parameterTypes[i].name == "kotlin.reflect.KClass" }
         }
     }
 

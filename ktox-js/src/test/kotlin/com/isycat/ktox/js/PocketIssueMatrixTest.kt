@@ -778,4 +778,43 @@ class PocketIssueMatrixTest {
             "#213: the member call is a TypeError — Panel has no such method: " + js,
         )
     }
+
+    @Test
+    fun `issue 230 - a bare implicit-this WRITE to a classpath-inherited property binds the receiver`() {
+        // The WRITE half of the #197/#229 implicit-this family, live at pocket2's
+        // AvatarAbilityButton.setGoldCost: `enabled = amount != -1`, `enabled` inherited from the
+        // COMPILED Panel. An unrelated source class also declaring the name (ShopItem's wire
+        // field) let project-wide name resolution "find" a symbol, which switched the
+        // emission-side inherited-member leg (gated on resolving to NOTHING) off — the bare LHS
+        // shipped as a silent JS GLOBAL write and the button never disabled. `visible`, with no
+        // decoy anywhere in the project, kept that leg and qualified fine — why only SOME names
+        // broke. The decision is core's: the lowering's bare-WRITE qualification carries the
+        // classpath-inherited leg the bare READ has had since #197.
+        val js =
+            transpileSource(
+                """
+                import js.ExternWidget
+
+                class ShopRow(var enabled: Boolean, var tag: String)
+
+                class AbilityButton : ExternWidget() {
+                    fun setGoldCost(amount: Int) {
+                        enabled = amount != -1
+                        visible = amount != -1
+                        tag = "cost"
+                    }
+                }
+                """,
+            )
+        assertContains(js, "this.enabled = ", false, "#230: the decoyed inherited write must bind this: " + js)
+        // The decoy-free control: the shape that always worked keeps working.
+        assertContains(js, "this.visible = ", false, "#230: the decoy-free write stays qualified: " + js)
+        // A @set:NativeName inherited property is a setter CALL once qualified — never a field
+        // write under the source name, and never an assignment to a getter call.
+        assertContains(js, """this.SetWidgetTag("cost")""", false, "#230: the NativeName setter is a call: " + js)
+        assertFalse(
+            Regex("""(?m)^\s*(enabled|visible|tag)\s*=""").containsMatchIn(js),
+            "#230: a bare LHS is a silent JS global write: " + js,
+        )
+    }
 }

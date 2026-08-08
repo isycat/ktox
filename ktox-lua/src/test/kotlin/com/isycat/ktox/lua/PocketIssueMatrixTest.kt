@@ -4754,4 +4754,37 @@ class PocketIssueMatrixTest {
         )
     }
 
+    @Test
+    fun `issue 230 - a bare implicit-this WRITE to a classpath-inherited property binds self`() {
+        // The lua twin of the JS write hole: `enabled = amount != -1` inside a class extending a
+        // COMPILED base that carries the property, with an unrelated source class also declaring
+        // the name. Project-wide name resolution "finds" the decoy, which switched the
+        // emission-side inherited-member leg (gated on resolving to NOTHING) off — the bare LHS
+        // shipped as a silent lua GLOBAL write. The decision is core's: the lowering's bare-WRITE
+        // qualification carries the classpath-inherited leg the bare READ has had since #197.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledWidget
+
+                class ShopRow(var enabled: Boolean)
+
+                class WidgetView : CompiledWidget() {
+                    fun refresh(amount: Int) {
+                        enabled = amount != -1
+                        visible = amount != -1
+                    }
+                }
+                """,
+            )
+        assertContains(lua, "self.enabled = ", message = "#230: the decoyed inherited write must bind self: " + NL + lua)
+        // The decoy-free control: the shape that already qualified keeps working.
+        assertContains(lua, "self.visible = ", message = "#230: the decoy-free write stays qualified: " + NL + lua)
+        assertFalse(
+            Regex("""(?m)^\s*(enabled|visible)\s*=""").containsMatchIn(lua),
+            "#230: a bare LHS is a silent lua global write: " + NL + lua,
+        )
+        assertLoads(lua, "#230")
+    }
+
 }

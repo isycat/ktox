@@ -604,6 +604,29 @@ class TranspilerNativeNameExternalTest {
     }
 
     @Test
+    fun `class literal argument to a source KClass extension keeps the class reference`() {
+        // The #231 lowering (a `::class` literal to a NATIVE member's declared KClass param becomes
+        // the simple-name string) must NOT hijack the library-extension pattern: an extension taking
+        // KClass receives the class TABLE and reads `.simpleName` (`__ktox_class_name`) at runtime.
+        val lua =
+            transpileSource(
+                """
+                import kotlin.reflect.KClass
+                class Marker
+                fun PlayerController.snap(view: KClass<*>): Boolean = true
+                fun test(p: PlayerController) {
+                    p.snap(Marker::class)
+                }
+                """.trimIndent(),
+            )
+        assertContains(lua, "p:snap(Marker)")
+        assertFalse(
+            lua.contains("p:snap(\"Marker\")"),
+            "extension KClass params must keep the class reference, got:\n$lua",
+        )
+    }
+
+    @Test
     fun `source extension overloads a same-named member binding by argument type`() {
         // PlayerController has a String member `ping` (@NativeName PingName). A source EXTENSION
         // `ping(PlayerController)` overloads it: `p.ping("x")` must pick the member (p:PingName), and
