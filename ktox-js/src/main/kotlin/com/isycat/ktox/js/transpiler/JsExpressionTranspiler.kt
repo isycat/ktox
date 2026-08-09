@@ -14,6 +14,7 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
@@ -1573,6 +1574,27 @@ class JsExpressionTranspiler(
                 ?.getArgumentExpression()
                 ?.let { asExpression(it, context) }
                 ?: fallback
+
+        /**
+         * The argument occupying stdlib parameter [paramName], or null when the call site omitted it
+         * (leaving Kotlin's default to the lowering). Read BY NAME first, then as the [index]-th
+         * argument the call site did not name — `s.substringBefore(missingDelimiterValue = "?",
+         * delimiter = "_")` is legal Kotlin, and a purely positional read would swap the two.
+         */
+        fun paramArg(
+            paramName: String,
+            index: Int,
+        ): String? {
+            call.valueArguments
+                .firstOrNull { it.getArgumentName()?.asName?.identifier == paramName }
+                ?.getArgumentExpression()
+                ?.let { return asExpression(it, context) }
+            return call.valueArguments
+                .filter { it.getArgumentName() == null }
+                .getOrNull(index)
+                ?.getArgumentExpression()
+                ?.let { asExpression(it, context) }
+        }
         val trailingLambda =
             call.lambdaArguments.firstOrNull()?.getLambdaExpression()
                 ?: call.valueArguments
@@ -2155,12 +2177,38 @@ class JsExpressionTranspiler(
                 "$receiver.trim()"
             }
 
-            "trimStart", "trimIndent" -> {
+            "trimStart" -> {
                 "$receiver.trimStart()"
             }
 
             "trimEnd" -> {
                 "$receiver.trimEnd()"
+            }
+
+            // Kotlin's trimIndent is NOT trimStart: it strips the indent COMMON to every non-blank
+            // line and drops a blank first/last line, which is what makes a raw string literal read
+            // as its own content. `trimStart()` stood in for it and silently kept the inner lines'
+            // indentation while flattening only the first (#234's audit).
+            "trimIndent" -> {
+                "((__s) => { const __l = __s.split(/\\r\\n|\\n|\\r/); let __n = -1; " +
+                    "for (const __x of __l) { if (__x.trim().length === 0) continue; " +
+                    "const __w = __x.search(/\\S/); if (__n < 0 || __w < __n) __n = __w; } " +
+                    "if (__n < 0) __n = 0; const __o = []; " +
+                    "for (let __i = 0; __i < __l.length; __i++) { " +
+                    "if ((__i === 0 || __i === __l.length - 1) && __l[__i].trim().length === 0) continue; " +
+                    "__o.push(__l[__i].substring(__n)); } return __o.join(\"\\n\"); })($receiver)"
+            }
+
+            // trimMargin cuts each line at its margin prefix (default "|") and — per Kotlin — leaves
+            // a line WITHOUT the prefix untouched rather than dropping it.
+            "trimMargin" -> {
+                val prefix = paramArg("marginPrefix", 0) ?: "\"|\""
+                "((__s, __p) => { const __l = __s.split(/\\r\\n|\\n|\\r/); const __o = []; " +
+                    "for (let __i = 0; __i < __l.length; __i++) { const __x = __l[__i]; " +
+                    "if ((__i === 0 || __i === __l.length - 1) && __x.trim().length === 0) continue; " +
+                    "const __f = __x.search(/\\S/); " +
+                    "__o.push(__f >= 0 && __x.startsWith(__p, __f) ? __x.substring(__f + __p.length) : __x); } " +
+                    "return __o.join(\"\\n\"); })($receiver, $prefix)"
             }
 
             "startsWith" -> {
@@ -2184,6 +2232,130 @@ class JsExpressionTranspiler(
 
             "substring" -> {
                 "$receiver.substring($args)"
+            }
+
+            // ── substringBefore / substringAfter (+Last) ───────────────────────────────────────
+            // The whole point of these is the MISSING-delimiter case: with no occurrence the answer
+            // is `missingDelimiterValue`, which DEFAULTS TO THE WHOLE RECEIVER — not "". JS String
+            // carries none of the four, so before #234 the name sailed out verbatim and was
+            // `TypeError: unitId.substringBefore is not a function` the first time it ran, which in
+            // panorama abandons the rest of the script.
+            //
+            // The IIFE names the receiver ONCE. Each lowering both probes the delimiter's index and
+            // slices around it, and the receiver may be a call with side effects
+            // (`next().substringBefore("_")`), so single evaluation has to be structural — the same
+            // shape `removeAll` uses.
+            //
+            // `__d.length` serves BOTH delimiter overloads: a Kotlin Char lowers to a one-char JS
+            // string, so `__i + __d.length` IS the Char rule (index + 1) without a separate branch.
+            "substringBefore", "substringBeforeLast", "substringAfter", "substringAfterLast" -> {
+                val probe = if (funcName.endsWith("Last")) "lastIndexOf" else "indexOf"
+                val slice =
+                    if (funcName.startsWith("substringBefore")) {
+                        "__s.substring(0, __i)"
+                    } else {
+                        "__s.substring(__i + __d.length)"
+                    }
+                val delimiter = paramArg("delimiter", 0) ?: "\"\""
+                val missing = paramArg("missingDelimiterValue", 1)
+                if (missing == null) {
+                    "((__s, __d) => { const __i = __s.$probe(__d); " +
+                        "return __i === -1 ? __s : $slice; })($receiver, $delimiter)"
+                } else {
+                    "((__s, __d, __m) => { const __i = __s.$probe(__d); " +
+                        "return __i === -1 ? __m : $slice; })($receiver, $delimiter, $missing)"
+                }
+            }
+
+            // removePrefix/removeSuffix answer the receiver UNCHANGED when the affix is absent, so
+            // both the test and the slice need the receiver and the affix — named once each.
+            "removePrefix" -> {
+                "((__s, __p) => __s.startsWith(__p) ? __s.substring(__p.length) : __s)($receiver, $args)"
+            }
+
+            "removeSuffix" -> {
+                "((__s, __x) => __s.endsWith(__x) ? __s.substring(0, __s.length - __x.length) : __s)" +
+                    "($receiver, $args)"
+            }
+
+            // removeSurrounding requires BOTH ends AND a receiver long enough to hold them —
+            // `"'".removeSurrounding("'")` is `"'"`, not "", because one quote cannot be both ends of
+            // itself. The one-argument form binds the delimiter to a SINGLE parameter used for both
+            // ends: passing the argument expression twice would evaluate it twice, which Kotlin's
+            // `removeSurrounding(delimiter) = removeSurrounding(delimiter, delimiter)` does not.
+            "removeSurrounding" -> {
+                val prefix = paramArg("prefix", 0) ?: paramArg("delimiter", 0) ?: "\"\""
+                val suffix = paramArg("suffix", 1)
+                if (suffix == null) {
+                    "((__s, __d) => (__s.length >= 2 * __d.length && __s.startsWith(__d) && __s.endsWith(__d)) " +
+                        "? __s.substring(__d.length, __s.length - __d.length) : __s)($receiver, $prefix)"
+                } else {
+                    "((__s, __p, __x) => (__s.length >= __p.length + __x.length && __s.startsWith(__p) && " +
+                        "__s.endsWith(__x)) ? __s.substring(__p.length, __s.length - __x.length) : __s)" +
+                        "($receiver, $prefix, $suffix)"
+                }
+            }
+
+            // Kotlin replaceFirst(old, new) replaces the FIRST plain-text occurrence and answers the
+            // receiver when there is none. JS `replace(str, str)` is first-only too, but it treats
+            // `$&`/`$1` in the REPLACEMENT as capture references — a literal "$" in the new value
+            // would silently mangle the result, so this splices by index instead. The Regex overload
+            // is not this lowering's business and keeps the default path.
+            "replaceFirst" -> {
+                if (call.isFirstArgRegex) {
+                    plainDotCall()
+                } else {
+                    "((__s, __o, __n) => { const __i = __s.indexOf(__o); return __i === -1 ? __s : " +
+                        "__s.substring(0, __i) + __n + __s.substring(__i + __o.length); })" +
+                        "($receiver, ${argAt(0, "\"\"")}, ${argAt(1, "\"\"")})"
+                }
+            }
+
+            // Kotlin `lines()` splits on \r\n, \n AND \r. `split("\n")` would keep a stray \r on the
+            // end of every line of CRLF text.
+            "lines" -> {
+                "$receiver.split(/\\r\\n|\\n|\\r/)"
+            }
+
+            "isBlank" -> {
+                "($receiver.trim().length === 0)"
+            }
+
+            "isNotBlank" -> {
+                "($receiver.trim().length > 0)"
+            }
+
+            // Kotlin's *OrNull parsers answer null unless the WHOLE string is a number. parseInt's
+            // prefix leniency ("12abc" → 12) is not that contract, and `Number("")` is 0.
+            "toIntOrNull", "toLongOrNull" -> {
+                "((__v) => /^[+-]?\\d+$/.test(__v) ? parseInt(__v, 10) : null)($receiver)"
+            }
+
+            "toDoubleOrNull", "toFloatOrNull" -> {
+                "((__v) => { const __n = Number(__v); " +
+                    "return __v.length === 0 || Number.isNaN(__n) ? null : __n; })($receiver)"
+            }
+
+            // Kotlin String.toBoolean() is `equals("true", ignoreCase = true)` — NOT JS truthiness,
+            // under which every non-empty string including "false" is true.
+            "toBoolean" -> {
+                "($receiver.toLowerCase() === \"true\")"
+            }
+
+            "toCharArray" -> {
+                "Array.from($receiver)"
+            }
+
+            "commonPrefixWith" -> {
+                "((__a, __b) => { const __m = Math.min(__a.length, __b.length); let __i = 0; " +
+                    "while (__i < __m && __a[__i] === __b[__i]) __i++; return __a.substring(0, __i); })" +
+                    "($receiver, $args)"
+            }
+
+            "commonSuffixWith" -> {
+                "((__a, __b) => { const __m = Math.min(__a.length, __b.length); let __i = 0; " +
+                    "while (__i < __m && __a[__a.length - __i - 1] === __b[__b.length - __i - 1]) __i++; " +
+                    "return __a.substring(__a.length - __i); })($receiver, $args)"
             }
 
             "toInt" -> {

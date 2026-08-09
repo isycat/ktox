@@ -2467,6 +2467,112 @@ function ktox_removeSuffix(s, suffix)
     return s
 end
 
+-- removeSurrounding: strips prefix AND suffix, but only when BOTH are present and s is long
+-- enough to hold the two of them -- one "'" cannot be both ends of itself, so
+-- ("'"):removeSurrounding("'") is "'", not "". Called with two arguments the second defaults to
+-- the first, matching Kotlin's single-delimiter overload.
+function ktox_removeSurrounding(s, prefix, suffix)
+    if suffix == nil then suffix = prefix end
+    if #s >= #prefix + #suffix and
+        s:sub(1, #prefix) == prefix and
+        (#suffix == 0 or s:sub(-#suffix) == suffix)
+    then
+        return s:sub(#prefix + 1, #s - #suffix)
+    end
+    return s
+end
+
+-- substringBefore: everything before the FIRST plain-text occurrence of delimiter. With no
+-- occurrence the answer is missingDelimiterValue, which DEFAULTS TO THE WHOLE STRING -- that
+-- missing-delimiter contract is what Kotlin's substring* family exists for.
+function ktox_substringBefore(s, delimiter, missingDelimiterValue)
+    local pos = s:find(delimiter, 1, true)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(1, pos - 1)
+end
+
+-- substringBeforeLast: everything before the LAST occurrence; same missing-delimiter rule.
+function ktox_substringBeforeLast(s, delimiter, missingDelimiterValue)
+    local found = nil
+    local pos = 1
+    while true do
+        local start = s:find(delimiter, pos, true)
+        if start == nil then break end
+        found = start
+        pos = start + 1
+    end
+    if found == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(1, found - 1)
+end
+
+-- substringAfter: everything after the FIRST occurrence -- skipped by the delimiter's OWN length,
+-- not by one. Same missing-delimiter rule.
+function ktox_substringAfter(s, delimiter, missingDelimiterValue)
+    local pos = s:find(delimiter, 1, true)
+    if pos == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(pos + #delimiter)
+end
+
+-- substringAfterLast: everything after the LAST occurrence; same missing-delimiter rule.
+function ktox_substringAfterLast(s, delimiter, missingDelimiterValue)
+    local found = nil
+    local pos = 1
+    while true do
+        local start = s:find(delimiter, pos, true)
+        if start == nil then break end
+        found = start
+        pos = start + 1
+    end
+    if found == nil then
+        if missingDelimiterValue == nil then return s end
+        return missingDelimiterValue
+    end
+    return s:sub(found + #delimiter)
+end
+
+-- commonPrefixWith: the longest prefix s and other share.
+function ktox_commonPrefixWith(s, other)
+    local shortest = math.min(#s, #other)
+    local i = 0
+    while i < shortest and s:sub(i + 1, i + 1) == other:sub(i + 1, i + 1) do
+        i = i + 1
+    end
+    return s:sub(1, i)
+end
+
+-- commonSuffixWith: the longest suffix s and other share.
+function ktox_commonSuffixWith(s, other)
+    local shortest = math.min(#s, #other)
+    local i = 0
+    while i < shortest and s:sub(#s - i, #s - i) == other:sub(#other - i, #other - i) do
+        i = i + 1
+    end
+    -- i == 0 gives sub(#s + 1), which lua answers as "" -- no separate empty case needed.
+    return s:sub(#s - i + 1)
+end
+
+-- toCharArray: the string's characters as a 0-indexed-in-Kotlin list.
+function ktox_toCharArray(s)
+    local r, n = {}, 0
+    for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
+    return r
+end
+
+-- toBoolean: Kotlin's String.toBoolean() is equals("true", ignoreCase = true) -- NOT lua
+-- truthiness, under which every non-empty string including "false" is true.
+function ktox_toBoolean(s)
+    return type(s) == "string" and s:lower() == "true"
+end
+
 -- toInt / toLong: converts the string to an integer; errors if not convertible.
 function ktox_toInt(s)
     local n = tonumber(s)

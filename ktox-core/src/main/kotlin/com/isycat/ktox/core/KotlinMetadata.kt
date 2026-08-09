@@ -563,6 +563,18 @@ object KotlinMetadata {
             "trimIndent",
             "trimMargin",
             "substring",
+            // The substring/remove family. Absent from this set, they were classified as NOTHING,
+            // so both emitters skipped their stdlib dispatch entirely and emitted a verbatim member
+            // call on the receiver's native string — `unitId.substringBefore("_mega")`, which no JS
+            // String and no lua string metatable defines. kotlinc type-checks it, the build is
+            // green, and it is a TypeError / `attempt to call a nil value` the first time it runs
+            // (pocket2 KTOX-ISSUES #234, found in a shipped panorama build). The missing-delimiter
+            // contract — no occurrence answers the WHOLE receiver, not "" — is what they are for,
+            // so each language renders it explicitly.
+            "substringBefore",
+            "substringBeforeLast",
+            "substringAfter",
+            "substringAfterLast",
             "indexOf",
             "lastIndexOf",
             "startsWith",
@@ -576,6 +588,11 @@ object KotlinMetadata {
             "padEnd",
             "removePrefix",
             "removeSuffix",
+            "removeSurrounding",
+            "commonPrefixWith",
+            "commonSuffixWith",
+            "toBoolean",
+            "toCharArray",
             "toInt",
             "toIntOrNull",
             "toDouble",
@@ -638,11 +655,21 @@ object KotlinMetadata {
             "replace" to "String",
             "replaceFirst" to "String",
             "substring" to "String",
+            "substringBefore" to "String",
+            "substringBeforeLast" to "String",
+            "substringAfter" to "String",
+            "substringAfterLast" to "String",
             "removePrefix" to "String",
             "removeSuffix" to "String",
+            "removeSurrounding" to "String",
+            "commonPrefixWith" to "String",
+            "commonSuffixWith" to "String",
             "padStart" to "String",
             "padEnd" to "String",
             "joinToString" to "String",
+            // A CharArray indexes from 0 like a list, so lua's 0→1 index conversion has to apply.
+            "toCharArray" to "List",
+            "toBoolean" to "Boolean",
             "any" to "Boolean",
             "all" to "Boolean",
             "none" to "Boolean",
