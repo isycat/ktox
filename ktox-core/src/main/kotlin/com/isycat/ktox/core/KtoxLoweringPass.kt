@@ -2274,6 +2274,34 @@ class KtoxLoweringPass(
     }
 
     /**
+     * The source property whose ACCESSOR this callee is — `setExpanded`/`getExpanded` → the
+     * `expanded` declared on [receiverFqn] with a custom getter or setter body — or null.
+     *
+     * A custom-accessor property emits as `getX()`/`setX(v)` METHODS, never as an ES6 accessor or a
+     * lua field, so a cross-declaration read or write lowers to one of those names. Nothing in the
+     * classpath carries it (the accessor is source), which is why an extern-rooted receiver made the
+     * member check declare a resolution hole (#233).
+     */
+    private fun sourceAccessorProperty(
+        callee: String,
+        receiverFqn: String?,
+    ): KtProperty? {
+        val bare =
+            when {
+                callee.length > 3 && callee.startsWith("get") -> callee.removePrefix("get")
+                callee.length > 3 && callee.startsWith("set") -> callee.removePrefix("set")
+                else -> return null
+            }.replaceFirstChar { it.lowercaseChar() }
+        val property = resolution.resolveSymbolForReceiver(bare, receiverFqn) as? KtProperty ?: return null
+        // Only a CUSTOM accessor emits as a method; a plain field keeps its name and would have
+        // resolved as itself, so a `getFoo` beside a plain `foo` is not this shape.
+        if (property.receiverTypeReference != null) return null
+        val hasAccessorBody =
+            property.getter?.bodyExpression != null || property.setter?.bodyExpression != null
+        return property.takeIf { hasAccessorBody }
+    }
+
+    /**
      * The IMPLICIT-`this` half of the same guarantee: a BARE call inside a class that inherits the
      * callee from its classpath (extern) supertype root, where the rename resolved to NOTHING. The
      * Kotlin compiled, so the member exists; the emitters render the implicit receiver either way,
@@ -2375,6 +2403,13 @@ class KtoxLoweringPass(
                     runCatching { anno.javaClass.getMethod("value").invoke(anno) as? String }.getOrNull()
                 }
         if (methods.any { nativeNameValue(it)?.removeSuffix("()") == source }) return
+        // Likewise for a SOURCE property's accessor: `X.expanded = v` on a declaration that owns
+        // `var expanded get() … set(v) …` lowers to `X.setExpanded(v)`, and that name exists on
+        // nothing but the emitted accessor — the classpath root the object EXTENDS certainly does
+        // not carry it. Looking `setExpanded` up as a member finds nothing and the guard called it a
+        // resolution hole (KTOX-ISSUES #233). Ask instead whether it is the accessor name of a
+        // property the receiver's own source type declares with a custom accessor.
+        if (sourceAccessorProperty(source, receiverFqn) != null) return
         val named = methods.filter { it.name == source || it.name.startsWith("$source-") }
         if (named.isEmpty()) {
             throw KtoxUnsupportedException(
