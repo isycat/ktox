@@ -529,7 +529,11 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>): String = t.joinToString("-") { "${'$'}{it * 2}" }
             """.trimIndent()
         )
-        assertContains(lua, """ktox_joinToString(t, "-", function(it)""")
+        // joinToString carries Kotlin's FULL signature now — (separator, prefix, postfix, limit,
+        // truncated, transform) — each slot filled from the argument that actually occupies it. The
+        // three-parameter contract this used to pin is what handed a `prefix` to the TRANSFORM slot
+        // (attempt to call a string) and made `joinToString(limit = 2)` join with the separator "2".
+        assertContains(lua, """ktox_joinToString(t, "-", nil, nil, nil, nil, function(it)""")
     }
 
     // -------------------------------------------------------------------------
@@ -873,7 +877,9 @@ class TranspilerIterableFunctionsTest {
             fun test(t: List<Int>) = t.sortedWith(compareBy { it })
             """.trimIndent()
         )
-        assertContains(lua, "ktox_sortedWith(t, compareBy(")
+        // The bare `compareBy(` this used to pin is a call to a global NO runtime defines — the whole
+        // comparator surface was dead while sortedWith itself was lowered and correct.
+        assertContains(lua, "ktox_sortedWith(t, ktox_compareBy(")
     }
 
     @Test

@@ -1,10 +1,13 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
+import com.isycat.ktox.core.isDiscardedStatement
+import com.isycat.ktox.core.isMapViewRead
 import com.isycat.ktox.core.rebindingScopeCall
+import com.isycat.ktox.core.rejectMapViewMutation
+import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
-import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
@@ -104,6 +107,20 @@ private val arrayMethods: Set<String> =
     )
 
 /**
+ * What `Set.prototype` and `Map.prototype` actually carry.
+ *
+ * The unlowered-member guard checked every receiver against [arrayMethods], even a Set or a Map — so
+ * every Set-missing name (`push`, `slice`, `indexOf`, `flatMap`, `includes`) and every Map-missing
+ * one (`filter`, `map`, `some`, `every`, `reduce`) PASSED the build and threw at first use. "Some
+ * runtime type has this method" is not the question; "THIS receiver has it" is.
+ */
+private val setMethods: Set<String> =
+    setOf("add", "clear", "delete", "entries", "forEach", "has", "keys", "values")
+
+private val mapMethods: Set<String> =
+    setOf("clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values")
+
+/**
  * What `KtoxSequence.prototype` carries — only a receiver that IS one may be handed these.
  *
  * Unioning the two sets was the bug: `drop` is on KtoxSequence and not on Array, so a
@@ -147,11 +164,46 @@ private fun KtExpression.resolvesToSequenceReceiver(): Boolean {
             ((selector as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
                 ?.getReferencedName()
         if (name == "asSequence") return true
+        // Stop at a TERMINAL. Walking past one classified a MATERIALIZED array as a sequence, so the
+        // unlowered-member guard checked `sequenceMethods` instead of `arrayMethods` — the exact
+        // inversion of #221 — and `sequenceOf(1,2,3).toList().chunked(2)` emitted
+        // `Array.from(KtoxSequence.of([1,2,3])).chunked(2)`: a verbatim call that is a TypeError at
+        // first run, and in panorama abandons the rest of the script.
+        if (name == null || name !in com.isycat.ktox.core.KotlinMetadata.SEQUENCE_LAZY_FUNCTIONS) return false
         current = current.receiverExpression
     }
     return ((current as? KtCallExpression)?.calleeExpression as? KtNameReferenceExpression)
         ?.getReferencedName() in setOf("sequenceOf", "emptySequence", "generateSequence")
 }
+
+/**
+ * A three-way natural-order comparison, as a JS arrow EXPRESSION, that prefers a user `compareTo`.
+ *
+ * Every default sort used `a < b ? -1 : a > b ? 1 : 0` directly, and for a `data class Card(cost) :
+ * Comparable<Card>` BOTH comparisons are false for every pair — so the comparator returned 0 for
+ * everything and `.sort()` left the list in SOURCE order. No throw, no warning, just an unsorted list
+ * out of `sorted()`.
+ */
+private const val JS_THREE_WAY: String =
+    "((__x, __y) => (__x != null && typeof __x.compareTo === \"function\") ? __x.compareTo(__y) : " +
+        "(__x < __y ? -1 : __x > __y ? 1 : 0))"
+
+/**
+ * Wraps a raw two-argument comparator [body] into a Kotlin `Comparator` VALUE — a callable that also
+ * carries `thenBy`/`thenByDescending`/`thenComparator`/`reversed`, because those are Comparator
+ * MEMBERS in Kotlin and `compareBy { … }.thenBy { … }` is a member call on the produced value.
+ *
+ * Self-contained on purpose: a named function expression can recurse, so chaining produces another
+ * fully-featured comparator without any `ktox_*` global. The JS emitter has no runtime resource of its
+ * own (`ktox_sequence.js` aside), and the panorama-only `ktox_*` helpers are a ReferenceError under a
+ * plain js target — see the notes on `ktox_removeFirst` / `ktox_rangeTo`.
+ */
+private fun jsComparator(body: String): String =
+    "(function __mk(__c) { const __t = $JS_THREE_WAY; " +
+        "__c.thenBy = (__s) => __mk((a, b) => __c(a, b) || __t(__s(a), __s(b))); " +
+        "__c.thenByDescending = (__s) => __mk((a, b) => __c(a, b) || -__t(__s(a), __s(b))); " +
+        "__c.thenComparator = (__o) => __mk((a, b) => __c(a, b) || __o(a, b)); " +
+        "__c.reversed = () => __mk((a, b) => -__c(a, b)); return __c; })($body)"
 
 /**
  * Kotlin stdlib exception/throwable type names that map to the JS built-in `Error`.
@@ -1002,10 +1054,18 @@ class JsExpressionTranspiler(
         e: KtThisExpression,
         context: TranspilerContext,
     ): String =
-        // `x.apply { }` rebinds `this` to the IIFE's `self` binding (#104). The js
-        // receiver-`run`/`with` emissions do not bind a receiver at all (pre-existing
-        // gap) — `this` keeps its enclosing meaning there.
-        if (e.rebindingScopeCall()?.first == "apply") "self" else (receiverAlias ?: "this")
+        // EVERY receiver-rebinding scope call binds `this` to the emitted `self` parameter —
+        // `apply`, a qualified `run`, and `with` alike (core's rebindingScopeCall classifies all
+        // three; the lua emitter has always honoured all three).
+        //
+        // Only `apply` was honoured here, and the consequences were not a gap but two live defects:
+        // `Box(1).run { v }` emitted `(() => { return this.v; })()` — the receiver GONE from the
+        // output entirely, and `this` inside an arrow function is the ENCLOSING this, so in a strict
+        // module it was `TypeError: Cannot read properties of undefined`. `with(x) { … }` had no
+        // branch at all and fell through to a bare call on `with`, a RESERVED JS statement keyword:
+        // `SyntaxError: Unexpected token 'with'`, which fails the whole file to parse and takes
+        // every other function in it down.
+        if (e.rebindingScopeCall() != null) "self" else (receiverAlias ?: "this")
 
     override fun transpileParenthesized(
         e: KtParenthesizedExpression,
@@ -1235,7 +1295,8 @@ class JsExpressionTranspiler(
         val explicitParams = e.valueParameters
         val params =
             if (explicitParams.isNotEmpty()) {
-                explicitParams.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
+                // See [jsLambdaParam]: a destructuring parameter is an array pattern, not `_`.
+                explicitParams.mapIndexed { i, p -> jsLambdaParam(p, i) }.joinToString(", ")
             } else if (e.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true) {
                 "it"
             } else {
@@ -1589,8 +1650,13 @@ class JsExpressionTranspiler(
                 .firstOrNull { it.getArgumentName()?.asName?.identifier == paramName }
                 ?.getArgumentExpression()
                 ?.let { return asExpression(it, context) }
+            // A LAMBDA argument never fills a positional non-lambda slot. PSI `valueArguments`
+            // concatenates the trailing-syntax lambda with the parenthesized list, so an unfiltered
+            // positional read handed it to whatever slot it happened to land in:
+            // `joinToString(", ") { it.uppercase() }` put the transform in `prefix`, and the lambda's
+            // SOURCE TEXT was string-concatenated into the answer.
             return call.valueArguments
-                .filter { it.getArgumentName() == null }
+                .filter { it.getArgumentName() == null && it.getArgumentExpression() !is KtLambdaExpression }
                 .getOrNull(index)
                 ?.getArgumentExpression()
                 ?.let { asExpression(it, context) }
@@ -1622,7 +1688,9 @@ class JsExpressionTranspiler(
             val params = trailingLambda.valueParameters
             val jsParams =
                 jsParamsOverride ?: when {
-                    params.isNotEmpty() -> params.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
+                    // A destructuring parameter renders as an ARRAY PATTERN — its component names
+                    // were dropped entirely before, so they read as free identifiers at runtime.
+                    params.isNotEmpty() -> params.mapIndexed { i, p -> jsLambdaParam(p, i) }.joinToString(", ")
                     paramOverride != null -> paramOverride
                     trailingLambda.bodyExpression?.text?.contains(Regex("\\bit\\b")) == true -> "it"
                     else -> ""
@@ -1727,14 +1795,47 @@ class JsExpressionTranspiler(
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
+        // Kotlin's keys/values/entries are WRITE-THROUGH views; a materialized snapshot cannot honour
+        // that, so a mutation through one landed on the COPY and vanished with no error. Fail the
+        // build instead — the idiom is rare and always rewritable as a direct map mutation.
+        rejectMapViewMutation(call, funcName, receiverExpr)
+
+        // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
+        // missing Array methods (`set.filter` is undefined — a TypeError) or read missing
+        // properties (`set.length` is undefined, so a length comparison is ALWAYS-false).
+        // Kotlin's chain ops on a Set return a List anyway, so those lowerings iterate an
+        // Array snapshot.
+        //
+        // A JS Map is not an Array either, and its iterable ops iterate `Map.Entry` in Kotlin. ONE
+        // shared entries materialization serves every one of them, so `it.key`, `it.value`, `[0]`,
+        // `[1]` and `(k, v)` destructuring all resolve against the SAME entry shape — the records the
+        // `entries` lowering already builds.
+        //
+        // Before this, the Array-shaped lowerings were handed the Map itself: `m.filter { … }` was
+        // `TypeError: m.filter is not a function`, `m.maxByOrNull { … }` was `__arr.reduce is not a
+        // function`, and `m.forEach { e -> … }` did not throw at ALL — a JS Map HAS forEach, but its
+        // callback is `(value, key, map)`, so `e` bound to the value and `e.value` was undefined. In
+        // panorama an uncaught throw abandons the rest of the script, taking the panel and its
+        // caller with it (#220/#221).
+        val receiverIsMap = receiverExpr?.resolvesToMapType() == true && !receiverExpr.isMapViewRead()
+        val mapEntries = "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
+
         // A JS Set is a real Set, not an Array: the list-shaped lowerings below would call
         // missing Array methods (`set.filter` is undefined — a TypeError) or read missing
         // properties (`set.length` is undefined, so a length comparison is ALWAYS-false).
         // Kotlin's chain ops on a Set return a List anyway, so those lowerings iterate an
         // Array snapshot. Set-native lowerings (forEach/add/remove/clear/contains and the
         // spread- or Array.from-based ones) keep the raw receiver.
+        //
+        // The receiver appears exactly ONCE in either materialization, so a call-valued receiver is
+        // evaluated once.
         val listReceiver =
-            if (receiverExpr?.resolvesToSetType() == true) "Array.from($receiver)" else receiver
+            when {
+                receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() ->
+                    "Array.from($receiver)"
+                receiverIsMap -> mapEntries
+                else -> receiver
+            }
 
         // A Sequence is a KtoxSequence object with its own prototype; everything else list-shaped
         // is a bare JS array. The two carry DIFFERENT methods, so which one this is decides both
@@ -1744,9 +1845,14 @@ class JsExpressionTranspiler(
         // The rendered receiver settles it outright when it IS a KtoxSequence expression — by this
         // point the chain's earlier steps have already emitted, and a lowered/synthesized node the
         // oracle cannot type is exactly the case the type check misses.
+        //
+        // The rendered-text check has to be ANCHORED, not a `contains`: a TERMINAL's output still
+        // MENTIONS KtoxSequence (`Array.from(KtoxSequence.of([1,2,3]))` is a plain array), so a
+        // substring test classified a materialized array as a sequence and handed it
+        // `.chunked(2, …)` — the #221 guard inversion the LAZY/TERMINAL split exists to close.
         val receiverIsSequence =
             receiver.startsWith("KtoxSequence.") ||
-                receiver.contains("KtoxSequence.of(") ||
+                receiver.startsWith("ktox_generateSequence(") ||
                 (receiverExpr != null && receiverExpr.resolvesToSequenceReceiver())
 
         return when (funcName) {
@@ -1768,38 +1874,75 @@ class JsExpressionTranspiler(
                 "(() => { const self = $receiver; ($lambda)(self); return self; })()"
             }
 
+            // The QUALIFIED `run` binds its receiver as the lambda's parameter, which is the only
+            // shape that survives strict mode: the old `($lambda)()` dropped `$receiver` from the
+            // output entirely (constructor side effects lost) and relied on an arrow function
+            // carrying a rebound `this`, which arrows never do. The BARE `run { … }` is a different
+            // form and is handled in transpileFunctionCall.
             "run" -> {
-                val lambda = lambdaStr(implicitReturn = true)
-                "($lambda)()"
+                val lambda = lambdaStr("self", implicitReturn = true)
+                "($lambda)($receiver)"
             }
 
+            // Bind the receiver ONCE as an IIFE parameter — the convention the neighbouring
+            // `also`/`apply` branches already use. The old unparenthesized ternary interpolated
+            // `$receiver` TWICE (a side-effecting receiver ran twice, and its predicate with it),
+            // and because it was not a single expression the safe-call renderer spliced `?.v`
+            // straight into it: `pred(b) ? b : null != null ? … : null` collapsed to `pred(b) ? b :
+            // null`, answering the RECEIVER where Kotlin answers the member.
             "takeIf" -> {
                 val lambda = lambdaStr("it", implicitReturn = true)
-                "($lambda)($receiver) ? $receiver : null"
+                "((__v) => ($lambda)(__v) ? __v : null)($receiver)"
             }
 
             "takeUnless" -> {
                 val lambda = lambdaStr("it", implicitReturn = true)
-                "!($lambda)($receiver) ? $receiver : null"
+                "((__v) => !($lambda)(__v) ? __v : null)($receiver)"
             }
 
             // Collection operations
+            //
+            // A Map receiver iterates the ENTRY RECORDS, not the native Map.forEach, whose callback
+            // signature is `(value, key, map)` — `e` bound to the VALUE, so `e.value` was undefined
+            // and nothing threw.
             "forEach" -> {
-                "$receiver.forEach(${funcExpr("it", implicitReturn = false)})"
+                "$listReceiver.forEach(${funcExpr("it", implicitReturn = false)})"
             }
 
+            // The *Indexed family on a SEQUENCE keeps Kotlin's `(index, element)` parameter order and
+            // goes to the KtoxSequence method of the same name. [indexedJsParams] exists ONLY to
+            // compensate for an Array callback's `(element, index)` order — applying it to a sequence
+            // bound the index parameter to the element and the element parameter to `undefined`, so
+            // `sequenceOf(1,2,3).mapIndexed { i, v -> i * v }` answered [NaN, NaN, NaN].
             "forEachIndexed" -> {
                 // Set.forEach passes (value, value, set) — the index slot carries the VALUE —
                 // so the *Indexed family always iterates the Array snapshot.
-                "$listReceiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+                if (receiverIsSequence) {
+                    "$receiver.forEachIndexed(${lambdaStr(implicitReturn = false)})"
+                } else {
+                    "$listReceiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+                }
             }
 
             "onEachIndexed" -> {
                 // forEach + return the receiver, so the chain continues (Kotlin onEachIndexed).
-                "((__arr) => { __arr.forEach(${lambdaStr(
-                    implicitReturn = false,
-                    jsParamsOverride = indexedJsParams(),
-                )}); return __arr; })($listReceiver)"
+                if (receiverIsSequence) {
+                    "$receiver.onEachIndexed(${lambdaStr(implicitReturn = false)})"
+                } else {
+                    "((__arr) => { __arr.forEach(${lambdaStr(
+                        implicitReturn = false,
+                        jsParamsOverride = indexedJsParams(),
+                    )}); return __arr; })($listReceiver)"
+                }
+            }
+
+            "onEach" -> {
+                if (receiverIsSequence) {
+                    "$receiver.onEach(${funcExpr("it", implicitReturn = false)})"
+                } else {
+                    "((__a, __f) => { __a.forEach(__f); return __a; })" +
+                        "($listReceiver, ${funcExpr("it", implicitReturn = false)})"
+                }
             }
 
             "map" -> {
@@ -1807,22 +1950,40 @@ class JsExpressionTranspiler(
             }
 
             "mapIndexed" -> {
-                "$listReceiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                if (receiverIsSequence) {
+                    "$receiver.mapIndexed(${lambdaStr(implicitReturn = true)})"
+                } else {
+                    "$listReceiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                }
             }
 
-            "withIndex" -> {
+            "withIndex" -> if (receiverIsSequence) plainDotCall() else {
                 // IndexedValue entries as `[index, value]` arrays so `(i, x)` destructuring keeps
                 // working, with `.index`/`.value` attached so property reads resolve — mirroring the
                 // `entries` lowering for Map.Entry.
                 "Array.from($receiver, function (v, i) { const e = [i, v]; e.index = i; e.value = v; return e; })"
             }
 
-            "filter" -> {
-                "$listReceiver.filter(${funcExpr("it")})"
+            // Kotlin's `Map.filter`/`filterNot` answer a MAP, so the surviving entries are rewrapped
+            // — a List answer would leave the caller indexing by key into an array.
+            "filter", "filterNot" -> {
+                val negate = if (funcName == "filterNot") "!" else ""
+                val predicate = funcExpr("it")
+                if (receiverIsMap) {
+                    "new Map($listReceiver.filter((__e) => $negate($predicate)(__e)).map((__e) => [__e[0], __e[1]]))"
+                } else if (negate.isEmpty()) {
+                    "$listReceiver.filter($predicate)"
+                } else {
+                    "$listReceiver.filter((__e) => !($predicate)(__e))"
+                }
             }
 
             "filterIndexed" -> {
-                "$listReceiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                if (receiverIsSequence) {
+                    "$receiver.filterIndexed(${lambdaStr(implicitReturn = true)})"
+                } else {
+                    "$listReceiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                }
             }
 
             "subList" -> {
@@ -1839,6 +2000,10 @@ class JsExpressionTranspiler(
 
             "any" -> {
                 when {
+                    // `.length` on a KtoxSequence is a getter that COUNTS the whole sequence, so this
+                    // answered right for a finite one and never returned for an infinite one. Kotlin
+                    // documents any()/none() as short-circuiting on the first element.
+                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null -> "$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
                     hasFuncArg -> "$listReceiver.some($args)"
                     else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
@@ -1851,6 +2016,7 @@ class JsExpressionTranspiler(
 
             "none" -> {
                 when {
+                    receiverIsSequence -> plainDotCall()
                     trailingLambda != null -> "!$listReceiver.some(${lambdaStr("it", implicitReturn = true)})"
                     hasFuncArg -> "!$listReceiver.some($args)"
                     else -> if (receiverIsMapOrSet(receiverExpr)) "$receiver.size === 0" else "$receiver.length === 0"
@@ -1875,19 +2041,37 @@ class JsExpressionTranspiler(
                 if (receiverIsMapOrSet(receiverExpr)) "$receiver.size > 0" else "$receiver.length > 0"
             }
 
+            // Kotlin's non-null `first`/`last` THROW NoSuchElementException on an empty receiver and
+            // on no match; these answered `undefined`, which then read as a missing property somewhere
+            // else entirely. firstOrNull/lastOrNull/getOrNull are the forms that answer null and are
+            // correct already.
+            //
+            // A KtoxSequence has a `length` GETTER but NO index properties, so on a sequence receiver
+            // `__a[0]` was undefined and `__a.length > 0` was true — the sequence had to be routed to
+            // its own prototype method, which already implements the Kotlin contract.
             "first" -> {
-                if (trailingLambda != null || hasFuncArg) {
-                    "$listReceiver.find(${funcExpr("it")})"
-                } else {
-                    "$listReceiver[0]"
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    trailingLambda != null || hasFuncArg ->
+                        "((__r) => { if (__r === undefined) throw new Error(" +
+                            "\"Collection contains no element matching the predicate.\"); return __r; })" +
+                            "($listReceiver.find(${funcExpr("it")}))"
+                    else ->
+                        "((__a) => { if (__a.length === 0) throw new Error(\"List is empty.\"); return __a[0]; })" +
+                            "($listReceiver)"
                 }
             }
 
             "last" -> {
-                if (trailingLambda != null || hasFuncArg) {
-                    "$listReceiver.findLast(${funcExpr("it")})"
-                } else {
-                    "((__a) => __a[__a.length - 1])($listReceiver)"
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    trailingLambda != null || hasFuncArg ->
+                        "((__r) => { if (__r === undefined) throw new Error(" +
+                            "\"Collection contains no element matching the predicate.\"); return __r; })" +
+                            "($listReceiver.findLast(${funcExpr("it")}))"
+                    else ->
+                        "((__a) => { if (__a.length === 0) throw new Error(\"List is empty.\"); " +
+                            "return __a[__a.length - 1]; })($listReceiver)"
                 }
             }
 
@@ -1899,29 +2083,35 @@ class JsExpressionTranspiler(
                 "$listReceiver.findLast(${funcExpr("it")})"
             }
 
+            // KtoxSequence carries these under their KOTLIN names, not Array's — emitting
+            // `findIndex`/`findLastIndex`/`includes` onto one was a TypeError at first use.
             "indexOfFirst" -> {
-                "$listReceiver.findIndex(${funcExpr("it")})"
+                if (receiverIsSequence) plainDotCall() else "$listReceiver.findIndex(${funcExpr("it")})"
             }
 
             "indexOfLast" -> {
-                "$listReceiver.findLastIndex(${funcExpr("it")})"
+                if (receiverIsSequence) plainDotCall() else "$listReceiver.findLastIndex(${funcExpr("it")})"
             }
 
             // The OrNull family returns null (not undefined) on miss; the no-arg forms use an
             // arrow-IIFE so the receiver expression is evaluated exactly once.
+            // A sequence has its own OrNull methods; the Array shapes read `length`, which on a
+            // KtoxSequence is a getter that counts the whole sequence, and then index into nothing.
             "firstOrNull" -> {
-                if (trailingLambda != null || hasFuncArg) {
-                    "((__r) => __r === undefined ? null : __r)($listReceiver.find(${funcExpr("it")}))"
-                } else {
-                    "((__a) => __a.length > 0 ? __a[0] : null)($listReceiver)"
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    trailingLambda != null || hasFuncArg ->
+                        "((__r) => __r === undefined ? null : __r)($listReceiver.find(${funcExpr("it")}))"
+                    else -> "((__a) => __a.length > 0 ? __a[0] : null)($listReceiver)"
                 }
             }
 
             "lastOrNull" -> {
-                if (trailingLambda != null || hasFuncArg) {
-                    "((__r) => __r === undefined ? null : __r)($listReceiver.findLast(${funcExpr("it")}))"
-                } else {
-                    "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($listReceiver)"
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    trailingLambda != null || hasFuncArg ->
+                        "((__r) => __r === undefined ? null : __r)($listReceiver.findLast(${funcExpr("it")}))"
+                    else -> "((__a) => __a.length > 0 ? __a[__a.length - 1] : null)($listReceiver)"
                 }
             }
 
@@ -1929,28 +2119,45 @@ class JsExpressionTranspiler(
                 "((__a, __i) => __i >= 0 && __i < __a.length ? __a[__i] : null)($listReceiver, $args)"
             }
 
-            "sorted" -> {
-                // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
-                // [10,2,3]. Kotlin's sorted() is natural order — a `< / >` comparator gives that for numbers
-                // AND strings. Spread first: Kotlin's sortedX returns a copy; JS .sort() mutates in place.
-                "[...$receiver].sort((a, b) => a < b ? -1 : a > b ? 1 : 0)"
+            // JS Array.sort() with NO comparator is lexicographic, so listOf(3,10,2).sorted() would be
+            // [10,2,3]. Kotlin's sorted() is natural order. Spread first: Kotlin's sortedX returns a
+            // copy; JS .sort() mutates in place. Array.prototype.sort has been spec-stable since
+            // ES2019, which matches Kotlin.
+            //
+            // The comparison goes through [JS_THREE_WAY], which prefers a user `compareTo`: with a
+            // plain `<`/`>` a `Comparable` data class compared false BOTH ways, so the comparator
+            // answered 0 for every pair and the "sorted" list came back in source order.
+            "sorted", "sortedArray" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __t) => [...__a].sort(__t))($listReceiver, $JS_THREE_WAY)"
+                }
             }
 
-            "sortedDescending" -> {
-                "[...$receiver].sort((a, b) => a < b ? 1 : a > b ? -1 : 0)"
+            "sortedDescending", "sortedArrayDescending" -> {
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __t) => [...__a].sort((a, b) => -__t(a, b)))($listReceiver, $JS_THREE_WAY)"
+                }
             }
 
             "sortedWith" -> {
                 val comparator = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else args
-                "[...$receiver].sort($comparator)"
+                if (receiverIsSequence) plainDotCall() else "[...$listReceiver].sort($comparator)"
             }
 
             "sortedBy" -> {
                 // Bind the selector ONCE per comparison and return 0 on equal keys, so the sort is stable —
                 // the old `($key)(a) < ($key)(b) ? -1 : 1` called the selector twice and never returned 0.
                 val key = funcExpr("it")
-                "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
-                    "return __ka < __kb ? -1 : __ka > __kb ? 1 : 0; })"
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __k, __t) => [...__a].sort((a, b) => __t(__k(a), __k(b))))" +
+                        "($listReceiver, $key, $JS_THREE_WAY)"
+                }
             }
 
             "minByOrNull" -> {
@@ -1993,17 +2200,98 @@ class JsExpressionTranspiler(
 
             "sortedByDescending" -> {
                 val key = funcExpr("it")
-                "[...$receiver].sort((a, b) => { const __k = $key; const __ka = __k(a), __kb = __k(b); " +
-                    "return __ka < __kb ? 1 : __ka > __kb ? -1 : 0; })"
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __k, __t) => [...__a].sort((a, b) => -__t(__k(a), __k(b))))" +
+                        "($listReceiver, $key, $JS_THREE_WAY)"
+                }
             }
 
             "reversed" -> {
-                "[...$receiver].reverse()"
+                if (receiverIsSequence) plainDotCall() else "[...$listReceiver].reverse()"
             }
 
+            // Kotlin's FULL signature, every argument read BY NAME:
+            //   joinToString(separator = ", ", prefix = "", postfix = "", limit = -1,
+            //                truncated = "...", transform = null)
+            //
+            // This was `$listReceiver.join($args)` — every argument splatted positionally into
+            // Array.prototype.join, which takes ONE. So `joinToString(", ", "[", "]")` answered
+            // "3, 1, 2" (Kotlin "[3, 1, 2]"), `joinToString(prefix = "<")` answered "3<1<2",
+            // `joinToString(limit = 2)` answered "32122", and a transform lambda was DROPPED outright.
+            // All four run clean and answer the wrong string.
             "joinToString" -> {
-                val sep = if (args.isNotEmpty()) args else "\", \""
-                "$listReceiver.join($sep)"
+                if (receiverIsSequence) {
+                    // Explicit slots, NOT plainDotCall: the reorderer has no declared parameters for a
+                    // stdlib extension, so it emits them in SOURCE order — `joinToString(prefix = "[",
+                    // postfix = "]")` would land the prefix in the separator slot all over again.
+                    val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                    "$receiver.joinToString(${paramArg("separator", 0) ?: "\", \""}, " +
+                        "${paramArg("prefix", 1) ?: "\"\""}, ${paramArg("postfix", 2) ?: "\"\""}, " +
+                        "${paramArg("limit", 3) ?: "-1"}, ${paramArg("truncated", 4) ?: "\"...\""}, $transform)"
+                } else {
+                    val sep = paramArg("separator", 0) ?: "\", \""
+                    val prefix = paramArg("prefix", 1) ?: "\"\""
+                    val postfix = paramArg("postfix", 2) ?: "\"\""
+                    val limit = paramArg("limit", 3) ?: "-1"
+                    val truncated = paramArg("truncated", 4) ?: "\"...\""
+                    val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                    "((__a, __s, __p, __q, __l, __tr, __f) => { " +
+                        "const __n = __l >= 0 ? Math.min(__l, __a.length) : __a.length; const __r = []; " +
+                        "for (let __i = 0; __i < __n; __i++) __r.push(__f ? __f(__a[__i]) : String(__a[__i])); " +
+                        "let __b = __r.join(__s); " +
+                        "if (__l >= 0 && __a.length > __l) __b += (__r.length ? __s : \"\") + __tr; " +
+                        "return __p + __b + __q; })" +
+                        "($listReceiver, $sep, $prefix, $postfix, $limit, $truncated, $transform)"
+                }
+            }
+
+            // The map-PRODUCING builders. All four threw KtoxUnsupportedException at transpile time,
+            // which made `xs.groupBy { … }` — the ordinary way to build a Map — unusable from
+            // JS/panorama entirely. Kotlin's result is a Map, and a JS Map is what mapOf already
+            // emits, so the shapes line up. Selectors are read BY NAME because `associateBy` and
+            // `groupBy` both have a two-selector overload a positional read would misbind.
+            "associate" -> {
+                "new Map($listReceiver.map((__x) => { const __p = (${funcExpr("it")})(__x); " +
+                    "return [__p[0], __p[1]]; }))"
+            }
+
+            "associateBy" -> {
+                val keySelector = paramArg("keySelector", 0) ?: funcExpr("it")
+                val valueTransform = paramArg("valueTransform", 1)
+                val value = if (valueTransform != null) "($valueTransform)(__x)" else "__x"
+                "new Map($listReceiver.map((__x) => [($keySelector)(__x), $value]))"
+            }
+
+            "associateWith" -> {
+                "new Map($listReceiver.map((__x) => [__x, (${funcExpr("it")})(__x)]))"
+            }
+
+            "groupBy" -> {
+                val keySelector = paramArg("keySelector", 0) ?: funcExpr("it")
+                val valueTransform = paramArg("valueTransform", 1)
+                val value = if (valueTransform != null) "($valueTransform)(__x)" else "__x"
+                "((__a, __s) => { const __m = new Map(); for (const __x of __a) { const __k = __s(__x); " +
+                    "let __g = __m.get(__k); if (__g === undefined) { __g = []; __m.set(__k, __g); } " +
+                    "__g.push($value); } return __m; })($listReceiver, $keySelector)"
+            }
+
+            // The two most natural aggregations over a collection had no lowering at all, so
+            // `m.values.sum()` and `m.entries.sumOf { … }` failed the build.
+            "sum" -> {
+                "((__a) => { let __s = 0; for (const __v of __a) __s += __v; return __s; })($listReceiver)"
+            }
+
+            "sumOf", "sumBy", "sumByDouble" -> {
+                "((__a, __f) => { let __s = 0; for (const __v of __a) __s += __f(__v); return __s; })" +
+                    "($listReceiver, ${funcExpr("it")})"
+            }
+
+            "average" -> {
+                // Kotlin's average of an EMPTY collection is NaN, not 0 — a 0 would travel.
+                "((__a) => { if (__a.length === 0) return NaN; let __s = 0; " +
+                    "for (const __v of __a) __s += __v; return __s / __a.length; })($listReceiver)"
             }
 
             // Sequence operations — asSequence() wraps the receiver in a lazy KtoxSequence.
@@ -2029,14 +2317,72 @@ class JsExpressionTranspiler(
                 "$receiver"
             }
 
+            // Both were BUILD REJECTIONS on a list receiver while `toSet` right beside them was
+            // lowered — and the LAZY/TERMINAL split now sends `seq.toList().distinct()` down the list
+            // path, so the rejection became reachable from ordinary sequence code.
+            //
+            // NOTE: a JS Set compares by IDENTITY, so this dedupes non-primitive elements by reference
+            // where Kotlin dedupes by equals. That is the same limitation `toSet`/`contains`/`indexOf`
+            // already have in this emitter (no structural equality anywhere in it) — reported, not
+            // introduced here.
+            "distinct" -> if (receiverIsSequence) plainDotCall() else "Array.from(new Set($listReceiver))"
+
+            "distinctBy" ->
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __k) => { const __seen = new Set(); const __r = []; " +
+                        "for (const __v of __a) { const __key = __k(__v); " +
+                        "if (!__seen.has(__key)) { __seen.add(__key); __r.push(__v); } } return __r; })" +
+                        "($listReceiver, ${funcExpr("it")})"
+                }
+
             "contains" -> {
-                // A Set uses `.has()`; a List/Array uses `.includes()` (JS Sets have no `.includes`).
-                val method = if (receiverExpr?.resolvesToSetType() == true) "has" else "includes"
+                // Kotlin's `Map.contains` IS `containsKey` — the operator function is defined on the
+                // KEY — so `"b" in m` must be `.has`, exactly what `m.containsKey("b")` already
+                // emitted. Without the map case the two spellings of one Kotlin call disagreed and
+                // `in` lost: `m.includes is not a function`.
+                //
+                // A `.keys` view is Array-shaped despite typing as a Set, which is why
+                // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewRead`:
+                // `Array.from(m.keys()).has(k)` is a TypeError.
+                if (receiverIsSequence) return plainDotCall()
+                val method =
+                    when {
+                        receiverIsMap -> "has"
+                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> "has"
+                        else -> "includes"
+                    }
                 "$receiver.$method($args)"
             }
 
+            // Kotlin's containsAll is `every element of the argument is present`. Absent from every
+            // registry it escaped the unlowered-member guard AND had no lowering, so it emitted
+            // verbatim onto a Set/Array that has no such method.
+            "containsAll" -> {
+                if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                    "((__s, __xs) => { for (const __v of __xs) if (!__s.has(__v)) return false; return true; })" +
+                        "($receiver, $args)"
+                } else {
+                    "((__a, __xs) => { for (const __v of __xs) if (!__a.includes(__v)) return false; return true; })" +
+                        "($listReceiver, $args)"
+                }
+            }
+
+            // All three answer a SET in Kotlin, so a plain concat is not an acceptable stand-in.
+            // Absent from every registry, `x union y` survived as RAW TEXT — `return x union y;`, a
+            // SyntaxError that fails the whole file to parse — and `x.union(y)` as a missing method.
+            // The argument is wrapped in `new Set(...)` so a List operand works and lookup is O(1).
+            "union" -> "new Set([...$listReceiver, ...${argAt(0, "[]")}])"
+            "intersect" ->
+                "((__a, __b) => new Set([...__a].filter((__v) => __b.has(__v))))" +
+                    "($listReceiver, new Set(${argAt(0, "[]")}))"
+            "subtract" ->
+                "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
+                    "($listReceiver, new Set(${argAt(0, "[]")}))"
+
             "indexOf" -> {
-                "$receiver.indexOf($args)"
+                "$listReceiver.indexOf($args)"
             }
 
             // In-place mutators are container-shape-sensitive: a JS Set/Map is a real Set/Map
@@ -2044,18 +2390,57 @@ class JsExpressionTranspiler(
             // (`set.push` undefined, `map.remove-by-splice` never fires, `map.length = 0`
             // leaves every entry — pocket2 KTOX-ISSUES #54). Resolution is conservative:
             // an unresolvable receiver keeps the Array lowering.
+            // Kotlin's `MutableSet.add` answers a BOOLEAN — true iff the element was new — and these
+            // branches were `writer.line(...)`-only, returning "". So `return s.add(k)` emitted
+            // `return ;` (undefined where Kotlin answers a Boolean, so the `if (seen.add(k))` dedupe
+            // idiom silently never fired), and in CONDITION position `if (s.add(k))` emitted
+            // `if ()` — a JS SyntaxError — having already added TWICE.
+            //
+            // Receiver and argument are each bound once as IIFE parameters, so a side-effecting
+            // receiver is evaluated exactly once.
+            // In pure statement position the value goes nowhere, so the cheap native call stands —
+            // identical effect, far better output ([isDiscardedStatement]).
+            // Kotlin's TWO-argument overloads insert AT AN INDEX. `q.add(1, "b")` emitted
+            // `q.push(1, "b")`, so the INDEX became an element and travelled on — no throw, a list one
+            // element too long with a number in it. `q.addAll(1, listOf("b"))` emitted
+            // `q.push(...1, [...])`, a TypeError. Arity is the discriminator, and a named `index =` is
+            // read by name; lua's ktox_add already implemented this contract correctly and is the
+            // reference.
             "add" -> {
-                if (receiverExpr?.resolvesToSetType() == true) {
-                    writer.line("$receiver.add($args);")
-                } else {
-                    writer.line("$receiver.push($args);")
+                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+                val indexArg = paramArg("index", 0).takeIf { regularArgs.size >= 2 }
+                val elementArg = if (indexArg != null) paramArg("element", 1) ?: "undefined" else args
+                when {
+                    indexArg != null && call.isDiscardedStatement() -> "$receiver.splice($indexArg, 0, $elementArg)"
+                    indexArg != null ->
+                        "((__a, __i, __v) => { __a.splice(__i, 0, __v); return true; })" +
+                            "($receiver, $indexArg, $elementArg)"
+                    call.isDiscardedStatement() && isSet -> "$receiver.add($args)"
+                    call.isDiscardedStatement() -> "$receiver.push($args)"
+                    isSet ->
+                        "((__s, __v) => { const __n = __s.size; __s.add(__v); return __s.size !== __n; })" +
+                            "($receiver, $args)"
+                    else -> "((__a, __v) => { __a.push(__v); return true; })($receiver, $args)"
                 }
-                ""
             }
 
             "addAll" -> {
-                writer.line("$receiver.push(...$args);")
-                ""
+                val indexArg = paramArg("index", 0).takeIf { regularArgs.size >= 2 }
+                val collArg = if (indexArg != null) paramArg("elements", 1) ?: "[]" else args
+                if (indexArg != null) {
+                    "((__a, __i, __xs) => { __a.splice(__i, 0, ...__xs); return __xs.length > 0; })" +
+                        "($receiver, $indexArg, $collArg)"
+                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                    // `push` is not a Set method — this was a TypeError at first use, and a Set has
+                    // no single-call bulk add, so the loop stands in both positions.
+                    "((__s, __xs) => { const __n = __s.size; for (const __v of __xs) __s.add(__v); " +
+                        "return __s.size !== __n; })($receiver, $collArg)"
+                } else if (call.isDiscardedStatement()) {
+                    "$receiver.push(...$collArg)"
+                } else {
+                    "((__a, __xs) => { const __n = __a.length; __a.push(...__xs); " +
+                        "return __a.length !== __n; })($receiver, $collArg)"
+                }
             }
 
             "removeFirst" -> "ktox_removeFirst($receiver)"
@@ -2071,19 +2456,169 @@ class JsExpressionTranspiler(
             // In-place, and answering Kotlin's Boolean "did anything go". A filter-and-reassign
             // cannot stand in: the caller holds the same array. The compacting write-index loop
             // avoids `splice(0, len, ...kept)`, whose spread blows the stack on a large list.
+            //
+            // Two splits are mandatory here and neither was made. By RECEIVER SHAPE: on a Set
+            // `__a.length` is undefined, so the loop never ran, `__a.length = __w` created a junk own
+            // property, and it returned TRUE — a silent no-op CLAIMING it changed the collection. And
+            // by OVERLOAD: the collection form's argument is a COLLECTION, not a predicate, so
+            // `xs.removeAll(listOf(1))` invoked it as `__p(element)` — `__p is not a function`.
+            // Both overloads are unary, so they are distinguished by the ARGUMENT NODE (a lambda
+            // argument is the predicate) rather than by arity.
             "removeAll", "retainAll" -> {
-                val keep = if (funcName == "removeAll") "!__p(__a[__r])" else "__p(__a[__r])"
-                val predicate = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else args
-                "((__a, __p) => { let __w = 0; for (let __r = 0; __r < __a.length; __r++) " +
-                    "if ($keep) __a[__w++] = __a[__r]; const __changed = __a.length !== __w; " +
-                    "__a.length = __w; return __changed; })($receiver, $predicate)"
+                val isRemove = funcName == "removeAll"
+                val hasPredicate = trailingLambda != null
+                val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
+                val predicate = if (hasPredicate) lambdaStr("it", implicitReturn = true) else args
+                when {
+                    isSet && hasPredicate -> {
+                        val test = if (isRemove) "__p(__v)" else "!__p(__v)"
+                        "((__s, __p) => { let __c = false; for (const __v of [...__s]) " +
+                            "if ($test) { __s.delete(__v); __c = true; } return __c; })($receiver, $predicate)"
+                    }
+                    isSet && isRemove ->
+                        "((__s, __xs) => { let __c = false; for (const __v of __xs) " +
+                            "__c = __s.delete(__v) || __c; return __c; })($receiver, $predicate)"
+                    isSet ->
+                        // retainAll(collection): keep only what the operand contains.
+                        "((__s, __xs) => { const __k = new Set(__xs); let __c = false; " +
+                            "for (const __v of [...__s]) if (!__k.has(__v)) { __s.delete(__v); __c = true; } " +
+                            "return __c; })($receiver, $predicate)"
+                    else -> {
+                        // A list compacts in place — a filter-and-reassign cannot stand in, because
+                        // the caller holds the same array. The write-index loop avoids
+                        // `splice(0, len, ...kept)`, whose spread blows the stack on a large list.
+                        val keep =
+                            when {
+                                hasPredicate && isRemove -> "!__p(__a[__r])"
+                                hasPredicate -> "__p(__a[__r])"
+                                isRemove -> "!__p.includes(__a[__r])"
+                                else -> "__p.includes(__a[__r])"
+                            }
+                        "((__a, __p) => { let __w = 0; for (let __r = 0; __r < __a.length; __r++) " +
+                            "if ($keep) __a[__w++] = __a[__r]; const __changed = __a.length !== __w; " +
+                            "__a.length = __w; return __changed; })($receiver, $predicate)"
+                    }
+                }
             }
 
             // Real methods, wrong prototype: KtoxSequence has drop/take and no slice, an Array has
             // slice and neither of the others, and emitting either onto the wrong one is a
             // TypeError at first use (#221). A sequence keeps its own method call.
-            "drop" -> if (receiverIsSequence) plainDotCall() else "$receiver.slice($args)"
-            "take" -> if (receiverIsSequence) plainDotCall() else "$receiver.slice(0, $args)"
+            // `slice` is an Array method; a Set has none, so these took the shape-aware snapshot.
+            // Kotlin's `require(n >= 0)`. `take(-1)` was `slice(0, -1)`, which drops the LAST element,
+            // and `drop(-1)` was `slice(-1)`, which KEEPS only the last — both answered a plausible
+            // list where Kotlin throws IllegalArgumentException.
+            "drop" ->
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
+                        "\" is less than zero.\"); return __a.slice(__n); })($listReceiver, $args)"
+                }
+            "take" ->
+                if (receiverIsSequence) {
+                    plainDotCall()
+                } else {
+                    "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
+                        "\" is less than zero.\"); return __a.slice(0, __n); })($listReceiver, $args)"
+                }
+
+            // The tail-anchored twins, absent from every registry and so emitted verbatim onto an
+            // array that has no such method. The receiver's LENGTH is read twice, so it is bound once.
+            "takeLast" ->
+                "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
+                    "\" is less than zero.\"); return __a.slice(Math.max(0, __a.length - __n)); })" +
+                    "($listReceiver, $args)"
+            "dropLast" ->
+                "((__a, __n) => { if (__n < 0) throw new Error(\"Requested element count \" + __n + " +
+                    "\" is less than zero.\"); return __a.slice(0, Math.max(0, __a.length - __n)); })" +
+                    "($listReceiver, $args)"
+            "takeLastWhile" ->
+                "((__a, __p) => { let __i = __a.length; while (__i > 0 && __p(__a[__i - 1])) __i--; " +
+                    "return __a.slice(__i); })($listReceiver, ${funcExpr("it")})"
+            "dropLastWhile" ->
+                "((__a, __p) => { let __i = __a.length; while (__i > 0 && __p(__a[__i - 1])) __i--; " +
+                    "return __a.slice(0, __i); })($listReceiver, ${funcExpr("it")})"
+
+            // Kotlin's `slice` takes an IntRange (INCLUSIVE of `last`) or any collection of indices.
+            // Registered nowhere, it fell through to a verbatim call and COLLIDED with
+            // Array.prototype.slice, whose end bound is exclusive and which has no index-collection
+            // overload at all: `xs.slice(listOf(0, 2))` answered the whole list where Kotlin answers
+            // two elements, and `xs.slice(1..2)` reached `ktox_rangeTo` — undefined under a plain js
+            // target. A range renders as a materialized index array here, so ONE lowering serves both.
+            "slice" ->
+                "((__a, __ix) => Array.from(__ix, (__k) => __a[__k]))($listReceiver, $args)"
+
+            // Kotlin's `get` is the same read as indexing, PLUS the bound check that separates it from
+            // getOrNull. Registered only for maps, a list receiver reached no lowering at all.
+            "get" ->
+                if (receiverIsMap) {
+                    "$receiver.get($args)"
+                } else {
+                    "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw new Error(\"Index \" + __i + " +
+                        "\" out of bounds for length \" + __a.length); return __a[__i]; })($listReceiver, $args)"
+                }
+
+            // Kotlin's array→list and list→array conversions are all the same copy in JS, and `asList`
+            // may alias (that IS its view semantics). None were registered, so all of them emitted
+            // verbatim onto an array that has none of them.
+            "toTypedArray", "toIntArray", "toLongArray", "toShortArray", "toByteArray",
+            "toFloatArray", "toDoubleArray", "toBooleanArray",
+            -> "Array.from($listReceiver)"
+
+            "asList" -> "$listReceiver"
+
+            // asReversed() is a write-through VIEW in Kotlin, which no target represents cheaply. It
+            // is lowered to reversed()'s COPY, and a WRITE through the result is rejected by
+            // [rejectMapViewMutation]'s sibling guard below — a copy without that rejection would be a
+            // silently-wrong defect waiting to be filed.
+            "asReversed" -> "[...$listReceiver].reverse()"
+
+            // copyOf(n) PADS with the element type's zero value where n is longer, not `undefined`.
+            "copyOf" ->
+                if (args.isEmpty()) {
+                    "$listReceiver.slice()"
+                } else {
+                    "((__a, __n) => { const __r = __a.slice(0, __n); " +
+                        "while (__r.length < __n) __r.push(0); return __r; })($listReceiver, $args)"
+                }
+
+            "copyOfRange" -> "((__a, __f, __t) => __a.slice(__f, __t))($listReceiver, ${argAt(0, "0")}, ${argAt(1, "0")})"
+
+            // chunked / windowed. Both were BUILD REJECTIONS on a list receiver, and on a SEQUENCE
+            // they reached plainDotCall in SOURCE order — so `chunked(2) { it.size }` handed the
+            // transform to the runtime as a second positional argument it ignored (answering lists
+            // where the caller wanted numbers), and `windowed(size = 2, partialWindows = true)` handed
+            // `true` to `step`, where `i += true` coerces to 1 and partialWindows stayed falsy.
+            // Every slot is read BY NAME and the trailing lambda always occupies `transform`.
+            "chunked" -> {
+                val size = paramArg("size", 0) ?: "1"
+                val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                if (receiverIsSequence) {
+                    "$receiver.chunked($size, $transform)"
+                } else {
+                    "((__a, __n, __f) => { if (__n <= 0) throw new Error(\"size \" + __n + " +
+                        "\" must be greater than zero.\"); const __r = []; " +
+                        "for (let __i = 0; __i < __a.length; __i += __n) { const __c = __a.slice(__i, __i + __n); " +
+                        "__r.push(__f ? __f(__c) : __c); } return __r; })($listReceiver, $size, $transform)"
+                }
+            }
+
+            "windowed" -> {
+                val size = paramArg("size", 0) ?: "1"
+                val step = paramArg("step", 1) ?: "1"
+                val partial = paramArg("partialWindows", 2) ?: "false"
+                val transform = if (trailingLambda != null) lambdaStr("it", implicitReturn = true) else "null"
+                if (receiverIsSequence) {
+                    "$receiver.windowed($size, $step, $partial, $transform)"
+                } else {
+                    "((__a, __n, __st, __p, __f) => { if (__n <= 0 || __st <= 0) throw new Error(\"size \" + __n + " +
+                        "\" and step \" + __st + \" must be greater than zero.\"); const __r = []; " +
+                        "for (let __i = 0; __i < __a.length; __i += __st) { const __w = __a.slice(__i, __i + __n); " +
+                        "if (__w.length === __n || __p) __r.push(__f ? __f(__w) : __w); } return __r; })" +
+                        "($listReceiver, $size, $step, $partial, $transform)"
+                }
+            }
 
             // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153);
             // an operator-invoke class (untagged) keeps its method dispatch.
@@ -2096,22 +2631,51 @@ class JsExpressionTranspiler(
             }
 
             "remove" -> {
-                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
+                if (receiverIsMap) {
+                    // Kotlin's `MutableMap.remove(k)` answers the PREVIOUS VALUE; `Map.delete`
+                    // answers a Boolean, so a used result was `true` where Kotlin answers `1`. Read
+                    // before writing, receiver and key bound once, and normalize `undefined` → null
+                    // the way every other OrNull-shaped lowering here does — Kotlin's answer is `V?`.
+                    // In statement position the cheap delete stands.
+                    if (call.isDiscardedStatement()) {
+                        "$receiver.delete($args)"
+                    } else {
+                        "((__m, __k) => { const __o = __m.get(__k); __m.delete(__k); " +
+                            "return __o === undefined ? null : __o; })($receiver, $args)"
+                    }
+                } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
                     "$receiver.delete($args)"
+                } else if (call.isDiscardedStatement()) {
+                    "((__a, __v) => { const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1); })" +
+                        "($receiver, $args)"
                 } else {
-                    writer.line("const __idx = $receiver.indexOf($args);")
-                    writer.line("if (__idx !== -1) $receiver.splice(__idx, 1);")
-                    ""
+                    // A single EXPRESSION carrying Kotlin's Boolean. This used to write two
+                    // `writer.line` STATEMENTS and return "", so `val b = q.remove("a")` emitted
+                    // `const b = ;` — a LOAD-TIME SyntaxError that kills the whole module, not one
+                    // call — `return q.remove(x)` emitted `return;`, and `if (q.remove(x))` declared
+                    // `const __idx` TWICE in one scope AND removed twice. The receiver was also
+                    // emitted twice, so a side-effecting receiver ran twice.
+                    "((__a, __v) => { const __i = __a.indexOf(__v); if (__i < 0) return false; " +
+                        "__a.splice(__i, 1); return true; })($receiver, $args)"
                 }
             }
 
+            // Same statement shape as `remove` had, and the same latent double evaluation of the
+            // receiver — its "" result simply is not read as a value today. An expression keeps both
+            // positions correct.
             "clear" -> {
-                if (receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true) {
-                    writer.line("$receiver.clear();")
+                val isKeyed =
+                    receiverExpr?.resolvesToMapType() == true || receiverExpr?.resolvesToSetType() == true
+                // In pure statement position the cheap native form stands, exactly as `add`/`put`
+                // already do. Elsewhere it has to be an EXPRESSION: the old `writer.line` shape
+                // returned "", so `clear()` anywhere a value was read emitted nothing at all.
+                if (call.isDiscardedStatement()) {
+                    if (isKeyed) "$receiver.clear()" else "$receiver.length = 0"
+                } else if (isKeyed) {
+                    "((__c) => { __c.clear(); })($receiver)"
                 } else {
-                    writer.line("$receiver.length = 0;")
+                    "((__c) => { __c.length = 0; })($receiver)"
                 }
-                ""
             }
 
             "size" -> {
@@ -2131,8 +2695,13 @@ class JsExpressionTranspiler(
                 "Array.from($receiver.values()).includes($args)"
             }
 
+            // `??` treats a STORED null as absent, so `getOrDefault("a", 7)` on a map holding
+            // `"a" -> null` answered 7 where Kotlin answers null. `has` is the presence test Kotlin
+            // means. The arguments are also read BY NAME: a purely positional `argAt` swapped them
+            // for `getOrDefault(defaultValue = 7, key = "a")`, the failure `paramArg` exists for.
             "getOrDefault" -> {
-                "$receiver.get(${argAt(0, "")}) ?? ${argAt(1, "null")}"
+                "((__m, __k, __d) => __m.has(__k) ? __m.get(__k) : __d)" +
+                    "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${paramArg("defaultValue", 1) ?: "null"})"
             }
 
             // Kotlin Map.getValue THROWS on a missing key — the lib helper carries the throw
@@ -2141,8 +2710,77 @@ class JsExpressionTranspiler(
                 "ktox_getValue($receiver, $args)"
             }
 
+            // `has` rather than `??` so a stored null/false is not treated as absent, and the default
+            // stays LAZY — Kotlin evaluates it only on a miss.
+            "getOrElse" -> {
+                if (receiverIsMap) {
+                    "((__m, __k, __f) => __m.has(__k) ? __m.get(__k) : __f())" +
+                        "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
+                } else {
+                    // The LIST overload: registered only for maps, it fell through verbatim
+                    // (`xs.getOrElse is not a function`). Kotlin passes the INDEX to the default
+                    // lambda, and the lambda is INLINE — so it must only run on the miss path; an
+                    // eager default would be a second, separate defect.
+                    "((__a, __i, __f) => (__i >= 0 && __i < __a.length) ? __a[__i] : __f(__i))" +
+                        "($listReceiver, ${paramArg("index", 0) ?: "0"}, ${funcExpr("it")})"
+                }
+            }
+
+            // getOrPut invokes its default ONLY on a miss and stores it; receiver and key bound once.
+            "getOrPut" -> {
+                "((__m, __k, __f) => { if (__m.has(__k)) return __m.get(__k); const __v = __f(); " +
+                    "__m.set(__k, __v); return __v; })" +
+                    "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
+            }
+
+            // Kotlin answers the PREVIOUS value, or null when the key was absent.
+            "putIfAbsent" -> {
+                "((__m, __k, __v) => { if (__m.has(__k)) return __m.get(__k); __m.set(__k, __v); return null; })" +
+                    "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${paramArg("value", 1) ?: "undefined"})"
+            }
+
             "put" -> {
-                "$receiver.set($args)"
+                // `Map.prototype.set` returns the MAP, and Kotlin's `put` returns the previous VALUE
+                // — a used result was `[object Map]` where Kotlin answers `1`. Read before writing.
+                // In statement position the cheap set stands.
+                val key = paramArg("key", 0) ?: "undefined"
+                val value = paramArg("value", 1) ?: "undefined"
+                if (call.isDiscardedStatement()) {
+                    "$receiver.set($key, $value)"
+                } else {
+                    "((__m, __k, __v) => { const __o = __m.get(__k); __m.set(__k, __v); " +
+                        "return __o === undefined ? null : __o; })($receiver, $key, $value)"
+                }
+            }
+
+            "putAll" -> {
+                "((__m, __o) => { for (const [__k, __v] of __o) __m.set(__k, __v); })($receiver, $args)"
+            }
+
+            // A JS Map's constructor accepts an iterable of `[k, v]` entries — which is exactly how a
+            // Pair renders — so ONE lowering serves both a Map receiver and a `List<Pair>` receiver.
+            // `toMutableMap` is the same shallow copy, and the copy must be independent.
+            "toMap", "toMutableMap" -> {
+                "new Map($receiver)"
+            }
+
+            // Kotlin hands mapValues/mapKeys a `Map.Entry`, so the selector is applied to the entry
+            // record — which is what `mapEntries` builds, with `.key`/`.value` AND `[0]`/`[1]`.
+            "mapValues" -> {
+                "new Map($mapEntries.map((__e) => [__e[0], (${funcExpr("it")})(__e)]))"
+            }
+
+            "mapKeys" -> {
+                "new Map($mapEntries.map((__e) => [(${funcExpr("it")})(__e), __e[1]]))"
+            }
+
+            // filterKeys/filterValues take the KEY / the VALUE, not the entry.
+            "filterKeys" -> {
+                "new Map([...$receiver].filter((__e) => (${funcExpr("it")})(__e[0])))"
+            }
+
+            "filterValues" -> {
+                "new Map([...$receiver].filter((__e) => (${funcExpr("it")})(__e[1])))"
             }
 
             "keys" -> {
@@ -2158,6 +2796,16 @@ class JsExpressionTranspiler(
                 // and Kotlin `Map.Entry.key`/`.value` property reads (emitted verbatim) resolve
                 // instead of being undefined.
                 "Array.from($receiver.entries(), function (e) { e.key = e[0]; e.value = e[1]; return e; })"
+            }
+
+            // Tuple / Map.Entry `componentN()` → the 0-based index read `first`/`second`/`third` get.
+            // Positional destructuring was already lowered; the EXPLICIT call form — what an author
+            // writes mid-chain, where destructuring is unavailable — emitted verbatim onto an array
+            // and threw. A DATA CLASS `componentN()` means the Nth DECLARED property, a different
+            // rendering from the same name, so this is gated on the receiver's type.
+            in KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys -> {
+                val index = tupleComponentIndex(funcName, call, receiverExpr)
+                if (index != null) "$receiver[${index - 1}]" else plainDotCall()
             }
 
             // String operations
@@ -2423,13 +3071,37 @@ class JsExpressionTranspiler(
                 // receiver and emitted clean JS that throws at first use — and panorama abandons
                 // the whole script on an uncaught throw, so one such call takes the panel and its
                 // caller with it (#221). Mutators were not checked at all (#220/#221).
-                val available = if (receiverIsSequence) sequenceMethods else arrayMethods
+                // The available set has to follow the RECEIVER'S SHAPE, not just sequence-vs-array:
+                // a Map and a Set carry neither `push` nor `slice` nor `includes`, so every
+                // Set-missing name passed the build against `arrayMethods` and threw at runtime.
+                val available =
+                    when {
+                        receiverIsSequence -> sequenceMethods
+                        receiverIsMap -> mapMethods
+                        receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> setMethods
+                        else -> arrayMethods
+                    }
+                // MAP_MEMBERS is the read-only twin of MUTABLE_COLLECTION_MEMBERS and belongs in the
+                // SAME condition. Without it there was no reject-set for the Map surface at all, so
+                // `m.getOrElse(…)`, `m.toMap()`, `m.mapValues { … }`, `m.filterKeys { … }` and
+                // `e.component1()` sailed straight through to verbatim emission — and SEVEN of those
+                // names are in MAP_FUNCTIONS, i.e. core CLAIMED them and this emitter never
+                // implemented them. That is #234's asymmetry exactly, one type over.
                 val kotlinCollectionMember =
                     funcName in KotlinMetadata.ITERABLE_FUNCTIONS ||
-                        funcName in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS
+                        funcName in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS ||
+                        funcName in KotlinMetadata.MAP_MEMBERS ||
+                        funcName in KotlinMetadata.SET_ALGEBRA_FUNCTIONS
                 if (kotlinCollectionMember && funcName !in available) {
+                    val shape =
+                        when {
+                            receiverIsSequence -> "KtoxSequence"
+                            receiverIsMap -> "a JS Map"
+                            available === setMethods -> "a JS Set"
+                            else -> "a JS array"
+                        }
                     throw KtoxUnsupportedException(
-                        "ktox: '$funcName' has no JS lowering and ${if (receiverIsSequence) "KtoxSequence" else "a JS array"} " +
+                        "ktox: '$funcName' has no JS lowering and $shape " +
                             "has no such method — `${call.text.take(120)}` at ${call.containingKtFile.name} line " +
                             "${call.kotlinLine()}. Emitting it would parse fine and be a TypeError the first time it " +
                             "runs, which in panorama skips the rest of the script. Add a lowering to " +
@@ -2527,6 +3199,11 @@ class JsExpressionTranspiler(
 
     /** Whether [receiverExpr]'s type positively resolves to a Kotlin Map or Set (JS `.size` containers). */
     private fun receiverIsMapOrSet(receiverExpr: KtExpression?): Boolean {
+        // A `.keys`/`.values`/`.entries` read RENDERS an Array, whatever its Kotlin type says — and
+        // `m.keys` types as a Set. Deciding from the type here made `m.keys.size` read `.size` off
+        // an Array (undefined) and `m.keys.isNotEmpty()` answer `undefined > 0`, i.e. FALSE for a
+        // non-empty map, with `isEmpty()` answering false as well. Shape follows what is RENDERED.
+        if (receiverExpr.isMapViewRead()) return false
         if (receiverExpr?.resolvesToSetType() == true) return true
         val typeName =
             when (receiverExpr) {
@@ -2581,15 +3258,58 @@ class JsExpressionTranspiler(
         // STDLIB_ELIGIBLE classification — a user function merely sharing the name is not this.
         if (calleeName != null && e.isStdlibEligibleCall()) {
             when {
-                // setOf/mutableSetOf → JS Set (checked before LIST_CONSTRUCTORS which also contains them)
-                calleeName == "setOf" || calleeName == "mutableSetOf" ->
-                    return if (args.isEmpty()) "new Set([])" else "new Set([$args])"
+                // EVERY Set factory → a JS Set, gated on the REGISTRY (checked before
+                // LIST_CONSTRUCTORS, which also contains them).
+                //
+                // The branch used to be two hardcoded names, so `hashSetOf`/`linkedSetOf`/`emptySet`
+                // fell through and emitted ARRAYS — while core's `resolvesToSetType()` recognised all
+                // of them, so member dispatch believed the value was a real Set: `linkedSetOf(1,1,2)`
+                // built `[1, 1, 2]` (dedupe silently gone) and `.size` on it read undefined;
+                // `emptySet().contains(1)` was `[].has is not a function`. One representation per
+                // Kotlin type, and one registry both the emitters and the oracle read.
+                calleeName in KotlinMetadata.SET_CONSTRUCTORS -> {
+                    if (args.isEmpty()) return "new Set()"
+                    // sortedSetOf is SORTED, not insertion-ordered.
+                    if (calleeName in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
+                        return "new Set([$args].sort((a, b) => a < b ? -1 : a > b ? 1 : 0))"
+                    }
+                    return "new Set([$args])"
+                }
 
                 // listOf/arrayOf/emptyList/emptySet/emptyArray → native JS array literal
                 calleeName in KotlinMetadata.LIST_CONSTRUCTORS -> {
                     val isEmpty = calleeName.startsWith("empty")
-                    return if (isEmpty) "[]" else "[$args]"
+                    if (isEmpty) return "[]"
+                    // A `*spread` argument is a KOTLIN syntactic fact the argument TEXT cannot
+                    // recover: `listOf(*arr)` rendered `[arr]` — a ONE-element list holding the
+                    // array, silently, with every index read wrong from there.
+                    return "[${
+                        e.valueArguments.joinToString(", ") { arg ->
+                            val rendered = arg.getArgumentExpression()?.let { asExpression(it, context) } ?: "undefined"
+                            if (arg.getSpreadElement() != null) "...$rendered" else rendered
+                        }
+                    }]"
                 }
+
+                // `arrayOfNulls<T>(n)` is LENGTH-driven, which the element-list rendering above cannot
+                // express — it emitted the bare name, a ReferenceError.
+                calleeName == KotlinMetadata.ARRAY_OF_NULLS -> return "new Array($args).fill(null)"
+
+                // The comparator FACTORIES. `xs.sortedWith(compareBy { it.n })` emitted `compareBy(fn)`
+                // — a ReferenceError, while `sortedWith` itself was lowered and correct, so the sort
+                // was unreachable by its only idiomatic argument. Each selector expression appears
+                // exactly once; the produced value carries `thenBy` and friends ([jsComparator]).
+                calleeName in KotlinMetadata.COMPARATOR_FACTORIES ->
+                    return comparatorFactoryCall(e, calleeName, context)
+
+                // Kotlin's SIZED collection FACTORIES reach the emitter as ordinary bare CALLS (they
+                // are functions, whatever they look like), so `Array(3) { it }` emitted
+                // `Array(3, fn)` — the JS `Array(len, ...)` builtin, which for two arguments builds
+                // the TWO-element array [3, fn]: no throw, wrong length AND wrong contents. `List(3)
+                // { … }` and `IntArray(3)` were ReferenceErrors. Also handled in
+                // [transpileConstructorCall], for the shapes core classifies as construction.
+                KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(calleeName) ->
+                    sizedFactoryCall(e, calleeName, context)?.let { return it }
 
                 // mapOf/mutableMapOf/emptyMap → JS Map
                 calleeName in KotlinMetadata.MAP_CONSTRUCTORS -> {
@@ -2620,6 +3340,20 @@ class JsExpressionTranspiler(
                 // println / print — map to the target-specific output function
                 calleeName == "println" -> return emitPrintCall(fileTranspiler.printlnFunctionName, args)
                 calleeName == "print" -> return emitPrintCall(fileTranspiler.printFunctionName, args)
+
+                // `with(receiver) { … }` had NO branch, so it fell through to bare-call emission —
+                // and `with` is a RESERVED JS STATEMENT keyword: `SyntaxError: Unexpected token
+                // 'with'` fails the whole emitted file to parse, taking every other function in it
+                // down. Mirrors the lua emission: bind the receiver ONCE as the lambda's parameter
+                // (`this` inside the body already rewrites to `self` — see transpileThis).
+                calleeName == "with" && e.isScopeFunctionCall("with") ->
+                    withReceiverCall(e, context)?.let { return it }
+
+                // The precondition family. None of these existed as JS globals, so a bare
+                // `require(x > 0)` was a `ReferenceError` wearing the same message as a working
+                // throw — or, in a CommonJS context, a module load of `true`/`false` that threw
+                // MODULE_NOT_FOUND whether the precondition passed or FAILED.
+                calleeName in PRECONDITION_FUNCTIONS -> return preconditionCall(e, calleeName, context)
             }
         }
 
@@ -2758,6 +3492,20 @@ class JsExpressionTranspiler(
         val rawCallee =
             (e.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 ?: asExpression(e.calleeExpression ?: return "", context)
+
+        // Pair(a, b) / Triple(a, b, c) → the SAME literal the infix `to` renders. These were
+        // treated as ordinary class instantiations of a class that exists in NO JS runtime:
+        // `new Pair(1, 2)` is `ReferenceError: Pair is not defined`, while `1 to 2` correctly emitted
+        // `[1, 2]` — two spellings of one value disagreeing, and every `p.first` read (`[0]`/`[1]`)
+        // assumes the literal shape. The arities live in a registry both emitters read.
+        tupleLiteral(e, rawCallee, context)?.let { return it }
+
+        // Kotlin's SIZED collection FACTORIES — `List(n) { init }`, `MutableList(n) { … }`,
+        // `Array(n) { … }`, `IntArray(n)`. They LOOK like constructors and are not, so they reached
+        // the `new $callee(...)` default: `Array(3) { it }` emitted `new Array(3, fn)`, which in JS
+        // builds the TWO-element array [3, fn] — no throw, wrong length AND wrong contents — while
+        // `IntArray(3)` and `MutableList(3) { … }` were ReferenceErrors.
+        sizedFactoryCall(e, rawCallee, context)?.let { return it }
 
         // Kotlin stdlib collection CLASS constructors: no such JS globals — `new HashSet()` is a
         // ReferenceError. Zero args (or a single Int-literal capacity hint) → empty native
@@ -2930,6 +3678,192 @@ class JsExpressionTranspiler(
 
     /** Emits a `functionName(args)` call. */
     private fun emitPrintCall(functionName: String, args: String): String = "$functionName($args)"
+
+    /**
+     * A `kotlin.comparisons` factory call as a real three-way comparator VALUE, or the plain call when
+     * the name is not one. Selectors are rendered exactly once each and invoked once per operand per
+     * comparison — Kotlin's own behaviour, so there is no single-evaluation concern.
+     */
+    private fun comparatorFactoryCall(
+        e: KtCallExpression,
+        calleeName: String,
+        context: TranspilerContext,
+    ): String {
+        val selectors =
+            (
+                e.valueArguments.mapNotNull { it.getArgumentExpression() } +
+                    e.lambdaArguments.mapNotNull { it.getLambdaExpression() }
+            ).distinct()
+                .map { asExpression(it, context) }
+        val foldSelectors =
+            "((__sels) => (a, b) => { const __t = $JS_THREE_WAY; for (const __s of __sels) " +
+                "{ const __r = __t(__s(a), __s(b)); if (__r !== 0) return __r; } return 0; })"
+        return when (calleeName) {
+            "compareBy" -> jsComparator("$foldSelectors([${selectors.joinToString(", ")}])")
+            "compareByDescending" ->
+                jsComparator(
+                    "((__c) => (a, b) => -__c(a, b))($foldSelectors([${selectors.joinToString(", ")}]))",
+                )
+            "naturalOrder" -> jsComparator(JS_THREE_WAY)
+            "reverseOrder" -> jsComparator("((__t) => (a, b) => -__t(a, b))($JS_THREE_WAY)")
+            // compareValues/compareValuesBy answer an Int, not a Comparator, and put null FIRST.
+            "compareValues" ->
+                "((__a, __b, __t) => __a == null && __b == null ? 0 : __a == null ? -1 : __b == null ? 1 : " +
+                    "__t(__a, __b))(${selectors.getOrElse(0) { "null" }}, " +
+                    "${selectors.getOrElse(1) { "null" }}, $JS_THREE_WAY)"
+            "compareValuesBy" ->
+                "((__a, __b, __sels) => { const __t = $JS_THREE_WAY; for (const __s of __sels) " +
+                    "{ const __ka = __s(__a), __kb = __s(__b); const __r = __ka == null && __kb == null ? 0 : " +
+                    "__ka == null ? -1 : __kb == null ? 1 : __t(__ka, __kb); if (__r !== 0) return __r; } " +
+                    "return 0; })(${selectors.getOrElse(0) { "null" }}, ${selectors.getOrElse(1) { "null" }}, " +
+                    "[${selectors.drop(2).joinToString(", ")}])"
+            else -> "$calleeName(${selectors.joinToString(", ")})"
+        }
+    }
+
+    /**
+     * Kotlin's SIZED collection factory — `List(n) { init }`, `Array(n) { … }`, `IntArray(n)` — or null
+     * when [calleeName] is not one.
+     *
+     * `init` receives the KOTLIN 0-based index, matching every *Indexed lowering. `n` and `init` each
+     * appear exactly once. The no-initializer forms fill with the element type's ZERO, because
+     * `new Array(n)` alone is a sparse array whose reads are `undefined` — not Kotlin's 0/false.
+     */
+    private fun sizedFactoryCall(
+        e: KtCallExpression,
+        calleeName: String,
+        context: TranspilerContext,
+    ): String? {
+        if (!KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(calleeName)) return null
+        // No stdlib-eligibility gate, matching [tupleLiteral]'s precedent in this same path: these are
+        // Kotlin BUILT-IN names, and the classification a member call gets does not reach a
+        // constructor-shaped call.
+        val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[calleeName]
+        val sizeExpr =
+            e.valueArguments
+                .firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
+                ?.getArgumentExpression()
+                ?.takeIf { it !is KtLambdaExpression }
+                ?.let { asExpression(it, context) }
+                ?: "0"
+        val init =
+            e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments
+                    .lastOrNull()
+                    ?.getArgumentExpression()
+                    ?.takeIf { it is KtLambdaExpression } as? KtLambdaExpression
+        if (init != null) {
+            return "Array.from({ length: $sizeExpr }, (__u, __i) => (${transpileLambda(init, context)})(__i))"
+        }
+        val fill = zero ?: return null
+        return "new Array($sizeExpr).fill($fill)"
+    }
+
+    /**
+     * `Pair(a, b)` / `Triple(a, b, c)` → the `[a, b]` / `[a, b, c]` literal the infix `to` renders,
+     * or null when the arity does not match (leave it to the ordinary path).
+     *
+     * Slotted by NAME where the call site named it: `Pair(second = 2, first = 1)` is legal Kotlin and
+     * a purely positional read would swap the components.
+     */
+    private fun tupleLiteral(
+        e: KtCallExpression,
+        calleeName: String,
+        context: TranspilerContext,
+    ): String? {
+        val arity = KotlinMetadata.TUPLE_CLASS_CONSTRUCTORS[calleeName] ?: return null
+        if (e.valueArguments.size != arity) return null
+        val positional = e.valueArguments.filter { it.getArgumentName() == null }
+        var nextPositional = 0
+        val rendered =
+            KotlinMetadata.TUPLE_COMPONENT_NAMES.take(arity).map { slot ->
+                val named = e.valueArguments.firstOrNull { it.getArgumentName()?.asName?.identifier == slot }
+                val arg = named ?: positional.getOrNull(nextPositional++)
+                arg?.getArgumentExpression()?.let { asExpression(it, context) } ?: "undefined"
+            }
+        return "[${rendered.joinToString(", ")}]"
+    }
+
+    /**
+     * `with(receiver) { … }` → `((self) => { …body… })(receiver)`, or null when the shape is not the
+     * receiver form.
+     *
+     * The receiver is read from the resolved argument list rather than positionally, so
+     * `with(receiver = x) { … }` binds correctly. It appears exactly ONCE, in the call's argument
+     * position, so a call-valued receiver is evaluated once.
+     */
+    private fun withReceiverCall(
+        e: KtCallExpression,
+        context: TranspilerContext,
+    ): String? {
+        val lambda = e.lambdaArguments.firstOrNull()?.getLambdaExpression() ?: return null
+        val receiverArg =
+            e.valueArguments
+                .firstOrNull { it.getArgumentName()?.asName?.identifier == "receiver" }
+                ?: e.valueArguments.firstOrNull {
+                    it.getArgumentName() == null && it.getArgumentExpression() !is KtLambdaExpression
+                }
+        val receiverExpr = receiverArg?.getArgumentExpression() ?: return null
+        val innerWriter = writer.createInnerWriter().also { it.indent() }
+        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val stmts = lambda.bodyExpression?.statements ?: emptyList()
+        stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
+        stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
+        val closing = writer.indentOf(writer.currentIndent)
+        return "((self) => {\n$innerWriter$closing})(${asExpression(receiverExpr, context)})"
+    }
+
+    /**
+     * `require` / `check` / `requireNotNull` / `checkNotNull` → the throw Kotlin means, honouring
+     * Kotlin's exception TYPE and its lazy message.
+     *
+     * `requireNotNull`/`checkNotNull` both TEST and RETURN the value, so it must be bound exactly
+     * once — the arrow-IIFE shape `error`/`TODO` already use. Arguments are read from the RESOLVED
+     * argument list: `requireNotNull(value = x)` appears in the wild and `argAt(0)` would mis-slot it.
+     */
+    private fun preconditionCall(
+        e: KtCallExpression,
+        calleeName: String,
+        context: TranspilerContext,
+    ): String {
+        val lazyMessage =
+            e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                ?: e.valueArguments.lastOrNull()?.getArgumentExpression() as? KtLambdaExpression
+        val valueArg =
+            e.valueArguments
+                .firstOrNull { it.getArgumentName()?.asName?.identifier == "value" }
+                ?: e.valueArguments.firstOrNull {
+                    it.getArgumentName() == null && it.getArgumentExpression() !is KtLambdaExpression
+                }
+        val value = valueArg?.getArgumentExpression()?.let { asExpression(it, context) } ?: "undefined"
+        val message = lazyMessage?.let { "(${transpileLambda(it, context)})()" }
+        val notNull = calleeName == "requireNotNull" || calleeName == "checkNotNull"
+        val errorType =
+            if (calleeName.startsWith("require")) "IllegalArgumentException" else "IllegalStateException"
+        val fallback =
+            when {
+                calleeName == "require" -> "\"Failed requirement.\""
+                calleeName == "check" -> "\"Check failed.\""
+                calleeName == "requireNotNull" -> "\"Required value was null.\""
+                else -> "\"Required value was null.\""
+            }
+        val msgExpr = message ?: fallback
+        // The typed name rides in the message so a catch clause reading it can still type-match,
+        // matching how the `error` lowering surfaces its Error.
+        val throwIt = "{ throw new Error(\"$errorType: \" + ($msgExpr)); }"
+        return if (notNull) {
+            "((__v) => { if (__v == null) $throwIt return __v; })($value)"
+        } else {
+            "((__c) => { if (!__c) $throwIt })($value)"
+        }
+    }
+
+    private companion object {
+        /** Kotlin's precondition functions — all four THROW, and none exists as a JS global. */
+        val PRECONDITION_FUNCTIONS: Set<String> =
+            setOf("require", "requireNotNull", "check", "checkNotNull")
+    }
 }
 
 /** Kotlin primitive names → the JS `typeof` string that proves them at runtime (#132). */

@@ -252,19 +252,47 @@ open class JsFileTranspiler(
         }
         if (included.isNotEmpty()) writer.line()
 
-        // Detect .asSequence() usage and emit the sequence library import.
-        // Kotlin sequences have no dedicated import directive; a text scan is the
-        // only reliable detection strategy (same approach used by the Lua transpiler).
-        if (moduleSystem != JsModuleSystem.None && file.text.contains(".asSequence()")) {
+        // The sequence library import. Kotlin sequences have no import directive to key off, so the
+        // roots are found by a PSI walk over the call expressions — the same predicate LuaFileTranspiler
+        // uses.
+        //
+        // This was a TEXT scan for the literal `.asSequence()`, which missed `sequenceOf(…)`,
+        // `emptySequence()` and `generateSequence(…)` entirely: the body referenced `KtoxSequence.of(…)`
+        // with NO import line above it — `ReferenceError: KtoxSequence is not defined` at load. The
+        // asSequence spelling DID emit the import, which is what kept the gap invisible.
+        if (moduleSystem != JsModuleSystem.None && usesSequenceRuntime(file)) {
             when (moduleSystem) {
-                JsModuleSystem.ESModules -> writer.line("import { KtoxSequence } from \"./ktox_sequence.js\";")
-                JsModuleSystem.CommonJS -> writer.line("const { KtoxSequence } = require(\"./ktox_sequence.js\");")
+                JsModuleSystem.ESModules ->
+                    writer.line(
+                        "import { KtoxSequence, ktox_generateSequence } from \"./ktox_sequence.js\";",
+                    )
+                JsModuleSystem.CommonJS ->
+                    writer.line(
+                        "const { KtoxSequence, ktox_generateSequence } = require(\"./ktox_sequence.js\");",
+                    )
                 JsModuleSystem.AMD -> writer.line("// AMD: require ktox_sequence.js before use")
                 JsModuleSystem.None -> Unit
             }
             writer.line()
         }
     }
+
+    /**
+     * Whether [file] contains any call that produces a `Sequence` — the roots
+     * [com.isycat.ktox.core.KotlinMetadata.SEQUENCE_CONSTRUCTORS] names, plus `asSequence`.
+     *
+     * ONE predicate, so the import emission and the runtime-library list cannot disagree about which
+     * files need `ktox_sequence.js`.
+     */
+    private fun usesSequenceRuntime(file: org.jetbrains.kotlin.psi.KtFile): Boolean =
+        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+            .findChildrenOfType(file, org.jetbrains.kotlin.psi.KtCallExpression::class.java)
+            .any { call ->
+                val name =
+                    (call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
+                        ?.getReferencedName()
+                name == "asSequence" || name in com.isycat.ktox.core.KotlinMetadata.SEQUENCE_CONSTRUCTORS
+            }
 
     /**
      * Maps a Kotlin type string to a JS type comment string (used in JSDoc annotations).

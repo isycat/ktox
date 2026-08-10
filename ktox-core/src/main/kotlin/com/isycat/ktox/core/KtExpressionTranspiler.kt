@@ -932,7 +932,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         // `get` is the most collision-prone name of all (user classes, panel operators, …): route it
         // ONLY when the receiver POSITIVELY resolves to a map type. `put` is map-specific enough to
         // share the mutators' unresolved-defaults-to-helper rule below.
-        if (funcName == "get") return simple != null && simple in MAP_RECEIVER_TYPE_NAMES
+        if (funcName == "get") {
+            return simple != null &&
+                (simple in MAP_RECEIVER_TYPE_NAMES || simple in LIST_RECEIVER_TYPE_NAMES)
+        }
         if (simple == null) return true
         if (funcName == "put") {
             return simple in MAP_RECEIVER_TYPE_NAMES
@@ -1843,6 +1846,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         /** Type/factory names that positively identify a MAP receiver for `get`/`put` routing. */
         private val MAP_RECEIVER_TYPE_NAMES: Set<String> =
             KotlinMetadata.MAP_TYPE_NAMES + KotlinMetadata.MAP_CONSTRUCTORS
+
+        /**
+         * Type/factory names that positively identify a LIST/ARRAY receiver for `get` routing.
+         *
+         * `get` used to route ONLY for a map, so `xs.get(1)` on a list reached no lowering and no
+         * reject-guard: it emitted verbatim (`xs.get is not a function` / a nil lua method that also
+         * lost the 0→1 index conversion the `xs[1]` form gets right). The indexing spelling was
+         * correct all along, which is what kept the member spelling hidden.
+         */
+        private val LIST_RECEIVER_TYPE_NAMES: Set<String> =
+            setOf(
+                "List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection",
+                "IntArray", "LongArray", "ShortArray", "ByteArray",
+                "FloatArray", "DoubleArray", "BooleanArray", "CharArray",
+            ) + KotlinMetadata.LIST_CONSTRUCTORS
     }
 
     /**

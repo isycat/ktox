@@ -14,6 +14,7 @@ import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.*
 
@@ -41,8 +42,13 @@ fun isInSequenceChain(expr: KtExpression): Boolean {
         if (selector is KtCallExpression) {
             val name = (selector.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
             if (name == "asSequence") return true
-            // Continue walking only if the selector is a known sequence/iterable op.
-            if (name == null || name !in KotlinMetadata.ITERABLE_FUNCTIONS) return false
+            // Continue walking only through the LAZY ops — the ones that answer another Sequence.
+            // Walking through ANY iterable name meant a TERMINAL's result was still classified as a
+            // sequence, so `sequenceOf(1,2,3).toList().map { … }` emitted
+            // `ktox_asSequence({1,2,3}):toList():map(fn)` — a colon call on the PLAIN TABLE toList
+            // produced, `attempt to call a nil value (method 'map')` at first run. Same for
+            // `.toSet().contains(…)` and `groupBy { }.mapValues { }`.
+            if (name == null || name !in KotlinMetadata.SEQUENCE_LAZY_FUNCTIONS) return false
         } else {
             return false
         }
@@ -96,10 +102,18 @@ fun entriesReceiverBase(receiverExpr: KtExpression?): KtExpression? =
  * keep the historic map default: chain intermediates (a map-routed `filter` result) resolve
  * to nothing statically but ARE map-represented at runtime.
  */
-fun destructuredLambdaRoutesToMap(receiverExpr: KtExpression?): Boolean =
-    entriesReceiverBase(receiverExpr) != null ||
-        receiverExpr?.resolvesToMapType() == true ||
-        receiverExpr?.resolvesToListType() != true
+fun destructuredLambdaRoutesToMap(receiverExpr: KtExpression?): Boolean {
+    if (receiverExpr == null) return true
+    if (entriesReceiverBase(receiverExpr) != null) return true
+    if (receiverExpr.resolvesToMapType()) return true
+    // A SEQUENCE is never map-routed. "Not positively a list" caught it, so MAP_ENTRY_ROUTING
+    // renamed the member and the rename was then used as the COLON METHOD on the sequence:
+    // `sequenceOf(7,8).withIndex().map { (i, v) -> … }` emitted `:mapTransform(function(i, v) … end)`
+    // and KtoxSequence has no mapTransform — `attempt to call a nil value`. The sequence takes the
+    // one-element-callback path instead, where the destructured parameter unpacks positionally.
+    if (isInSequenceChain(receiverExpr) || receiverExpr.resolvesToSequenceType()) return false
+    return !receiverExpr.resolvesToListType()
+}
 
 /**
  * Whether [receiverExpr] is a chain intermediate that stays MAP-represented at runtime: a
@@ -134,6 +148,55 @@ fun yieldsEntryRecords(receiverExpr: KtExpression?): Boolean =
     entriesReceiverBase(receiverExpr) != null || emitsMapShapedIntermediate(receiverExpr)
 
 /**
+ * The `ktox_` helpers that take the MAP ITSELF, so a map-typed receiver must NOT be materialized
+ * into an entry array before they see it. Everything else walks `for i = 1, #t`, which is ZERO
+ * iterations for a string-keyed table.
+ *
+ * `contains` belongs here because ktox_contains has a map-KEY branch, and `count` because
+ * ktox_count carries a `pairs` fallback — but only in its NO-PREDICATE form, which is why
+ * [mapReceiverIteratesEntries] asks about the callback separately.
+ */
+private val MAP_NATIVE_HELPERS: Set<String> =
+    KotlinMetadata.MAP_FUNCTIONS +
+        LuaExpressionTranspiler.MAP_ENTRY_ROUTING.values +
+        setOf(
+            "removeKey", "clear", "keys", "values", "entries", "contains",
+            "mapSize", "mapPlus", "mapPlusPairs", "mapMinus", "pairsToMap",
+            "toMutableMap", "orEmpty", "isNullOrEmpty",
+            // Map algebra answers a MAP keyed the same way, so ktox_plus/ktox_minus take the map
+            // itself — their map branches already exist. Materializing entries here would answer a
+            // LIST of records where the caller indexes by key.
+            "plus", "minus", "plusElement", "minusElement",
+        )
+
+/**
+ * Whether an op on a MAP-typed receiver has to iterate that map's ENTRIES — i.e. the receiver must
+ * be materialized as `ktox_entries(recv)` before the list-shaped helper sees it.
+ *
+ * Kotlin's iterable ops on a Map iterate `Map.Entry`. Lua's map is a table whose entries live in the
+ * HASH part, so handing it straight to a helper that walks `for i = 1, #t` runs the loop zero times:
+ * `m.forEach { … }` visited nothing, `m.filter { … }` answered an empty list where Kotlin answers a
+ * 2-entry MAP, `m.toList()` answered 0 pairs, `m.maxByOrNull { … }` answered nil. No error in any of
+ * them — the program just answers empty, which is the defect class that survives review.
+ *
+ * MAP_ENTRY_ROUTING already covered eight names, but only for a DESTRUCTURED lambda; the entry-lambda
+ * and no-lambda spellings of the very same call fell through to the list helpers.
+ */
+fun mapReceiverIteratesEntries(
+    receiverExpr: KtExpression?,
+    effectiveName: String,
+    hasCallback: Boolean,
+): Boolean {
+    if (receiverExpr?.resolvesToMapType() != true) return false
+    if (effectiveName in MAP_NATIVE_HELPERS) return false
+    // `count()` no-arg is already correct on a map (the pairs fallback); `count { … }` is not.
+    if (effectiveName == "count" && !hasCallback) return false
+    // `isEmpty`/`isNotEmpty` test `next(m)`, which is the entry question already.
+    if (effectiveName == "isEmpty" || effectiveName == "isNotEmpty") return false
+    return true
+}
+
+/**
  * Routes `add` on a Set-typed receiver to the dedupe helper (`ktox_addUnique`) — Kotlin `Set.add`
  * must not append duplicates, but the plain array-backed `ktox_add` would — and `remove` on a
  * Map-typed receiver to the KEYED helper (`ktox_removeKey`): the array-backed `ktox_remove`
@@ -148,6 +211,21 @@ fun setAwareHelperName(
     when {
         funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
         funcName == "remove" && receiver?.resolvesToMapType() == true -> "removeKey"
+        // `List<Pair<K, V>>.toMap()` is a DIFFERENT operation from `Map.toMap()`. ktox_toMap is a
+        // shallow `pairs()` copy, which on a list of pairs copies the NUMERIC indices and answers
+        // {[1]={"a",1}, …} — every lookup by key nil. Selecting by the receiver's type is the only
+        // way: an empty list and an empty map are the same table at runtime, which is exactly why
+        // ktox_mapPlus had to be split out of ktox_plus.
+        funcName == "toMap" && receiver?.resolvesToListType() == true -> "pairsToMap"
+        // A shallow copy IS Kotlin's toMutableMap contract, and the copy must be independent.
+        funcName == "toMutableMap" -> "toMap"
+        // `get` / `getOrElse` are declared on Map AND on List, so the NAME cannot decide the
+        // lowering — the receiver does. Both were registered for maps only, and the getOrElse
+        // consequence was the nastier of the two: ktox_getOrElse read the lua table at the RAW
+        // 0-based key, so `listOf(3, 1, 2).getOrElse(0) { -1 }` answered the DEFAULT for a valid
+        // index. Off by one for the whole list, and `getOrElse(9)` coincidentally agrees.
+        funcName == "get" && receiver?.resolvesToMapType() != true -> "get_index"
+        funcName == "getOrElse" && receiver?.resolvesToListType() == true -> "getOrElseIndex"
         else -> funcName
     }
 

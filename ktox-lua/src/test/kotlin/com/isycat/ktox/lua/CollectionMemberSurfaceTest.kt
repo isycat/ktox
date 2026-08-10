@@ -70,6 +70,26 @@ class CollectionMemberSurfaceTest {
             "put" to "m.put(\"a\", 1)",
             "putAll" to "m.putAll(mapOf())",
             "getOrPut" to "val r = m.getOrPut(\"a\") { 1 }",
+            // The in-place list mutators used to be BUILD REJECTIONS here while their copying twins
+            // were all lowered. They route to ktox_ helpers now, which write back through the copying
+            // sort — so #145's stability is inherited rather than re-derived.
+            "sortWith" to "q.sortWith(compareBy { t -> t.n })",
+            "sortDescending" to "q.sortDescending()",
+            "replaceAll" to "q.replaceAll { t -> t }",
+            "set" to "q.set(0, Toast(\"a\", 1))",
+            "addFirst" to "q.addFirst(Toast(\"a\", 1))",
+            "addLast" to "q.addLast(Toast(\"a\", 1))",
+            "slice" to "val r = q.slice(0..1)",
+            "takeLast" to "val r = q.takeLast(1)",
+            "dropLast" to "val r = q.dropLast(1)",
+            "get" to "val r = q.get(0)",
+            "getOrElse" to "val r = q.getOrElse(0) { Toast(\"a\", 1) }",
+            "toTypedArray" to "val r = q.toTypedArray()",
+            "containsAll" to "val r = q.containsAll(listOf())",
+            // A member with genuinely no lua lowering, so the REJECTION half of this test stays
+            // proven: `withDefault` needs a defaulting wrapper type lua has no shape for, and a
+            // verbatim `m:withDefault(fn)` is a nil method the first time it runs.
+            "withDefault" to "val r = m.withDefault { 0 }",
         )
 
     @Test
@@ -155,9 +175,37 @@ class CollectionMemberSurfaceTest {
 
     /** A map (k, v) helper still gets its two parameters — the fix must not invert. */
     @Test
-    fun `a map helper keeps its key and value parameters`() {
-        val lua = transpile("val r = m.mapValues { (_, v) -> v * 2 }")
-        assertTrue("ktox_mapValues" in lua, "mapValues routes to the map helper:\n$lua")
+    fun `a map k-v helper keeps its key and value parameters`() {
+        val lua = transpile("val r = m.entries.filter { (_, v) -> v > 0 }")
+        assertTrue("ktox_mapFilter" in lua, "a destructured entries filter routes to the map helper:\n$lua")
         assertTrue(Regex("""function\(_, v\)""").containsMatchIn(lua), "and keeps (k, v):\n$lua")
+    }
+
+    /**
+     * `mapValues`/`mapKeys` are NOT in the (k, v) family — this test used to assert they were.
+     *
+     * Kotlin hands those lambdas a `Map.Entry`, so the ENTRY spelling `{ it.value * 2 }` — the
+     * canonical idiom — is what the emitter renders a ONE-parameter function for. Against the old
+     * `fn(k, v)` helper contract `it` bound to the KEY and `it.value` was nil: either nil
+     * arithmetic, or a map of all-nil values, which in Lua IS an empty map. Both spellings now
+     * resolve against the one entry record the helper passes.
+     */
+    @Test
+    fun `mapValues hands its lambda a single entry, both spellings`() {
+        val entryLambda = transpile("val r = m.mapValues { it.value * 2 }")
+        assertTrue(
+            Regex("""ktox_mapValues\(m, function\(it\)""").containsMatchIn(entryLambda),
+            "the entry lambda stays one-parameter:\n$entryLambda",
+        )
+        val destructured = transpile("val r = m.mapValues { (_, v) -> v * 2 }")
+        assertTrue("ktox_mapValues" in destructured, "mapValues routes to the map helper:\n$destructured")
+        assertTrue(
+            "function(__ktox_e)" in destructured,
+            "a destructured parameter unpacks the ONE entry record:\n$destructured",
+        )
+        assertTrue(
+            "__ktox_e.value" in destructured || "__ktox_e[2]" in destructured,
+            "and reads the value off it:\n$destructured",
+        )
     }
 }

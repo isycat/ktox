@@ -421,12 +421,31 @@ class TranspilerMapFunctionsTest {
     fun `destructuring lambda params are expanded to individual Lua params`() {
         val lua = transpileSource(
             """
+            fun test(m: Map<String, Int>) = m.filter { (k, v) -> v > 2 }
+            """.trimIndent()
+        )
+        // { (k, v) -> } against a (key, value) helper must expand to function(k, v), not function(_)
+        assertContains(lua, "function(k, v)")
+        assertFalse(lua.contains("function(_)"), "destructuring must not collapse to underscore")
+    }
+
+    /**
+     * `mapValues`/`mapKeys` take ONE `Map.Entry`, so a destructured parameter UNPACKS that entry —
+     * it does not become two positional parameters. This test used to assert the opposite, and the
+     * two-argument helper contract it pinned is what made the canonical entry spelling
+     * (`m.mapValues { it.value * 2 }`) bind `it` to the KEY: nil arithmetic, or a map of all-nil
+     * values, which in Lua IS an empty map.
+     */
+    @Test
+    fun `mapValues destructuring unpacks the single entry record`() {
+        val lua = transpileSource(
+            """
             fun test(m: Map<String, Int>) = m.mapValues { (k, v) -> v * 2 }
             """.trimIndent()
         )
-        // { (k, v) -> } must expand to function(k, v), not function(_)
-        assertContains(lua, "function(k, v)")
-        assertFalse(lua.contains("function(_)"), "destructuring must not collapse to underscore")
+        assertContains(lua, "ktox_mapValues")
+        assertContains(lua, "function(__ktox_e)")
+        assertFalse(lua.contains("function(k, v)"), "mapValues' callback takes ONE entry:\n$lua")
     }
 
     // -------------------------------------------------------------------------

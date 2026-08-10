@@ -12,6 +12,40 @@ _G.ktox_math_loaded = true
 ktox_math = {}
 
 -- -------------------------------------------------------------------------
+-- Version-portable primitives
+-- -------------------------------------------------------------------------
+-- The declared default target is LuaVersion.LUA_5_1 (LuaJIT + LuaBitOp). `math.log(x, base)` and
+-- `math.atan(y, x)` are 5.2+/5.3 APIs: on 5.1 the extra argument is silently IGNORED, so log10
+-- answered ln and atan2 was correct only in the FIRST QUADRANT — no error, just the wrong number.
+-- 5.1 has math.log10/math.atan2, which 5.3 removed, so each primitive is bound ONCE here from
+-- whichever spelling the host runtime actually provides.
+-- Each fallback is expressed in ONE-argument primitives only. Reaching for the two-argument
+-- `math.log`/`math.atan` as the fallback is what the bug was: LuaJ (and 5.1, and LuaJIT) accept the
+-- call and IGNORE the second argument, so the "fallback" silently answered ln and a first-quadrant
+-- atan. A division and an explicit quadrant test cannot be silently ignored by any version.
+local _log10 = math.log10 or function(x) return math.log(x) / math.log(10) end
+local _atan2 =
+    math.atan2 or function(y, x)
+        if x > 0 then return math.atan(y / x) end
+        if x < 0 then
+            if y >= 0 then return math.atan(y / x) + math.pi end
+            return math.atan(y / x) - math.pi
+        end
+        if y > 0 then return math.pi / 2 end
+        if y < 0 then return -math.pi / 2 end
+        return 0
+    end
+
+-- Kotlin's Int bit ops answer a SIGNED Int. The 32-bit normalisation the value-returning bit ops do
+-- (`n % 0x100000000`) produces the UNSIGNED value, so every negative input came back as a large
+-- positive number — and the sibling INFIX path (`a and b` → bit.band) already answered signed, so the
+-- two paths disagreed with each other. The arithmetic is exact in a double for every 32-bit value.
+local function _signed32(n)
+    if n >= 2147483648 then return n - 4294967296 end
+    return n
+end
+
+-- -------------------------------------------------------------------------
 -- Basic arithmetic / rounding
 -- -------------------------------------------------------------------------
 
@@ -33,14 +67,48 @@ function ktox_math.floor(x)
     return math.floor(x)
 end
 
--- round: rounds to nearest integer (0.5 rounds away from zero, matching Kotlin).
+-- round: Kotlin's `kotlin.math.round` is Math.rint — TIES TO EVEN. round(2.5) is 2.0, round(1.5) is
+-- 2.0, round(-2.5) is -2.0. The old body was `math.floor(x + 0.5)` under a comment claiming "0.5
+-- rounds away from zero, matching Kotlin", which is wrong on both counts.
+--
+-- Kotlin's `roundToInt` is a DIFFERENT contract (ties toward +infinity), and `roundToInt` used to be
+-- an ALIAS of this function — so one of the two was always wrong. They are separate now.
+--
+-- Residual, deliberately not chased: Kotlin's round(-0.5) is -0.0 and this answers 0.0.
 function ktox_math.round(x)
     if type(x) ~= "number" then error("kotlin.math.round: expected number, got " .. type(x)) end
+    if x ~= x or x == math.huge or x == -math.huge then return x end
+    local f = math.floor(x)
+    local d = x - f
+    if d < 0.5 then return f end
+    if d > 0.5 then return f + 1 end
+    -- Exactly a tie: keep the EVEN neighbour.
+    if f % 2 == 0 then return f end
+    return f + 1
+end
+
+-- roundToInt / roundToLong: ties toward +INFINITY (2.5 → 3, -2.5 → -2), which `math.floor(x + 0.5)`
+-- gives exactly. Kotlin additionally THROWS on NaN and SATURATES on the infinities, where the old
+-- body passed NaN straight through to poison whatever consumed it.
+function ktox_math.roundToInt(x)
+    if type(x) ~= "number" then error("kotlin.math.roundToInt: expected number, got " .. type(x)) end
+    if x ~= x then
+        ktox_throw("IllegalArgumentException", "Cannot round NaN value.")
+    end
+    if x >= 2147483647 then return 2147483647 end
+    if x <= -2147483648 then return -2147483648 end
     return math.floor(x + 0.5)
 end
 
--- roundToInt: rounds to nearest integer and returns as integer.
-ktox_math.roundToInt = ktox_math.round
+-- roundToLong: the same, without the 32-bit clamp.
+function ktox_math.roundToLong(x)
+    if type(x) ~= "number" then error("kotlin.math.roundToLong: expected number, got " .. type(x)) end
+    if x ~= x then
+        ktox_throw("IllegalArgumentException", "Cannot round NaN value.")
+    end
+    if x == math.huge or x == -math.huge then return x end
+    return math.floor(x + 0.5)
+end
 
 -- truncate: truncates towards zero.
 function ktox_math.truncate(x)
@@ -51,9 +119,22 @@ end
 -- sign: returns -1, 0, or 1.
 function ktox_math.sign(x)
     if type(x) ~= "number" then error("kotlin.math.sign: expected number, got " .. type(x)) end
-    if x > 0 then return 1.0
-    elseif x < 0 then return -1.0
-    else return 0.0 end
+    -- Kotlin's sign(NaN) is NaN and sign(-0.0) is -0.0. The old `else return 0.0` collapsed both to
+    -- 0, so a NaN guard downstream never fired and the sign of a negative zero was lost. Returning
+    -- `x` itself in the zero case is what carries -0.0 through.
+    if x ~= x then return x end
+    if x > 0 then return 1.0 end
+    if x < 0 then return -1.0 end
+    return x
+end
+
+-- signInt: `Int.sign` answers an Int in Kotlin, and ktox_math.sign answers 1.0/-1.0 — which prints
+-- as "1.0" on a Lua 5.3 host where the Kotlin original prints "1".
+function ktox_math.signInt(x)
+    if type(x) ~= "number" then error("Int.sign: expected number, got " .. type(x)) end
+    if x > 0 then return 1 end
+    if x < 0 then return -1 end
+    return 0
 end
 
 -- -------------------------------------------------------------------------
@@ -152,7 +233,7 @@ end
 -- log10: base-10 logarithm.
 function ktox_math.log10(x)
     if type(x) ~= "number" then error("kotlin.math.log10: expected number, got " .. type(x)) end
-    return math.log(x, 10)
+    return _log10(x)
 end
 
 -- ln1p: ln(1 + x), accurate for small x.
@@ -195,14 +276,14 @@ function ktox_math.atan(y, x)
     if type(y) ~= "number" then error("kotlin.math.atan: expected number for y, got " .. type(y)) end
     if x == nil then return math.atan(y) end
     if type(x) ~= "number" then error("kotlin.math.atan: expected number for x, got " .. type(x)) end
-    return math.atan(y, x)
+    return _atan2(y, x)
 end
 
 -- atan2: arc tangent of y/x using signs to determine quadrant.
 function ktox_math.atan2(y, x)
     if type(y) ~= "number" then error("kotlin.math.atan2: expected number for y, got " .. type(y)) end
     if type(x) ~= "number" then error("kotlin.math.atan2: expected number for x, got " .. type(x)) end
-    return math.atan(y, x)
+    return _atan2(y, x)
 end
 
 -- -------------------------------------------------------------------------
@@ -321,11 +402,8 @@ function ktox_math.IEEErem(x, y)
     return x - y * rounded
 end
 
--- roundToLong: rounds to the nearest long (same as roundToInt for Lua doubles).
-function ktox_math.roundToLong(x)
-    if type(x) ~= "number" then error("kotlin.math.roundToLong: expected number, got " .. type(x)) end
-    return math.floor(x + 0.5)
-end
+-- roundToLong is defined next to `round`/`roundToInt`, where the three contracts can be read
+-- against each other. It used to be redefined HERE, silently overriding the earlier body.
 
 -- -------------------------------------------------------------------------
 -- Integer bit operations (exposed on ktox_math for kotlin.math extension access)
@@ -387,7 +465,7 @@ function ktox_math.takeHighestOneBit(n)
     if n == 0 then return 0 end
     local bit = 1
     while bit * 2 <= n do bit = bit * 2 end
-    return bit
+    return _signed32(bit)
 end
 
 -- takeLowestOneBit: value with only the lowest set bit of n.
@@ -400,7 +478,7 @@ function ktox_math.takeLowestOneBit(n)
         n = math.floor(n / 2)
         bit = bit * 2
     end
-    return bit
+    return _signed32(bit)
 end
 
 -- rotateLeft: rotate n left by bitCount positions in 32-bit space.
@@ -409,12 +487,12 @@ function ktox_math.rotateLeft(n, bitCount)
     if type(bitCount) ~= "number" then error("Int.rotateLeft: expected number for bitCount, got " .. type(bitCount)) end
     n = n % 0x100000000
     bitCount = bitCount % 32
-    if bitCount == 0 then return n end
+    if bitCount == 0 then return _signed32(n) end
     -- Keep the low (32 - bitCount) bits and shift them up; the top bitCount bits wrap to the bottom.
     -- Both parts are < 2^32 and non-overlapping, so `+` is the bitwise OR.
     local high = (n % (2 ^ (32 - bitCount))) * (2 ^ bitCount)
     local low = math.floor(n / (2 ^ (32 - bitCount)))
-    return high + low
+    return _signed32(high + low)
 end
 
 -- rotateRight: rotate n right by bitCount positions in 32-bit space.
@@ -423,9 +501,9 @@ function ktox_math.rotateRight(n, bitCount)
     if type(bitCount) ~= "number" then error("Int.rotateRight: expected number for bitCount, got " .. type(bitCount)) end
     n = n % 0x100000000
     bitCount = bitCount % 32
-    if bitCount == 0 then return n end
+    if bitCount == 0 then return _signed32(n) end
     -- The low bitCount bits wrap to the top; the rest shift down. Non-overlapping, so `+` is OR.
     local high = (n % (2 ^ bitCount)) * (2 ^ (32 - bitCount))
     local low = math.floor(n / (2 ^ bitCount))
-    return high + low
+    return _signed32(high + low)
 end

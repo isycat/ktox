@@ -16,3 +16,26 @@ internal fun jsParamName(
         index == 0 -> "_"
         else -> "__$index"
     }
+
+/**
+ * The JS parameter text for a Kotlin lambda parameter at [index] — an ARRAY-DESTRUCTURING PATTERN
+ * when the Kotlin parameter destructures, and [jsParamName] otherwise.
+ *
+ * Neither `lambdaStr` nor `transpileLambda` looked at `destructuringDeclaration`, and a
+ * destructuring parameter's `name` is null, so `{ (_, v) -> n += v }` emitted `((_) => { n += v; })`
+ * — the component names became FREE identifiers and it was `ReferenceError: v is not defined` at
+ * first use. `(k, v)` IS the canonical Kotlin map idiom, and the same hole hit `map`, `filter`,
+ * `sortedBy`, `associate` and every other lambda over a Pair. The statement forms were already
+ * correct (`const [a, b] = p`, `for (const [k, v] of …)`), so the two paths disagreed.
+ *
+ * The pattern is correct for any element that is a 2-element array, which is how a Pair renders and
+ * how the `entries` lowering builds its records. Placeholders keep [jsParamName]'s uniquifying, so
+ * `{ (_, _) -> }` cannot produce duplicate bindings (a SyntaxError in strict contexts).
+ */
+internal fun jsLambdaParam(
+    param: org.jetbrains.kotlin.psi.KtParameter,
+    index: Int,
+): String {
+    val entries = param.destructuringDeclaration?.entries ?: return jsParamName(param.name, index)
+    return entries.mapIndexed { i, entry -> jsParamName(entry.name, i) }.joinToString(", ", "[", "]")
+}

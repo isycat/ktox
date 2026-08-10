@@ -158,9 +158,17 @@ class CollectionOpsCoherenceTest {
             checkNotNull(javaClass.classLoader.getResourceAsStream("ktox-lib.lua")) { "ktox-lib.lua resource" }
                 .bufferedReader()
                 .readText()
+        // One record builder now serves EVERY entry-taking map op (entries, mapValues, mapKeys,
+        // mapFilterEntry), and it carries both faces — the named fields the emission reads AND
+        // [1]/[2], so a `(k, v)` destructured lambda resolves against the same object.
         assertTrue(
-            lib.contains("{key = k, value = v}"),
-            "ktox_entries must return key/value records matching the emission",
+            lib.contains("return {key = k, value = v, k, v}"),
+            "ktox_entryRecord must carry key/value AND positional faces:\n" +
+                lib.lines().filter { "entryRecord" in it }.joinToString("\n"),
+        )
+        assertTrue(
+            lib.contains("r[n] = ktox_entryRecord(k, v)"),
+            "ktox_entries must build its elements with that record builder",
         )
     }
 

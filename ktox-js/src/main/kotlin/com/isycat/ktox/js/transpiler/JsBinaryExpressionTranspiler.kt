@@ -6,8 +6,12 @@ import com.isycat.ktox.core.asMemberPropertyAssignment
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.isMapViewRead
+import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToMutableMapType
+import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -95,9 +99,36 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // `in` / `!in`: membership. A Set uses `.has()` (JS Sets have no `.includes` — it would return
         // undefined, making `!in` always true); a List/Array uses `.includes()`. `e.right` is the collection.
         if (op == "in" || op == "!in") {
-            val method = if (e.right?.resolvesToSetType() == true) "has" else "includes"
+            // A MAP case first: Kotlin's `Map.contains` IS `containsKey` (the operator function is
+            // defined on the key), so `"b" in m` must be `.has` — exactly what the explicit
+            // `m.containsKey("b")` already emitted. Without it the two spellings of ONE Kotlin call
+            // disagreed and `in` lost: `TypeError: m.includes is not a function`.
+            //
+            // A `.keys`/`.values`/`.entries` view types as a Set/Collection but RENDERS an Array, so
+            // `has` there is a TypeError too — hence the isMapViewRead filter on the Set case.
+            val method =
+                when {
+                    e.right?.resolvesToMapType() == true && !e.right.isMapViewRead() -> "has"
+                    e.right?.resolvesToSetType() == true && !e.right.isMapViewRead() -> "has"
+                    else -> "includes"
+                }
             val test = "$right.$method($left)"
             return if (op == "!in") "!$test" else test
+        }
+
+        // `union`/`intersect`/`subtract` as INFIX. Absent from every registry these were never
+        // stamped, so the keyword survived as RAW TEXT — `return x union y;`, a JS SyntaxError that
+        // fails the whole emitted file to parse, taking every other function in it down. All three
+        // answer a SET in Kotlin, so a concat is not an acceptable stand-in. The argument is wrapped
+        // in `new Set(...)` so a List operand works and membership is O(1).
+        when (op) {
+            "union" -> return "new Set([...$left, ...$right])"
+            "intersect" ->
+                return "((__a, __b) => new Set([...__a].filter((__v) => __b.has(__v))))" +
+                    "($left, new Set($right))"
+            "subtract" ->
+                return "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
+                    "($left, new Set($right))"
         }
 
         // Member property assignment: bare `name = rhs` inside a class body
@@ -157,7 +188,8 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
         val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
         val rightIsList = e.right.isListConstructor || e.right?.resolvesToListType() == true
-        if (!leftIsMap && !leftIsList && !rightIsList) return null
+        val leftIsSet = e.left?.resolvesToSetType() == true
+        if (!leftIsMap && !leftIsList && !rightIsList && !leftIsSet) return null
 
         // A `k to v` right operand is a single Pair — already rendered as one `[k, v]` entry, so
         // it drops in as-is. Any other Map-side operand is itself a sequence of entries and must
@@ -166,6 +198,63 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val rightIsPair =
             deparenthesizedRight is KtBinaryExpression && deparenthesizedRight.operationReference.text == "to"
         val mapRight = if (rightIsPair) right else "...$right"
+
+        // On a MUTABLE receiver Kotlin resolves `+=`/`-=` to plusAssign/minusAssign — put/add and
+        // remove/delete, IN PLACE. This rebound the variable instead, so the write vanished for any
+        // container not reached through a local; and for a `val` local it was a hard `TypeError:
+        // Assignment to constant variable` on the most ordinary shape there is (`val m =
+        // mutableMapOf(); m += ("z" to 9)`), which in panorama abandons the rest of the script.
+        //
+        // A read-only `var m: Map<K, V>` keeps the rebinding form below, because there Kotlin really
+        // does resolve `m = m + pair`. That distinction is invisible in the operator token, so core
+        // decides it (resolvesToMutableMapType / resolvesToMutableSetType). Each operand appears
+        // exactly once as an IIFE parameter, which is what keeps a call-valued receiver single-eval.
+        if (e.operationToken == KtTokens.PLUSEQ || e.operationToken == KtTokens.MINUSEQ) {
+            val adding = e.operationToken == KtTokens.PLUSEQ
+            if (e.left?.resolvesToMutableMapType() == true) {
+                return when {
+                    adding && rightIsPair -> "((__m, __p) => { __m.set(__p[0], __p[1]); })($left, $right)"
+                    adding -> "((__m, __o) => { for (const [__k, __v] of __o) __m.set(__k, __v); })($left, $right)"
+                    rightIsList -> "((__m, __ks) => { for (const __k of __ks) __m.delete(__k); })($left, $right)"
+                    else -> "((__m, __k) => { __m.delete(__k); })($left, $right)"
+                }
+            }
+            if (e.left?.resolvesToMutableSetType() == true) {
+                val operandIsCollection = e.right?.resolvesToCollectionType() == true
+                return when {
+                    adding && operandIsCollection ->
+                        "((__s, __xs) => { for (const __v of __xs) __s.add(__v); })($left, $right)"
+                    adding -> "((__s, __v) => { __s.add(__v); })($left, $right)"
+                    operandIsCollection ->
+                        "((__s, __xs) => { for (const __v of __xs) __s.delete(__v); })($left, $right)"
+                    else -> "((__s, __v) => { __s.delete(__v); })($left, $right)"
+                }
+            }
+        }
+
+        // Kotlin's `Set.plus`/`minus` answer a SET. A raw `+` on two Sets was string concatenation —
+        // `"[object Set][object Set]"`, `.size` undefined, and no error anywhere — and `-` was NaN.
+        // `+` must dedupe and `-` must drop EVERY equal element (the list `minus` drops only the
+        // first, which is right for a List and merely coincidental for a set-shaped array).
+        if (leftIsSet && !leftIsMap) {
+            val operandIsCollection = e.right?.resolvesToCollectionType() == true
+            when (e.operationToken) {
+                KtTokens.PLUS ->
+                    return if (operandIsCollection) {
+                        "new Set([...$left, ...$right])"
+                    } else {
+                        "new Set([...$left, $right])"
+                    }
+                KtTokens.MINUS ->
+                    return if (operandIsCollection) {
+                        "((__s, __b) => { const __k = new Set(__b); " +
+                            "return new Set([...__s].filter((__v) => !__k.has(__v))); })($left, $right)"
+                    } else {
+                        "((__s, __v) => { const __r = new Set(__s); __r.delete(__v); return __r; })($left, $right)"
+                    }
+                else -> {}
+            }
+        }
 
         return when (e.operationToken) {
             KtTokens.PLUS ->

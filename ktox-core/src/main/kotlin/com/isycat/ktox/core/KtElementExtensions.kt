@@ -1854,6 +1854,27 @@ fun KtExpression.resolvesToSetType(): Boolean {
     return base in SET_TYPE_BASES || base in SET_FACTORY_NAMES
 }
 
+/** Set type bases and factories that produce a MUTABLE set. */
+private val MUTABLE_SET_TYPE_BASES =
+    setOf("MutableSet", "HashSet", "LinkedHashSet", "TreeSet")
+
+private val MUTABLE_SET_FACTORY_NAMES =
+    setOf("mutableSetOf", "hashSetOf", "linkedSetOf", "linkedHashSetOf", "sortedSetOf")
+
+/**
+ * Whether [this] expression is statically known to be a **MUTABLE** Set — the [resolvesToMapType]
+ * twin of the "which operator did Kotlin bind" question for `s += x` / `s -= x`.
+ *
+ * `MutableCollection.plusAssign` is an in-place `add`; a read-only `var s: Set<T>` really does
+ * rebind through `plus`. Conservative: false when the type is unknown.
+ */
+fun KtExpression.resolvesToMutableSetType(): Boolean {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    if (e is KtCallExpression && e.calleeExpression?.text in MUTABLE_SET_FACTORY_NAMES) return true
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in MUTABLE_SET_TYPE_BASES || base in MUTABLE_SET_FACTORY_NAMES
+}
+
 /**
  * The simple type-name base of [e]'s inferred type — locals/params/members via
  * [resolveLocalVariableType], property reads and call return types via [inferExpressionType]
@@ -1901,12 +1922,177 @@ fun KtExpression.resolvesToMapType(): Boolean {
     when (e) {
         is KtCallExpression ->
             if (e.calleeExpression?.text in MAP_FACTORY_NAMES) return true
-        is KtDotQualifiedExpression ->
-            if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in MAP_CONVERSION_NAMES) return true
+        is KtDotQualifiedExpression -> {
+            val selector = e.selectorExpression as? KtCallExpression
+            val name = selector?.sourceCalleeName()
+            if (name in MAP_CONVERSION_NAMES) return true
+            // Chain ops that PRESERVE mapness: on a Map receiver Kotlin's `filter`/`mapValues`/… all
+            // answer a MAP, and STDLIB_FIXED_RETURN_TYPES types `filter` as "List" — right for a list
+            // receiver, wrong here, and it drove the DOWNSTREAM lowering off the wrong shape:
+            // `m.filter { … }.size` emitted `#(…)`, which is 0 for a string-keyed table.
+            if (name in MAP_PRESERVING_OPS && e.receiverExpression.resolvesToMapType()) return true
+        }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false
     return base in MAP_TYPE_BASES || base in MAP_FACTORY_NAMES
+}
+
+/**
+ * Chain ops that PRESERVE mapness: `map.<op> { … }` is a Map whenever the receiver is.
+ *
+ * `plus`/`minus` are not here on purpose — the operator forms are handled by the binary path, and
+ * naming them would also claim a LIST receiver's `plus`.
+ */
+private val MAP_PRESERVING_OPS =
+    setOf("filter", "filterNot", "filterKeys", "filterValues", "mapValues", "mapKeys", "toMutableMap", "withDefault")
+
+/**
+ * Whether [this] expression is a `Map.keys` / `Map.values` / `Map.entries` VIEW read.
+ *
+ * One classification that both the shape and the membership questions read, because they were
+ * answered by three independent receiver sniffs that disagreed with each other. Kotlin types
+ * `m.keys` as a **Set** and `m.values` as a **Collection**, while both lower to a materialized
+ * ARRAY — so `m.keys.size` picked `.size` (undefined on an Array), `m.keys.isNotEmpty()` became
+ * `undefined > 0` (FALSE for a non-empty map, and the OPPOSITE answer from `isEmpty()`), and
+ * `m.keys.contains(k)` picked `.has` (`Array.from(...).has is not a function`) — while `m.values`,
+ * typed Collection rather than Set, happened to be right. None of the wrong answers threw.
+ *
+ * A backend must decide shape from what it RENDERS, not from the Kotlin type, and this is the fact
+ * it needs. Kotlin also documents these as WRITE-THROUGH views, which no target's materialized
+ * snapshot can honour — a backend that cannot write through must reject the mutation rather than
+ * silently mutate a copy.
+ */
+fun KtExpression?.isMapViewRead(): Boolean {
+    val dot = this as? KtDotQualifiedExpression ?: return false
+    val name = (dot.selectorExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+    if (name !in KotlinMetadata.KOTLIN_COLLECTION_PROPERTIES) return false
+    return dot.receiverExpression.resolvesToMapType()
+}
+
+/**
+ * Whether this call's VALUE is DISCARDED — it stands alone as a statement.
+ *
+ * The distinction a mutator lowering needs. Kotlin's `MutableSet.add`, `MutableMap.put` and
+ * `MutableMap.remove` all ANSWER something (a Boolean, the previous value), so a used result has to
+ * be produced faithfully — which costs a single-evaluation IIFE. In statement position that IIFE buys
+ * nothing, and the cheap native call (`s.add(x)`, `m.set(k, v)`, `m.delete(k)`) has identical effect
+ * and far better output. Emitting only the statement form was the bug (`return s.add(k)` emitted
+ * `return ;` and `if (s.add(k))` emitted `if ()`, a SyntaxError); emitting only the IIFE would be
+ * correct but noisy everywhere.
+ *
+ * Conservative in the direction that matters: it answers false unless the value provably goes nowhere.
+ * The LAST statement of a lambda body is an implicit RETURN, so it is not statement position — and a
+ * named function's block body has no implicit return, so its last statement is.
+ */
+fun KtExpression.isDiscardedStatement(): Boolean {
+    // Climb out of any qualified expression this call is the selector of: `m.put(k, v)`'s parent is
+    // the dot-qualified expression, and THAT is what sits in the block.
+    var outer: KtExpression = this
+    while (true) {
+        val parent = outer.parent
+        if (parent is KtQualifiedExpression && parent.selectorExpression === outer) {
+            outer = parent
+        } else {
+            break
+        }
+    }
+    val block = outer.parent as? KtBlockExpression ?: return false
+    // A lambda's last statement is its implicit return — the value IS used there.
+    if (block.parent is KtFunctionLiteral && block.statements.lastOrNull() === outer) return false
+    return true
+}
+
+/** The MUTATORS that Kotlin's write-through Map views accept and no target can honour. */
+private val MAP_VIEW_MUTATORS =
+    setOf("add", "addAll", "remove", "removeAt", "removeAll", "retainAll", "removeIf", "clear", "set")
+
+/**
+ * Rejects a mutation made THROUGH a `Map.keys`/`values`/`entries` view.
+ *
+ * Kotlin documents these as write-through VIEWS: `m.keys.remove(k)` deletes the entry from the map.
+ * Every target materializes the view as a fresh array/table snapshot, so the mutation landed on the
+ * COPY and was discarded — `m.keys.remove("a"); m["a"]` still answered 1 where Kotlin answers null.
+ * No error, no trace: a write that silently vanishes.
+ *
+ * Rejection is the right outcome rather than a best-effort lowering. The idiom is rare and always
+ * rewritable as `m.remove(k)`, and routing it would require every backend to grow its own
+ * view-detection; a build failure for a rare idiom beats a discarded write. Reads through the view
+ * are untouched — those are what the views are actually used for.
+ */
+fun rejectMapViewMutation(
+    call: KtCallExpression,
+    funcName: String,
+    receiverExpr: KtExpression?,
+) {
+    if (funcName !in MAP_VIEW_MUTATORS) return
+    if (!receiverExpr.isMapViewRead()) return
+    throw KtoxUnsupportedException(
+        "ktox: '$funcName' through a Map view is not supported — `${call.text.take(120)}` at " +
+            "${call.containingKtFile.name} line ${call.kotlinLine()}. Kotlin's keys/values/entries are " +
+            "WRITE-THROUGH views, but every ktox target materializes them as a snapshot, so the write " +
+            "would land on a copy and vanish with no error. Mutate the map directly instead " +
+            "(`map.remove(key)`, `map.clear()`).",
+    )
+}
+
+/** Type-name bases whose `componentN()` is a TUPLE index read rather than a declared property. */
+private val TUPLE_TYPE_BASES = setOf("Pair", "Triple", "Entry", "MutableEntry", "IndexedValue")
+
+/**
+ * The 1-based tuple index a `componentN()` call reads, or null when this is not one.
+ *
+ * A Kotlin DATA CLASS also has `componentN()`, and there it means the Nth DECLARED property — a
+ * different rendering from the same name — so the receiver's type has to settle which it is. Kotlin
+ * SYNTHESIZES a data class's componentN rather than declaring it in source, so resolution cannot be
+ * relied on to claim the name; this asks positively for a tuple/entry receiver instead.
+ *
+ * Emitters render the index into their own 0- or 1-based form. Without this the explicit call form —
+ * what an author writes mid-chain, where destructuring is unavailable — emitted verbatim onto an
+ * array/table: `[1,2].component1 is not a function`, `attempt to call nil`.
+ */
+fun tupleComponentIndex(
+    funcName: String,
+    call: KtCallExpression,
+    receiverExpr: KtExpression?,
+): Int? {
+    val index = KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS[funcName] ?: return null
+    if (!call.isStdlibEligibleCall() || call.valueArguments.isNotEmpty()) return null
+    val base =
+        KtoxAnalysis
+            .typeFqnOf(receiverExpr ?: return null)
+            ?.removeSuffix("?")
+            ?.substringBefore('<')
+            ?.substringAfterLast('.')
+            ?.trim() ?: return null
+    return index.takeIf { base in TUPLE_TYPE_BASES }
+}
+
+/** Map type bases and factories that produce a MUTABLE map. */
+private val MUTABLE_MAP_TYPE_BASES =
+    setOf("MutableMap", "HashMap", "LinkedHashMap", "TreeMap")
+
+private val MUTABLE_MAP_FACTORY_NAMES =
+    setOf("mutableMapOf", "hashMapOf", "linkedMapOf", "sortedMapOf")
+
+/**
+ * Whether [this] expression is statically known to be a **MUTABLE** Map — the decision that says
+ * WHICH operator Kotlin bound for `m += pair` / `m -= key`.
+ *
+ * On a `MutableMap` receiver Kotlin resolves those to `MutableMap.plusAssign`/`minusAssign`, which
+ * are `put`/`remove` — IN PLACE. On a read-only `var m: Map<K, V>` it resolves to `plus`/`minus`
+ * followed by an assignment, which really does rebind. Both emitters used the rebinding form
+ * unconditionally, so a map reached through a parameter or a field never saw the write at all — and
+ * in JS a `val` local made it a hard `TypeError: Assignment to constant variable`. Neither emitter
+ * can derive the distinction from the operator token, so it is decided here.
+ *
+ * Conservative: false when the type is unknown, which keeps the historic rebinding behaviour.
+ */
+fun KtExpression.resolvesToMutableMapType(): Boolean {
+    val e = unwrapThisQualifier(stripNotNullAssertions(this)) ?: return false
+    if (e is KtCallExpression && e.calleeExpression?.text in MUTABLE_MAP_FACTORY_NAMES) return true
+    val base = collectionTypeBase(e, this) ?: return false
+    return base in MUTABLE_MAP_TYPE_BASES || base in MUTABLE_MAP_FACTORY_NAMES
 }
 
 private val LIST_FACTORY_NAMES =
@@ -1929,6 +2115,19 @@ private val LIST_PRESERVING_OPS =
 /** Type-name bases (the part before any `<...>`) that denote a List/Array. */
 private val LIST_TYPE_BASES =
     setOf("List", "MutableList", "ArrayList", "Array", "Collection", "MutableCollection", "Iterable")
+
+/**
+ * Whether [this] expression's TYPE is `kotlin.sequences.Sequence` — a POSITIVE answer, unlike
+ * "did not resolve to a list", which a Sequence also satisfies and which is what routed a
+ * destructured sequence lambda into the map (k, v) helpers (`:mapTransform(…)` — a nil method).
+ *
+ * Deliberately type-only: the SYNTACTIC chain walk belongs to each emitter's chain classifier, which
+ * knows the shapes its own intermediates take.
+ */
+fun KtExpression.resolvesToSequenceType(): Boolean {
+    val fqn = KtoxAnalysis.typeFqnOf(this)?.substringBefore('<')?.removeSuffix("?") ?: return false
+    return fqn == "kotlin.sequences.Sequence"
+}
 
 /**
  * Whether [this] expression is statically known to be a Kotlin **List/Array**. Same three shapes as

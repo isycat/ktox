@@ -170,7 +170,10 @@ function KtoxSequence:filterIsInstance(cls)
             while true do
                 local v = gen()
                 if v == nil then return nil end
-                if type(v) == "table" and getmetatable(v) == cls then return v end
+                -- The SHARED `is T` test. Metatable IDENTITY can never match a String or an Int (they
+                -- are not tables at all) and misses every subclass, and with the type argument dropped
+                -- by the emitter `cls` was always nil — so this silently answered NOTHING.
+                if ktox_isinstance_of(v, cls) then return v end
             end
         end
     end)
@@ -546,8 +549,17 @@ function KtoxSequence:constrainOnce()
     return self
 end
 
--- chunked: groups elements into sub-lists of at most `size`.
-function KtoxSequence:chunked(size)
+-- chunked: groups elements into sub-lists of at most `size`, optionally mapping each chunk through
+-- `transform`.
+--
+-- `transform` was missing entirely and a third argument was IGNORED, so `chunked(2) { it.size }`
+-- answered [[3, 1], [2]] where Kotlin answers [2, 1] — runs clean, hands the caller lists where it
+-- expected numbers. The step/partialWindows slots exist so the emitter can fill every parameter
+-- positionally from the RESOLVED argument list and put the trailing lambda in `transform`.
+function KtoxSequence:chunked(size, step, partialWindows, transform)
+    if not (size > 0) then
+        ktox_throw("IllegalArgumentException", "size " .. tostring(size) .. " must be greater than zero.")
+    end
     local up = self._gen
     return _seq(function()
         local gen = up()
@@ -561,16 +573,25 @@ function KtoxSequence:chunked(size)
                 n = n + 1; chunk[n] = v
             end
             if n == 0 then return nil end
+            if transform ~= nil then return transform(chunk) end
             return chunk
         end
     end)
 end
 
 -- windowed: needs the whole buffer to compute windows correctly.
-function KtoxSequence:windowed(size, step, partialWindows)
+-- `transform` used to land in `step` (arithmetic on a function), and so did `partialWindows = true`
+-- when named.
+function KtoxSequence:windowed(size, step, partialWindows, transform)
     local up = self._gen
     step = step or 1
     if partialWindows == nil then partialWindows = false end
+    if not (size > 0) or not (step > 0) then
+        ktox_throw(
+            "IllegalArgumentException",
+            "size " .. tostring(size) .. " and step " .. tostring(step) .. " must be greater than zero."
+        )
+    end
     return _seq(function()
         local buf = _drain(up())
         local pos, n = 1, #buf
@@ -582,6 +603,7 @@ function KtoxSequence:windowed(size, step, partialWindows)
                 end
                 pos = pos + step
                 if count == size or (partialWindows and count > 0) then
+                    if transform ~= nil then return transform(window) end
                     return window
                 end
             end
@@ -613,7 +635,11 @@ function KtoxSequence:withIndex()
         return function()
             local v = gen()
             if v == nil then return nil end
-            local r = {index = i, value = v}; i = i + 1
+            -- BOTH faces: `[1]`/`[2]` for `(i, v)` destructuring AND index/value for property
+            -- reads. The two lua withIndex producers used to DISAGREE — ktox-lib's list version
+            -- emitted positional pairs and this one keyed records — so the same Kotlin code read
+            -- nils on one receiver or the other depending on which it ran over.
+            local r = {[1] = i, [2] = v, index = i, value = v}; i = i + 1
             return r
         end
     end)
@@ -1378,8 +1404,26 @@ function KtoxSequence:unzip()
     return {firsts, seconds}
 end
 
-function KtoxSequence:joinToString(separator, fn)
-    return ktox_joinToString(_drain(self._gen()), separator, fn)
+-- Kotlin's FULL signature, matching ktox_joinToString. It used to be (separator, fn), so the emitter's
+-- `prefix` landed in the transform slot (`joinToString(prefix = "[", postfix = "]")` → attempt to call
+-- a string) and limit/truncated had nowhere to go at all.
+function KtoxSequence:joinToString(separator, prefix, postfix, limit, truncated, transform)
+    return ktox_joinToString(_drain(self._gen()), separator, prefix, postfix, limit, truncated, transform)
+end
+
+-- Sequence<Pair<K, V>>.toMap(). `toMap` lives only in KotlinMetadata.MAP_FUNCTIONS, which neither
+-- emitter's reject-guard consulted, so it was neither lowered nor rejected — and NEITHER sequence
+-- runtime carried it (`attempt to call a nil value (method 'toMap')`). The FREE-call form was worse: it
+-- fell to ktox_toMap, which `pairs()`-copied the WRAPPER table and answered {_gen = <function>}.
+function KtoxSequence:toMap(destination)
+    local m = destination or {}
+    local gen = self._gen()
+    local v = gen()
+    while v ~= nil do
+        m[v[1]] = v[2]
+        v = gen()
+    end
+    return m
 end
 
 function KtoxSequence:joinTo(buffer, separator, fn)
@@ -1569,6 +1613,33 @@ end
 -- work correctly without any changes to the transpiler itself.
 -- -------------------------------------------------------------------------
 
+-- The `seqA + seqB` operator. Emitted by the binary-`+` lowering when the LEFT operand is a Sequence,
+-- because a raw lua `+` on two tables is "attempt to perform arithmetic __add on table and table".
+function ktox_plusSequence(a, b)
+    if getmetatable(a) == KtoxSequence then return a:plus(b) end
+    return ktox_plus(a, b)
+end
+
+-- Belt and braces: an `__add` metamethod, so an unrecognised receiver concatenates instead of raising.
+KtoxSequence.__add = function(a, b) return ktox_plusSequence(a, b) end
+
+-- ktox_iter, sequence-aware: a `for (x in <sequence>)` loop drives the GENERATOR. The ktox-lib fallback
+-- walks the array part, which is empty on a sequence wrapper — zero iterations, silently.
+local _orig_iter = _G.ktox_iter
+_G.ktox_iter = function(t)
+    if getmetatable(t) == KtoxSequence then
+        local gen = t._gen()
+        local i = 0
+        return function()
+            local v = gen()
+            if v == nil then return nil end
+            i = i + 1
+            return i, v
+        end
+    end
+    return _orig_iter(t)
+end
+
 local function _patch(name, method)
     local orig = _G[name]
     if not orig then return end
@@ -1696,6 +1767,9 @@ _patch("ktox_ifEmpty",              "ifEmpty")
 _patch("ktox_orEmpty",              "orEmpty")
 _patch("ktox_toList",               "toList")
 _patch("ktox_toMutableList",        "toMutableList")
+-- The FREE-call form of `toMap` fell straight to ktox_toMap, which `pairs()`-copied the WRAPPER table
+-- and answered {_gen = <function>} — a map with one junk entry, no error anywhere.
+_patch("ktox_toMap",                "toMap")
 _patch("ktox_toSet",                "toSet")
 _patch("ktox_toMutableSet",         "toMutableSet")
 _patch("ktox_toHashSet",            "toHashSet")

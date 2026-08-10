@@ -2,6 +2,8 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.rebindingScopeCall
+import com.isycat.ktox.core.rejectMapViewMutation
+import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.KotlinInfix
@@ -14,7 +16,6 @@ import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
-import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
@@ -33,6 +34,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveFqn
+import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolveNativeName
@@ -339,6 +341,155 @@ class LuaExpressionTranspiler(
 
         return (argsWithDefaultPlaceholders + trailingLambdas)
             .joinToString(", ") { transpileExpression(it, context) }
+    }
+
+    /**
+     * Renders a stdlib member's arguments into a FIXED positional list, filling each slot from the
+     * argument that actually occupies it — by NAME first, then by the position among the arguments
+     * the call site did not name — and `nil` for every omitted one.
+     *
+     * This exists because the stdlib extensions have no resolvable declaration for
+     * [KtArgumentReorderer] to align against ([KtSymbolResolver.resolveParameterInfo] answers empty),
+     * so `transpileArgs` emits the arguments in SOURCE order. For a multi-parameter member that is a
+     * named-argument bug waiting to happen, and three of them were already live:
+     * `joinToString(limit = 2)` handed 2 to the SEPARATOR slot (`"32122"`), `joinToString(", ", "[",
+     * "]")` handed the prefix to the TRANSFORM slot (attempt to call a string), and `windowed(size =
+     * 2, partialWindows = true)` handed `true` to `step` (arithmetic on a boolean).
+     *
+     * [params] is the Kotlin signature in declaration order; a name prefixed with `&` takes the
+     * trailing lambda. Trailing nils are trimmed, so a call site that omits everything after the
+     * first slot emits no filler at all.
+     */
+    private fun stdlibSlottedArgs(
+        call: KtCallExpression,
+        params: List<String>,
+        context: TranspilerContext,
+    ): String {
+        val trailingLambda = call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+        val parenthesized = call.valueArguments.filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
+        val unnamed = parenthesized.filter { it.getArgumentName() == null }
+        var unnamedCursor = 0
+        val slots =
+            params.map { spec ->
+                val takesLambda = spec.startsWith("&")
+                val name = spec.removePrefix("&")
+                val named =
+                    parenthesized
+                        .firstOrNull { it.getArgumentName()?.asName?.identifier == name }
+                        ?.getArgumentExpression()
+                if (named != null) return@map transpileExpression(named, context)
+                if (takesLambda) {
+                    val lambda =
+                        trailingLambda
+                            ?: unnamed
+                                .getOrNull(unnamedCursor)
+                                ?.getArgumentExpression()
+                                ?.takeIf { it is KtLambdaExpression }
+                                ?.also { unnamedCursor++ }
+                    return@map lambda?.let { transpileExpression(it, context) } ?: "nil"
+                }
+                val positional =
+                    unnamed
+                        .getOrNull(unnamedCursor)
+                        ?.getArgumentExpression()
+                        ?.takeIf { it !is KtLambdaExpression }
+                if (positional != null) {
+                    unnamedCursor++
+                    transpileExpression(positional, context)
+                } else {
+                    "nil"
+                }
+            }.toMutableList()
+        while (slots.isNotEmpty() && slots.last() == "nil") slots.removeLast()
+        return slots.joinToString(", ")
+    }
+
+    /**
+     * The FIXED signatures whose arguments must be slotted by name ([stdlibSlottedArgs]) rather than
+     * emitted in source order. Keyed by the emitted helper name, so `chunked`'s two Kotlin overloads
+     * both reach `ktox_chunked(t, size, step, partialWindows, transform)`.
+     */
+    private val slottedStdlibSignatures: Map<String, List<String>> =
+        mapOf(
+            "joinToString" to listOf("separator", "prefix", "postfix", "limit", "truncated", "&transform"),
+            "chunked" to listOf("size", "step", "partialWindows", "&transform"),
+            "windowed" to listOf("size", "step", "partialWindows", "&transform"),
+        )
+
+    /**
+     * The arguments a `ktox_<helper>` / `seq:<helper>` call is handed: the by-name slotting for a
+     * fixed multi-parameter signature, source order for everything else.
+     */
+    internal fun helperArgs(
+        call: KtCallExpression,
+        helperName: String,
+        context: TranspilerContext,
+    ): String {
+        // `filterIsInstance<T>()`'s classifier is a REIFIED TYPE ARGUMENT, not a value argument, so it
+        // was dropped entirely — and ktox_filterIsInstance's own `cls == nil ⇒ everything` branch meant
+        // the call silently answered EVERY element (`listOf<Any>(1, "a").filterIsInstance<String>().size`
+        // was 2 where Kotlin answers 1, and the caller then treated an Int as a String).
+        if (helperName == "filterIsInstance" || helperName == "filterIsInstanceTo") {
+            reifiedTypeArgumentName(call)?.let { typeName ->
+                val existing = transpileArgs(call, context)
+                return if (existing.isEmpty()) "\"$typeName\"" else "$existing, \"$typeName\""
+            }
+        }
+        return slottedStdlibSignatures[helperName]
+            ?.let { stdlibSlottedArgs(call, it, context) }
+            ?: transpileArgs(call, context)
+    }
+
+    /**
+     * The single explicit type argument's simple NAME (`filterIsInstance<String>()` → "String"), or
+     * null when the call site wrote none. Passed to the helper as a string, because a Kotlin primitive
+     * has no class table for `ktox_isinstance` to match against — a String and an Int are not tables
+     * at all at runtime.
+     */
+    private fun reifiedTypeArgumentName(call: KtCallExpression): String? =
+        call.typeArguments
+            .singleOrNull()
+            ?.typeReference
+            ?.text
+            ?.substringBefore('<')
+            ?.removeSuffix("?")
+            ?.substringAfterLast('.')
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+
+    /**
+     * The `ktox_concatLists(...)` build for a list factory whose argument list contains a `*spread`,
+     * or null when it has none and the plain table literal stands.
+     *
+     * `listOf(*arr)` emitted `{arr}` — a ONE-element list holding the array. Silent, and every index
+     * read wrong from there. A lua table constructor cannot splice a table in, so each run of plain
+     * elements becomes its own literal and the spread operands are concatenated between them.
+     */
+    private fun listConstructorSpreadParts(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String? {
+        val args = call.valueArguments
+        if (args.none { it.getSpreadElement() != null }) return null
+        val parts = mutableListOf<String>()
+        val plain = mutableListOf<String>()
+        fun flush() {
+            if (plain.isNotEmpty()) {
+                parts += "{${plain.joinToString(", ")}}"
+                plain.clear()
+            }
+        }
+        for (arg in args) {
+            val rendered = transpileExpression(arg.getArgumentExpression(), context)
+            if (arg.getSpreadElement() != null) {
+                flush()
+                parts += rendered
+            } else {
+                plain += rendered
+            }
+        }
+        flush()
+        return if (parts.size == 1) "ktox_toList(${parts.single()})" else "ktox_concatLists(${parts.joinToString(", ")})"
     }
 
     /**
@@ -786,8 +937,22 @@ class LuaExpressionTranspiler(
          * so `entries.find { (_, v) -> … }` emitted `function(_, v)` against a one-argument
          * callback and `v` was always nil. Verified against ktox-lib.lua's own call sites.
          */
-        val TWO_ARG_CALLBACK_HELPERS: Set<String> =
-            MAP_ENTRY_ROUTING.values.toSet() + setOf("mapValues", "mapKeys")
+        /**
+         * `mapValues`/`mapKeys` are deliberately ABSENT: Kotlin hands those lambdas a `Map.Entry`, so
+         * their helpers take ONE entry record (`ktox_entryRecord`) and a destructured `(k, v)` unpacks
+         * that record. While they were listed here the two-argument contract disagreed with the
+         * one-parameter lambda the emitter renders for `{ it.value * 2 }` — `it` bound to the KEY, and
+         * a map of all-nil values in Lua IS an empty map.
+         */
+        val TWO_ARG_CALLBACK_HELPERS: Set<String> = MAP_ENTRY_ROUTING.values.toSet()
+
+        /**
+         * The map→MAP ops routed by their ENTRY-lambda spelling. `Map.filter` answers a Map in
+         * Kotlin, so `m.filter { it.value > 0 }` may not take the entry-ARRAY route the scalar and
+         * list-producing ops take — it would answer a list where the caller indexes by key.
+         */
+        val MAP_FILTER_ENTRY_ROUTING: Map<String, String> =
+            mapOf("filter" to "mapFilterEntry", "filterNot" to "mapFilterNotEntry")
 
         /**
          * Property names that map to a built-in Lua table-access function
@@ -1220,14 +1385,99 @@ class LuaExpressionTranspiler(
         call: KtCallExpression,
         name: String,
     ) {
-        if (!call.isStdlibEligibleCall() || isKtoxLibFunction(name)) return
-        if (name !in KotlinMetadata.ITERABLE_FUNCTIONS && name !in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS) return
+        if (!call.isStdlibEligibleCall()) return
+        // The view-mutation rejection carries the ACTIONABLE reason ("mutate the map directly"), so it
+        // wins over the generic no-lowering message for a name that happens to have neither.
+        rejectMapViewMutation(call, name, (call.parent as? KtQualifiedExpression)?.receiverExpression)
+        if (isKtoxLibFunction(name)) return
+        // MAP_MEMBERS is the read-only twin of MUTABLE_COLLECTION_MEMBERS and belongs in the SAME
+        // condition: without it there was no reject-set for the Map surface at all, so
+        // `m.withDefault { … }`, `e.setValue(9)` and `m.iterator()` each landed as a colon call on a
+        // plain table — loads clean, nil method the first time it runs (#234, one type over).
+        if (name !in KotlinMetadata.ITERABLE_FUNCTIONS &&
+            name !in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS &&
+            name !in KotlinMetadata.MAP_MEMBERS
+        ) {
+            return
+        }
         throw KtoxUnsupportedException(
             "ktox: '$name' has no lua lowering and a lua table has no such method — " +
                 "`${call.text.take(120)}` at ${call.containingKtFile.name} line ${call.kotlinLine()}. " +
                 "Emitting it would load fine and be a nil method the first time it runs. Add a " +
                 "ktox_$name helper, or rewrite the call (build a NEW list rather than mutating in place).",
         )
+    }
+
+    /** A `ktox_` helper call's chosen helper NAME and the receiver expression it is handed. */
+    private data class HelperRoute(
+        val name: String,
+        val receiver: String,
+    )
+
+    /**
+     * Chooses the `ktox_` helper and the receiver shape for a collection/map op — the one place the
+     * map-vs-list decision is made, so the plain-dot and safe-call paths cannot diverge.
+     *
+     * Three routes, in order:
+     *  1. a DESTRUCTURED lambda over a map-shaped receiver → the `(k, v)` [MAP_ENTRY_ROUTING] helper,
+     *     with a trailing `.entries` stripped (those helpers take the map itself).
+     *  2. `filter`/`filterNot` with an ENTRY lambda over a map → the map→map entry-callback helper.
+     *     Kotlin's `Map.filter` answers a MAP, so this cannot use the entry-array route below.
+     *  3. anything else over a MAP receiver → the list helper over `ktox_entries(recv)`. This is the
+     *     branch that was missing for a DIRECT map receiver: `m.forEach { … }`, `m.map { … }`,
+     *     `m.toList()`, `m.maxByOrNull { … }` all handed the map to a helper walking `for i = 1, #t`,
+     *     which is zero iterations on a string-keyed table. No error — just empty answers.
+     *
+     * `ktox_entries($receiver)` names the receiver ONCE, so a call-valued receiver is evaluated once.
+     */
+    private fun helperRouteFor(
+        e: KtQualifiedExpression,
+        selector: KtCallExpression,
+        funcName: String,
+        receiver: String,
+        context: TranspilerContext,
+    ): HelperRoute {
+        val receiverExpr = e.receiverExpression
+        // Kotlin's keys/values/entries are WRITE-THROUGH views; ktox_keys/values/entries materialize
+        // a snapshot, so `m.keys.remove(k)` mutated the copy and the write vanished with no error.
+        // This has to sit HERE rather than in rejectUnloweredCollectionMember, because the mutators
+        // do have helpers and so never reach that guard.
+        rejectMapViewMutation(selector, funcName, receiverExpr)
+        val entryRouted =
+            MAP_ENTRY_ROUTING[funcName]?.takeIf {
+                selector.hasDestructuringLambdaArg && destructuredLambdaRoutesToMap(receiverExpr)
+            }
+        val mapFilterRouted =
+            MAP_FILTER_ENTRY_ROUTING[funcName]?.takeIf {
+                entryRouted == null &&
+                    !selector.hasDestructuringLambdaArg &&
+                    receiverExpr.resolvesToMapType()
+            }
+        val name = entryRouted ?: mapFilterRouted ?: setAwareHelperName(funcName, receiverExpr)
+        // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE element, so a
+        // destructured parameter must unpack that element — not become two positional parameters.
+        // Gating this on MAP_ENTRY_ROUTING meant only the eight names with a map variant were
+        // stamped, and `entries.find { (_, v) -> … }` emitted `function(_, v)` against a
+        // one-argument `ktox_find` callback: `v` was always nil (KTOX-ISSUES #219).
+        if (name !in TWO_ARG_CALLBACK_HELPERS) {
+            val stamp =
+                if (yieldsEntryRecords(receiverExpr) || receiverExpr.resolvesToMapType()) {
+                    ENTRY_RECORD_DESTRUCTURED_LAMBDA
+                } else {
+                    LIST_DESTRUCTURED_LAMBDA
+                }
+            selector.destructuringLambdaArg?.putUserData(stamp, true)
+        }
+        val hasCallback = selector.lambdaArguments.isNotEmpty() || selector.valueArguments.isNotEmpty()
+        val effectiveReceiver =
+            when {
+                entryRouted != null || mapFilterRouted != null ->
+                    entriesReceiverBase(receiverExpr)?.let { transpileExpression(it, context) } ?: receiver
+                emitsMapShapedIntermediate(receiverExpr) -> "ktox_entries($receiver)"
+                mapReceiverIteratesEntries(receiverExpr, name, hasCallback) -> "ktox_entries($receiver)"
+                else -> receiver
+            }
+        return HelperRoute(name, effectiveReceiver)
     }
 
     /**
@@ -1491,6 +1741,19 @@ class LuaExpressionTranspiler(
 
                 if (varType != null && KotlinInfix.ITERATOR in (operatorOverloadClasses[varType] ?: emptySet())) {
                     writer.beginBlock("for $param in $receiver:iterator() do")
+                } else if (range?.resolvesToMapType() == true) {
+                    // `for (e in map)` iterates `Map.Entry` in Kotlin. A lua map lives in a table's
+                    // HASH part, so `ipairs(m)` ran ZERO times for a string-keyed map — the loop body
+                    // never executed and no error was raised. The DESTRUCTURED form
+                    // (`for ((k, v) in map)`) was already correct, which is what hid this.
+                    writer.beginBlock("for _, $param in ipairs(ktox_entries($receiver)) do")
+                } else if (range != null && (isInSequenceChain(range) || range.resolvesToSequenceType())) {
+                    // A KtoxSequence is `setmetatable({_gen = factory}, KtoxSequence)` — its ARRAY part
+                    // is EMPTY, so `ipairs(seq)` yielded nothing and the loop body never ran. No error,
+                    // no output: `for (x in xs.asSequence()) n += x` answered 0 where Kotlin answers 6.
+                    // ktox_iter dispatches on the metatable, so it also covers a receiver the type
+                    // oracle cannot classify, and the range is rendered ONCE.
+                    writer.beginBlock("for _, $param in ktox_iter($receiver) do")
                 } else {
                     writer.beginBlock("for _, $param in ipairs($receiver) do")
                 }
@@ -2215,47 +2478,26 @@ class LuaExpressionTranspiler(
                 ) {
                     return "tostring($receiver)"
                 }
+                // Tuple/Map.Entry `componentN()` → the same index read `first`/`second`/`third` get.
+                // Positional destructuring was already lowered; the EXPLICIT call form — what an
+                // author writes mid-chain, where destructuring is not available — landed as a colon
+                // call on a plain table. A DATA CLASS componentN is a different thing entirely (the
+                // Nth declared property), which is why this is gated on the receiver's type.
+                tupleComponentIndex(funcName, selector, e.receiverExpression)?.let { index ->
+                    return "$receiver[$index]"
+                }
                 if (isKtoxLibFunction(funcName) &&
                     selector.isStdlibEligibleCall() &&
+                    // A stdlib MODULE receiver shares names with the collection mutators —
+                    // `Random.shuffle(xs)` is `ktox_random.shuffle(xs)`, not `ktox_shuffle(Random, xs)`.
+                    // routesToCollectionHelper answers "helper" for an unresolvable receiver, and a
+                    // module name resolves to no TYPE, so the module check has to be made here.
+                    !isStdlibModuleReceiver(rawReceiver, receiver) &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    // Destructured lambdas route to the map (k, v) helpers only for map-shaped
-                    // receivers; a POSITIVELY list-typed receiver (List<Pair>) unpacks its
-                    // record elements positionally instead (#91).
-                    val entryRouted =
-                        MAP_ENTRY_ROUTING[funcName]?.takeIf {
-                            selector.hasDestructuringLambdaArg &&
-                                destructuredLambdaRoutesToMap(e.receiverExpression)
-                        }
-                    // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE
-                    // element, so a destructured parameter must unpack that element — not become
-                    // two positional parameters. Gating this on MAP_ENTRY_ROUTING meant only the
-                    // eight names with a map variant were stamped, and `entries.find { (_, v) -> … }`
-                    // emitted `function(_, v)` against a one-argument `ktox_find` callback: `v` was
-                    // always nil, and died a frame deep inside the helper (KTOX-ISSUES #219).
-                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
-                    if (effectiveName !in TWO_ARG_CALLBACK_HELPERS) {
-                        val stamp =
-                            if (yieldsEntryRecords(e.receiverExpression)) {
-                                ENTRY_RECORD_DESTRUCTURED_LAMBDA
-                            } else {
-                                LIST_DESTRUCTURED_LAMBDA
-                            }
-                        selector.destructuringLambdaArg?.putUserData(stamp, true)
-                    }
-                    // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
-                    // trailing `.entries` (whose record array they cannot iterate). Inversely, a
-                    // non-map-routed op over a MAP-represented intermediate needs its record
-                    // array materialized (#91).
-                    val effectiveReceiver =
-                        if (entryRouted != null) {
-                            entriesReceiverBase(e.receiverExpression)
-                                ?.let { transpileExpression(it, context) } ?: receiver
-                        } else if (emitsMapShapedIntermediate(e.receiverExpression)) {
-                            "ktox_entries($receiver)"
-                        } else {
-                            receiver
-                        }
+                    // ONE decision point for the map-vs-list shape — see [helperRouteFor].
+                    val (effectiveName, effectiveReceiver) =
+                        helperRouteFor(e, selector, funcName, receiver, context)
                     // When the receiver is a KtoxSequence (the chain passed through
                     // asSequence()), emit a method call on the sequence object directly
                     // instead of a standalone ktox_XXX wrapper.  This keeps the output
@@ -2265,10 +2507,10 @@ class LuaExpressionTranspiler(
                     // The standalone ktox_asSequence() call itself is never in a chain,
                     // so it still falls through to ktoxCall below.
                     if (isInSequenceChain(e.receiverExpression)) {
-                        val args = transpileArgs(selector, context)
+                        val args = helperArgs(selector, effectiveName, context)
                         return if (args.isEmpty()) "$receiver:$effectiveName()" else "$receiver:$effectiveName($args)"
                     }
-                    return ktoxCall(effectiveName, effectiveReceiver, transpileArgs(selector, context))
+                    return ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
                 }
                 extensionSelectorName(e, selector)?.let { extName ->
                     return freeExtensionCall(extName, receiver, transpileArgs(selector, context))
@@ -2334,8 +2576,29 @@ class LuaExpressionTranspiler(
         val propName = selector.getReferencedName()
         val stdlibEligible = e.isStdlibEligibleMember()
         return when {
+            // A MAP's `size` is its ENTRY COUNT, and a map lives in a table's HASH part — `#(m)` is
+            // 0 there, so `m.size` answered a plain wrong NUMBER with no error anywhere. It was
+            // right only by accident when the keys happened to be 1..n, and `m.keys.size` (the same
+            // question, spelled through the view) was always correct, which is what hid it.
+            stdlibEligible && propName == "size" && e.receiverExpression.resolvesToMapType() -> {
+                "ktox_mapSize($receiver)"
+            }
+
             stdlibEligible && propName in KotlinMetadata.LENGTH_PROPERTIES -> {
                 "#($receiver)"
+            }
+
+            // `List.lastIndex` and `List.indices` had NO branch here, so both fell to the plain field
+            // default: `xs.lastIndex` read nil where Kotlin answers size - 1, and `xs.indices` read
+            // nil so `#nil` blew up the moment anything asked its size. Only the `for (i in
+            // xs.indices)` FORM was lowered (to a numeric for, which is strictly better and stays),
+            // so every OTHER position was silently nil. The receiver appears ONCE in each.
+            stdlibEligible && propName == "lastIndex" -> {
+                "(#($receiver) - 1)"
+            }
+
+            stdlibEligible && propName == "indices" -> {
+                "ktox_indices($receiver)"
             }
 
             // `KClass.simpleName` → the transpiler-injected class-name field, so a function body
@@ -2552,42 +2815,10 @@ class LuaExpressionTranspiler(
                     selector.isStdlibEligibleCall() &&
                     routesToCollectionHelper(e.receiverExpression, funcName)
                 ) {
-                    // See the plain-dot branch: map routing only for map-shaped receivers (#91).
-                    val entryRouted =
-                        MAP_ENTRY_ROUTING[funcName]?.takeIf {
-                            selector.hasDestructuringLambdaArg &&
-                                destructuredLambdaRoutesToMap(e.receiverExpression)
-                        }
-                    // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE
-                    // element, so a destructured parameter must unpack that element — not become
-                    // two positional parameters. Gating this on MAP_ENTRY_ROUTING meant only the
-                    // eight names with a map variant were stamped, and `entries.find { (_, v) -> … }`
-                    // emitted `function(_, v)` against a one-argument `ktox_find` callback: `v` was
-                    // always nil, and died a frame deep inside the helper (KTOX-ISSUES #219).
-                    val effectiveName = entryRouted ?: setAwareHelperName(funcName, e.receiverExpression)
-                    if (effectiveName !in TWO_ARG_CALLBACK_HELPERS) {
-                        val stamp =
-                            if (yieldsEntryRecords(e.receiverExpression)) {
-                                ENTRY_RECORD_DESTRUCTURED_LAMBDA
-                            } else {
-                                LIST_DESTRUCTURED_LAMBDA
-                            }
-                        selector.destructuringLambdaArg?.putUserData(stamp, true)
-                    }
-                    // The mapXXX helpers take the MAP itself with a (k, v) callback — strip a
-                    // trailing `.entries` (whose record array they cannot iterate). Inversely, a
-                    // non-map-routed op over a MAP-represented intermediate needs its record
-                    // array materialized (#91).
-                    val effectiveReceiver =
-                        if (entryRouted != null) {
-                            entriesReceiverBase(e.receiverExpression)
-                                ?.let { transpileExpression(it, context) } ?: receiver
-                        } else if (emitsMapShapedIntermediate(e.receiverExpression)) {
-                            "ktox_entries($receiver)"
-                        } else {
-                            receiver
-                        }
-                    val call = ktoxCall(effectiveName, effectiveReceiver, transpileArgs(selector, context))
+                    // See the plain-dot branch: ONE decision point for the shape ([helperRouteFor]).
+                    val (effectiveName, effectiveReceiver) =
+                        helperRouteFor(e, selector, funcName, receiver, context)
+                    val call = ktoxCall(effectiveName, effectiveReceiver, helperArgs(selector, effectiveName, context))
                     if (selector.isBooleanResultCall()) {
                         // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
                         return "ktox_safe_result($receiver, function() return $call end)"
@@ -2877,10 +3108,34 @@ class LuaExpressionTranspiler(
             return if (args.isEmpty()) "{}" else "ktox_listOfNotNull($args)"
         }
 
+        // The comparator FACTORIES. `xs.sortedWith(compareBy { it.n })` emitted the bare name, and
+        // NOTHING defined it in any runtime — `attempt to call a nil value` — while `sortedWith`
+        // itself was lowered and correct, so the sort was unreachable by its only idiomatic argument.
+        if (calleeRef != null && resolvedCallee in KotlinMetadata.COMPARATOR_FACTORIES &&
+            e.isStdlibEligibleCall()
+        ) {
+            return if (args.isEmpty()) "ktox_$resolvedCallee()" else "ktox_$resolvedCallee($args)"
+        }
+
+        // `arrayOfNulls<T>(n)` is LENGTH-driven, so it cannot render as the element list every other
+        // factory does. It emitted the bare name — a nil global call.
+        //
+        // A lua table of nils has an UNDEFINED `#`, so the honest representation is a table sized with
+        // `false` placeholders: the length is meaningful and every slot reads falsy until written.
+        if (calleeRef != null && resolvedCallee == KotlinMetadata.ARRAY_OF_NULLS && e.isStdlibEligibleCall()) {
+            return "ktox_filledList($args, false)"
+        }
+
         // Kotlin collection / array constructors → Lua table literal {args}.
         if (calleeRef != null && resolvedCallee in KotlinMetadata.LIST_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
+            // A `*spread` argument is a KOTLIN syntactic fact the argument TEXT cannot recover:
+            // `listOf(*arr)` rendered `{arr}` — a ONE-element list whose single element is the array,
+            // silently, with every index read wrong from there. A lua table constructor cannot splice,
+            // so the spread forms build through a helper instead.
+            val spreadParts = listConstructorSpreadParts(e, context)
+            if (spreadParts != null) return spreadParts
             return "{$args}"
         }
 
@@ -3052,11 +3307,62 @@ class LuaExpressionTranspiler(
             return transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
         }
 
-        // Kotlin Pair(a, b) constructor → Lua 2-element table {a, b}
-        if (callee == "Pair" && e.valueArguments.size == 2) {
-            val a = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
-            val b = transpileExpression(e.valueArguments[1].getArgumentExpression(), context)
-            return "{$a, $b}"
+        // Kotlin Pair(a, b) / Triple(a, b, c) → the SAME literal the infix `to` renders.
+        //
+        // `Pair` was special-cased here and `Triple` was not, so `Triple(1, 2, 3)` emitted
+        // `Triple:new(1, 2, 3)` — a colon call on a class that exists in no lua runtime, `attempt to
+        // index a nil value`. Two spellings of one value must render one shape, and the arities now
+        // come from a registry both emitters read.
+        KotlinMetadata.TUPLE_CLASS_CONSTRUCTORS[callee]?.let { arity ->
+            if (e.valueArguments.size == arity) {
+                // Slot by NAME where the call site named it — `Pair(second = 2, first = 1)` is
+                // legal Kotlin and a purely positional read would swap the components.
+                val slots = KotlinMetadata.TUPLE_COMPONENT_NAMES.take(arity)
+                val positional = e.valueArguments.filter { it.getArgumentName() == null }
+                var nextPositional = 0
+                val rendered =
+                    slots.map { slotName ->
+                        val named =
+                            e.valueArguments.firstOrNull {
+                                it.getArgumentName()?.asName?.identifier == slotName
+                            }
+                        val arg = named ?: positional.getOrNull(nextPositional++)
+                        transpileExpression(arg?.getArgumentExpression(), context)
+                    }
+                val literal = "{${rendered.joinToString(", ")}}"
+                // A table CONSTRUCTOR cannot be indexed or dotted directly: `{1, 2}[1]` and
+                // `{1, 2}:foo()` are LOAD-TIME syntax errors that fail the whole file, not runtime
+                // faults. So the literal is parenthesized whenever it is about to be a receiver.
+                val isReceiver =
+                    (e.parent as? KtQualifiedExpression)?.receiverExpression === e ||
+                        (e.parent as? KtArrayAccessExpression)?.arrayExpression === e
+                return if (isReceiver) "($literal)" else literal
+            }
+        }
+
+        // Kotlin's SIZED collection FACTORIES — `List(n) { init }`, `MutableList(n) { … }`,
+        // `Array(n) { … }` and the primitive `IntArray(n)` family. They LOOK like constructors and are
+        // not: the default `Array:new(3, fn)` indexes a nil global, and in JS `new Array(3, fn)` is
+        // the TWO-element array [3, fn] — no throw, wrong length AND wrong contents.
+        //
+        // `init` receives the KOTLIN 0-based index, like every *Indexed helper. Each of `n` and `init`
+        // appears exactly once in every shape.
+        // No stdlib-eligibility gate, matching the Pair/Triple branch above: these are Kotlin BUILT-IN
+        // names, and the classification a member call gets does not reach a constructor-shaped call.
+        if (KotlinMetadata.SIZED_COLLECTION_FACTORIES.containsKey(callee)) {
+            val zero = KotlinMetadata.SIZED_COLLECTION_FACTORIES[callee]
+            val size = e.valueArguments.firstOrNull { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
+            val sizeArg = size?.getArgumentExpression()?.let { transpileExpression(it, context) } ?: "0"
+            val init =
+                e.lambdaArguments.firstOrNull()?.getLambdaExpression()
+                    ?: e.valueArguments
+                        .lastOrNull()
+                        ?.getArgumentExpression()
+                        ?.takeIf { it is KtLambdaExpression }
+            if (init != null) return "ktox_initList($sizeArg, ${transpileExpression(init, context)})"
+            // No initializer: only the primitive array kinds have that form, and the fill is the
+            // element type's ZERO — a table of nils has an undefined `#`.
+            if (zero != null) return "ktox_filledList($sizeArg, $zero)"
         }
 
         // Random(seed) constructor → ktox_random_new(seed) when kotlin.random is imported.

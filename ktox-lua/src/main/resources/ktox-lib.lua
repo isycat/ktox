@@ -44,6 +44,19 @@ function ktox_exception(typeName, message, supertypes)
     )
 end
 
+-- The RuntimeException supertype chain every kotlin.collections stdlib throw carries.
+local _KTOX_RUNTIME_SUPERTYPES = {RuntimeException = true, Exception = true, Throwable = true}
+
+-- Raises a TYPED Kotlin runtime exception from a stdlib helper.
+--
+-- A plain `error("no such element")` raises a STRING, and ktox_exception_matches rejects a non-table
+-- for every clause except Exception/Throwable — so `try { xs.first() } catch (e: NoSuchElementException)`
+-- did NOT catch, and the error escaped past the handler the author wrote. Every helper below that
+-- Kotlin documents as throwing raises through here instead.
+function ktox_throw(typeName, message)
+    error(ktox_exception(typeName, message, _KTOX_RUNTIME_SUPERTYPES), 2)
+end
+
 -- Whether a caught error matches a Kotlin catch clause's declared type. Exception/Throwable are
 -- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
 -- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
@@ -568,6 +581,62 @@ function ktox_setOf(input)
     return r
 end
 
+-- union / intersect / subtract: Kotlin's Set algebra. All three answer a SET, so all three DEDUPE.
+--
+-- These were in no registry at all, so they were never stamped and both emitters fell through to raw
+-- text: `union(a, b)` was a nil global, `a:union(b)` a nil method. A plain concat is NOT an
+-- acceptable stand-in — ktox_plus on two set-shaped arrays answers 4 elements where Kotlin answers 3.
+-- The results stay INSERTION-ORDERED, matching Kotlin's LinkedHashSet contract.
+function ktox_union(a, b)
+    local r, n = {}, 0
+    local seen = {}
+    for i = 1, #a do
+        local v = a[i]
+        if not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
+    end
+    for i = 1, #b do
+        local v = b[i]
+        if not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+function ktox_intersect(a, b)
+    local keep = {}
+    for i = 1, #b do keep[b[i]] = true end
+    local r, n = {}, 0
+    local seen = {}
+    for i = 1, #a do
+        local v = a[i]
+        if keep[v] and not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+function ktox_subtract(a, b)
+    local drop = {}
+    for i = 1, #b do drop[b[i]] = true end
+    local r, n = {}, 0
+    local seen = {}
+    for i = 1, #a do
+        local v = a[i]
+        if not drop[v] and not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
+    end
+    return r
+end
+
+-- containsAll: true when every element of `other` is present in `t`.
+function ktox_containsAll(t, other)
+    for i = 1, #other do
+        local found = false
+        for j = 1, #t do
+            if t[j] == other[i] then found = true; break end
+        end
+        if not found then return false end
+    end
+    return true
+end
+
 -- listOfNotNull: the elements, in order, minus the nils. VARARGS rather than the table
 -- literal every other constructor uses — `{a, nil, c}` has an undefined length in lua, so a
 -- table could not tell "dropped a nil" from "the list ends here"; select("#", ...) can.
@@ -759,7 +828,15 @@ end
 -- -------------------------------------------------------------------------
 
 -- any: true if fn(value) is truthy for at least one element.
+-- Kotlin's no-predicate any() IS isNotEmpty(), and `next(t) ~= nil` is that contract for lists,
+-- maps and a table's hash part alike. Without this branch the `for i = 1, #t` loop ran ZERO times
+-- on a string-keyed map — so a NON-empty map answered false, no error — and called a NIL fn on a
+-- non-empty list. ktox_count already carried the same fallback, which is what hid the divergence.
 function ktox_any(t, fn)
+    if fn == nil then
+        if type(t) == "string" then return #t > 0 end
+        return next(t) ~= nil
+    end
     for i = 1, #t do if fn(t[i]) then return true end end
     return false
 end
@@ -771,7 +848,12 @@ function ktox_all(t, fn)
 end
 
 -- none: true if fn(value) is falsy for every element.
+-- The mirror of ktox_any's no-predicate contract: Kotlin's none() is isEmpty().
 function ktox_none(t, fn)
+    if fn == nil then
+        if type(t) == "string" then return #t == 0 end
+        return next(t) == nil
+    end
     for i = 1, #t do if fn(t[i]) then return false end end
     return true
 end
@@ -825,25 +907,34 @@ function ktox_find(t, fn)
 end
 ktox_firstOrNull = ktox_find
 
--- first: returns t[1], or the first element matching fn, errors if not found.
+-- first: returns t[1], or the first element matching fn.
+-- Kotlin THROWS NoSuchElementException on an empty receiver and on no match. The no-argument form
+-- used to return t[1] — nil for an empty list — and that nil then read as a missing property
+-- somewhere else entirely, which is the shape this codebase treats as worse than a throw.
 function ktox_first(t, fn)
-    if fn == nil then return t[1] end
+    if fn == nil then
+        if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
+        return t[1]
+    end
     for i = 1, #t do
         local v = t[i]
         if fn(v) then return v end
     end
-    error("ktox_first: no matching element", 2)
+    ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.")
 end
 
--- last: returns t[#t], or the last element matching fn, errors if not found.
+-- last: returns t[#t], or the last element matching fn. Throws on empty / no match, like Kotlin.
 function ktox_last(t, fn)
     local n = #t
-    if fn == nil then return t[n] end
+    if fn == nil then
+        if n == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
+        return t[n]
+    end
     for i = n, 1, -1 do
         local v = t[i]
         if fn(v) then return v end
     end
-    error("ktox_last: no matching element", 2)
+    ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.")
 end
 
 -- lastOrNull: last element matching fn, or nil.
@@ -926,6 +1017,19 @@ end
 -- STABLE sort core: Kotlin's sorted*/sortedWith are STABLE (equal elements keep their
 -- source order) but lua's table.sort is NOT — sort an index array with an index
 -- tie-break, then project (#145: sort ties were nondeterministic).
+-- ktox_compare: the THREE-WAY natural-order comparison every default sort path uses.
+--
+-- It prefers a user `compareTo` — a `class Card(val cost: Int) : Comparable<Card>` transpiles to a
+-- table with a `compareTo` METHOD, and comparing two of those with `<` raises "attempt to compare
+-- __lt on table and table" (in JS the same comparison is silently FALSE both ways, so the sort became
+-- a no-op). Falls back to `<`/`>` for numbers, strings and anything carrying __lt.
+function ktox_compare(a, b)
+    if type(a) == "table" and type(a.compareTo) == "function" then return a:compareTo(b) end
+    if a == b then return 0 end
+    if a < b then return -1 end
+    return 1
+end
+
 function ktox_stable_sorted(t, less)
     local n = #t
     local ord = {}
@@ -941,12 +1045,12 @@ function ktox_stable_sorted(t, less)
 end
 
 function ktox_sortedBy(t, fn)
-    return ktox_stable_sorted(t, function(a, b) return fn(a) < fn(b) end)
+    return ktox_stable_sorted(t, function(a, b) return ktox_compare(fn(a), fn(b)) < 0 end)
 end
 
 -- sortedByDescending: returns a sorted copy keyed by fn(element) descending.
 function ktox_sortedByDescending(t, fn)
-    return ktox_stable_sorted(t, function(a, b) return fn(a) > fn(b) end)
+    return ktox_stable_sorted(t, function(a, b) return ktox_compare(fn(a), fn(b)) > 0 end)
 end
 
 -- -------------------------------------------------------------------------
@@ -1001,12 +1105,75 @@ end
 -- toward zero (7/2 == 3, -7/2 == -3). Emitted by the transpiler only when both operands are statically
 -- integer-typed, so the inputs are whole numbers; this just removes the fractional part toward zero.
 function ktox_idiv(a, b)
+    -- Kotlin's Int `/ 0` throws ArithmeticException. `a / 0` in lua is inf, and math.floor(inf) is
+    -- inf, so the old body answered a value that poisons every downstream computation and prints
+    -- as "inf" three frames from the cause.
+    if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
     local q = a / b
     if q >= 0 then
         return math.floor(q)
     else
         return math.ceil(q)
     end
+end
+
+-- rem: Kotlin's `%` / `rem`. Lua's native `%` is FLOORED (the result takes the DIVISOR's sign);
+-- Kotlin's is TRUNCATED (it takes the DIVIDEND's sign). `-7 % 3` is 2 in lua and -1 in Kotlin, and
+-- `7 % -3` is -2 in lua and 1 in Kotlin — the emitter used to pass `%` straight through, so every
+-- remainder of a negative operand was silently wrong. Kotlin's Double `rem` is truncated too, so
+-- ONE helper serves both and the emitter routes every `%`, integral or not.
+--
+-- math.fmod is C fmod, i.e. exactly truncated, on 5.1 through 5.4.
+function ktox_rem(a, b)
+    if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
+    return math.fmod(a, b)
+end
+
+-- mod: Kotlin's `Int.mod`/`Double.mod` — FLOORED, which is precisely what lua's native `%` already
+-- is. The two Kotlin functions differ in sign for exactly the negative operands people reach for
+-- `mod` to get: `(-7).mod(3)` is 2 where `(-7) % 3` is -1.
+function ktox_mod(a, b)
+    if b == 0 then ktox_throw("ArithmeticException", "/ by zero") end
+    return a % b
+end
+
+-- isNaN / isInfinite / isFinite: Kotlin's Double/Float predicates. `x ~= x` inline would read the
+-- receiver TWICE, so these are helpers rather than inline expressions.
+function ktox_isNaN(v)
+    return v ~= v
+end
+
+function ktox_isInfinite(v)
+    return v == math.huge or v == -math.huge
+end
+
+function ktox_isFinite(v)
+    return v == v and v ~= math.huge and v ~= -math.huge
+end
+
+-- toShort / toByte: Kotlin's narrowing conversions are SIGN-EXTENDING TRUNCATIONS, not clamps —
+-- `40000.toShort()` is -25536. Expressed arithmetically so the helpers load on 5.1 with no `bit`
+-- library.
+function ktox_toShort(n)
+    local r = ktox_toInt(n) % 65536
+    if r >= 32768 then r = r - 65536 end
+    return r
+end
+
+function ktox_toByte(n)
+    local r = ktox_toInt(n) % 256
+    if r >= 128 then r = r - 256 end
+    return r
+end
+
+-- compareToNum: the explicit `a.compareTo(b)` METHOD spelling on a number. Only the OPERATOR forms
+-- were ever lowered, so `{ a, b -> a.compareTo(b) }` — how a Comparator is written — emitted a
+-- verbatim `a:compareTo(b)` and died on `attempt to index ? (a number value)`. Only the SIGN of
+-- Kotlin's answer is contractual.
+function ktox_compareToNum(a, b)
+    if a < b then return -1 end
+    if a > b then return 1 end
+    return 0
 end
 
 -- plus: concatenates two sequences, appends a scalar to a list, or merges maps.
@@ -1144,8 +1311,19 @@ function ktox_minusAssign(left, right)
     return ktox_minus(left, right)
 end
 
+-- Kotlin's `require(n >= 0)` for the count-taking members. A negative count is an
+-- IllegalArgumentException there; here ktox_take(-1) answered {} and ktox_drop(-1) built a table
+-- whose index 1 was NIL followed by the elements — the worst shape a lua list can be in, because `#`
+-- on it is undefined from then on.
+local function _requireNonNegativeCount(n)
+    if n < 0 then
+        ktox_throw("IllegalArgumentException", "Requested element count " .. tostring(n) .. " is less than zero.")
+    end
+end
+
 -- take: returns the first n elements.
 function ktox_take(t, n)
+    _requireNonNegativeCount(n)
     local len = math.min(n, #t)
     local r = {}
     for i = 1, len do r[i] = t[i] end
@@ -1154,30 +1332,347 @@ end
 
 -- drop: returns all elements after the first n.
 function ktox_drop(t, n)
+    _requireNonNegativeCount(n)
     local r, j = {}, 0
     for i = n + 1, #t do j = j + 1; r[j] = t[i] end
     return r
 end
 
--- subList: the [from, to) slice, with Kotlin's 0-based/end-exclusive bounds mapped
--- onto Lua's 1-based inclusive indexing.
-function ktox_subList(t, from, to)
+-- takeLast / dropLast: the tail-anchored twins of take/drop. Absent from every registry, these
+-- emitted VERBATIM (`xs:takeLast(2)` — a nil method) while `take`/`drop` right beside them lowered.
+-- `#t` is read once into a local, so the receiver is walked once.
+function ktox_takeLast(t, n)
+    _requireNonNegativeCount(n)
+    local len = #t
+    local from = math.max(1, len - n + 1)
     local r, j = {}, 0
-    for i = from + 1, math.min(to, #t) do j = j + 1; r[j] = t[i] end
+    for i = from, len do j = j + 1; r[j] = t[i] end
     return r
 end
 
--- joinToString: joins elements to a string with optional separator and transform.
-function ktox_joinToString(t, separator, fn)
-    if separator == nil then separator = ", " end
-    local n = #t
-    local parts = {}
-    if fn == nil then
-        for i = 1, n do parts[i] = tostring(t[i]) end
-    else
-        for i = 1, n do parts[i] = tostring(fn(t[i])) end
+function ktox_dropLast(t, n)
+    _requireNonNegativeCount(n)
+    local keep = math.max(0, #t - n)
+    local r = {}
+    for i = 1, keep do r[i] = t[i] end
+    return r
+end
+
+-- takeLastWhile / dropLastWhile: scan BACKWARDS from the end, then answer in source order.
+function ktox_takeLastWhile(t, fn)
+    local len = #t
+    local i = len
+    while i >= 1 and fn(t[i]) do i = i - 1 end
+    local r, j = {}, 0
+    for k = i + 1, len do j = j + 1; r[j] = t[k] end
+    return r
+end
+
+function ktox_dropLastWhile(t, fn)
+    local len = #t
+    local i = len
+    while i >= 1 and fn(t[i]) do i = i - 1 end
+    local r = {}
+    for k = 1, i do r[k] = t[k] end
+    return r
+end
+
+-- subList: the [from, to) slice, with Kotlin's 0-based/end-exclusive bounds mapped
+-- onto Lua's 1-based inclusive indexing.
+--
+-- Kotlin THROWS IndexOutOfBoundsException out of range; this CLAMPED with math.min, so
+-- `subList(1, 9)` on a 3-element list answered the tail instead of reporting the bad bound.
+-- NOTE: Kotlin's subList is a write-through VIEW of the backing list; this is a COPY, so a write
+-- through the result does not reach the receiver.
+function ktox_subList(t, from, to)
+    local len = #t
+    if from < 0 or to > len then
+        ktox_throw("IndexOutOfBoundsException", "fromIndex: " .. tostring(from) ..
+            ", toIndex: " .. tostring(to) .. ", size: " .. tostring(len))
     end
-    return table.concat(parts, separator)
+    if from > to then
+        ktox_throw("IllegalArgumentException", "fromIndex: " .. tostring(from) .. " > toIndex: " .. tostring(to))
+    end
+    local r, j = {}, 0
+    for i = from + 1, to do j = j + 1; r[j] = t[i] end
+    return r
+end
+
+-- slice: the elements at the given INDICES — either an IntRange (inclusive of `last`, unlike a JS
+-- slice's exclusive end) or any list of 0-based indices.
+--
+-- `slice` was in NO registry, so neither emitter lowered it and neither reject-guard saw it: lua got
+-- a nil method, and JS silently COLLIDED with Array.prototype.slice, whose semantics differ in both
+-- overloads.
+-- A lua range is already a MATERIALIZED list of its integers (ktox_range), so both of Kotlin's
+-- overloads arrive here as the same thing: a list of 0-based indices. Nothing to branch on.
+function ktox_slice(t, indices)
+    local len = #t
+    local r, n = {}, 0
+    for k = 1, #indices do
+        local i = indices[k]
+        if i < 0 or i >= len then
+            ktox_throw("IndexOutOfBoundsException", "index: " .. tostring(i) .. ", size: " .. tostring(len))
+        end
+        n = n + 1; r[n] = t[i + 1]
+    end
+    return r
+end
+
+-- get: Kotlin's `List.get(index)` — the same read `xs[i]` lowers to, PLUS Kotlin's bound check.
+-- `get` was registered only for MAP receivers, so a LIST receiver reached no lowering at all and
+-- emitted `xs:get(1)`: a nil method that ALSO lost the 0→1 conversion the indexing form gets right.
+function ktox_get_index(t, i)
+    if i < 0 or i >= #t then
+        ktox_throw("IndexOutOfBoundsException", "Index " .. tostring(i) .. " out of bounds for length " .. tostring(#t))
+    end
+    return t[i + 1]
+end
+
+-- getOrElse for a LIST receiver: Kotlin passes the INDEX to the default lambda, and the lambda is
+-- only invoked on a miss (Kotlin's is inline and lazy).
+--
+-- The MAP helper ktox_getOrElse used to serve this too, reading the table at the RAW 0-based key —
+-- so `listOf(3, 1, 2).getOrElse(0) { -1 }` answered -1 where Kotlin answers 3. Off by one for the
+-- whole list, and getOrElse(9) coincidentally agrees, so a smoke test passes.
+function ktox_getOrElseIndex(t, i, fn)
+    if i >= 0 and i < #t then
+        local v = t[i + 1]
+        if v ~= nil then return v end
+    end
+    return fn(i)
+end
+
+-- indices: the 0-based index list Kotlin's `List.indices` answers.
+-- `for (i in xs.indices)` has its own (better) for-loop specialisation; this is the fallback for
+-- every OTHER position, where the property read used to emit `xs.indices` — nil, and then
+-- `#nil` the moment anything asked its size.
+function ktox_indices(t)
+    local r = {}
+    for i = 1, #t do r[i] = i - 1 end
+    return r
+end
+
+-- asReversed / asList: Kotlin VIEWS over the receiver. Neither shape exists in lua, so both answer a
+-- COPY — asList's is harmless (the element order and contents are identical), and asReversed's means
+-- a WRITE through the result does not reach the backing list, which the emitter rejects.
+function ktox_asReversed(t)
+    return ktox_reversed(t)
+end
+
+-- copyOf: a copy, optionally resized. Kotlin PADS a longer copy with the element type's zero value
+-- (0 / false / null) — not nil, which would make the lua list's length undefined.
+function ktox_copyOf(t, n, zero)
+    local len = #t
+    if n == nil then n = len end
+    if zero == nil then zero = 0 end
+    local r = {}
+    for i = 1, math.min(n, len) do r[i] = t[i] end
+    for i = len + 1, n do r[i] = zero end
+    return r
+end
+
+-- copyOfRange: subList's bounds contract on an array.
+function ktox_copyOfRange(t, from, to)
+    return ktox_subList(t, from, to)
+end
+
+-- initList: `List(n) { init }` / `MutableList(n) { … }` / `Array(n) { … }`. `init` receives the
+-- KOTLIN 0-based index, matching every *Indexed helper here. These are FACTORY functions, not class
+-- constructors — they used to emit `Array:new(3, fn)`, indexing a nil global.
+function ktox_initList(n, fn)
+    if n < 0 then
+        ktox_throw("IllegalArgumentException", "Negative array size: " .. tostring(n))
+    end
+    local r = {}
+    for i = 1, n do r[i] = fn(i - 1) end
+    return r
+end
+
+-- filledList: the no-initializer `IntArray(n)` / `BooleanArray(n)` forms, filled with the element
+-- type's zero value. A table of nils has an UNDEFINED `#`, so nil is never an acceptable fill.
+function ktox_filledList(n, zero)
+    if n < 0 then
+        ktox_throw("IllegalArgumentException", "Negative array size: " .. tostring(n))
+    end
+    local r = {}
+    for i = 1, n do r[i] = zero end
+    return r
+end
+
+-- Every Kotlin array kind is the SAME runtime shape as a list in lua, so the whole
+-- to<Kind>Array family is toList's copy. `asList` may alias rather than copy — that IS Kotlin's
+-- view semantics for it. All of them were absent from every registry and emitted verbatim
+-- (`xs:toIntArray()` — a nil method) right beside `toList`, which was registered and correct.
+ktox_toTypedArray = ktox_toList
+ktox_toIntArray = ktox_toList
+ktox_toLongArray = ktox_toList
+ktox_toShortArray = ktox_toList
+ktox_toByteArray = ktox_toList
+ktox_toFloatArray = ktox_toList
+ktox_toDoubleArray = ktox_toList
+ktox_toBooleanArray = ktox_toList
+
+function ktox_asList(t)
+    return t
+end
+
+-- ktox_iter: the stateless-for iterator a `for (x in <range>)` loop uses when the range may be a lazy
+-- SEQUENCE rather than a list.
+--
+-- A KtoxSequence is `setmetatable({_gen = factory}, KtoxSequence)` and its ARRAY part is EMPTY, so
+-- `ipairs(seq)` yielded nothing and the loop body never ran — no error, no output. Dispatching on the
+-- value's own shape also covers a receiver the type oracle cannot classify. ktox_sequence.lua replaces
+-- this with the sequence-aware version when it loads; the list form here is the fallback so a plain
+-- table still iterates when the sequence module is absent.
+function ktox_iter(t)
+    local i = 0
+    return function()
+        i = i + 1
+        local v = t[i]
+        if v == nil then return nil end
+        return i, v
+    end
+end
+
+-- concatLists: builds one list from several, in order. Backs the `*spread` argument forms of the list
+-- factories — `listOf(a, *arr, b)` — which a lua table constructor cannot splice.
+function ktox_concatLists(...)
+    local r, n = {}, 0
+    local count = select("#", ...)
+    for i = 1, count do
+        local part = select(i, ...)
+        for k = 1, #part do n = n + 1; r[n] = part[k] end
+    end
+    return r
+end
+
+-- -------------------------------------------------------------------------
+-- In-place list mutators
+--
+-- Kotlin's mutating sort twins (sortBy/sortWith/sortDescending/reverse/shuffle) were BUILD
+-- REJECTIONS while their copying versions were all lowered and stable — so `list.sortBy { … }`
+-- failed the build with everything it needed already present. Each of these delegates to the
+-- COPYING helper and writes the result back, so #145's stability is inherited by construction
+-- (ktox_stable_sorted stays the only sort entry point in the runtime).
+-- -------------------------------------------------------------------------
+
+local function _writeBack(t, sorted)
+    for i = 1, #sorted do t[i] = sorted[i] end
+    return nil
+end
+
+function ktox_sort(t) return _writeBack(t, ktox_sorted(t)) end
+
+function ktox_sortDescending(t) return _writeBack(t, ktox_sortedDescending(t)) end
+
+function ktox_sortBy(t, fn) return _writeBack(t, ktox_sortedBy(t, fn)) end
+
+function ktox_sortByDescending(t, fn) return _writeBack(t, ktox_sortedByDescending(t, fn)) end
+
+function ktox_sortWith(t, cmp) return _writeBack(t, ktox_sortedWith(t, cmp)) end
+
+-- reverse: in place, unlike ktox_reversed's copy.
+function ktox_reverse(t)
+    local n = #t
+    for i = 1, math.floor(n / 2) do
+        t[i], t[n - i + 1] = t[n - i + 1], t[i]
+    end
+end
+
+function ktox_shuffle(t)
+    return _writeBack(t, ktox_shuffled(t))
+end
+
+-- fill: overwrite every slot with v (Unit in Kotlin).
+function ktox_fill(t, v)
+    for i = 1, #t do t[i] = v end
+end
+
+-- set: Kotlin's `MutableList.set(i, v)` answers the PREVIOUS element, and takes a 0-based index.
+function ktox_set(t, i, v)
+    if i < 0 or i >= #t then
+        ktox_throw("IndexOutOfBoundsException", "Index " .. tostring(i) .. " out of bounds for length " .. tostring(#t))
+    end
+    local old = t[i + 1]
+    t[i + 1] = v
+    return old
+end
+
+-- removeAll / retainAll: BOTH overloads. The second argument is either a PREDICATE or a COLLECTION,
+-- distinguished by its lua type. A compacting write-index loop keeps the identity of the table, which
+-- a filter-and-rebind cannot — the caller holds the same list.
+local function _compactInPlace(t, keep)
+    local w = 0
+    local n = #t
+    for r = 1, n do
+        if keep(t[r]) then w = w + 1; t[w] = t[r] end
+    end
+    for i = n, w + 1, -1 do t[i] = nil end
+    return w ~= n
+end
+
+function ktox_removeAll(t, predOrColl)
+    if type(predOrColl) == "function" then
+        return _compactInPlace(t, function(v) return not predOrColl(v) end)
+    end
+    return _compactInPlace(t, function(v) return not ktox_contains(predOrColl, v) end)
+end
+
+function ktox_retainAll(t, predOrColl)
+    if type(predOrColl) == "function" then
+        return _compactInPlace(t, predOrColl)
+    end
+    return _compactInPlace(t, function(v) return ktox_contains(predOrColl, v) end)
+end
+
+function ktox_removeIf(t, pred)
+    return _compactInPlace(t, function(v) return not pred(v) end)
+end
+
+-- replaceAll: rewrite each element through fn, in place (Unit in Kotlin).
+function ktox_replaceAll(t, fn)
+    for i = 1, #t do t[i] = fn(t[i]) end
+end
+
+function ktox_addFirst(t, v)
+    table.insert(t, 1, v)
+end
+
+function ktox_addLast(t, v)
+    t[#t + 1] = v
+end
+
+-- swap: Kotlin's Collections.swap — both indices are 0-based.
+function ktox_swap(t, i, j)
+    t[i + 1], t[j + 1] = t[j + 1], t[i + 1]
+end
+
+-- joinToString: Kotlin's FULL signature —
+--   joinToString(separator = ", ", prefix = "", postfix = "", limit = -1, truncated = "...", transform = null)
+--
+-- Every slot is filled by the EMITTER from the resolved argument, so a named-only call site is
+-- correct. Before this the helper took (t, separator, fn), so `joinToString(", ", "[", "]")` handed
+-- the prefix to the transform slot (attempt to call a string), `joinToString { it }` handed the
+-- lambda to the separator slot, and `joinToString(limit = 2)` concatenated with the SEPARATOR "2".
+function ktox_joinToString(t, separator, prefix, postfix, limit, truncated, transform)
+    if separator == nil then separator = ", " end
+    if prefix == nil then prefix = "" end
+    if postfix == nil then postfix = "" end
+    if limit == nil then limit = -1 end
+    if truncated == nil then truncated = "..." end
+    local n = #t
+    local count = n
+    if limit >= 0 and limit < count then count = limit end
+    local parts = {}
+    for i = 1, count do
+        parts[i] = transform ~= nil and tostring(transform(t[i])) or tostring(t[i])
+    end
+    local body = table.concat(parts, separator)
+    if limit >= 0 and n > limit then
+        body = body .. ((count > 0) and separator or "") .. truncated
+    end
+    return prefix .. body .. postfix
 end
 
 -- joinTo: appends joined elements to a buffer (list of strings) and returns it.
@@ -1312,14 +1807,63 @@ function ktox_filterNot(t, fn)
 end
 
 -- filterIsInstance: returns elements that are instances of cls (uses ktox_isinstance).
--- When cls is nil, returns a copy of all elements.
+--
+-- A nil `cls` used to mean "return EVERY element" — and the emitter dropped the reified type
+-- argument, so that was the ONLY thing this ever did: `listOf<Any>(1, "a").filterIsInstance<String>()`
+-- answered both elements and the caller then treated an Int as a String. Loads clean, answers wrong
+-- is the worst available outcome, so an unthreaded type argument now reports itself.
+-- `cls` is either a CLASS TABLE (ktox_isinstance's contract) or, for a Kotlin primitive whose runtime
+-- value is not a table at all, the type NAME as a string — `ktox_isinstance` can never match a
+-- String or an Int, so a class table is not enough on its own.
+local _KTOX_PRIMITIVE_LUA_TYPE = {
+    String = "string", CharSequence = "string", Char = "string",
+    Int = "number", Long = "number", Short = "number", Byte = "number",
+    Float = "number", Double = "number", Number = "number",
+    Boolean = "boolean",
+}
+
+-- The per-element `is T` test filterIsInstance needs, where `cls` is either a CLASS TABLE or a type
+-- NAME. Shared with ktox_sequence.lua's filterIsInstance, which used metatable IDENTITY — a test that
+-- can never match a String or an Int (they are not tables) and misses every subclass.
+function ktox_isinstance_of(v, cls)
+    if cls == nil then
+        ktox_throw(
+            "IllegalArgumentException",
+            "ktox_filterIsInstance: no type argument was threaded through — the call cannot be honoured"
+        )
+    end
+    if type(cls) ~= "string" then return ktox_isinstance(v, cls) end
+    local wantLuaType = _KTOX_PRIMITIVE_LUA_TYPE[cls]
+    if wantLuaType ~= nil then return type(v) == wantLuaType end
+    -- A named class with no table in scope: match on the recorded class name.
+    return type(v) == "table" and ktox_class_name_of(v) == cls
+end
+
 function ktox_filterIsInstance(t, cls)
-    if cls == nil then return ktox_toList(t) end
     local r, n = {}, 0
     for i = 1, #t do
-        if ktox_isinstance(t[i], cls) then n = n + 1; r[n] = t[i] end
+        local v = t[i]
+        if ktox_isinstance_of(v, cls) then n = n + 1; r[n] = v end
     end
     return r
+end
+
+-- The registered class name of a transpiled instance, walking the metatable chain the way
+-- ktox_isinstance does, or nil for a plain table.
+function ktox_class_name_of(v)
+    local mt = getmetatable(v)
+    if type(mt) ~= "table" then return nil end
+    local c = mt
+    local target = rawget(c, "__index")
+    if type(target) == "table" and target ~= c then c = target end
+    local seen = {}
+    while type(c) == "table" and not seen[c] do
+        local name = rawget(c, "__ktox_class_name")
+        if name ~= nil then return name end
+        seen[c] = true
+        c = getmetatable(c)
+    end
+    return nil
 end
 
 -- filterTo: appends elements matching fn to dst and returns dst.
@@ -1510,12 +2054,15 @@ function ktox_runningReduce(t, fn)
     return r
 end
 
--- runningReduceIndexed: runningReduce with 1-based index passed as first lambda argument.
+-- runningReduceIndexed: runningReduce with KOTLIN's 0-based index as the first lambda argument
+-- (#93) — matching ktox_runningFoldIndexed / ktox_reduceIndexed. It used to pass lua's 1-based `i`,
+-- so `runningReduceIndexed { i, a, b -> i * 100 + a + b }` answered [3, 204, 506] where Kotlin
+-- answers [3, 104, 306]: arithmetic that runs clean on the wrong numbers.
 function ktox_runningReduceIndexed(t, fn)
     if #t == 0 then return {} end
     local r = {t[1]}
     local acc = t[1]
-    for i = 2, #t do acc = fn(i, acc, t[i]); r[i] = acc end
+    for i = 2, #t do acc = fn(i - 1, acc, t[i]); r[i] = acc end
     return r
 end
 
@@ -1529,10 +2076,13 @@ ktox_scanIndexed = ktox_runningFoldIndexed
 -- Aggregation
 -- -------------------------------------------------------------------------
 
--- average: returns the arithmetic mean of a numeric sequence, or nil if empty.
+-- average: returns the arithmetic mean of a numeric sequence, or NaN if empty.
+-- Kotlin's average() of an empty collection is Double.NaN, NOT null. A nil either dies in
+-- arithmetic far from the cause or short-circuits an elvis into a wrong default; NaN compares false
+-- against everything exactly as Kotlin's does.
 function ktox_average(t)
     local n = #t
-    if n == 0 then return nil end
+    if n == 0 then return 0 / 0 end
     local s = 0
     for i = 1, n do s = s + t[i] end
     return s / n
@@ -1690,19 +2240,131 @@ end
 -- -------------------------------------------------------------------------
 
 -- sorted: returns a sorted copy of the sequence using natural (ascending) ordering.
+-- Natural order goes through ktox_compare, so a user `Comparable` sorts by its own compareTo
+-- instead of raising "attempt to compare __lt on table and table".
 function ktox_sorted(t)
-    return ktox_stable_sorted(t, function(a, b) return a < b end)
+    return ktox_stable_sorted(t, function(a, b) return ktox_compare(a, b) < 0 end)
 end
 
 -- sortedDescending: returns a sorted copy in descending natural ordering.
 function ktox_sortedDescending(t)
-    return ktox_stable_sorted(t, function(a, b) return a > b end)
+    return ktox_stable_sorted(t, function(a, b) return ktox_compare(a, b) > 0 end)
 end
+
+-- sortedArray / sortedArrayDescending: the ARRAY spellings of sorted()/sortedDescending(). Both
+-- answer a new array in Kotlin, so they are the same copy-and-sort.
+ktox_sortedArray = ktox_sorted
+ktox_sortedArrayDescending = ktox_sortedDescending
 
 -- sortedWith: returns a sorted copy using the given comparator.
 -- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
 function ktox_sortedWith(t, cmp)
     return ktox_stable_sorted(t, function(a, b) return cmp(a, b) < 0 end)
+end
+
+-- -------------------------------------------------------------------------
+-- kotlin.comparisons — the comparator FACTORIES
+--
+-- `xs.sortedWith(compareBy { it.n })` is the only idiomatic way to build a Comparator, and NOTHING
+-- defined compareBy in either runtime: lua raised "attempt to call a nil value", JS a ReferenceError.
+-- sortedWith / minWith / maxWith were all lowered and all unreachable.
+--
+-- A comparator is a CALLABLE TABLE rather than a bare function, because Kotlin's `thenBy` is a
+-- Comparator MEMBER — `compareBy { … }.thenBy { … }` emits a colon call on the produced value, so the
+-- value has to carry the methods. `__call` keeps it usable everywhere a plain `cmp(a, b)` is expected.
+-- -------------------------------------------------------------------------
+
+local KtoxComparator = {}
+KtoxComparator.__index = KtoxComparator
+KtoxComparator.__call = function(self, a, b) return self.__cmp(a, b) end
+
+local function _comparator(cmp)
+    return setmetatable({__cmp = cmp}, KtoxComparator)
+end
+
+function KtoxComparator:thenBy(selector)
+    local first = self.__cmp
+    return _comparator(function(a, b)
+        local r = first(a, b)
+        if r ~= 0 then return r end
+        return ktox_compare(selector(a), selector(b))
+    end)
+end
+
+function KtoxComparator:thenByDescending(selector)
+    local first = self.__cmp
+    return _comparator(function(a, b)
+        local r = first(a, b)
+        if r ~= 0 then return r end
+        return -ktox_compare(selector(a), selector(b))
+    end)
+end
+
+-- Comparator.then / thenComparator: chain on another comparator rather than a selector.
+function KtoxComparator:thenComparator(other)
+    local first = self.__cmp
+    return _comparator(function(a, b)
+        local r = first(a, b)
+        if r ~= 0 then return r end
+        return other(a, b)
+    end)
+end
+
+function KtoxComparator:reversed()
+    local first = self.__cmp
+    return _comparator(function(a, b) return -first(a, b) end)
+end
+
+-- compareBy(selector…): folds several selectors LEFT TO RIGHT, which is Kotlin's contract for the
+-- vararg overload.
+function ktox_compareBy(...)
+    local selectors = {...}
+    local count = select("#", ...)
+    return _comparator(function(a, b)
+        for i = 1, count do
+            local sel = selectors[i]
+            local r = ktox_compare(sel(a), sel(b))
+            if r ~= 0 then return r end
+        end
+        return 0
+    end)
+end
+
+function ktox_compareByDescending(...)
+    local ascending = ktox_compareBy(...)
+    return _comparator(function(a, b) return -ascending(a, b) end)
+end
+
+function ktox_naturalOrder()
+    return _comparator(ktox_compare)
+end
+
+function ktox_reverseOrder()
+    return _comparator(function(a, b) return -ktox_compare(a, b) end)
+end
+
+-- compareValues(a, b): the scalar three-way compare, with Kotlin's null-FIRST ordering.
+function ktox_compareValues(a, b)
+    if a == nil and b == nil then return 0 end
+    if a == nil then return -1 end
+    if b == nil then return 1 end
+    return ktox_compare(a, b)
+end
+
+-- compareValuesBy(a, b, selector…): compare two VALUES by the given selectors, left to right.
+function ktox_compareValuesBy(a, b, ...)
+    local count = select("#", ...)
+    for i = 1, count do
+        local sel = select(i, ...)
+        local r = ktox_compareValues(sel(a), sel(b))
+        if r ~= 0 then return r end
+    end
+    return 0
+end
+
+-- `Comparator { a, b -> … }` — the SAM literal. Wrapped so `.thenBy { … }` composes on it too.
+function ktox_Comparator(fn)
+    return _comparator(fn)
 end
 
 -- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
@@ -1805,8 +2467,27 @@ function ktox_dropWhile(t, fn)
     return r
 end
 
--- chunked: splits the sequence into non-overlapping chunks of the given size.
-function ktox_chunked(t, size)
+-- Kotlin's `require(size > 0)` / `require(step > 0)` for chunked and windowed. A size of 0 used to
+-- return {} (chunked) or loop forever (windowed) instead of reporting the bad argument.
+local function _requirePositiveWindow(size, step)
+    if size <= 0 then
+        ktox_throw("IllegalArgumentException", "size " .. tostring(size) .. " must be greater than zero.")
+    end
+    if step ~= nil and step <= 0 then
+        ktox_throw("IllegalArgumentException", "step " .. tostring(step) .. " must be greater than zero.")
+    end
+end
+
+-- chunked: splits the sequence into non-overlapping chunks of the given size, optionally mapping
+-- each chunk through `transform`.
+--
+-- The `step`/`partialWindows` slots exist so the EMITTER can fill every parameter positionally from
+-- the RESOLVED argument list and put the trailing lambda in the transform slot — Kotlin's
+-- chunked(size, transform) has no step, and a positional argAt is exactly what put the transform in
+-- `step` before. The transform used to be ignored outright: `chunked(2) { it.size }` answered
+-- [[3, 1], [2]] where Kotlin answers [2, 1] — lists where the caller expected numbers.
+function ktox_chunked(t, size, step, partialWindows, transform)
+    _requirePositiveWindow(size)
     local r, n, len = {}, 0, #t
     local i = 1
     while i <= len do
@@ -1814,21 +2495,27 @@ function ktox_chunked(t, size)
         local chunk = {}
         local cn = 0
         for j = i, math.min(i + size - 1, len) do cn = cn + 1; chunk[cn] = t[j] end
-        r[n] = chunk
+        r[n] = transform ~= nil and transform(chunk) or chunk
         i = i + size
     end
     return r
 end
 
--- windowed: returns all windows of the given size with optional step and partial-window control.
-function ktox_windowed(t, size, step, partialWindows)
+-- windowed: returns all windows of the given size with optional step, partial-window control and
+-- a per-window transform. The transform used to land in `step`, so `windowed(2) { it.size }` was
+-- "attempt to perform arithmetic __add on number and function".
+function ktox_windowed(t, size, step, partialWindows, transform)
     if step == nil then step = 1 end
+    _requirePositiveWindow(size, step)
     local r, rn, len = {}, 0, #t
     local i = 1
     while i <= len do
         local window, wn = {}, 0
         for j = i, math.min(i + size - 1, len) do wn = wn + 1; window[wn] = t[j] end
-        if wn == size or partialWindows then rn = rn + 1; r[rn] = window end
+        if wn == size or partialWindows then
+            rn = rn + 1
+            r[rn] = transform ~= nil and transform(window) or window
+        end
         i = i + step
     end
     return r
@@ -1845,10 +2532,14 @@ function ktox_zipWithNext(t, fn)
     return r
 end
 
--- withIndex: returns a list of {index, value} pairs (0-based index, Kotlin-style).
+-- withIndex: returns a list of IndexedValue records (0-based index, Kotlin-style), each carrying BOTH
+-- faces — `[1]`/`[2]` for `(i, v)` destructuring AND index/value for property reads. This produced
+-- positional pairs only while ktox_sequence.lua's version produced keyed records only, so `it.index`
+-- read nil over a list and `(i, v)` read nils over a sequence — the same Kotlin code wrong on one side
+-- or the other depending on the receiver.
 function ktox_withIndex(t)
     local r, n = {}, #t
-    for i = 1, n do r[i] = {i - 1, t[i]} end
+    for i = 1, n do r[i] = {[1] = i - 1, [2] = t[i], index = i - 1, value = t[i]} end
     return r
 end
 
@@ -1888,8 +2579,12 @@ function ktox_onEach(t, fn)
 end
 
 -- onEachIndexed: calls fn(index, element) for each element and returns the original collection.
+-- The index is KOTLIN's 0-based one (#93), as in every other *Indexed helper here. This helper and
+-- ktox_runningReduceIndexed were the last two still passing lua's 1-based `i`, so
+-- `onEachIndexed { i, _ -> seen.add(i) }` answered 1|2 where Kotlin answers 0|1 — no error, just an
+-- index wrong by one everywhere it travels.
 function ktox_onEachIndexed(t, fn)
-    for i = 1, #t do fn(i, t[i]) end
+    for i = 1, #t do fn(i - 1, t[i]) end
     return t
 end
 
@@ -2049,17 +2744,116 @@ function ktox_getOrElse(m, key, fn)
     return fn()
 end
 
--- mapValues: creates a new map with the same keys but fn(key, value) as values.
+-- ktox_entryRecord: the one entry shape every entry-taking map op hands its callback.
+--
+-- Kotlin passes a Map.Entry, so `it.key` / `it.value` is the canonical idiom AND `(k, v)`
+-- destructuring must work on the same object. This record carries BOTH faces — the named fields
+-- and [1]/[2] — so either destructuring stamp resolves against it. Built per entry inside the
+-- helper, so there is no double-evaluation exposure.
+function ktox_entryRecord(k, v)
+    return {key = k, value = v, k, v}
+end
+
+-- mapValues: creates a new map with the same keys but fn(entry) as values.
+--
+-- The helper used to invoke fn(key, value) while the emitter rendered a ONE-parameter lambda for
+-- the non-destructured form, so `it` bound to the KEY and `it.value` was nil: either nil
+-- arithmetic, or a map of all-nil values — which in Lua IS an empty map, the silent shape. Kotlin
+-- hands this lambda an entry, so the contract is ONE argument. That also makes every other
+-- entry-taking op over a map (mapNotNull/sortedBy/maxByOrNull/sumOf) correct for free.
 function ktox_mapValues(m, fn)
     local r = {}
-    for k, v in pairs(m) do r[k] = fn(k, v) end
+    for k, v in pairs(m) do r[k] = fn(ktox_entryRecord(k, v)) end
     return r
 end
 
--- mapKeys: creates a new map with fn(key, value) as keys and the same values.
+-- mapKeys: creates a new map with fn(entry) as keys and the same values.
 function ktox_mapKeys(m, fn)
     local r = {}
-    for k, v in pairs(m) do r[fn(k, v)] = v end
+    for k, v in pairs(m) do r[fn(ktox_entryRecord(k, v))] = v end
+    return r
+end
+
+-- mapSize: the number of ENTRIES in a map.
+--
+-- `#(m)` is 0 for a string-keyed table, so `map.size` answered a plain wrong NUMBER with no error
+-- anywhere — and it was right by ACCIDENT whenever the keys happened to be 1..n, which is what
+-- kept it hidden. `m.keys.size` (the other spelling of the same question) was always correct.
+function ktox_mapSize(m)
+    if type(m) == "string" then return #m end
+    local n = 0
+    for _ in pairs(m) do n = n + 1 end
+    return n
+end
+
+-- mapMinus: map - collection-of-keys → new map without any of those keys.
+--
+-- ktox_minus's map branch compares `k ~= elem` with elem a TABLE, so no key ever matched and the
+-- whole map came back as a "filtered" copy. The scalar `map - key` form stays in ktox_minus. The
+-- discriminator cannot come from the runtime — a Pair and a list of keys are both `#t > 0` tables —
+-- so the emitter selects this helper from the operand's TYPE, the way ktox_mapPlus already is.
+function ktox_mapMinus(m, keys)
+    local drop = {}
+    for i = 1, #keys do drop[keys[i]] = true end
+    local r = {}
+    for k, v in pairs(m) do
+        if not drop[k] then r[k] = v end
+    end
+    return r
+end
+
+-- mapPlusPairs: map + collection-of-pairs → new map with every pair inserted (later wins).
+--
+-- ktox_mapPlus tests `#m2 > 0` and so read ANY array-shaped right operand as a SINGLE Pair: a list
+-- of two pairs became one entry keyed by the TABLE `{"y", 8}`. Same reason as mapMinus — the
+-- overload has to be chosen at emit time, where the type is known.
+function ktox_mapPlusPairs(m, pairsList)
+    local r = {}
+    for k, v in pairs(m) do r[k] = v end
+    for i = 1, #pairsList do
+        local p = pairsList[i]
+        r[p[1]] = p[2]
+    end
+    return r
+end
+
+-- putPair / putAllPairs / removeKeys: the IN-PLACE face of `map += …` / `map -= …`.
+--
+-- On a MutableMap receiver Kotlin binds plusAssign/minusAssign, which are put/remove — in place.
+-- The emitters rebound the variable instead (`m = ktox_mapPlus(m, pair)`), so a map reached
+-- through a parameter, a field or a closure never saw the write: `probe(t); t["z"]` was nil where
+-- Kotlin answers 9. A read-only `var m: Map<K, V>` still rebinds, because there Kotlin really does
+-- resolve `m = m + pair`.
+function ktox_putPair(m, p)
+    m[p[1]] = p[2]
+    return m
+end
+
+function ktox_putAllPairs(m, pairsList)
+    for i = 1, #pairsList do
+        local p = pairsList[i]
+        m[p[1]] = p[2]
+    end
+    return m
+end
+
+function ktox_removeKeys(m, keys)
+    for i = 1, #keys do m[keys[i]] = nil end
+    return m
+end
+
+-- pairsToMap: List<Pair<K, V>>.toMap() → a map keyed by each pair's FIRST component.
+--
+-- ktox_toMap is a shallow `pairs()` copy, which on a LIST of pairs copies the NUMERIC indices and
+-- produces {[1]={"a",1}, [2]={"b",2}} — every lookup by key nil. Do NOT branch inside one helper
+-- on `#t`: an empty list and an empty map are the same table, which is the exact reason
+-- ktox_mapPlus had to be split out of ktox_plus.
+function ktox_pairsToMap(pairsList)
+    local r = {}
+    for i = 1, #pairsList do
+        local p = pairsList[i]
+        r[p[1]] = p[2]
+    end
     return r
 end
 
@@ -2102,11 +2896,12 @@ function ktox_values(m)
     return r
 end
 
--- entries: returns an array of {key = k, value = v} records — matching the transpiler's
--- emission of Kotlin `Map.Entry.key` / `.value` property reads on the elements.
+-- entries: returns an array of entry records — matching the transpiler's emission of Kotlin
+-- `Map.Entry.key` / `.value` property reads on the elements. The record carries [1]/[2] as well,
+-- so a `(k, v)` destructured lambda over `map.entries` resolves against the SAME object.
 function ktox_entries(m)
     local r, n = {}, 0
-    for k, v in pairs(m) do n = n + 1; r[n] = {key = k, value = v} end
+    for k, v in pairs(m) do n = n + 1; r[n] = ktox_entryRecord(k, v) end
     return r
 end
 
@@ -2124,6 +2919,28 @@ function ktox_mapFilter(m, fn)
     local r = {}
     for k, v in pairs(m) do
         if fn(k, v) then r[k] = v end
+    end
+    return r
+end
+
+-- mapFilterEntry: the ENTRY-lambda spelling of mapFilter — `m.filter { it.value > 0 }`.
+--
+-- Kotlin's Map.filter answers a MAP, so this one cannot go through the entry-array materialization
+-- the other iterable ops use (that yields a LIST). Only the callback shape differs from mapFilter:
+-- one entry record instead of (key, value).
+function ktox_mapFilterEntry(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if fn(ktox_entryRecord(k, v)) then r[k] = v end
+    end
+    return r
+end
+
+-- mapFilterNotEntry: the inverse of mapFilterEntry, likewise answering a MAP.
+function ktox_mapFilterNotEntry(m, fn)
+    local r = {}
+    for k, v in pairs(m) do
+        if not fn(ktox_entryRecord(k, v)) then r[k] = v end
     end
     return r
 end
@@ -2573,33 +3390,95 @@ function ktox_toBoolean(s)
     return type(s) == "string" and s:lower() == "true"
 end
 
--- toInt / toLong: converts the string to an integer; errors if not convertible.
-function ktox_toInt(s)
-    local n = tonumber(s)
-    if n == nil then error("NumberFormatException: For input string: \"" .. tostring(s) .. "\"") end
-    return math.floor(n)
+-- The digit class Kotlin's Int parser accepts for a given radix. Kotlin's own rule: the WHOLE
+-- string, an optional sign, then one or more digits valid in that radix — no prefix, no fraction,
+-- no exponent, no surrounding whitespace. `tonumber` accepts all four of those, which is why every
+-- one of "1.5", "0x10", "1e3" and " 12" used to answer a NUMBER where Kotlin answers null.
+local _KTOX_RADIX_DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+local function _ktox_radix_class(radix)
+    if radix == nil or radix == 10 then return "%d" end
+    if radix < 2 or radix > 36 then
+        ktox_throw("IllegalArgumentException", "radix " .. tostring(radix) .. " was not in valid range 2..36")
+    end
+    local digits = _KTOX_RADIX_DIGITS:sub(1, radix)
+    if radix <= 10 then return "[" .. digits .. "]" end
+    return "[0-9a-" .. _KTOX_RADIX_DIGITS:sub(radix, radix) .. "A-" .. _KTOX_RADIX_DIGITS:sub(radix, radix):upper() .. "]"
+end
+
+-- Parses a STRING as a Kotlin Int, or nil when the string is not one. Shared by the throwing and
+-- the OrNull spellings so the two contracts cannot drift apart.
+local function _ktox_parse_int(s, radix)
+    if type(s) ~= "string" then return nil end
+    local class = _ktox_radix_class(radix)
+    if s:match("^[+-]?" .. class .. "+$") == nil then return nil end
+    -- `tonumber(str, base)` rejects a SIGN outright in 5.1 (`tonumber("-ff", 16)` is nil), so the
+    -- sign is stripped here and re-applied. Kotlin accepts a leading `+` as well as `-`.
+    local sign, digits = 1, s
+    local first = s:sub(1, 1)
+    if first == "-" then sign, digits = -1, s:sub(2)
+    elseif first == "+" then digits = s:sub(2) end
+    local n = tonumber(digits, radix or 10)
+    if n == nil then return nil end
+    n = sign * n
+    -- Kotlin's Int parser answers null on OVERFLOW; the old body had no range test at all.
+    if n > 2147483647 or n < -2147483648 then return nil end
+    return n
+end
+
+-- toInt / toLong: Kotlin's `String.toInt(radix)` AND `Number.toInt()`. One helper, two receiver
+-- kinds, because the emitters cannot always tell them apart — and the NUMERIC half was the silent
+-- one: `math.floor` FLOORS where Kotlin TRUNCATES TOWARD ZERO, so `(-3.7).toInt()` answered -4
+-- instead of -3. Only the negative half was wrong, so every positive test passed and it shipped.
+function ktox_toInt(v, radix)
+    if type(v) == "number" then
+        if v ~= v then return 0 end                       -- Kotlin: NaN.toInt() == 0
+        if v >= 2147483647 then return 2147483647 end     -- Kotlin SATURATES, it does not wrap
+        if v <= -2147483648 then return -2147483648 end
+        return v >= 0 and math.floor(v) or math.ceil(v)
+    end
+    local n = _ktox_parse_int(v, radix)
+    if n == nil then
+        ktox_throw("NumberFormatException", "For input string: \"" .. tostring(v) .. "\"")
+    end
+    return n
 end
 ktox_toLong = ktox_toInt
 
--- toIntOrNull / toLongOrNull: converts the string to an integer, or nil.
-function ktox_toIntOrNull(s)
-    local n = tonumber(s)
-    if n == nil then return nil end
-    return math.floor(n)
+-- toIntOrNull / toLongOrNull: the same parse, answering nil instead of throwing.
+function ktox_toIntOrNull(v, radix)
+    if type(v) == "number" then return ktox_toInt(v) end
+    return _ktox_parse_int(v, radix)
 end
 ktox_toLongOrNull = ktox_toIntOrNull
 
+-- The shape Kotlin's Double parser accepts. `tonumber` additionally accepts hex ("0x10" → 16) and
+-- surrounding whitespace ("   " → nil but " 1 " → 1), neither of which Kotlin does.
+local function _ktox_parse_double(s)
+    if type(s) == "number" then return s end
+    if type(s) ~= "string" then return nil end
+    if s:match("^[+-]?%d+%.?%d*[eE][+-]?%d+$") == nil and
+        s:match("^[+-]?%d+%.?%d*$") == nil and
+        s:match("^[+-]?%.%d+[eE][+-]?%d+$") == nil and
+        s:match("^[+-]?%.%d+$") == nil then
+        return nil
+    end
+    return tonumber(s)
+end
+
 -- toDouble / toFloat: converts the string to a number; errors if not convertible.
-function ktox_toDouble(s)
-    local n = tonumber(s)
-    if n == nil then error("NumberFormatException: For input string: \"" .. tostring(s) .. "\"") end
+function ktox_toDouble(v)
+    local n = _ktox_parse_double(v)
+    if n == nil then
+        ktox_throw("NumberFormatException", "For input string: \"" .. tostring(v) .. "\"")
+    end
     return n
 end
 ktox_toFloat = ktox_toDouble
 
 -- toDoubleOrNull / toFloatOrNull: converts the string to a number, or nil.
-function ktox_toDoubleOrNull(s)
-    return tonumber(s)
+function ktox_toDoubleOrNull(v)
+    return _ktox_parse_double(v)
 end
 ktox_toFloatOrNull = ktox_toDoubleOrNull
 

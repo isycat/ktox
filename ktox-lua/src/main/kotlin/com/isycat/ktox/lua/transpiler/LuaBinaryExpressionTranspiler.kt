@@ -10,7 +10,11 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolvesToCollectionType
 import com.isycat.ktox.core.resolvesToListType
+import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToMutableMapType
+import com.isycat.ktox.core.resolvesToMutableSetType
+import com.isycat.ktox.core.resolvesToSetType
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
@@ -118,7 +122,27 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // (playerUnits + opponentUnits on List-typed properties) must route here —
                     // a raw `+` on tables is a Lua arithmetic error (#79).
                     when {
+                        // `seqA + seqB` — the `+` token was never routed to the sequence plus, so it
+                        // emitted a raw arithmetic `+` on two tables: "attempt to perform arithmetic
+                        // __add on table and table" (in JS the same expression STRINGIFIES both
+                        // operands and answers a 30-character array of "[object Object]"). Each
+                        // operand renders once.
+                        e.left != null &&
+                            (isInSequenceChain(e.left!!) || e.left?.resolvesToSequenceType() == true) -> {
+                            return "ktox_plusSequence($left, $right)"
+                        }
+
                         e.left.isMapConstructor || e.left?.resolvesToMapType() == true -> {
+                            // `map + Iterable<Pair>` is a THIRD overload, and only the transpiler
+                            // can tell it from `map + Pair`: ktox_mapPlus tests `#m2 > 0` and so
+                            // read ANY array-shaped operand as a single Pair, turning a list of two
+                            // pairs into one entry keyed by the TABLE `{"y", 8}`. At runtime a Pair
+                            // and a list of Pairs are indistinguishable, so the discriminator has to
+                            // come from the operand's TYPE here (pocket2 KTOX-ISSUES #202's shape,
+                            // map edition).
+                            if (e.right.isRightOperandPairCollection()) {
+                                return "ktox_mapPlusPairs($left, $right)"
+                            }
                             return "ktox_mapPlus($left, $right)"
                         }
 
@@ -143,6 +167,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.MINUS -> {
+                    // `map - Iterable<K>` needs the keyed-drop helper: ktox_minus's map branch
+                    // compares `k ~= elem` with elem a TABLE, so nothing ever matched and the whole
+                    // map came back as a "filtered" copy. The scalar `map - key` form stays.
+                    if ((e.left.isMapConstructor || e.left?.resolvesToMapType() == true) &&
+                        e.right?.resolvesToCollectionType() == true
+                    ) {
+                        return "ktox_mapMinus($left, $right)"
+                    }
                     if (e.left.isListConstructor || e.left.isMapConstructor ||
                         e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true
                     ) {
@@ -167,7 +199,17 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.PERC -> {
-                    "%"
+                    // Lua's `%` is FLOORED — the result takes the DIVISOR's sign. Kotlin's `%`/`rem` is
+                    // TRUNCATED — it takes the DIVIDEND's sign. `-7 % 3` is 2 in lua and -1 in Kotlin;
+                    // `7 % -3` is -2 in lua and 1 in Kotlin. Lua's floored `%` is exactly Kotlin's
+                    // `mod`, so the two were SWAPPED, and passing `%` through was silently wrong for
+                    // every negative operand. This is the sibling of the [KtTokens.DIV] fix above,
+                    // which `%` was left out of.
+                    //
+                    // Kotlin's Double `rem` is truncated too, so this routes UNCONDITIONALLY — there is
+                    // no producesInteger gate, because there is no operand kind for which lua's `%`
+                    // agrees with Kotlin on a negative operand.
+                    return "ktox_rem($left, $right)"
                 }
 
                 KtTokens.EQEQ -> {
@@ -230,6 +272,28 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         ?.let { return it }
                     val rhs = e.right
                     return when {
+                        // A MUTABLE map's `+=` is `put` — IN PLACE. The rebinding form below is
+                        // correct only for a read-only `var m: Map<K, V>`, where Kotlin really does
+                        // resolve `m = m + pair`; on a MutableMap reached through a parameter, a
+                        // field or a closure the rebind meant the write vanished entirely.
+                        e.left?.resolvesToMutableMapType() == true -> {
+                            when {
+                                rhs.isMapConstructor || rhs?.resolvesToMapType() == true ->
+                                    "ktox_putAll($left, $right)"
+                                rhs.isRightOperandPairCollection() -> "ktox_putAllPairs($left, $right)"
+                                else -> "ktox_putPair($left, $right)"
+                            }
+                        }
+
+                        // A MUTABLE collection's `+=` is `add`/`addAll`, likewise in place.
+                        e.left?.resolvesToMutableSetType() == true -> {
+                            if (rhs != null && rhs.resolvesToCollectionType()) {
+                                "ktox_addAll($left, $right)"
+                            } else {
+                                "ktox_addUnique($left, $right)"
+                            }
+                        }
+
                         rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
                             "$left = ktox_mapPlus($left, $right)"
                         }
@@ -270,6 +334,19 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                             ?.let { return it }
                     }
+                    // A MUTABLE map's/set's `-=` is `remove` — IN PLACE, same as `+=` above. The
+                    // rebinding form is correct only for a read-only `var`, where Kotlin resolves
+                    // `m = m - key`; through a parameter or a field the rebind lost the write.
+                    if (e.operationToken == KtTokens.MINUSEQ) {
+                        if (e.left?.resolvesToMutableMapType() == true) {
+                            return if (e.right?.resolvesToCollectionType() == true) {
+                                "ktox_removeKeys($left, $right)"
+                            } else {
+                                "ktox_removeKey($left, $right)"
+                            }
+                        }
+                        if (e.left?.resolvesToMutableSetType() == true) return "ktox_remove($left, $right)"
+                    }
                     return when (e.operationToken) {
                         KtTokens.MINUSEQ -> "$left = ktox_minusAssign($left, $right)"
                         KtTokens.MULTEQ -> "$left = $left * $right"
@@ -281,7 +358,8 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             } else {
                                 "$left = $left / $right"
                             }
-                        KtTokens.PERCEQ -> "$left = $left % $right"
+                        // Same truncated-vs-floored divergence as the bare `%` above.
+                        KtTokens.PERCEQ -> "$left = ktox_rem($left, $right)"
                         else -> "$left = $left ${e.operationReference.text.removeSuffix("=")} $right"
                     }
                 }
@@ -431,6 +509,14 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
 
                         KotlinInfix.MATCHES -> {
                             "ktox_matches($left, $right)"
+                        }
+
+                        // `a union b` / `intersect` / `subtract`. The DOT form already routed to the
+                        // helper; the INFIX spelling of the same call fell through to raw text —
+                        // `union(a, b)`, a nil global. All three answer a deduped SET, so
+                        // `ktox_plus` would not do (it answers 4 elements where Kotlin answers 3).
+                        in KotlinMetadata.SET_ALGEBRA_FUNCTIONS -> {
+                            "ktox_$opText($left, $right)"
                         }
 
                         else -> {
@@ -625,4 +711,21 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         }
     }
+}
+
+/**
+ * Whether the right operand of a map `+`/`+=` is a COLLECTION OF PAIRS rather than a single Pair.
+ *
+ * `map + Pair`, `map + Map` and `map + Iterable<Pair>` are three distinct Kotlin overloads that are
+ * indistinguishable at runtime — a Pair and a list of Pairs are both `#t > 0` tables — so the
+ * discriminator has to come from the operand's TYPE here. Without it `ktox_mapPlus`'s `#m2 > 0`
+ * test read a list of two pairs as one entry keyed by the TABLE `{"y", 8}`, and the intended keys
+ * were simply absent.
+ */
+private fun KtExpression?.isRightOperandPairCollection(): Boolean {
+    if (this == null) return false
+    // `k to v` IS the single-Pair form, whatever its type resolution says.
+    if (this is KtBinaryExpression && operationReference.text == KotlinInfix.TO) return false
+    if (isMapConstructor || resolvesToMapType()) return false
+    return isListConstructor || resolvesToListType() || resolvesToSetType()
 }

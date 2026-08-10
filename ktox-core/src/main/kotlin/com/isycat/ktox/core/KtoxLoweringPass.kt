@@ -288,7 +288,12 @@ class KtoxLoweringPass(
                 // straight out as a verbatim method call on a native array/table — clean output,
                 // missing method at runtime (#220/#221). Emitters lower it or reject it by name.
                 KotlinMetadata.MUTABLE_COLLECTION_MEMBERS +
-                KotlinMetadata.MAP_FUNCTIONS +
+                // The FULL map surface for the same reason: a map member core does not classify
+                // never reaches the emitters' stdlib branches, so it slipped out as a verbatim
+                // member call on a JS Map / lua table that has no such method.
+                KotlinMetadata.MAP_MEMBERS +
+                KotlinMetadata.SET_ALGEBRA_FUNCTIONS +
+                KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys +
                 KotlinMetadata.STRING_FUNCTIONS +
                 KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
                 setOf(
@@ -327,7 +332,24 @@ class KtoxLoweringPass(
                 // wearing the same message as a working throw, so every fromWire fallback in
                 // panorama died wrong (#225's second half). Classified here so the JS emitter can
                 // lower them; a user function named `error` still claims the call as ever.
-                setOf("println", "print", "repeat", "error", "TODO")
+                setOf("println", "print", "repeat", "error", "TODO") +
+                // The precondition family. None of these were classified, so they emitted as bare
+                // calls to functions that do not exist — and both targets have a `require` of their
+                // OWN: in Lua it is the module loader, so `require(x > 0)` with the precondition
+                // SATISFIED aborts the caller with "string expected, got boolean"; in a CommonJS
+                // context JS `require(true)` throws MODULE_NOT_FOUND either way.
+                setOf("require", "requireNotNull", "check", "checkNotNull") +
+                // The comparator factories, and the length-driven array factory. None were
+                // classified, so `xs.sortedWith(compareBy { … })` and `arrayOfNulls<Int>(3)` emitted
+                // bare calls to globals that exist in NEITHER runtime — while `sortedWith` itself was
+                // lowered and correct, which left the whole comparator surface unreachable.
+                KotlinMetadata.COMPARATOR_FACTORIES +
+                setOf(KotlinMetadata.ARRAY_OF_NULLS) +
+                // The SIZED collection factories. They look like class constructors and are FUNCTIONS,
+                // so without classification both emitters reached their constructor default:
+                // `new Array(3, fn)` is the TWO-element array [3, fn] in JS and `Array:new(3, fn)`
+                // indexes a nil global in lua.
+                KotlinMetadata.SIZED_COLLECTION_FACTORIES.keys
 
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =

@@ -274,7 +274,10 @@ class KtoxSequence {
         return this.mapIndexed((i, x) => { action(i, x); return x; });
     }
 
-    chunked(size) {
+    // `transform` was missing entirely, so `chunked(2) { it.size }` answered CHUNKS where the caller
+    // expected the transform's value — no error, wrong data. Kotlin also requires size > 0.
+    chunked(size, transform) {
+        if (!(size > 0)) throw new Error("size " + size + " must be greater than zero.");
         const upstream = this._genFactory;
         return new KtoxSequence(() => {
             const gen = upstream();
@@ -288,19 +291,40 @@ class KtoxSequence {
                     chunk.push(r.value);
                 }
                 if (chunk.length === 0) return { value: undefined, done: true };
-                return { value: chunk, done: false };
+                return { value: transform ? transform(chunk) : chunk, done: false };
             };
         });
     }
 
-    windowed(size, step = 1, partialWindows = false) {
-        const arr = this.toArray();
-        const result = [];
-        for (let i = 0; i < arr.length; i += step) {
-            const w = arr.slice(i, i + size);
-            if (w.length === size || partialWindows) result.push(w);
+    // The buffer is built INSIDE the generator factory, so nothing is pulled until a terminal runs and
+    // a re-iteration re-runs the upstream. It used to materialise in the METHOD BODY: a side-effecting
+    // upstream fired when the intermediate op was CALLED, in the wrong order relative to the rest of
+    // the chain, and the returned sequence replayed a frozen snapshot.
+    windowed(size, step = 1, partialWindows = false, transform) {
+        if (!(size > 0) || !(step > 0)) {
+            throw new Error("size " + size + " and step " + step + " must be greater than zero.");
         }
-        return KtoxSequence.of(result);
+        const upstream = this._genFactory;
+        return new KtoxSequence(() => {
+            let buffered = null;
+            let i = 0;
+            return () => {
+                if (buffered === null) {
+                    buffered = [];
+                    const gen = upstream();
+                    let r = gen();
+                    while (!r.done) { buffered.push(r.value); r = gen(); }
+                }
+                while (i < buffered.length) {
+                    const w = buffered.slice(i, i + size);
+                    i += step;
+                    if (w.length === size || partialWindows) {
+                        return { value: transform ? transform(w) : w, done: false };
+                    }
+                }
+                return { value: undefined, done: true };
+            };
+        });
     }
 
     zipWithNext(transform) {
@@ -445,9 +469,15 @@ class KtoxSequence {
         try { return this.reduce(operation); } catch { return null; }
     }
 
+    // The NO-PREDICATE form is "is there a first element", and it must stop after one pull — Kotlin
+    // documents any()/none() as short-circuiting. `none()` already had this branch and `any()` did not,
+    // so the emitter could not route the no-argument spelling here at all and fell back to
+    // `receiver.length > 0`: a `length` GETTER that counts the WHOLE sequence, and never returns for
+    // an infinite one.
     any(pred) {
         const gen = this._genFactory();
         let r = gen();
+        if (!pred) return !r.done;
         while (!r.done) { if (pred(r.value)) return true; r = gen(); }
         return false;
     }
@@ -675,9 +705,27 @@ class KtoxSequence {
         return this.associateBy(x => x, valueSelector);
     }
 
-    joinToString(separator = ', ', transform) {
-        const parts = this.toArray().map(x => transform ? transform(x) : String(x));
-        return parts.join(separator);
+    // Kotlin's FULL signature. It used to be (separator, transform), so the emitter's prefix landed in
+    // the transform slot and `limit`/`truncated` had nowhere to go at all.
+    joinToString(separator = ', ', prefix = '', postfix = '', limit = -1, truncated = '...', transform) {
+        const arr = this.toArray();
+        const n = limit >= 0 ? Math.min(limit, arr.length) : arr.length;
+        const parts = [];
+        for (let i = 0; i < n; i++) parts.push(transform ? transform(arr[i]) : String(arr[i]));
+        let body = parts.join(separator);
+        if (limit >= 0 && arr.length > limit) body += (parts.length ? separator : '') + truncated;
+        return prefix + body + postfix;
+    }
+
+    // Sequence<Pair<K, V>>.toMap(). `toMap` lives only in KotlinMetadata.MAP_FUNCTIONS, which neither
+    // emitter's reject-guard consulted — so it was neither lowered nor rejected, and NEITHER sequence
+    // runtime carried it: a TypeError in JS, `attempt to call nil` in lua.
+    toMap(destination) {
+        const m = destination || new Map();
+        const gen = this._genFactory();
+        let r = gen();
+        while (!r.done) { m.set(r.value[0], r.value[1]); r = gen(); }
+        return m;
     }
 
     partition(pred) {
@@ -736,9 +784,42 @@ class KtoxSequence {
     }
 }
 
+/**
+ * Kotlin's `generateSequence`, in all three overloads. The JS emitter has ALWAYS emitted
+ * `ktox_generateSequence(...)` for it and NO runtime anywhere defined that name — a ReferenceError on
+ * the first `generateSequence(1) { it + 1 }.take(3).toList()`. `KtoxSequence.generate` existed and was
+ * never emitted, and it did not implement Kotlin's contract either.
+ *
+ * The generator is built INSIDE the factory, so the sequence is lazily re-iterable rather than a
+ * one-shot. Kotlin stops as soon as `nextFunction` answers null; the single-lambda overload calls the
+ * lambda for EVERY element, including the first.
+ */
+function ktox_generateSequence(seedOrFn, nextFn) {
+    return new KtoxSequence(() => {
+        if (nextFn === undefined) {
+            // generateSequence { … } — every pull calls the lambda, and null ends the sequence.
+            let done = false;
+            return () => {
+                if (done) return { value: undefined, done: true };
+                const v = seedOrFn();
+                if (v === null || v === undefined) { done = true; return { value: undefined, done: true }; }
+                return { value: v, done: false };
+            };
+        }
+        let cur = typeof seedOrFn === 'function' ? seedOrFn() : seedOrFn;
+        return () => {
+            if (cur === null || cur === undefined) return { value: undefined, done: true };
+            const v = cur;
+            cur = nextFn(v);
+            return { value: v, done: false };
+        };
+    });
+}
+
 // CommonJS + ESModule dual export
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { KtoxSequence };
+    module.exports = { KtoxSequence, ktox_generateSequence };
 } else if (typeof exports !== 'undefined') {
     exports.KtoxSequence = KtoxSequence;
+    exports.ktox_generateSequence = ktox_generateSequence;
 }

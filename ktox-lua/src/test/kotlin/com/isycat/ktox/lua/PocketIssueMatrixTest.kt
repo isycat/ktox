@@ -595,8 +595,12 @@ class PocketIssueMatrixTest {
     private fun ktoxLibAttachesEntryFields(): Boolean {
         val lib = checkNotNull(javaClass.classLoader.getResourceAsStream("ktox-lib.lua")) { "ktox-lib.lua" }
             .readBytes().decodeToString()
+        // ktox_entries builds its elements through the shared ktox_entryRecord — the one record
+        // shape every entry-taking map op now hands its callback — so the named fields are
+        // asserted at the builder rather than inlined at each site.
         val fn = lib.substringAfter("function ktox_entries", "").substringBefore("\nend")
-        return fn.contains("key = ") && fn.contains("value = ")
+        val builder = lib.substringAfter("function ktox_entryRecord", "").substringBefore("\nend")
+        return fn.contains("ktox_entryRecord(") && builder.contains("key = ") && builder.contains("value = ")
     }
 
     @Test
@@ -1120,7 +1124,7 @@ class PocketIssueMatrixTest {
         )
         assertContains(
             lua,
-            "ktox_charAt(CHARSET, i % #(CHARSET))",
+            "ktox_charAt(CHARSET, ktox_rem(i, #(CHARSET)))",
             message = "#64: string index must emit the char helper:\n$lua",
         )
         assertContains(lua, "ktox_charAt(s, 0)", message = "#64: param string index must emit the char helper:\n$lua")

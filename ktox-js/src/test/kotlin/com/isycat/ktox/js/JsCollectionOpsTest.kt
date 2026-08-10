@@ -129,8 +129,12 @@ class JsCollectionOpsTest {
     @Test
     fun `sorted emits a comparator, not a bare lexicographic sort`() {
         // Bare .sort() sorts numbers as strings ([3,10,2] -> [10,2,3]); a comparator is required.
+        // The comparator is now a three-way that prefers a user `compareTo`: with a plain `<`/`>` a
+        // `Comparable` data class compared false BOTH ways, so the comparator answered 0 for every
+        // pair and `sorted()` returned the list in SOURCE order with no error at all.
         val js = transpileSource("fun f(xs: List<Int>) = xs.sorted()")
-        assertContains(js, ".sort((a, b) =>")
+        assertContains(js, "[...__a].sort(__t)")
+        assertContains(js, "typeof __x.compareTo === \"function\"")
         assertFalse(js.contains(".sort()"), "sorted() must supply a comparator:\n$js")
     }
     // -------------------------------------------------------------------------

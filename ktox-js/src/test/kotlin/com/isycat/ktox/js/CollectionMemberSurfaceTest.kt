@@ -146,8 +146,11 @@ class CollectionMemberSurfaceTest {
         val expectations =
             mapOf(
                 "q.removeAt(0)" to "q.splice(0, 1)[0]",
-                "val r = q.drop(1)" to "q.slice(1)",
-                "val r = q.take(2)" to "q.slice(0, 2)",
+                // take/drop carry Kotlin's `require(n >= 0)` now, so the slice sits inside a guard
+                // IIFE: `slice(0, -1)` drops the LAST element and `slice(-1)` keeps only it, so a
+                // negative count used to answer a plausible list where Kotlin throws.
+                "val r = q.drop(1)" to "return __a.slice(__n);",
+                "val r = q.take(2)" to "return __a.slice(0, __n);",
             )
         for ((source, expected) in expectations) {
             val js = transpile(source)

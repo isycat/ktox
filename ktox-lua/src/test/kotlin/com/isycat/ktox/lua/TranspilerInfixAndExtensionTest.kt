@@ -1054,8 +1054,15 @@ class TranspilerInfixAndExtensionTest {
         assertFalse(lua.contains("list - 2"), "raw arithmetic must not appear")
     }
 
+    /**
+     * On a MUTABLE map Kotlin binds `plusAssign`, which is `put` — IN PLACE. These three tests used
+     * to pin the REBINDING form (`m = ktox_mapPlus(m, …)`), and that is what made the write vanish
+     * for every map not reached through a local: a parameter, a field, or a captured closure
+     * variable kept pointing at the old table. Rebinding stays correct only for a read-only
+     * `var m: Map<K, V>`, where Kotlin really does resolve `m = m + pair` (covered below).
+     */
     @Test
-    fun `map plusAssign pair emits full ktox_mapPlus assignment (compile-time detected)`() {
+    fun `map plusAssign pair puts in place on a MutableMap`() {
         val lua =
             transpileSource(
                 """
@@ -1065,13 +1072,12 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment: variable = ktox_mapPlus(variable, pair-table)
         assertContains(
             lua,
             """
             function test()
                 local m = {["a"] = 1}
-                m = ktox_mapPlus(m, {"b", 2})
+                ktox_putPair(m, {"b", 2})
             end
             """.trimIndent(),
         )
@@ -1080,7 +1086,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `map plusAssign mapOf emits full ktox_mapPlus assignment (compile-time detected)`() {
+    fun `map plusAssign mapOf putAlls in place on a MutableMap`() {
         val lua =
             transpileSource(
                 """
@@ -1090,13 +1096,12 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment: variable = ktox_mapPlus(variable, rhs-map-table)
         assertContains(
             lua,
             """
             function test()
                 local m = {["a"] = 1}
-                m = ktox_mapPlus(m, {["b"] = 2})
+                ktox_putAll(m, {["b"] = 2})
             end
             """.trimIndent(),
         )
@@ -1105,7 +1110,7 @@ class TranspilerInfixAndExtensionTest {
     }
 
     @Test
-    fun `map minusAssign key emits full ktox_minusAssign assignment`() {
+    fun `map minusAssign key removes in place on a MutableMap`() {
         val lua =
             transpileSource(
                 """
@@ -1115,18 +1120,32 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // Full re-assignment: variable = ktox_minusAssign(variable, key)
         assertContains(
             lua,
             """
             function test()
                 local m = {["a"] = 1, ["b"] = 2}
-                m = ktox_minusAssign(m, "a")
+                ktox_removeKey(m, "a")
             end
             """.trimIndent(),
         )
         assertFalse(lua.contains("m -= "), "augmented-assign syntax must not appear in Lua")
         assertFalse(lua.contains("""m - "a""""), "raw arithmetic must not appear")
+    }
+
+    /** A READ-ONLY map really is `m = m + pair` in Kotlin, so the rebinding form must survive. */
+    @Test
+    fun `a read-only map's compound assignment still rebinds`() {
+        val lua =
+            transpileSource(
+                """
+                fun test() {
+                    var m: Map<String, Int> = mapOf("a" to 1)
+                    m += "b" to 2
+                }
+                """.trimIndent(),
+            )
+        assertContains(lua, """m = ktox_mapPlus(m, {"b", 2})""")
     }
 
     @Test
@@ -1600,7 +1619,7 @@ class TranspilerInfixAndExtensionTest {
                 x = ktox_minusAssign(x, 2)
                 x = x * 3
                 x = ktox_idiv(x, 4)
-                x = x % 5
+                x = ktox_rem(x, 5)
             end
             """.trimIndent(),
         )

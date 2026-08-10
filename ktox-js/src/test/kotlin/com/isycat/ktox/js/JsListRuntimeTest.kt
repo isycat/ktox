@@ -1,0 +1,529 @@
+package com.isycat.ktox.js
+
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * The RUNTIME contract of the LIST / ARRAY / SEQUENCE lowerings, EXECUTED under node, with every
+ * expected value produced by calling the REAL Kotlin stdlib in this test JVM — the idiom of
+ * [JsStringLoweringRuntimeTest] and [JsMapSetRuntimeTest].
+ *
+ * Emission assertions could not have caught most of what is pinned here. `joinToString(", ", "[", "]")`
+ * splatted three arguments into `Array.prototype.join`, which takes ONE, and answered "3, 1, 2";
+ * `q.add(1, "b")` emitted `q.push(1, "b")`, so the INDEX became an element; `sorted()` on a
+ * `Comparable` data class compared false both ways and left the list in source order; and every
+ * Array-shaped lowering aimed at a `KtoxSequence` receiver read a `length` GETTER and then indexed
+ * nothing, answering `undefined`. None of them threw.
+ */
+class JsListRuntimeTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-js-list-runtime").toFile()
+
+    private val nodeOnPath: Boolean by lazy {
+        runCatching {
+            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    /** Transpiles for the V8 target — an inline script, no import/require to resolve. */
+    private fun transpile(source: String): String {
+        val transpiler = KotlinToJsTranspiler(useV8 = true)
+        try {
+            val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+            return transpiler.transpile(file, allSourceFiles = listOf(file))
+        } finally {
+            transpiler.close()
+        }
+    }
+
+    private fun runNode(script: String) {
+        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
+        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+    }
+
+    private fun jsString(s: String): String =
+        buildString {
+            append('"')
+            for (c in s) {
+                when (c) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\n' -> append("\\n")
+                    else -> append(c)
+                }
+            }
+            append('"')
+        }
+
+    private fun jsLiteral(v: Any?): String =
+        when (v) {
+            null -> "null"
+            is String -> jsString(v)
+            is Boolean, is Int, is Long -> v.toString()
+            is Double -> if (v.isNaN()) "NaN" else v.toString()
+            is List<*> -> v.joinToString(", ", "[", "]") { jsLiteral(it) }
+            else -> error("no JS literal for ${v::class}")
+        }
+
+    /**
+     * Transpiles one zero-argument Kotlin function per case and asserts, under node in strict mode,
+     * that the emitted JS answers what Kotlin answered.
+     */
+    private fun assertKotlinParity(
+        cases: List<Pair<String, Any?>>,
+        prelude: String = "",
+    ) {
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val kotlin =
+            prelude + "\n" +
+                cases.mapIndexed { i, (expr, _) -> "fun case$i() = $expr" }.joinToString("\n\n")
+        val js = transpile(kotlin)
+        val sequenceLib =
+            checkNotNull(javaClass.getResourceAsStream("/ktox_sequence.js")) { "ktox_sequence.js missing" }
+                .bufferedReader()
+                .readText()
+        val checks =
+            cases.mapIndexed { i, (expr, expected) ->
+                "assert.deepStrictEqual(case$i(), ${jsLiteral(expected)}, ${jsString(expr)});"
+            }.joinToString("\n")
+        runNode(
+            """
+            "use strict";
+            const assert = require("node:assert/strict");
+
+            $sequenceLib
+
+            $js
+
+            $checks
+            """.trimIndent(),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // joinToString — six parameters, read by name
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `joinToString honours prefix, postfix, limit, truncated and transform`() {
+        val xs = listOf(3, 1, 2)
+        assertKotlinParity(
+            listOf(
+                // Every argument was splatted into Array.prototype.join, which takes ONE: this
+                // answered "3, 1, 2" where Kotlin answers "[3, 1, 2]".
+                "listOf(3, 1, 2).joinToString(\", \", \"[\", \"]\")" to xs.joinToString(", ", "[", "]"),
+                // `prefix = "<"` reached the SEPARATOR slot: "3<1<2".
+                "listOf(3, 1, 2).joinToString(prefix = \"<\")" to xs.joinToString(prefix = "<"),
+                // `limit = 2` did too: "32122".
+                "listOf(3, 1, 2).joinToString(limit = 2)" to xs.joinToString(limit = 2),
+                "listOf(3, 1, 2).joinToString(limit = 2, truncated = \"~\")" to
+                    xs.joinToString(limit = 2, truncated = "~"),
+                "listOf(3, 1, 2).joinToString(postfix = \">\", separator = \"|\")" to
+                    xs.joinToString(postfix = ">", separator = "|"),
+                // The transform lambda was DROPPED outright: "a, b" where Kotlin answers "A, B".
+                "listOf(\"a\", \"b\").joinToString(\", \") { it.uppercase() }" to
+                    listOf("a", "b").joinToString(", ") { it.uppercase() },
+                "emptyList<Int>().joinToString(\", \", \"[\", \"]\")" to
+                    emptyList<Int>().joinToString(", ", "[", "]"),
+                "listOf(3, 1, 2).joinToString()" to xs.joinToString(),
+            ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Mutators: the index overloads, and remove as a VALUE
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `add and addAll insert at an index when given one`() {
+        assertKotlinParity(
+            prelude =
+                """
+                fun addAt(): String {
+                    val q = mutableListOf("a", "c")
+                    q.add(1, "b")
+                    return q.joinToString("|")
+                }
+
+                fun addAllAt(): String {
+                    val q = mutableListOf("a", "d")
+                    q.addAll(1, listOf("b", "c"))
+                    return q.joinToString("|")
+                }
+
+                fun addPlain(): String {
+                    val q = mutableListOf("a")
+                    q.add("b")
+                    return q.joinToString("|")
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // `q.push(1, "b")` made the INDEX an element: "a|c|1|b".
+                    "addAt()" to
+                        run {
+                            val q = mutableListOf("a", "c")
+                            q.add(1, "b")
+                            q.joinToString("|")
+                        },
+                    // `q.push(...1, [...])` was `TypeError: number 1 is not iterable`.
+                    "addAllAt()" to
+                        run {
+                            val q = mutableListOf("a", "d")
+                            q.addAll(1, listOf("b", "c"))
+                            q.joinToString("|")
+                        },
+                    "addPlain()" to
+                        run {
+                            val q = mutableListOf("a")
+                            q.add("b")
+                            q.joinToString("|")
+                        },
+                ),
+        )
+    }
+
+    @Test
+    fun `remove is an expression carrying Kotlin's Boolean`() {
+        assertKotlinParity(
+            prelude =
+                """
+                fun removedFlag(): Boolean {
+                    val q = mutableListOf("a", "b")
+                    return q.remove("a")
+                }
+
+                fun missingFlag(): Boolean {
+                    val q = mutableListOf("a")
+                    return q.remove("z")
+                }
+
+                fun removeInCondition(): String {
+                    val q = mutableListOf("a", "b")
+                    return if (q.remove("a")) q.joinToString("|") else "not removed"
+                }
+
+                fun clearThenSize(): Int {
+                    val q = mutableListOf("a", "b")
+                    q.clear()
+                    return q.size
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // `val b = q.remove("a")` emitted `const b = ;` — a LOAD-TIME SyntaxError that
+                    // killed the whole module, not one call.
+                    "removedFlag()" to true,
+                    "missingFlag()" to false,
+                    // `if (q.remove(x))` emitted `const __idx` TWICE in one scope (a second
+                    // SyntaxError) and performed the removal twice.
+                    "removeInCondition()" to "b",
+                    "clearThenSize()" to 0,
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Empty receivers and negative counts
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `first, last, take and drop report what Kotlin reports`() {
+        assertKotlinParity(
+            // A `var threw` accumulator, not `try` in EXPRESSION position: the JS emitter rejects
+            // KtTryExpression as an expression (out of this surface, reported separately) while the
+            // statement form works.
+            prelude =
+                """
+                fun firstOfEmpty(): String {
+                    var threw = false
+                    try { listOf<Int>().first() } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+
+                fun lastOfEmpty(): String {
+                    var threw = false
+                    try { listOf<Int>().last() } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+
+                fun firstNoMatch(): String {
+                    var threw = false
+                    try { listOf(1, 2).first { it > 9 } } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+
+                fun takeNegative(): String {
+                    var threw = false
+                    try { listOf(3, 1).take(-1) } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+
+                fun dropNegative(): String {
+                    var threw = false
+                    try { listOf(3, 1).drop(-1) } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // All three answered `undefined`, which then read as a missing property somewhere
+                    // else entirely.
+                    "firstOfEmpty()" to "threw",
+                    "lastOfEmpty()" to "threw",
+                    "firstNoMatch()" to "threw",
+                    // take(-1) was slice(0, -1) — it dropped the LAST element; drop(-1) was slice(-1),
+                    // which KEEPS only the last. Both answered a plausible list.
+                    "takeNegative()" to "threw",
+                    "dropNegative()" to "threw",
+                    // The OrNull family must keep answering null, not undefined.
+                    "listOf<Int>().firstOrNull()" to null,
+                    "listOf<Int>().lastOrNull()" to null,
+                    "listOf(3, 1, 2).getOrNull(9)" to listOf(3, 1, 2).getOrNull(9),
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // The members that were in NO registry
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `slice, get, getOrElse and the tail-anchored family are lowered`() {
+        val xs = listOf(3, 1, 2)
+        assertKotlinParity(
+            prelude =
+                """
+                fun getOver(): String {
+                    var threw = false
+                    try { listOf(3, 1, 2).get(9) } catch (e: Exception) { threw = true }
+                    return if (threw) "threw" else "answered"
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // `xs.slice(listOf(0, 2))` COLLIDED with Array.prototype.slice, whose
+                    // index-collection overload does not exist: it answered [3,1,2] where Kotlin
+                    // answers [3,2].
+                    //
+                    // The RANGE form (`xs.slice(1..2)`) is not covered here: `1..2` in an argument
+                    // position lowers to `ktox_rangeTo(1, 2)`, which exists only in the panorama
+                    // runtime — a ReferenceError under a plain js target. That is the RANGE surface's
+                    // defect, not slice's; the lowering below accepts whatever the range renders to.
+                    "listOf(3, 1, 2).slice(listOf(0, 2))" to xs.slice(listOf(0, 2)),
+                    "listOf(3, 1, 2).get(1)" to xs[1],
+                    "getOver()" to "threw",
+                    "listOf(3, 1, 2).getOrElse(0) { -1 }" to xs.getOrElse(0) { -1 },
+                    "listOf(3, 1, 2).getOrElse(9) { -1 }" to xs.getOrElse(9) { -1 },
+                    // Kotlin passes the INDEX to the default lambda.
+                    "listOf(3, 1, 2).getOrElse(9) { it }" to xs.getOrElse(9) { it },
+                    "listOf(3, 1, 2).takeLast(2)" to xs.takeLast(2),
+                    "listOf(3, 1, 2).takeLast(9)" to xs.takeLast(9),
+                    "listOf(3, 1, 2).dropLast(2)" to xs.dropLast(2),
+                    "listOf(3, 1, 2).takeLastWhile { it < 3 }" to xs.takeLastWhile { it < 3 },
+                    "listOf(3, 1, 2).dropLastWhile { it < 3 }" to xs.dropLastWhile { it < 3 },
+                    "listOf(3, 1, 2).asReversed()" to xs.asReversed(),
+                    "listOf(3, 1, 2).toTypedArray().size" to xs.toTypedArray().size,
+                    "listOf(3, 1, 2).toIntArray().size" to xs.toIntArray().size,
+                    "listOf(3, 1, 2).chunked(2)" to xs.chunked(2),
+                    "listOf(3, 1, 2).chunked(2) { it.size }" to xs.chunked(2) { it.size },
+                    "listOf(3, 1, 2).windowed(2)" to xs.windowed(2),
+                    "listOf(3, 1, 2).windowed(size = 2, partialWindows = true)" to
+                        xs.windowed(size = 2, partialWindows = true),
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Factories that were constructor calls
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `the sized and typed array factories build the right thing`() {
+        assertKotlinParity(
+            listOf(
+                // `new Array(3, fn)` builds the TWO-element array [3, fn] in JS: no throw, wrong
+                // length AND wrong contents.
+                "Array(3) { it }.toList()" to Array(3) { it }.toList(),
+                "List(3) { it * 2 }" to List(3) { it * 2 },
+                "MutableList(2) { it }" to MutableList(2) { it },
+                // `new IntArray(3)` was a ReferenceError; the zero fill is Kotlin's, not `undefined`.
+                "IntArray(3).toList()" to IntArray(3).toList(),
+                "BooleanArray(2).toList()" to BooleanArray(2).toList(),
+                "IntArray(3) { it }.toList()" to IntArray(3) { it }.toList(),
+                // Bare calls to globals no runtime defines.
+                "intArrayOf(1, 2, 3).toList()" to intArrayOf(1, 2, 3).toList(),
+                "doubleArrayOf(1.5).size" to doubleArrayOf(1.5).size,
+                "arrayOfNulls<Int>(3).size" to arrayOfNulls<Int>(3).size,
+                "arrayOfNulls<Int>(2).toList()" to arrayOfNulls<Int>(2).toList(),
+            ),
+        )
+    }
+
+    @Test
+    fun `a spread argument splices into a list factory instead of nesting`() {
+        assertKotlinParity(
+            prelude = "fun spread(a: Array<Int>) = listOf(*a)\nfun mixed(a: Array<Int>) = listOf(0, *a, 9)",
+            cases =
+                listOf(
+                    // `listOf(*arr)` emitted `[arr]` — a ONE-element list holding the array, so the
+                    // size was 1 and every index read was wrong from there.
+                    "spread(arrayOf(1, 2))" to listOf(*arrayOf(1, 2)),
+                    "spread(arrayOf(1, 2)).size" to listOf(*arrayOf(1, 2)).size,
+                    "mixed(arrayOf(1, 2))" to listOf(0, *arrayOf(1, 2), 9),
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Sorting a user Comparable, and the comparator factories
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `sorted compares through a user compareTo`() {
+        assertKotlinParity(
+            prelude =
+                """
+                data class Card(val cost: Int) : Comparable<Card> {
+                    override fun compareTo(other: Card): Int = cost - other.cost
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // `a < b` is FALSE both ways for two objects, so the comparator answered 0 for
+                    // every pair and node left the list in SOURCE order — no throw at all.
+                    "listOf(Card(3), Card(1), Card(2)).sorted().map { it.cost }" to
+                        listOf(Card(3), Card(1), Card(2)).sorted().map { it.cost },
+                    "listOf(Card(3), Card(1), Card(2)).sortedDescending().map { it.cost }" to
+                        listOf(Card(3), Card(1), Card(2)).sortedDescending().map { it.cost },
+                    "listOf(3, 10, 2).sorted()" to listOf(3, 10, 2).sorted(),
+                    "listOf(\"bb\", \"a\", \"ccc\").sortedBy { it.length }" to
+                        listOf("bb", "a", "ccc").sortedBy { it.length },
+                ),
+        )
+    }
+
+    data class Card(val cost: Int) : Comparable<Card> {
+        override fun compareTo(other: Card): Int = cost - other.cost
+    }
+
+    @Test
+    fun `compareBy and its family build real three-way comparators`() {
+        assertKotlinParity(
+            prelude = "data class Row(val a: Int, val b: Int)",
+            cases =
+                listOf(
+                    // `compareBy` was defined nowhere: `ReferenceError: compareBy is not defined`,
+                    // while `sortedWith` itself was lowered and correct all along.
+                    "listOf(3, 1, 2).sortedWith(compareBy { it })" to
+                        listOf(3, 1, 2).sortedWith(compareBy { it }),
+                    "listOf(3, 1, 2).sortedWith(compareByDescending { it })" to
+                        listOf(3, 1, 2).sortedWith(compareByDescending { it }),
+                    "listOf(3, 1, 2).sortedWith(naturalOrder())" to
+                        listOf(3, 1, 2).sortedWith(naturalOrder()),
+                    "listOf(3, 1, 2).sortedWith(reverseOrder())" to
+                        listOf(3, 1, 2).sortedWith(reverseOrder()),
+                    // thenBy is a Comparator MEMBER, so the produced value has to carry it.
+                    "listOf(Row(1, 2), Row(1, 1), Row(0, 9))" +
+                        ".sortedWith(compareBy<Row> { it.a }.thenBy { it.b })" +
+                        ".map { it.a * 10 + it.b }" to
+                        listOf(Row(1, 2), Row(1, 1), Row(0, 9))
+                            .sortedWith(compareBy<Row> { it.a }.thenBy { it.b })
+                            .map { it.a * 10 + it.b },
+                    "listOf(Row(1, 2), Row(1, 1), Row(0, 9))" +
+                        ".sortedWith(compareBy({ it.a }, { it.b }))" +
+                        ".map { it.a * 10 + it.b }" to
+                        listOf(Row(1, 2), Row(1, 1), Row(0, 9))
+                            .sortedWith(compareBy({ it.a }, { it.b }))
+                            .map { it.a * 10 + it.b },
+                ),
+        )
+    }
+
+    data class Row(val a: Int, val b: Int)
+
+    // -------------------------------------------------------------------------
+    // Sequence receivers — the Array-shaped lowerings that were aimed at them
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `a sequence receiver reaches KtoxSequence's own methods`() {
+        assertKotlinParity(
+            listOf(
+                // A KtoxSequence has a `length` GETTER but NO index properties, so `__a[0]` was
+                // `undefined` and `__a.length > 0` was true — all four answered undefined.
+                "sequenceOf(1, 2, 3).first()" to sequenceOf(1, 2, 3).first(),
+                "sequenceOf(1, 2, 3).firstOrNull()" to sequenceOf(1, 2, 3).firstOrNull(),
+                "sequenceOf(1, 2, 3).last()" to sequenceOf(1, 2, 3).last(),
+                "sequenceOf(1, 2, 3).lastOrNull()" to sequenceOf(1, 2, 3).lastOrNull(),
+                // `.includes` / `.findIndex` / `.findLastIndex` are Array method names KtoxSequence
+                // does not carry — each was a TypeError at first use.
+                "sequenceOf(1, 2, 3).contains(2)" to sequenceOf(1, 2, 3).contains(2),
+                "sequenceOf(1, 2, 3).indexOfFirst { it == 2 }" to sequenceOf(1, 2, 3).indexOfFirst { it == 2 },
+                "sequenceOf(1, 2, 3).indexOfLast { it < 3 }" to sequenceOf(1, 2, 3).indexOfLast { it < 3 },
+                // The *Indexed family got Array's `(element, index)` callback order, so the index
+                // parameter bound to the element and the element parameter to `undefined`:
+                // mapIndexed answered [NaN, NaN, NaN] and filterIndexed answered [].
+                "sequenceOf(1, 2, 3).mapIndexed { i, v -> i * v }.toList()" to
+                    sequenceOf(1, 2, 3).mapIndexed { i, v -> i * v }.toList(),
+                "sequenceOf(1, 2, 3).filterIndexed { i, _ -> i > 0 }.toList()" to
+                    sequenceOf(1, 2, 3).filterIndexed { i, _ -> i > 0 }.toList(),
+                // sorted* spread the receiver into an ARRAY, so the result stopped being a Sequence
+                // and a lazy continuation died: `.sorted().take(2)` was `arr.take is not a function`.
+                "sequenceOf(3, 1, 2).sorted().take(2).toList()" to
+                    sequenceOf(3, 1, 2).sorted().take(2).toList(),
+                "sequenceOf(3, 1, 2).sortedDescending().toList()" to
+                    sequenceOf(3, 1, 2).sortedDescending().toList(),
+                "sequenceOf(3, 1, 2).sortedBy { it }.toList()" to
+                    sequenceOf(3, 1, 2).sortedBy { it }.toList(),
+                "sequenceOf(3, 1, 2).sortedByDescending { it }.toList()" to
+                    sequenceOf(3, 1, 2).sortedByDescending { it }.toList(),
+                // joinToString lowered to Array.prototype.join, which KtoxSequence has no such
+                // method for, AND dropped the transform.
+                "sequenceOf(1, 2, 3).joinToString()" to sequenceOf(1, 2, 3).joinToString(),
+                "sequenceOf(1, 2, 3).joinToString(prefix = \"[\", postfix = \"]\")" to
+                    sequenceOf(1, 2, 3).joinToString(prefix = "[", postfix = "]"),
+                "sequenceOf(1, 2, 3).joinToString(\", \") { \"v\" + it }" to
+                    sequenceOf(1, 2, 3).joinToString(", ") { "v" + it },
+                "sequenceOf(1, 2, 3).any()" to sequenceOf(1, 2, 3).any(),
+                "sequenceOf(1, 2, 3).none()" to sequenceOf(1, 2, 3).none(),
+                "sequenceOf(1, 2, 3).chunked(2) { it.size }.toList()" to
+                    sequenceOf(1, 2, 3).chunked(2) { it.size }.toList(),
+                "sequenceOf(1, 2, 3).windowed(size = 2, partialWindows = true).toList()" to
+                    sequenceOf(1, 2, 3).windowed(size = 2, partialWindows = true).toList(),
+                // generateSequence emitted `ktox_generateSequence(...)`, which NO runtime defined.
+                "generateSequence(1) { it + 1 }.take(3).toList()" to
+                    generateSequence(1) { it + 1 }.take(3).toList(),
+                "generateSequence(1) { if (it < 3) it + 1 else null }.toList()" to
+                    generateSequence(1) { if (it < 3) it + 1 else null }.toList(),
+                // A Pair sequence's toMap: neither runtime carried it, and neither reject-guard saw
+                // it (toMap lives only in MAP_FUNCTIONS).
+                "sequenceOf(1 to 2, 3 to 4).toMap().size" to sequenceOf(1 to 2, 3 to 4).toMap().size,
+            ),
+        )
+    }
+
+    /**
+     * A TERMINAL leaves the lazy chain, so the next op is a LIST op. `resolvesToSequenceReceiver`
+     * walked through any iterable name, so a materialized array was still classified as a sequence and
+     * the unlowered-member guard checked the SEQUENCE method list rather than Array's — the exact
+     * inversion of #221. `sequenceOf(1,2,3).toList().chunked(2)` emitted a verbatim `chunked` call.
+     */
+    @Test
+    fun `a member after a sequence terminal takes the list path`() {
+        assertKotlinParity(
+            listOf(
+                "sequenceOf(1, 2, 3).toList().chunked(2)" to sequenceOf(1, 2, 3).toList().chunked(2),
+                "sequenceOf(1, 2, 3).toList().take(2)" to sequenceOf(1, 2, 3).toList().take(2),
+                "sequenceOf(1, 2, 3).toList().distinct()" to sequenceOf(1, 2, 3).toList().distinct(),
+                "sequenceOf(1, 2, 3).toList().joinToString(\"|\")" to
+                    sequenceOf(1, 2, 3).toList().joinToString("|"),
+                "sequenceOf(1, 2, 2).toSet().contains(2)" to sequenceOf(1, 2, 2).toSet().contains(2),
+            ),
+        )
+    }
+}

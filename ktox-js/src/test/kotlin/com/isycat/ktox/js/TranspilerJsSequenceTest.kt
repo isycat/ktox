@@ -52,7 +52,25 @@ class TranspilerJsSequenceTest {
             fun test(t: List<Int>): List<Int> = t.asSequence().toList()
             """.trimIndent()
         )
-        assertContains(js, """import { KtoxSequence } from "./ktox_sequence.js";""")
+        assertContains(js, """import { KtoxSequence, ktox_generateSequence } from "./ktox_sequence.js";""")
+    }
+
+    /**
+     * The import used to be gated on a TEXT scan for the literal `.asSequence()`, so every OTHER
+     * sequence root emitted a body referencing `KtoxSequence.of(…)` with no import above it —
+     * `ReferenceError: KtoxSequence is not defined` at LOAD, killing the whole module. The asSequence
+     * spelling did emit it, which is what kept the gap invisible.
+     */
+    @Test
+    fun `every sequence root triggers the ktox_sequence import, not just asSequence`() {
+        for (root in listOf("sequenceOf(1, 2, 3)", "emptySequence<Int>()", "generateSequence(1) { it + 1 }")) {
+            val js = transpileSource("fun test(): List<Int> = $root.take(2).toList()")
+            assertContains(
+                js,
+                """import { KtoxSequence, ktox_generateSequence } from "./ktox_sequence.js";""",
+                message = "`$root` needs the sequence runtime imported:\n$js",
+            )
+        }
     }
 
     @Test
@@ -179,11 +197,15 @@ class TranspilerJsSequenceTest {
                 t.asSequence().any { it > 0 }
             """.trimIndent()
         )
+        // `any` under its KOTLIN name, not Array's `some`. The no-predicate form is why: it lowered to
+        // `receiver.length > 0`, and `length` on a KtoxSequence is a getter that COUNTS the whole
+        // sequence — right for a finite one, never returning for an infinite one, where Kotlin
+        // short-circuits on the first element. One branch for both forms, so they cannot diverge.
         assertContains(
             js,
             """
             function test(t) {
-                return KtoxSequence.of(t).some((it) => {
+                return KtoxSequence.of(t).any((it) => {
                     return it > 0;
                 });
             }

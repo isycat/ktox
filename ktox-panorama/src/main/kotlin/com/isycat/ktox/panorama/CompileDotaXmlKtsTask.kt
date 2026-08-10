@@ -17,6 +17,38 @@ import java.net.URL
 import java.net.URLClassLoader
 
 /**
+ * The two-loader split every layout render runs under.
+ *
+ * [shared] holds the DSL library and the Kotlin scripting host, loaded ONCE per render session: the
+ * scripts register their tree into `DslContext`'s statics and the caller reads it back out, so a
+ * second copy of those classes would leave every document emitting nothing.
+ *
+ * [forDocument] mints a fresh child per DOCUMENT, owning only the CONSUMER's compiled classes. A
+ * `@PanoramaView object`'s DSL registration IS its class initialiser, which runs once per
+ * classloader — so this is what makes a bare `MyOverlay` reference place the panel in every document
+ * that references it, in any render order, rather than only in whichever document the build reached
+ * first. Delegation is parent-first, so DSL classes that a consumer's own classpath also carries
+ * (`panorama-layout-kts` is a compileOnly dependency there) still resolve to [shared] — the child
+ * can only define what the parent cannot.
+ */
+internal class DocumentClassLoaders(
+    dslClasspath: Set<File>,
+    consumerClasspath: Set<File>,
+    parent: ClassLoader = CompileDotaXmlKtsTask::class.java.classLoader,
+) {
+    val shared: ClassLoader = URLClassLoader(dslClasspath.classpathUrls(), parent)
+
+    private val consumerUrls = consumerClasspath.classpathUrls()
+
+    fun forDocument(): URLClassLoader = URLClassLoader(consumerUrls, shared)
+
+    private companion object {
+        fun Set<File>.classpathUrls(): Array<URL> =
+            filter { it.exists() }.map { it.toURI().toURL() }.toTypedArray()
+    }
+}
+
+/**
  * Gradle task that compiles `.dota.xml.kts` Kotlin Script layout files into Panorama XML.
  *
  * Each `.dota.xml.kts` file in [sourceDir] is evaluated using the Kotlin scripting engine
@@ -29,6 +61,9 @@ import java.net.URLClassLoader
  *
  * Each script is evaluated on a dedicated thread with a thread-local [DslContext] so that
  * concurrent evaluation of multiple scripts is safe.
+ *
+ * Every document — a `.dota.xml.kts` script or a standalone `@PanoramaView` — renders under its own
+ * [DocumentClassLoaders.forDocument] loader; see that class for why.
  *
  * Inputs:  `*.dota.xml.kts` files under [sourceDir]
  * Outputs: corresponding `*.xml` files under [outputDir]
@@ -153,10 +188,11 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
         /**
          * Registers every `@PanoramaView(mode = SNIPPET)` class with the DSL's
-         * [AutoInjectSnippetViews] registry IN [loader]'s copy of the DSL — each render classloader
-         * has its own statics, so registration is per-loader. Root document renders then inject
-         * these classes' `<snippet>` defs automatically: an annotated class only ever instantiated
-         * in code still resolves at runtime, with no hand-declaration anywhere.
+         * [AutoInjectSnippetViews] registry, from [loader]'s copy of the classes — called once per
+         * document, so the views a document injects are the ones its own loader defines. Root
+         * document renders then inject these classes' `<snippet>` defs automatically: an annotated
+         * class only ever instantiated in code still resolves at runtime, with no hand-declaration
+         * anywhere.
          */
         private fun registerAutoInjectSnippetViews(
             projectClasses: Set<File>,
@@ -187,11 +223,11 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
          * `standaloneLayoutFileName` contract — the same one `CustomUIElement(view)` uses to
          * reference the file, so name and reference cannot drift.
          *
-         * Everything DSL-side goes through reflection on the same URLClassLoader that script
-         * evaluation uses: this module has no compile-time dependency on the DSL library.
-         * Classes that fail to LOAD are skipped silently — a project's compiled output legitimately
-         * contains classes whose compileOnly deps are absent here (the ktox transpile target's
-         * types); only a class that IS a standalone view and fails to RENDER is an error.
+         * Everything DSL-side goes through reflection on [DocumentClassLoaders.shared], the same
+         * split script evaluation uses: this module has no compile-time dependency on the DSL
+         * library. Classes that fail to LOAD are skipped silently — a project's compiled output
+         * legitimately contains classes whose compileOnly deps are absent here (the ktox transpile
+         * target's types); only a class that IS a standalone view and fails to RENDER is an error.
          */
         fun generateStandaloneViewLayouts(
             dslClasspath: Set<File>,
@@ -202,45 +238,54 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             val classDirs = projectClasses.filter { it.isDirectory }
             if (classDirs.isEmpty()) return
 
-            val urls = (dslClasspath + projectClasses).filter { it.exists() }.map { it.toURI().toURL() }.toTypedArray()
-            val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
-            val prevCtxLoader = Thread.currentThread().contextClassLoader
-            Thread.currentThread().contextClassLoader = loader
-            try {
-                val xmlUtils = loader.loadClass(XML_UTILS_CLASS)
-                val render = xmlUtils.getMethod("renderStandaloneViewDocument", Class::class.java)
-                val fileNameFor =
-                    loader
-                        .loadClass(CUSTOM_UI_ELEMENT_CLASS)
-                        .getMethod("standaloneLayoutFileName", Class::class.java)
+            val loaders = DocumentClassLoaders(dslClasspath, projectClasses)
+            val xmlUtils = loaders.shared.loadClass(XML_UTILS_CLASS)
+            val render = xmlUtils.getMethod("renderStandaloneViewDocument", Class::class.java)
+            val fileNameFor =
+                loaders.shared
+                    .loadClass(CUSTOM_UI_ELEMENT_CLASS)
+                    .getMethod("standaloneLayoutFileName", Class::class.java)
 
-                // Orphan snippet views must resolve in the standalone documents too.
-                registerAutoInjectSnippetViews(projectClasses, loader)
+            // NAMES only: each view renders from its own document loader's copy of the class, and
+            // the scan deliberately never initializes one.
+            val standaloneViewNames =
+                loaders.forDocument().use { scanLoader ->
+                    scanPanoramaViews(projectClasses, scanLoader)
+                        .filter { (_, mode) -> mode == "FILE" }
+                        .map { (clazz, _) -> clazz.name }
+                }
 
-                scanPanoramaViews(projectClasses, loader)
-                    .filter { (_, mode) -> mode == "FILE" }
-                    .forEach { (clazz, _) ->
-                        // Reflective invocation wraps any render failure in InvocationTargetException —
-                        // surface the CAUSE (the actual error, e.g. a view constructor throwing during
-                        // layout capture) instead of an opaque wrapper that needs --stacktrace to read.
-                        val xml =
-                            try {
-                                render.invoke(null, clazz) as String
-                            } catch (e: java.lang.reflect.InvocationTargetException) {
-                                val cause = e.cause ?: e
-                                throw org.gradle.api.GradleException(
-                                    "Standalone view ${clazz.name} failed to render: ${cause.message}",
-                                    cause,
-                                )
-                            }
-                        val outputName = fileNameFor.invoke(null, clazz) as String
-                        File(outDir, outputName).writeText(xml)
-                        logger.lifecycle(
-                            "[ktox panorama] Standalone view ${clazz.simpleName} → $outputName",
-                        )
-                    }
-            } finally {
-                Thread.currentThread().contextClassLoader = prevCtxLoader
+            for (viewName in standaloneViewNames) {
+                val documentLoader = loaders.forDocument()
+                val prevCtxLoader = Thread.currentThread().contextClassLoader
+                Thread.currentThread().contextClassLoader = documentLoader
+                try {
+                    // Orphan snippet views must resolve in the standalone documents too.
+                    registerAutoInjectSnippetViews(projectClasses, documentLoader)
+
+                    val viewClass = Class.forName(viewName, false, documentLoader)
+                    // Reflective invocation wraps any render failure in InvocationTargetException —
+                    // surface the CAUSE (the actual error, e.g. a view constructor throwing during
+                    // layout capture) instead of an opaque wrapper that needs --stacktrace to read.
+                    val xml =
+                        try {
+                            render.invoke(null, viewClass) as String
+                        } catch (e: java.lang.reflect.InvocationTargetException) {
+                            val cause = e.cause ?: e
+                            throw org.gradle.api.GradleException(
+                                "Standalone view $viewName failed to render: ${cause.message}",
+                                cause,
+                            )
+                        }
+                    val outputName = fileNameFor.invoke(null, viewClass) as String
+                    File(outDir, outputName).writeText(xml)
+                    logger.lifecycle(
+                        "[ktox panorama] Standalone view ${viewClass.simpleName} → $outputName",
+                    )
+                } finally {
+                    Thread.currentThread().contextClassLoader = prevCtxLoader
+                    documentLoader.close()
+                }
             }
         }
 
@@ -281,38 +326,34 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
          * state lives in `DslContext`).  Sequential file evaluations on the same thread are clean
          * because each `root {}` calls `DslContext.clear()` before building its tree.
          *
-         * A [URLClassLoader] child of the current classloader is used so that the DSL library
-         * classes are loaded fresh from [classpath] while still sharing the JDK and Kotlin
-         * runtime with the Gradle build.
+         * The DSL library classes load once, fresh from [classpath], into
+         * [DocumentClassLoaders.shared] — while still sharing the JDK and Kotlin runtime with the
+         * Gradle build. Each evaluated FILE gets its own child loader for the consumer's classes
+         * from [extraClasspath]; the compiled script class is loaded under it, so a `@PanoramaView
+         * object`'s class initialiser — its DSL registration — runs once per document.
          */
         fun resolveXmlUtilsMethod(
             classpath: Set<File>,
             extraClasspath: Set<File> = emptySet(),
         ): (File) -> String {
-            val urls: Array<URL> =
-                (classpath + extraClasspath)
-                    .filter { it.exists() }
-                    .map { it.toURI().toURL() }
-                    .toTypedArray()
-            val loader = URLClassLoader(urls, CompileDotaXmlKtsTask::class.java.classLoader)
+            val loaders = DocumentClassLoaders(classpath, extraClasspath)
+            val shared = loaders.shared
 
             // Set the thread context classloader for the entire setup phase so that any
             // static initializers triggered by loadClass() / getField("INSTANCE") — in
             // particular PanoramaScriptCompilationConfiguration.INSTANCE, which calls
             // dependenciesFromClassloader / dependenciesFromCurrentContext at class-load time —
-            // see the correct URLClassLoader rather than the Gradle build classloader.
+            // see BOTH halves of the render classpath rather than the Gradle build classloader.
+            // That snapshot is the script COMPILER's classpath, which must carry the consumer's
+            // classes for a script's imports of them to resolve.
             val prevCtxLoader = Thread.currentThread().contextClassLoader
-            Thread.currentThread().contextClassLoader = loader
-
-            // Orphan snippet views (annotated, never placed) inject into every root document this
-            // evaluator renders — the manifest included. Registered into THIS loader's DSL statics.
-            registerAutoInjectSnippetViews(extraClasspath, loader)
+            Thread.currentThread().contextClassLoader = loaders.forDocument()
 
             val host: Any
             val evalMethod: java.lang.reflect.Method
             val fileScriptSourceCtor: java.lang.reflect.Constructor<*>
             val compConfig: Any
-            val perFileEvalConfig: Any
+            val evalConfigFor: (ClassLoader) -> Any
             val successClass: Class<*>
             val successGetValue: java.lang.reflect.Method
             val getReports: java.lang.reflect.Method
@@ -333,7 +374,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                 // ── Scripting host ─────────────────────────────────────────────────────
                 val hostClass =
                     runCatching {
-                        loader.loadClass("kotlin.script.experimental.jvmhost.BasicJvmScriptingHost")
+                        shared.loadClass("kotlin.script.experimental.jvmhost.BasicJvmScriptingHost")
                     }.getOrElse {
                         error(
                             "BasicJvmScriptingHost not found — ensure com.isycat.ktox:dota-panorama-layout-dsl " +
@@ -344,30 +385,30 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
 
                 // ── Compilation configuration ──────────────────────────────────────────
                 val compClass =
-                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration")
+                    shared.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptCompilationConfiguration")
                 compConfig = compClass.getField("INSTANCE").get(null)
 
                 // ── eval method ────────────────────────────────────────────────────────
-                val sourceCodeClass = loader.loadClass("kotlin.script.experimental.api.SourceCode")
+                val sourceCodeClass = shared.loadClass("kotlin.script.experimental.api.SourceCode")
                 val compilConfigClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptCompilationConfiguration")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptCompilationConfiguration")
                 val evalConfigClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfiguration")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfiguration")
                 evalMethod =
                     hostClass.getMethod("eval", sourceCodeClass, compilConfigClass, evalConfigClass)
 
                 // ── FileScriptSource ───────────────────────────────────────────────────
                 val fileScriptSourceClass =
-                    loader.loadClass("kotlin.script.experimental.host.FileScriptSource")
+                    shared.loadClass("kotlin.script.experimental.host.FileScriptSource")
                 fileScriptSourceCtor =
                     fileScriptSourceClass.getConstructor(File::class.java, String::class.java)
 
                 // ── Result accessors ───────────────────────────────────────────────────
                 successClass =
-                    loader.loadClass("kotlin.script.experimental.api.ResultWithDiagnostics\$Success")
+                    shared.loadClass("kotlin.script.experimental.api.ResultWithDiagnostics\$Success")
                 successGetValue = successClass.getMethod("getValue")
                 getReports =
-                    loader
+                    shared
                         .loadClass("kotlin.script.experimental.api.ResultWithDiagnostics")
                         .getMethod("getReports")
 
@@ -375,7 +416,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                 // Used to suppress DEBUG/INFO noise (JDK module loading, JVM setup) and
                 // only surface WARNING/ERROR/FATAL messages to the user.
                 val scriptDiagnosticClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptDiagnostic")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptDiagnostic")
                 getSeverityMethod = scriptDiagnosticClass.getMethod("getSeverity")
                 // render(withSeverity=true, withLocation=true, withException=true, withStackTrace=false)
                 renderMethod =
@@ -387,25 +428,25 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         Boolean::class.javaPrimitiveType!!,
                     )
                 val severityClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptDiagnostic\$Severity")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptDiagnostic\$Severity")
                 severityDebug = severityClass.getField("DEBUG").get(null)
                 severityInfo = severityClass.getField("INFO").get(null)
 
                 val evaluationResultClass =
-                    loader.loadClass("kotlin.script.experimental.api.EvaluationResult")
+                    shared.loadClass("kotlin.script.experimental.api.EvaluationResult")
                 getReturnValue = evaluationResultClass.getMethod("getReturnValue")
 
                 // ResultValue.Value.getValue() returns the script's last expression value
                 // (the top-level `root` instance when the script ends with `root { ... }`).
                 resultValueValueClass =
-                    loader.loadClass("kotlin.script.experimental.api.ResultValue\$Value")
+                    shared.loadClass("kotlin.script.experimental.api.ResultValue\$Value")
                 getValueMethod = resultValueValueClass.getMethod("getValue")
 
                 // ── DslContext.identityMap ─────────────────────────────────────────────
                 // Maps each DSL element instance (root, Panel, Label, …) → its DslNode.
                 // After root{} returns, this is the only place root's DslNode is reachable.
                 val dslContextClass =
-                    loader.loadClass("com.isycat.ktox.panorama.dsl.DslContext")
+                    shared.loadClass("com.isycat.ktox.panorama.dsl.DslContext")
                 val dslContextInstance = dslContextClass.getField("INSTANCE").get(null)
                 @Suppress("UNCHECKED_CAST")
                 identityMapThreadLocal =
@@ -418,28 +459,28 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                 // The compiled script class constructor takes one DotaPanoramaScope argument.
                 // PanoramaScriptEvaluationConfiguration.INSTANCE does not supply it; we do.
                 val scriptClass =
-                    loader.loadClass("com.isycat.dota.panorama.dsl.DotaPanoramaScript")
+                    shared.loadClass("com.isycat.dota.panorama.dsl.DotaPanoramaScript")
                 val scope = scriptClass.getDeclaredConstructor().newInstance()
 
                 val baseEvalCfgClass =
-                    loader.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
+                    shared.loadClass("com.isycat.dota.panorama.dsl.PanoramaScriptEvaluationConfiguration")
                 val baseEvalConfig = baseEvalCfgClass.getField("INSTANCE").get(null)
 
                 val evalConfigBuilderClass =
-                    loader.loadClass(
+                    shared.loadClass(
                         "kotlin.script.experimental.api.ScriptEvaluationConfiguration\$Builder",
                     )
                 val propertiesBuilderClass =
-                    loader.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Builder")
+                    shared.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Builder")
                 val keyClass =
-                    loader.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Key")
+                    shared.loadClass("kotlin.script.experimental.util.PropertiesCollection\$Key")
                 val builderInvokeMethod =
                     propertiesBuilderClass.getMethod("invoke", keyClass, Any::class.java)
 
                 val evalKtClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationKt")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptEvaluationKt")
                 val evalKeysClass =
-                    loader.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfigurationKeys")
+                    shared.loadClass("kotlin.script.experimental.api.ScriptEvaluationConfigurationKeys")
                 val getImplicitReceiversMethod =
                     evalKtClass.getMethod("getImplicitReceivers", evalKeysClass)
                 // Builder implements ScriptEvaluationConfigurationKeys — use a temp instance
@@ -449,35 +490,50 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                         .newInstance(emptyList<Any>())
                 val implicitReceiversConfigKey = getImplicitReceiversMethod.invoke(null, tempBuilder)
 
-                val unitInstance = loader.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
-                val function1Class = loader.loadClass("kotlin.jvm.functions.Function1")
-                val scopeList = listOf(scope)
+                // jvm.baseClassLoader is the PARENT of the classloader the host defines the
+                // compiled script class in, so it decides which copy of the consumer's view classes
+                // the script's references resolve to — the per-document one.
+                val jvmEvalKtClass =
+                    shared.loadClass("kotlin.script.experimental.jvm.JvmScriptEvaluationKt")
+                val jvmEvalKeysClass =
+                    shared.loadClass("kotlin.script.experimental.jvm.JvmScriptEvaluationConfigurationKeys")
+                val jvmEvalKeys =
+                    jvmEvalKtClass.getMethod("getJvm", evalKeysClass).invoke(null, tempBuilder)
+                val baseClassLoaderConfigKey =
+                    jvmEvalKtClass
+                        .getMethod("getBaseClassLoader", jvmEvalKeysClass)
+                        .invoke(null, jvmEvalKeys)
 
-                // Proxy: Function1<ScriptEvaluationConfiguration.Builder, Unit>
-                val builderSetterProxy =
-                    java.lang.reflect.Proxy.newProxyInstance(
-                        loader,
-                        arrayOf(function1Class),
-                    ) { _, _, args ->
-                        builderInvokeMethod.invoke(args[0], implicitReceiversConfigKey, scopeList)
-                        unitInstance
-                    }
+                val unitInstance = shared.loadClass("kotlin.Unit").getField("INSTANCE").get(null)
+                val function1Class = shared.loadClass("kotlin.jvm.functions.Function1")
+                val scopeList = listOf(scope)
 
                 val evalCfgCtor =
                     evalConfigClass.getConstructor(Iterable::class.java, function1Class)
-                perFileEvalConfig =
+                evalConfigFor = { documentLoader ->
+                    // Proxy: Function1<ScriptEvaluationConfiguration.Builder, Unit>
+                    val builderSetterProxy =
+                        java.lang.reflect.Proxy.newProxyInstance(
+                            shared,
+                            arrayOf(function1Class),
+                        ) { _, _, args ->
+                            builderInvokeMethod.invoke(args[0], implicitReceiversConfigKey, scopeList)
+                            builderInvokeMethod.invoke(args[0], baseClassLoaderConfigKey, documentLoader)
+                            unitInstance
+                        }
                     evalCfgCtor.newInstance(listOf(baseEvalConfig), builderSetterProxy)
+                }
 
                 // ── XmlUtils.toXmlString(DslNode<*>) ──────────────────────────────────
                 val xmlUtilsClass =
-                    runCatching { loader.loadClass("com.isycat.ktox.panorama.dsl.XmlUtilsKt") }
+                    runCatching { shared.loadClass("com.isycat.ktox.panorama.dsl.XmlUtilsKt") }
                         .getOrElse {
                             error(
                                 "com.isycat.ktox.panorama.dsl.XmlUtilsKt not found — check " +
                                     "panorama-layout-kts is a transitive dep of dota-panorama-layout-dsl. Cause: $it",
                             )
                         }
-                dslNodeClass = loader.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
+                dslNodeClass = shared.loadClass("com.isycat.ktox.panorama.dsl.DslNode")
                 toXmlString =
                     xmlUtilsClass.methods.firstOrNull {
                         it.name == "toXmlString" &&
@@ -493,14 +549,20 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
             }
 
             return { file ->
-                // Restore the DSL URLClassLoader as the context classloader for the duration
-                // of the eval() call — the Kotlin scripting compiler uses getContextClassLoader()
-                // in several places when resolving compiler plug-ins and script dependencies.
+                // This document's own loader is the context classloader for the duration of the
+                // eval() call — the Kotlin scripting compiler uses getContextClassLoader() in
+                // several places when resolving compiler plug-ins and script dependencies.
+                val documentLoader = loaders.forDocument()
                 val prevEvalCtxLoader = Thread.currentThread().contextClassLoader
-                Thread.currentThread().contextClassLoader = loader
+                Thread.currentThread().contextClassLoader = documentLoader
                 try {
+                    // Orphan snippet views (annotated, never placed) inject into every root document
+                    // — registered per document, from this document's own copy of the classes.
+                    registerAutoInjectSnippetViews(extraClasspath, documentLoader)
+
                     val scriptSource = fileScriptSourceCtor.newInstance(file, null)
-                    val result = evalMethod.invoke(host, scriptSource, compConfig, perFileEvalConfig)
+                    val result =
+                        evalMethod.invoke(host, scriptSource, compConfig, evalConfigFor(documentLoader))
 
                     if (!successClass.isInstance(result)) {
                         @Suppress("UNCHECKED_CAST")
@@ -578,6 +640,7 @@ abstract class CompileDotaXmlKtsTask : DefaultTask() {
                     toXmlString.invoke(null, rootDslNode) as String
                 } finally {
                     Thread.currentThread().contextClassLoader = prevEvalCtxLoader
+                    documentLoader.close()
                 }
             }
         }

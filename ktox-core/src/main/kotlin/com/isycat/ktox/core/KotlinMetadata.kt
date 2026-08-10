@@ -307,6 +307,14 @@ object KotlinMetadata {
             "unzip",
             "withIndex",
             KotlinInfix.CONTAINS,
+            // Absent from every registry, these were never stamped STDLIB_ELIGIBLE — so both emitters
+            // fell through to a verbatim member call on a value that has no such method, AND they
+            // escaped the unlowered-member guard, which fires only for a name a registry knows. That
+            // is #234's mechanism, this family's edition.
+            "containsAll",
+            "union",
+            "intersect",
+            "subtract",
             "toList",
             "toMutableList",
             "toSet",
@@ -337,7 +345,54 @@ object KotlinMetadata {
             "constrainOnce",
             "isNullOrEmpty",
             KotlinInfix.MATCHES,
+            // ---------------------------------------------------------------------------------
+            // The LIST/ARRAY members that were in NO registry at all, so they were never stamped
+            // STDLIB_ELIGIBLE — both emitters skipped their stdlib dispatch AND both reject-guards
+            // (which fire only for a name a registry knows), and the call landed verbatim on a JS
+            // array / lua table that has no such method. `take` and `drop` sitting right beside
+            // `takeLast`/`dropLast` and being lowered is what made this invisible: #234's mechanism,
+            // one surface later.
+            //
+            // `slice` was the worst of them, because in JS it does not even fail: it COLLIDES with
+            // Array.prototype.slice, whose end bound is EXCLUSIVE where Kotlin's IntRange is
+            // inclusive, and whose index-collection overload does not exist at all.
+            "slice",
+            "takeLast",
+            "takeLastWhile",
+            "dropLast",
+            "dropLastWhile",
+            "asReversed",
+            "asList",
+            "toTypedArray",
+            "toIntArray",
+            "toLongArray",
+            "toShortArray",
+            "toByteArray",
+            "toFloatArray",
+            "toDoubleArray",
+            "toBooleanArray",
+            "copyOf",
+            "copyOfRange",
+            "sortedArray",
+            "sortedArrayDescending",
+            // The LIST overload of a name MAP_FUNCTIONS already claimed. Registering it here is what
+            // lets a list receiver reach a list lowering: `listOf(3, 1, 2).getOrElse(0) { -1 }`
+            // routed to the MAP helper, which read the table at the raw 0-based key and answered the
+            // DEFAULT for a valid index — off by one for the whole list, and `getOrElse(9)`
+            // coincidentally agrees, so it looks fine in a smoke test.
+            "getOrElse",
         )
+
+    /**
+     * `List`/`Array` members that Kotlin ALSO declares on `Map`, so the name alone cannot decide the
+     * lowering — the RECEIVER does. Both live in their own registry ([MAP_FUNCTIONS] and
+     * [ITERABLE_FUNCTIONS]); this set is what an emitter tests to know it must ask the receiver.
+     *
+     * `get` is the reason this exists. It was registered ONLY in [MAP_FUNCTIONS], so a LIST receiver
+     * reached no stdlib branch and no reject-guard: `xs.get(1)` emitted verbatim (`xs.get is not a
+     * function`, and in lua a nil method that ALSO loses the 0→1 index conversion `xs[1]` gets right).
+     */
+    val LIST_ACCESS_FUNCTIONS: Set<String> = setOf("get", "getOrElse")
 
     /**
      * Kotlin `MutableList`/`MutableCollection` in-place mutators. Like [ITERABLE_FUNCTIONS] these
@@ -357,6 +412,26 @@ object KotlinMetadata {
             "removeLast",
             "removeLastOrNull",
             "clear",
+            // The in-place twins of ops whose COPYING versions were all lowered. `list.sortBy { … }`
+            // failed the BUILD with everything it needed already present, and the copying sorts route
+            // through ktox_stable_sorted — so each of these delegates to its copying helper and writes
+            // the result back, which inherits #145's stability instead of re-deriving it.
+            "removeAll",
+            "retainAll",
+            "removeIf",
+            "replaceAll",
+            "set",
+            "fill",
+            "sort",
+            "sortBy",
+            "sortByDescending",
+            "sortWith",
+            "sortDescending",
+            "reverse",
+            "shuffle",
+            "swap",
+            "addFirst",
+            "addLast",
         )
 
     /**
@@ -412,7 +487,19 @@ object KotlinMetadata {
             "hashSetOf",
             "linkedSetOf",
             "emptySet",
+            // `resolvesToSetType()` already believed these were Sets (SET_FACTORY_NAMES) while NO
+            // emitter branch claimed them, so they emitted as bare calls to a global no target
+            // defines — the oracle and the representation contradicting each other. Every Set
+            // factory belongs in ONE registry that the emitters AND the oracle read.
+            "sortedSetOf",
+            "linkedHashSetOf",
         )
+
+    /**
+     * Kotlin Set factories whose result is SORTED, not insertion-ordered. Split out because the
+     * emitted factory has to sort — a plain dedupe keeps `sortedSetOf(2, 1)` as `[2, 1]`.
+     */
+    val SORTED_SET_CONSTRUCTORS: Set<String> = setOf("sortedSetOf")
 
     /**
      * Kotlin collection / array constructor functions.
@@ -427,12 +514,89 @@ object KotlinMetadata {
             "mutableSetOf",
             "hashSetOf",
             "linkedSetOf",
+            "sortedSetOf",
+            "linkedHashSetOf",
             "arrayOf",
             "arrayListOf",
             "emptyList",
             "emptySet",
             "emptyArray",
+            // Every array kind is the SAME runtime shape as a list in both dynamic targets, so the
+            // typed factories render exactly as `arrayOf` does. Absent from this registry they were
+            // emitted as bare calls to globals neither runtime defines: `intArrayOf(1, 2, 3)` was a
+            // JS ReferenceError and `attempt to call a nil value` in lua, while `arrayOf` right
+            // beside them was registered and correct.
+            "intArrayOf",
+            "longArrayOf",
+            "shortArrayOf",
+            "byteArrayOf",
+            "floatArrayOf",
+            "doubleArrayOf",
+            "booleanArrayOf",
+            "charArrayOf",
         )
+
+    /**
+     * Kotlin's SIZED collection FACTORY functions — `List(n) { init }`, `MutableList(n) { init }`,
+     * `Array(n) { init }` and the primitive `IntArray(n)` family (with or without an initializer).
+     *
+     * They LOOK like constructors and are not: both emitters treated them as class instantiation, so
+     * `Array(3) { it }` emitted `new Array(3, fn)` — which in JS builds the TWO-element array
+     * `[3, fn]`, no throw, wrong length and wrong contents — and `Array:new(3, fn)` in lua, indexing
+     * a nil global. The value is the ZERO the no-initializer form fills with, or null when an
+     * initializer is mandatory (`List`/`MutableList`/`Array` have no no-arg form in Kotlin).
+     */
+    val SIZED_COLLECTION_FACTORIES: Map<String, String?> =
+        mapOf(
+            "List" to null,
+            "MutableList" to null,
+            "Array" to null,
+            "IntArray" to "0",
+            "LongArray" to "0",
+            "ShortArray" to "0",
+            "ByteArray" to "0",
+            "FloatArray" to "0",
+            "DoubleArray" to "0",
+            "BooleanArray" to "false",
+            "CharArray" to "\"\"",
+        )
+
+    /**
+     * `arrayOfNulls<T>(n)`. Its own entry because it is LENGTH-driven with a null fill, which the
+     * element-driven [LIST_CONSTRUCTORS] rendering cannot express. It emitted as a bare call to a
+     * global that exists in neither runtime.
+     *
+     * NOTE for lua: a table of nils has an UNDEFINED `#`, so the lua emission fills a sized table
+     * whose length is only meaningful once the caller writes into it — the honest limit of the
+     * representation.
+     */
+    const val ARRAY_OF_NULLS: String = "arrayOfNulls"
+
+    /**
+     * `kotlin.comparisons` comparator FACTORIES, called bare.
+     *
+     * NOTHING in ktox handled any of these, in any target — `xs.sortedWith(compareBy { it.n })`
+     * emitted `compareBy(fn)` verbatim (a JS ReferenceError / `attempt to call a nil value`). The
+     * CONSUMERS (`sortedWith`, `minWith`, `maxWith`) were all lowered and correct, so the sort was
+     * unreachable by the only idiomatic way to build a Comparator.
+     */
+    val COMPARATOR_FACTORIES: Set<String> =
+        setOf(
+            "compareBy",
+            "compareByDescending",
+            "naturalOrder",
+            "reverseOrder",
+            "compareValues",
+            "compareValuesBy",
+        )
+
+    /**
+     * `Comparator` MEMBERS. `compareBy { … }.thenBy { … }` is a member call on the produced
+     * comparator, so the emitted comparator has to be a value that CARRIES these — a callable object,
+     * not a bare two-argument function.
+     */
+    val COMPARATOR_MEMBERS: Set<String> =
+        setOf("thenBy", "thenByDescending", "thenComparator", "reversed")
 
     /**
      * Kotlin list factories that DROP nulls. Kept OUT of [LIST_CONSTRUCTORS]: those render as a
@@ -472,6 +636,71 @@ object KotlinMetadata {
             "sequenceOf",
             "emptySequence",
             "generateSequence",
+        )
+
+    /**
+     * The `Sequence` operations that answer ANOTHER `Sequence` — the LAZY half of the surface.
+     *
+     * This split is the fix for one bug in two emitters. Both chain-classifiers walked through ANY
+     * name in [ITERABLE_FUNCTIONS] looking for an `asSequence`/`sequenceOf` root, and `toList` /
+     * `toSet` / `groupBy` are in that set — so the result of a TERMINAL was still classified as a
+     * sequence and the next op was rendered for one. Lua emitted
+     * `ktox_asSequence({1,2,3}):toList():map(fn)`, a nil method on the plain table `toList` produced;
+     * JS emitted `Array.from(KtoxSequence.of([1,2,3])).chunked(2)` and checked the name against the
+     * SEQUENCE method list rather than Array's, so a materialized array was handed a verbatim
+     * `chunked`/`take`/`distinct` — the #221 guard inversion, one type over.
+     *
+     * A receiver whose outermost selector is NOT in this set has left the lazy chain, so it answers
+     * false and the ordinary list/array path applies.
+     */
+    val SEQUENCE_LAZY_FUNCTIONS: Set<String> =
+        setOf(
+            "asSequence",
+            "map",
+            "mapIndexed",
+            "mapNotNull",
+            "mapIndexedNotNull",
+            "filter",
+            "filterNot",
+            "filterIndexed",
+            "filterNotNull",
+            "filterIsInstance",
+            "flatMap",
+            "flatMapIndexed",
+            "flatten",
+            "take",
+            "takeWhile",
+            "drop",
+            "dropWhile",
+            "distinct",
+            "distinctBy",
+            "sorted",
+            "sortedBy",
+            "sortedByDescending",
+            "sortedDescending",
+            "sortedWith",
+            "reversed",
+            "shuffled",
+            "chunked",
+            "windowed",
+            KotlinInfix.ZIP,
+            "zipWithNext",
+            "withIndex",
+            "plus",
+            "plusElement",
+            "minus",
+            "minusElement",
+            "onEach",
+            "onEachIndexed",
+            "runningFold",
+            "runningFoldIndexed",
+            "runningReduce",
+            "runningReduceIndexed",
+            "scan",
+            "scanIndexed",
+            "ifEmpty",
+            "constrainOnce",
+            "requireNoNulls",
         )
 
     /**
@@ -544,7 +773,62 @@ object KotlinMetadata {
             "getOrPut",
             "put",
             "putAll",
+            // A shallow copy, and the copy must be INDEPENDENT. Absent from every registry it was
+            // never stamped, so it landed as `m:toMutableMap()` / `m.toMutableMap()` — a nil method
+            // on a lua table, `is not a function` on a JS Map.
+            "toMutableMap",
         )
+
+    /**
+     * The FULL read-only-and-mutable member surface of Kotlin's `Map`/`MutableMap`/`Map.Entry` —
+     * everything [MAP_FUNCTIONS] routes PLUS the members no emitter lowers yet.
+     *
+     * The read-only twin of [MUTABLE_COLLECTION_MEMBERS], and it exists for the same reason: to be
+     * REJECTED, not routed. Both emitters' unlowered-member guards tested only `ITERABLE_FUNCTIONS +
+     * MUTABLE_COLLECTION_MEMBERS`, so there was no reject-set for the Map surface at all —
+     * `m.toMutableMap()`, `m.withDefault { … }`, `e.component1()` and `m.iterator()` each emitted a
+     * verbatim member call onto a JS Map / lua table that carries no such method. That is the #234
+     * hole exactly, one type over: type-checks clean, throws the first time it runs.
+     */
+    val MAP_MEMBERS: Set<String> =
+        MAP_FUNCTIONS +
+            setOf(
+                // Map / MutableMap
+                "remove", "clear", "withDefault", "toSortedMap",
+                "minus", "plus", "iterator",
+                "filterNot", "flatMap", "mapValuesTo", "mapKeysTo",
+                "filterTo", "filterNotTo", "filterKeysTo", "filterValuesTo",
+                // Map.Entry components. `setValue` is deliberately NOT here: Kotlin's property
+                // DELEGATION operator shares the name, and failing the build on `by` would be a
+                // cure worse than the disease. It stays a documented gap — an entry record is a
+                // COPY, so a write through one can never reach the map.
+                "component1", "component2",
+            )
+
+    /**
+     * Kotlin `Set` algebra extensions. Absent from every registry, these were never stamped
+     * STDLIB_ELIGIBLE, so `x union y` survived as RAW TEXT (`return x union y;` — a JS
+     * SyntaxError that fails the whole file to parse) and `x.union(y)` as a member call on a
+     * value that has no such method. They also escaped the unlowered-member guard, because that
+     * guard only fires for a name a registry knows: the #234 mechanism, this family's edition.
+     *
+     * All three return a SET in Kotlin, so a plain concat is not an acceptable stand-in.
+     */
+    val SET_ALGEBRA_FUNCTIONS: Set<String> = setOf("union", "intersect", "subtract")
+
+    /**
+     * Kotlin `Pair`/`Triple` CONSTRUCTOR calls, mapped to the tuple arity their literal carries.
+     *
+     * The infix `to` lowers to a literal (`[a, b]` / `{a, b}`) but `Pair(a, b)` was treated as an
+     * ordinary class instantiation of a class that exists in NO target runtime — `new Pair(1, 2)`
+     * is a ReferenceError, `Triple:new(1, 2, 3)` indexes nil. Two spellings of one value must
+     * render the same shape, so both emitters read this registry (the hazard
+     * [COLLECTION_CLASS_CONSTRUCTORS] already exists for).
+     */
+    val TUPLE_CLASS_CONSTRUCTORS: Map<String, Int> = mapOf("Pair" to 2, "Triple" to 3)
+
+    /** The tuple component parameter names, in slot order — `Pair(second = 2, first = 1)` is legal. */
+    val TUPLE_COMPONENT_NAMES: List<String> = listOf("first", "second", "third")
 
     /**
      * Kotlin String extension functions.
@@ -605,6 +889,212 @@ object KotlinMetadata {
             "isNotBlank",
             "isNullOrBlank",
             "format",
+            // Absent from this set, every one of these was classified as NOTHING — so both emitters
+            // skipped their stdlib dispatch AND both reject-guards, and the call went out as a
+            // verbatim member on a native string. That is #234's mechanism, still open for the
+            // second half of the String surface (pocket2 KTOX-ISSUES #235).
+            "compareTo",
+            "equals",
+            "hashCode",
+            "subSequence",
+            "prependIndent",
+            "replaceFirstChar",
+            "ifBlank",
+            "toBooleanStrict",
+            "toBooleanStrictOrNull",
+            "toByte",
+            "toByteOrNull",
+            "toShort",
+            "toShortOrNull",
+            "concatToString",
+            "takeLastWhile",
+            "dropLastWhile",
+            "indexOfAny",
+            "lastIndexOfAny",
+            "toIntOrNull",
+            "toLongOrNull",
+            "toFloatOrNull",
+            "toDoubleOrNull",
+            "isNullOrEmpty",
+            "lowercaseChar",
+            "uppercaseChar",
+        )
+
+    /**
+     * Kotlin `Char` MEMBER FUNCTIONS.
+     *
+     * "Char" was already in [STDLIB_DISPATCH_TYPES] and in `STDLIB_OWNED_RECEIVER_TYPES`, but NO
+     * registry named a single Char member — so no Char call was ever stamped STDLIB_ELIGIBLE and
+     * every one fell through to a verbatim member call on the one-character string a Kotlin Char
+     * lowers to. `c.isDigit()` type-checks, ships, and is a `TypeError` / `attempt to call nil` the
+     * first time it runs. This is not a set of individual gaps; it is a MISSING REGISTRY.
+     *
+     * `uppercase`/`lowercase` are deliberately absent — they share the String lowering and already
+     * work on both targets.
+     */
+    val CHAR_FUNCTIONS: Set<String> =
+        setOf(
+            "uppercaseChar",
+            "lowercaseChar",
+            "titlecaseChar",
+            "titlecase",
+            "digitToInt",
+            "digitToIntOrNull",
+            "digitToChar",
+            "isDigit",
+            "isLetter",
+            "isLetterOrDigit",
+            "isWhitespace",
+            "isUpperCase",
+            "isLowerCase",
+            "isDefined",
+            "isSurrogate",
+            "isJavaIdentifierPart",
+            "isJavaIdentifierStart",
+            "toChar",
+        )
+
+    /**
+     * Kotlin `Char` PROPERTIES. `code` is the whole reason this set exists: `c.code` read `undefined`
+     * in JS and nil in lua, and on a Char LITERAL receiver lua emitted `'a'.code`, which does not even
+     * LOAD — lua's grammar forbids indexing a string literal without parens, so one such read kills
+     * the whole chunk.
+     */
+    val CHAR_PROPERTIES: Set<String> = setOf("code", "category")
+
+    /**
+     * Char members with no faithful, cheap lowering in either dynamic target. Rejected BY NAME at
+     * transpile time rather than emitted: reading `undefined` for `c.category` is strictly worse
+     * than failing the build, because a Unicode general-category answer cannot be approximated
+     * without a category table neither runtime carries.
+     */
+    val CHAR_UNSUPPORTED_MEMBERS: Set<String> =
+        setOf("category", "isDefined", "isSurrogate", "isJavaIdentifierPart", "isJavaIdentifierStart")
+
+    /**
+     * Kotlin `Number` MEMBERS — the conversions, the NaN/infinity predicates, and the named forms of
+     * the arithmetic/bitwise operators.
+     *
+     * Before this set existed, `toInt`/`toLong`/`toDouble`/`toFloat` were registered ONLY inside
+     * [STRING_FUNCTIONS], which is why a NUMERIC receiver got the string-parser lowering
+     * (`parseInt(x, 10)` in JS, `ktox_toInt` — a `tonumber` + `math.floor` — in lua, both of which
+     * disagree with Kotlin's truncate-toward-zero for negatives); and `isNaN`/`isFinite`/`toChar`/
+     * `toShort`/`toByte`/`compareTo`/`rem`/`mod`/`inv` were in no set at all, so they were never
+     * stamped STDLIB_ELIGIBLE and fell straight through to a verbatim call — #234's mechanism again.
+     */
+    val NUMBER_MEMBERS: Set<String> =
+        setOf(
+            "toInt", "toLong", "toShort", "toByte", "toFloat", "toDouble", "toChar",
+            "isNaN", "isInfinite", "isFinite",
+        )
+
+    /**
+     * Kotlin's named forms of the arithmetic/bitwise/comparison OPERATORS on a numeric receiver
+     * (`a.rem(b)`, `a.and(b)`, `a.inv()`). Only the INFIX spellings were ever lowered, so the method
+     * spellings emitted a verbatim call on a number — and in lua `a:and(b)` / `a:or(b)` are LOAD-TIME
+     * SYNTAX ERRORS, because `and`/`or` are lua keywords, which takes the entire emitted module down
+     * rather than one call.
+     *
+     * Value = the Kotlin operator token the call rewrites to during lowering, or null for the two
+     * that have no operator (`mod`, `inv`) and need their own per-target lowering.
+     */
+    val NUMERIC_OPERATOR_METHODS: Map<String, String?> =
+        mapOf(
+            "plus" to "+",
+            "minus" to "-",
+            "times" to "*",
+            "div" to "/",
+            "rem" to "%",
+            "and" to "and",
+            "or" to "or",
+            "xor" to "xor",
+            "shl" to "shl",
+            "shr" to "shr",
+            "ushr" to "ushr",
+            "mod" to null,
+            "inv" to null,
+        )
+
+    /**
+     * `Type.CONSTANT` numeric sentinels, keyed by the receiver type's simple name. Not one of these
+     * was lowered by either emitter and no registry named them: `Int.MAX_VALUE` emitted VERBATIM, a
+     * `ReferenceError: Int is not defined` in JS (which in panorama abandons the rest of the script)
+     * and `attempt to index ? (a nil value)` in lua. They are the most ordinary numeric idioms on the
+     * surface — sentinels, clamps, min/max seeds.
+     *
+     * Long.MIN_VALUE/MAX_VALUE are deliberately ABSENT: neither a JS number nor a lua double can hold
+     * them, so they are rejected by name ([NUMERIC_UNSUPPORTED_CONSTANTS]) rather than lowered to a
+     * rounded literal, which would turn a loud failure into a silent one.
+     *
+     * Values are EMISSION TOKENS, not finished text. A plain numeric literal reads the same in both
+     * targets and passes through; the values that do not — NaN, the two infinities and the two Char
+     * sentinels — are the `@`-prefixed [NUMERIC_CONSTANT_TOKENS], which each emitter renders in its
+     * own spelling (`Infinity` vs `math.huge`). Core decides WHICH value; the emitter decides how it
+     * is written.
+     */
+    val NUMERIC_TYPE_CONSTANTS: Map<String, Map<String, String>> =
+        mapOf(
+            "Int" to
+                mapOf(
+                    "MAX_VALUE" to "2147483647",
+                    "MIN_VALUE" to "-2147483648",
+                    "SIZE_BITS" to "32",
+                    "SIZE_BYTES" to "4",
+                ),
+            "Short" to
+                mapOf("MAX_VALUE" to "32767", "MIN_VALUE" to "-32768", "SIZE_BITS" to "16", "SIZE_BYTES" to "2"),
+            "Byte" to mapOf("MAX_VALUE" to "127", "MIN_VALUE" to "-128", "SIZE_BITS" to "8", "SIZE_BYTES" to "1"),
+            "Double" to
+                mapOf(
+                    "MAX_VALUE" to "1.7976931348623157e308",
+                    "MIN_VALUE" to "5e-324",
+                    "NaN" to "@NAN",
+                    "POSITIVE_INFINITY" to "@INF",
+                    "NEGATIVE_INFINITY" to "@NEGINF",
+                    "SIZE_BITS" to "64",
+                    "SIZE_BYTES" to "8",
+                ),
+            "Float" to
+                mapOf(
+                    "MAX_VALUE" to "3.4028234663852886e38",
+                    "MIN_VALUE" to "1.4e-45",
+                    "NaN" to "@NAN",
+                    "POSITIVE_INFINITY" to "@INF",
+                    "NEGATIVE_INFINITY" to "@NEGINF",
+                    "SIZE_BITS" to "32",
+                    "SIZE_BYTES" to "4",
+                ),
+            "Char" to
+                mapOf(
+                    "MIN_VALUE" to "@CHAR_MIN",
+                    "MAX_VALUE" to "@CHAR_MAX",
+                    "SIZE_BITS" to "16",
+                    "SIZE_BYTES" to "2",
+                ),
+        )
+
+    /**
+     * `Type.CONSTANT` reads that must FAIL THE BUILD. A Long sentinel is not representable in either
+     * target's number type, so any emitted literal would be quietly wrong from its first use.
+     */
+    val NUMERIC_UNSUPPORTED_CONSTANTS: Map<String, Set<String>> =
+        mapOf("Long" to setOf("MAX_VALUE", "MIN_VALUE"))
+
+    /** The `kotlin.math` CONSTANTS. [KOTLIN_MATH_FUNCTIONS] covers only CALLS, so `PI` and `E` were emitted as bare identifiers. */
+    val KOTLIN_MATH_CONSTANTS: Set<String> = setOf("PI", "E")
+
+    /**
+     * Collection/CharSequence ops that answer a **String** when the receiver is a String, and a List
+     * when it is not. This is why [STDLIB_FIXED_RETURN_TYPES] cannot answer for them unconditionally:
+     * it maps every one of these to "List", which on a String receiver is the WRONG downstream type
+     * and poisons member dispatch and lua's 0→1 index conversion.
+     */
+    val CHAR_SEQUENCE_STRING_RESULT_FUNCTIONS: Set<String> =
+        setOf(
+            "filter", "filterNot", "filterIndexed",
+            "take", "takeLast", "takeWhile", "takeLastWhile",
+            "drop", "dropLast", "dropWhile", "dropLastWhile",
+            "reversed", "sorted", "onEach", "ifEmpty", "ifBlank", "slice",
         )
 
     /**
@@ -669,6 +1159,28 @@ object KotlinMetadata {
             "joinToString" to "String",
             // A CharArray indexes from 0 like a list, so lua's 0→1 index conversion has to apply.
             "toCharArray" to "List",
+            // Every array kind is the same runtime shape as a list in both dynamic targets, so all of
+            // these keep lua's 0→1 index conversion for the same reason `toCharArray` does.
+            "slice" to "List",
+            "takeLast" to "List",
+            "takeLastWhile" to "List",
+            "dropLast" to "List",
+            "dropLastWhile" to "List",
+            "asReversed" to "List",
+            "asList" to "List",
+            "toTypedArray" to "List",
+            "toIntArray" to "List",
+            "toLongArray" to "List",
+            "toShortArray" to "List",
+            "toByteArray" to "List",
+            "toFloatArray" to "List",
+            "toDoubleArray" to "List",
+            "toBooleanArray" to "List",
+            "copyOf" to "List",
+            "copyOfRange" to "List",
+            "sortedArray" to "List",
+            "sortedArrayDescending" to "List",
+            "containsAll" to "Boolean",
             "toBoolean" to "Boolean",
             "any" to "Boolean",
             "all" to "Boolean",
@@ -698,11 +1210,28 @@ object KotlinMetadata {
     val KOTLIN_COLLECTION_PROPERTIES: Set<String> = setOf("keys", "values", "entries")
 
     /**
-     * Maps Kotlin [Pair] property names to their 1-based indices.
+     * Maps Kotlin [Pair]/[Triple] component property names to their 1-based indices.
      *
-     * Example: `pair.first` -> `pair[1]`, `pair.second` -> `pair[2]`.
+     * Example: `pair.first` -> `pair[1]`, `pair.second` -> `pair[2]`, `triple.third` -> `triple[3]`.
+     *
+     * `third` was ABSENT, so `t.third` on a `{1, 2, 3}` table emitted a verbatim field read — nil,
+     * no error, while `first`/`second` resolved correctly. Two of three components working is the
+     * shape of defect that survives review; a registry both emitters read is what stops the next
+     * component silently no-opping.
      */
-    val PAIR_INDEX_PROPERTIES: Map<String, Int> = mapOf("first" to 1, "second" to 2)
+    val PAIR_INDEX_PROPERTIES: Map<String, Int> = mapOf("first" to 1, "second" to 2, "third" to 3)
+
+    /**
+     * Maps Kotlin `componentN()` CALL names to the same 1-based tuple indices as
+     * [PAIR_INDEX_PROPERTIES]. Positional destructuring (`val (a, b) = p`) was already lowered in
+     * both targets; the EXPLICIT call form — what an author writes mid-chain, where destructuring
+     * is not available — emitted verbatim onto an array/table and threw.
+     *
+     * A DATA CLASS receiver's `componentN()` is a different thing entirely (the Nth declared
+     * property, by name), so an emitter must only apply this mapping to a tuple receiver.
+     */
+    val TUPLE_COMPONENT_FUNCTIONS: Map<String, Int> =
+        mapOf("component1" to 1, "component2" to 2, "component3" to 3)
 
     /**
      * Integer bit-operation extension function names from [kotlin.math].
