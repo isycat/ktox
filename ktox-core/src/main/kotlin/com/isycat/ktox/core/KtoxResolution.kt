@@ -948,9 +948,12 @@ class KtoxResolution(
         val root = classpathSupertypeRoot(ownerFqn.substringBefore('<').trimEnd('?')) ?: return false
         val cls = forNameOrPropertyType(root) ?: return false
         val cap = name.replaceFirstChar { it.uppercaseChar() }
+        // An `is`-prefixed Boolean keeps the property name as its getter, so the capitalised probes
+        // alone declare it ABSENT and the read escapes unqualified (#243) — [jvmGetterNameCandidates].
+        val getterNames = jvmGetterNameCandidates(name)
         return cls.methods.any { m ->
             !Modifier.isStatic(m.modifiers) &&
-                (m.name == "get$cap" || m.name == "is$cap" || m.name.startsWith("get$cap-"))
+                (m.name in getterNames || m.name.startsWith("get$cap-"))
         }
     }
 
@@ -971,9 +974,12 @@ class KtoxResolution(
         val root = classpathSupertypeRoot(ownerFqn.substringBefore('<').trimEnd('?')) ?: return false
         val cls = forNameOrPropertyType(root) ?: return false
         val cap = name.replaceFirstChar { it.uppercaseChar() }
+        // `var isValid` compiles its setter to `setValid`, so `set$Cap` alone misses it exactly as
+        // the getter probe missed `isValid` (#243) — [jvmSetterNameCandidates].
+        val setterNames = jvmSetterNameCandidates(name)
         return cls.methods.any { m ->
             !Modifier.isStatic(m.modifiers) &&
-                (m.name == "set$cap" || m.name.startsWith("set$cap-"))
+                (m.name in setterNames || m.name.startsWith("set$cap-"))
         }
     }
 

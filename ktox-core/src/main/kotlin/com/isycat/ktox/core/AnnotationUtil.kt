@@ -287,7 +287,7 @@ fun resolveTopLevelPropertyNativeName(fqn: String): String? {
 private fun resolveTopLevelPropertyNativeNameUncached(fqn: String): String? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
-    val getterNames = topLevelGetterNameCandidates(shortName)
+    val getterNames = jvmGetterNameCandidates(shortName)
     // Kotlin synthetic methods that hold property-level annotations (no use-site target)
     val annotationsMethodNames = getterNames.map { "$it\$annotations" }
 
@@ -361,7 +361,7 @@ private fun findTopLevelPropertyGetter(fqn: String): java.lang.reflect.Method? {
 private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.Method? {
     val pkg = fqn.substringBeforeLast('.', "").ifEmpty { return null }
     val shortName = fqn.substringAfterLast('.')
-    val getterNames = topLevelGetterNameCandidates(shortName)
+    val getterNames = jvmGetterNameCandidates(shortName)
 
     val cl = transpilerClassLoader.get() ?: Thread.currentThread().contextClassLoader ?: return null
 
@@ -382,19 +382,38 @@ private fun findTopLevelPropertyGetterUncached(fqn: String): java.lang.reflect.M
 }
 
 /**
- * JVM getter-name candidates for top-level property [shortName]: `getX`, plus the boolean
- * convention — a property named `isX` KEEPS `isX` as its getter name (never `getIsX`), so
- * `@get:NativeName`d boolean globals like `isServer` were unfindable via `get…` alone.
+ * Whether [propName] is Kotlin's `is`-prefixed BOOLEAN property form (`isValid`, `isServer`) —
+ * the one shape whose JVM accessor names are not derived by capitalising the whole name.
  */
-private fun topLevelGetterNameCandidates(shortName: String): List<String> {
-    val cap = shortName.replaceFirstChar { it.uppercaseChar() }
-    val isName =
-        if (shortName.startsWith("is") && shortName.length > 2 && shortName[2].isUpperCase()) {
-            shortName
-        } else {
-            "is$cap"
-        }
-    return listOf("get$cap", isName)
+private fun isPrefixedProperty(propName: String): Boolean =
+    propName.startsWith("is") && propName.length > 2 && propName[2].isUpperCase()
+
+/**
+ * The JVM getter names a Kotlin property [propName] can compile to: `getX`, plus the boolean
+ * convention — a property named `isX` KEEPS `isX` as its getter (never `getIsX`), while any other
+ * name may carry the Java-bean `isX` form for a `Boolean`.
+ *
+ * Probing a classpath type with `get$Cap`/`is$Cap` alone is silently wrong for exactly the `isX`
+ * shape: `isValid` capitalises to `getIsValid`/`isIsValid`, names no compiler emits, so the property
+ * reads as ABSENT from the class. Top-level globals learned that (`@get:NativeName`d `isServer`);
+ * the classpath-INHERITED member probes had not, so a bare implicit-`this` read of a view's
+ * inherited `isValid` matched no accessor and shipped receiverless — undefined in JS, nil in lua
+ * (pocket2 KTOX-ISSUES #243).
+ */
+fun jvmGetterNameCandidates(propName: String): List<String> {
+    val cap = propName.replaceFirstChar { it.uppercaseChar() }
+    return listOf("get$cap", if (isPrefixedProperty(propName)) propName else "is$cap")
+}
+
+/**
+ * The JVM setter names a MUTABLE Kotlin property [propName] can compile to. The `is`-prefixed form
+ * drops the prefix (`var isValid` → `setValid`), the write-side face of [jvmGetterNameCandidates]'
+ * rule: probing `set$Cap` alone misses it exactly as `get$Cap` missed the getter.
+ */
+fun jvmSetterNameCandidates(propName: String): List<String> {
+    val cap = propName.replaceFirstChar { it.uppercaseChar() }
+    if (!isPrefixedProperty(propName)) return listOf("set$cap")
+    return listOf("set$cap", "set" + propName.substring(2))
 }
 
 /**

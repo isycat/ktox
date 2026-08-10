@@ -4848,4 +4848,69 @@ class PocketIssueMatrixTest {
         assertLoads(lua, "#230")
     }
 
+    @Test
+    fun `issue 243 - a bare implicit-this read of an is-prefixed inherited accessor binds self`() {
+        // The lua twin of the JS hole pocket2 hit in a `panorama.schedule` callback. An `is`-prefixed
+        // Boolean is the one property shape whose JVM accessors are not the capitalised name
+        // (`val isValid` → getter `isValid()`, `var isTracked` → setter `setTracked()`), so the
+        // classpath-inherited probes — which formed `getIsValid`/`isIsValid` and `setIsTracked` —
+        // reported the property ABSENT and the reference shipped receiverless: a nil GLOBAL read and
+        // a global write that never touches the instance. Asserted inside a lambda AND in plain
+        // method position, because the lambda was never the discriminator. `title` is the control.
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledWidget
+
+                class TipView : CompiledWidget() {
+                    fun defer(block: () -> Unit) {
+                        block()
+                    }
+
+                    fun refresh() {
+                        if (!isValid) return
+                        if (title == "x") return
+                        isTracked = true
+                    }
+
+                    fun refreshLater() {
+                        defer {
+                            if (!isValid) return@defer
+                            if (title == "x") return@defer
+                            isTracked = true
+                            setHint()
+                        }
+                    }
+
+                    fun setHint() {
+                    }
+                }
+                """,
+            )
+        assertEquals(
+            2,
+            Regex("""not self:IsValid\(\)""").findAll(lua).count(),
+            "#243: the is-prefixed inherited read must bind self in BOTH positions: " + NL + lua,
+        )
+        assertEquals(
+            2,
+            Regex("""self:SetTracked\(true\)""").findAll(lua).count(),
+            "#243: the is-prefixed inherited write is a setter call on self: " + NL + lua,
+        )
+        // The control: an ordinary-named inherited accessor was never affected and stays qualified.
+        assertEquals(
+            2,
+            Regex("""self:GetTitle\(\)""").findAll(lua).count(),
+            "#243: the ordinary inherited read stays qualified: " + NL + lua,
+        )
+        assertFalse(
+            Regex("""(?m)(^|[^:.\w])isValid\b""").containsMatchIn(lua),
+            "#243: a bare isValid is a nil global read: " + NL + lua,
+        )
+        assertFalse(
+            Regex("""(?m)^\s*isTracked\s*=""").containsMatchIn(lua),
+            "#243: a bare LHS is a silent lua global write: " + NL + lua,
+        )
+        assertLoads(lua, "#243")
+    }
 }

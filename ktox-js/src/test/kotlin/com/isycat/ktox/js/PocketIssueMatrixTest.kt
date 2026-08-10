@@ -7,6 +7,7 @@ import java.nio.file.Files
 import com.isycat.ktox.core.KtoxUnsupportedException
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -815,6 +816,73 @@ class PocketIssueMatrixTest {
         assertFalse(
             Regex("""(?m)^\s*(enabled|visible|tag)\s*=""").containsMatchIn(js),
             "#230: a bare LHS is a silent JS global write: " + js,
+        )
+    }
+
+    @Test
+    fun `issue 243 - a bare implicit-this read of an is-prefixed inherited accessor binds the receiver`() {
+        // pocket2 hit this inside a `panorama.schedule(0.1f) { … }` callback — `if (!isValid)
+        // return@schedule`, `isValid` inherited from the COMPILED Panel — and the emitted callback
+        // read a bare `isValid`: a ReferenceError on every tick. The lambda is NOT the cause, which
+        // is why the same read is asserted here inside a lambda AND in plain method position: an
+        // `is`-prefixed Boolean is the one property shape whose JVM accessors are not the
+        // capitalised name (`val isValid` → getter `isValid()`, `var isTracked` → setter
+        // `setTracked()`), so the classpath-inherited probes — which formed `getIsValid`/`isIsValid`
+        // and `setIsTracked` — reported the property ABSENT and left the reference bare. `title` is
+        // the control: an ordinary name, found by the same probes, qualified all along.
+        val js =
+            transpileSource(
+                """
+                import js.ExternWidget
+
+                class TipView : ExternWidget() {
+                    fun defer(block: () -> Unit) {
+                        block()
+                    }
+
+                    fun refresh() {
+                        if (!isValid) return
+                        if (title == "x") return
+                        isTracked = true
+                    }
+
+                    fun refreshLater() {
+                        defer {
+                            if (!isValid) return@defer
+                            if (title == "x") return@defer
+                            isTracked = true
+                            setHint()
+                        }
+                    }
+
+                    fun setHint() {
+                    }
+                }
+                """,
+            )
+        assertEquals(
+            2,
+            Regex("""!this\.IsValid\(\)""").findAll(js).count(),
+            "#243: the is-prefixed inherited read must bind this in BOTH positions: " + js,
+        )
+        assertEquals(
+            2,
+            Regex("""this\.SetTracked\(true\)""").findAll(js).count(),
+            "#243: the is-prefixed inherited write is a setter call on this: " + js,
+        )
+        // The control: an ordinary-named inherited accessor was never affected and stays qualified.
+        assertEquals(
+            2,
+            Regex("""this\.GetTitle\(\)""").findAll(js).count(),
+            "#243: the ordinary inherited read stays qualified: " + js,
+        )
+        assertFalse(
+            Regex("""(?m)(^|[^.\w])isValid\b""").containsMatchIn(js),
+            "#243: a bare isValid is an undefined free name — ReferenceError: " + js,
+        )
+        assertFalse(
+            Regex("""(?m)^\s*isTracked\s*=""").containsMatchIn(js),
+            "#243: a bare LHS is a silent JS global write: " + js,
         )
     }
 }

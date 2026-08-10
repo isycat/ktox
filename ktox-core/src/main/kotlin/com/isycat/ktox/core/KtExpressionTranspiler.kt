@@ -768,17 +768,20 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         ) {
             return null
         }
-        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        // Accessor names come from the shared JVM rule: an `is`-prefixed Boolean keeps the property
+        // name as its getter (`isValid`, never `getIsValid`) and drops the prefix in its setter
+        // (`setValid`), so the capitalised probes alone declared such a property ABSENT (#243).
+        val getterNames = jvmGetterNameCandidates(name)
+        val accessorNames = getterNames + jvmSetterNameCandidates(name)
         for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
             val hasProperty =
-                cls.methods.any { it.name == "get$cap" || it.name == "is$cap" || it.name == "set$cap" } ||
-                    cls.fields.any { it.name == name }
+                cls.methods.any { it.name in accessorNames } || cls.fields.any { it.name == name }
             if (hasProperty) {
                 // A `@get:NativeName` accessor lands the annotation on the getter METHOD → emit a getter CALL
                 // on the receiver (`GetCaster()`). A bare `@NativeName` on the property lands on the
                 // `name$annotations` carrier (not the getter), so the getter has none → a plain field access.
                 cls.methods
-                    .firstOrNull { it.name == "get$cap" || it.name == "is$cap" }
+                    .firstOrNull { it.name in getterNames }
                     ?.nativeName()
                     ?.let { return "$it()" }
                 return resolveNativeNameFromClasspath(cls.name, name) ?: name
@@ -863,17 +866,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         ) {
             return null
         }
-        val cap = name.replaceFirstChar { it.uppercaseChar() }
+        val getterNames = jvmGetterNameCandidates(name)
+        val setterNames = jvmSetterNameCandidates(name)
         for (cls in owner.collectClasspathSupertypes { resolveSourceSymbol(it) as? KtClassOrObject }) {
             // A `@set:NativeName` accessor lands the annotation on the setter METHOD → a setter call.
             cls.methods
-                .firstOrNull { it.name == "set$cap" }
+                .firstOrNull { it.name in setterNames }
                 ?.nativeName()
                 ?.let { return it }
             // Property exists on this supertype but has no @set:NativeName setter → a plain field write.
             val hasProperty =
-                cls.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
-                    cls.fields.any { it.name == name }
+                cls.methods.any { it.name in getterNames } || cls.fields.any { it.name == name }
             if (hasProperty) return null
         }
         return null
