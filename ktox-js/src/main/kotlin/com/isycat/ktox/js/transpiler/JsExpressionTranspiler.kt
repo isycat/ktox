@@ -8,6 +8,7 @@ import com.isycat.ktox.core.rejectMapViewMutation
 import com.isycat.ktox.core.tupleComponentIndex
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.asElvisWithJump
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
@@ -307,6 +308,9 @@ class JsExpressionTranspiler(
     override fun getReplaceReferencesMap(): Map<String, String> = fileTranspiler.replaceReferencesMap
 
     override fun getSourceFile(): KtFile = fileTranspiler.file
+
+    override fun orderedArguments(call: KtCallExpression): List<KtExpression?> =
+        KtArgumentReorderer.reorderArgumentsWithPlaceholders(call, fileTranspiler)
 
     override fun resolution(): KtoxResolution = fileTranspiler.resolution
 

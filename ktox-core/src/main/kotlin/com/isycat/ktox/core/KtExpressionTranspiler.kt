@@ -987,6 +987,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      */
     fun resolution(): KtoxResolution? = null
 
+    /**
+     * The call's arguments in DECLARATION order, one entry per parameter, null where the call omitted
+     * a slot — the positions a language module renders from.
+     *
+     * Core owns this mapping ([KtArgumentReorderer]). Anything emitting its own call shape — a
+     * language module, or a plugin's class transpiler — must ASK for it rather than walk
+     * `call.valueArguments`, which is SOURCE order: one skipped defaulted parameter shifts every
+     * later argument a slot left, and what comes out is valid target code binding the wrong values
+     * (pocket2 KTOX-ISSUES #240: `UnitCard(parent, opts = ...)` put the options in the id's slot).
+     *
+     * Null when the transpiler has no file context to resolve the callee against; language modules
+     * override this ONCE, forwarding their file transpiler.
+     */
+    fun orderedArguments(call: KtCallExpression): List<KtExpression?>? = null
+
     fun resolveSourceSymbol(name: String): KtNamedDeclaration? = resolution()?.resolveSymbol(name)
 
     /**

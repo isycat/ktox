@@ -16,6 +16,7 @@ import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.sourceCalleeName
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
@@ -119,6 +120,9 @@ class LuaExpressionTranspiler(
         fileTranspiler?.replaceReferencesMap ?: replacements
 
     override fun getSourceFile(): KtFile? = fileTranspiler?.file
+
+    override fun orderedArguments(call: KtCallExpression): List<KtExpression?>? =
+        fileTranspiler?.let { KtArgumentReorderer.reorderArgumentsWithPlaceholders(call, it) }
 
     /**
      * Delegates to [KtFileTranspiler.resolveSymbol] — the single canonical PSI
