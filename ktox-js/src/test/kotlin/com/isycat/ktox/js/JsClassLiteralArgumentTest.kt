@@ -8,12 +8,11 @@ import kotlin.test.Test
 import kotlin.test.assertContains
 
 /**
- * pocket2 KTOX-ISSUES #231 item 2 (the graft surface): a `::class` literal OUTSIDE the
- * native-KClass-parameter special case lowers to the CLASS REFERENCE — core's shared lowering
- * (ktox targets have no runtime KClass object; `Foo::class` IS the class's global). The JS
- * dispatch only knew the native special case (see [JsNativeKClassArgTest]); everywhere else a
- * class literal fell through to transpileOther and threw KtoxUnsupportedException — which is
- * exactly what killed `graft(View::class, panel)` call sites.
+ * A `::class` literal OUTSIDE the native-KClass-parameter special case lowers to the CLASS
+ * REFERENCE — core's shared lowering (ktox targets have no runtime KClass object; `Foo::class` IS
+ * the class's global). The JS dispatch only knew the native special case (see
+ * [JsNativeKClassArgTest]); everywhere else a class literal fell through to transpileOther and
+ * threw KtoxUnsupportedException, so any function taking a `KClass` argument was uncallable.
  */
 class JsClassLiteralArgumentTest {
     private lateinit var transpiler: KotlinToJsTranspiler

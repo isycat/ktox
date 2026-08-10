@@ -137,22 +137,6 @@ function ktoxGraftClass(clazz, panel) {
     }
 }
 
-/**
- * Graft a `@PanoramaView` onto an EXISTING panel — the lowering target of the typed Kotlin
- * surface `graft(View::class, panel)`. The class literal lowers to the class reference (a class
- * view's class, or an object view's proxy — both carry `graft`), so this simply delegates to the
- * view's own `static graft(panel)`: (re)load the snippet where the view is a snippet, bootstrap
- * (selectors RE-resolve against the panel's fresh children), and hand the panel back as the view.
- *
- * @param {Function|Object} cls  The view class (or object-view proxy) to graft.
- * @param {Panel|null} panel     The existing panel to graft onto.
- * @returns {Panel|null}         The grafted panel (now the view), or null for a null panel.
- */
-function ktoxGraftView(cls, panel) {
-    if (panel == null) return null;
-    return cls.graft(panel);
-}
-
 // ─── Kotlin range constructors ─────────────────────────────────────────────────────────────
 // The JS backend lowers `a..b`, `a until b` / `a..<b`, and `a downTo b` to these calls, so they
 // must be defined wherever emitted code runs — this lib is included first in every layout.
@@ -202,15 +186,6 @@ function ktoxViewObjectProxy(cls, defaultId, methodNames, propNames) {
                 cls.bootstrap(panel);
             }
             return panel;
-        },
-        graft: function(panel) {
-            // The object face of the class-view graft (ktoxGraftView routes here when the view
-            // is an OBJECT: its class literal lowers to this proxy). Delegates to the impl
-            // class's static graft — always re-initializing, unlike bootstrap's same-panel
-            // dedupe — and re-points the singleton cache at the grafted panel.
-            var bound = cls.graft(panel);
-            if (bound != null) proxy.__ktoxPanelCache = bound;
-            return bound;
         },
         __resolvePanel: function() {
             if (proxy.__ktoxPanelCache == null) {

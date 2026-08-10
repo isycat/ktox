@@ -7,8 +7,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * The RUNTIME contract of the String lowerings, executed under node (the idiom of
- * [com.isycat.ktox.panorama.PanoramaGraftRuntimeTest]): every expected value in this file is
+ * The RUNTIME contract of the String lowerings, executed under node: every expected value in this
+ * file is
  * produced by calling the REAL Kotlin stdlib in the test JVM, so the assertions are Kotlin parity
  * by construction rather than by the author's recollection of the contract.
  *
