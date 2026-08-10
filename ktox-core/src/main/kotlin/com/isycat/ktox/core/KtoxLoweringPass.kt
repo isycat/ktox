@@ -425,6 +425,7 @@ class KtoxLoweringPass(
         for (declaration in file.declarations) {
             KtoxAnalysis.prime(declaration)
         }
+        rejectNonLocalReturns(file)
         stampResolvedTargets(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
@@ -1126,6 +1127,54 @@ class KtoxLoweringPass(
                 "labelled `return@$source` if a closure-local return is what you meant. At: " +
                 offender.text.take(120),
         )
+    }
+
+    /**
+     * Rejects EVERY non-local `return` in [file], whatever inline function the lambda was passed to.
+     *
+     * The scope-function check above only covered `let`/`run`/`also`/…, so the same silent miscompile
+     * still shipped through the collection functions: `cards.forEach { if (…) return }` emits a
+     * `return` from the JS/lua CALLBACK, the loop carries on, and the enclosing function runs to its
+     * end as though the branch never fired (pocket2 KTOX-ISSUES #242 — an armed auto-buy disarmed
+     * itself instead of waiting for gold).
+     *
+     * Every lambda a target emits is a CLOSURE, so a bare return inside one is wrong wherever it
+     * appears; and Kotlin only ACCEPTS a bare return inside a lambda that is inlined, so anything
+     * this catches is genuinely a non-local return rather than a closure-local one. Labelled returns
+     * (`return@forEach`) are closure-local and stay supported.
+     */
+    private fun rejectNonLocalReturns(file: KtFile) {
+        file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtFunctionLiteral>().forEach { lambda ->
+            val body = lambda.bodyExpression ?: return@forEach
+            val offender = ownUnlabelledReturn(body) ?: return@forEach
+            val callee =
+                (lambda.parent?.parent as? KtCallExpression)
+                    ?.calleeExpression
+                    ?.text
+                    ?: (lambda.parent?.parent?.parent as? KtCallExpression)?.calleeExpression?.text
+                    ?: "…"
+            throw KtoxUnsupportedException(
+                "A bare `return` inside a `$callee { … }` lambda is a NON-LOCAL return (Kotlin " +
+                    "inlines the lambda), but every target lowers the lambda to a CLOSURE, where it " +
+                    "returns from the closure alone and the enclosing function carries on as though " +
+                    "the branch never fired. Use an indexed `for` loop when the branch has to leave " +
+                    "the function, or a labelled `return@$callee` if a closure-local return is what " +
+                    "you meant. At: " + offender.text.take(120),
+            )
+        }
+    }
+
+    /**
+     * The first unlabelled `return` that belongs to [root]'s own lambda — a return inside a NESTED
+     * lambda or local function is that one's problem, and is reported when the walk reaches it.
+     */
+    private fun ownUnlabelledReturn(root: PsiElement): org.jetbrains.kotlin.psi.KtReturnExpression? {
+        if (root is org.jetbrains.kotlin.psi.KtReturnExpression && root.getLabelName() == null) return root
+        for (child in root.children) {
+            if (child is org.jetbrains.kotlin.psi.KtFunctionLiteral || child is KtNamedFunction) continue
+            ownUnlabelledReturn(child)?.let { return it }
+        }
+        return null
     }
 
     /**

@@ -3397,6 +3397,63 @@ class PocketIssueMatrixTest {
     }
 
     @Test
+    fun `issue 242 - a NON-LOCAL return inside ANY lambda is rejected, not just a scope function's`() {
+        // #191 covered let/run/also; the same silent miscompile still shipped through the COLLECTION
+        // functions. `cards.forEach { if (…) return }` emitted a return from the callback, the loop
+        // carried on, and the enclosing function ran to its end as though the branch never fired —
+        // pocket2's armed auto-buy disarmed itself instead of waiting for the player's gold.
+        listOf("forEach", "map", "filter", "any").forEach { fn ->
+            val error =
+                assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+                    transpileSource(
+                        """
+                        fun firstBig(xs: List<Int>): Int {
+                            xs.$fn { x ->
+                                if (x > 10) return x
+                                x
+                            }
+                            return 0
+                        }
+                        """,
+                    )
+                }
+            assertContains(error.message ?: "", "NON-LOCAL return", message = "#242: $fn names the construct")
+        }
+        // A user's own inline function is no different: the target emits a closure either way.
+        assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
+            transpileSource(
+                """
+                inline fun withEach(xs: List<Int>, block: (Int) -> Unit) {
+                    for (x in xs) block(x)
+                }
+
+                fun firstBig(xs: List<Int>): Int {
+                    withEach(xs) { x ->
+                        if (x > 10) return x
+                    }
+                    return 0
+                }
+                """,
+            )
+        }
+        // The LABELLED form is closure-local — Kotlin's `continue` for a lambda — and stays supported.
+        val lua =
+            transpileSource(
+                """
+                fun countBig(xs: List<Int>): Int {
+                    var n = 0
+                    xs.forEach { x ->
+                        if (x <= 10) return@forEach
+                        n++
+                    }
+                    return n
+                }
+                """,
+            )
+        assertContains(lua, "function countBig(xs)", message = "#242: the labelled form still emits: $lua")
+    }
+
+    @Test
     fun `issue 191 - a NON-LOCAL return inside a scope lambda is rejected, not silently localized`() {
         // Kotlin INLINES the scope functions, so a bare `return` there returns from the enclosing
         // FUNCTION. Every target lowers the lambda to a CLOSURE, where the same `return` leaves
