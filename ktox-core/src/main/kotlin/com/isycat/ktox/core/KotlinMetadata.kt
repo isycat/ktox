@@ -1234,6 +1234,19 @@ object KotlinMetadata {
         mapOf("component1" to 1, "component2" to 2, "component3" to 3)
 
     /**
+     * Type-name bases (the part before any `<…>`) whose `componentN()` is a positional INDEX read
+     * rather than a call on the value — every emitter models these as an array/table:
+     * `Pair`/`Triple` are the `to` literal, `Entry`/`MutableEntry` are the `entries` records, and
+     * `IndexedValue` is the `withIndex` record.
+     *
+     * Read by the destructuring gate ([KtoxLoweringPass.rewriteComponentNDestructuredLambda]) and by
+     * the explicit-call lowering ([tupleComponentIndex]) — the same question in two positions, so
+     * they must never answer it differently.
+     */
+    val POSITIONAL_COMPONENT_TYPE_BASES: Set<String> =
+        setOf("Pair", "Triple", "Entry", "MutableEntry", "IndexedValue")
+
+    /**
      * Integer bit-operation extension function names from [kotlin.math].
      *
      * These functions are often called with receiver syntax (`n.countOneBits()`)

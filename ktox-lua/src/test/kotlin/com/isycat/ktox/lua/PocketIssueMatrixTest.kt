@@ -4913,4 +4913,73 @@ class PocketIssueMatrixTest {
         )
         assertLoads(lua, "#243")
     }
+
+    @Test
+    fun `issue 246 - a 3-ary destructuring over a Triple unpacks the record positionally`() {
+        // pocket2's shop diff: one chain destructuring the SAME Triple 1, 2 and 3 ways. The #147
+        // rewrite was gated on the ENTRY COUNT ("3+ entries can never be a pair/entry record"), and
+        // a Triple is three entries and IS the record — `Triple(a, b, c)` emits the same positional
+        // literal `a to b` does. So the 1- and 2-ary destructurings stayed positional while the
+        // 3-ary one dispatched componentN on it: in JS `component1 is not a function` on an array,
+        // one card into the first refresh; here the synthesized `:component1()` failed the BUILD on
+        // the unlowered-member guard. The gate is the element TYPE now, not how many components the
+        // author happened to write.
+        val lua =
+            transpileSource(
+                """
+                class Offer(val offerId: Int, val enabled: Boolean)
+
+                fun refresh(incoming: Map<String, Offer>, current: Map<String, Offer>): Int {
+                    var replaced = 0
+                    incoming.asSequence()
+                        .map { (key, offer) -> Triple(key.length, offer, current[key]) }
+                        .onEach { (index) -> replaced += index }
+                        .filter { (_, newOffer) -> newOffer.enabled }
+                        .forEach { (index, newOffer, oldOffer) ->
+                            replaced += index + newOffer.offerId + (oldOffer?.offerId ?: 0)
+                        }
+                    return replaced
+                }
+                """,
+            )
+        assertContains(lua, "local index = __ktox_e[1]", message = "#246: entry 1 is a record read:$NL$lua")
+        assertContains(lua, "local newOffer = __ktox_e[2]", message = "#246: entry 2 is a record read:$NL$lua")
+        assertContains(lua, "local oldOffer = __ktox_e[3]", message = "#246: entry 3 is a record read:$NL$lua")
+        assertFalse(
+            lua.contains("component1"),
+            "#246: a Triple carries no componentN method: " + NL + lua,
+        )
+        assertLoads(lua, "#246")
+    }
+
+    @Test
+    fun `issue 246 - a 3-ary destructuring over a componentN CLASS still dispatches componentN`() {
+        // The other side of the same gate, and the shape #147 was reported for (pocket2's AiMoveOption
+        // declares operator component1..3): a class instance is not a record, so its entries must read
+        // through the methods it declares. A type-blind gate that answered "positional" here would
+        // index `[1]` into a class table — nil, no error, and every AI score silently zero.
+        val lua =
+            transpileSource(
+                """
+                class Option(val name: String, val power: Int, val speed: Int) {
+                    operator fun component1(): String = name
+                    operator fun component2(): Int = power
+                    operator fun component3(): Int = speed
+                }
+
+                fun best(options: List<Option>): Int {
+                    var total = 0
+                    options.asSequence().forEach { (name, power, speed) -> total += power + speed + name.length }
+                    return total
+                }
+                """,
+            )
+        assertContains(lua, "local power = __ktox_d:component2()", message = "#246: class entries dispatch:$NL$lua")
+        assertContains(lua, "local speed = __ktox_d:component3()", message = "#246: class entries dispatch:$NL$lua")
+        assertFalse(
+            lua.contains("__ktox_e[1]"),
+            "#246: a class instance must not be unpacked positionally: " + NL + lua,
+        )
+        assertLoads(lua, "#246")
+    }
 }

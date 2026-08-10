@@ -2036,9 +2036,6 @@ fun rejectMapViewMutation(
     )
 }
 
-/** Type-name bases whose `componentN()` is a TUPLE index read rather than a declared property. */
-private val TUPLE_TYPE_BASES = setOf("Pair", "Triple", "Entry", "MutableEntry", "IndexedValue")
-
 /**
  * The 1-based tuple index a `componentN()` call reads, or null when this is not one.
  *
@@ -2065,7 +2062,7 @@ fun tupleComponentIndex(
             ?.substringBefore('<')
             ?.substringAfterLast('.')
             ?.trim() ?: return null
-    return index.takeIf { base in TUPLE_TYPE_BASES }
+    return index.takeIf { base in KotlinMetadata.POSITIONAL_COMPONENT_TYPE_BASES }
 }
 
 /** Map type bases and factories that produce a MUTABLE map. */

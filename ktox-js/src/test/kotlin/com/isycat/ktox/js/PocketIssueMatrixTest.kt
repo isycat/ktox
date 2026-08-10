@@ -885,4 +885,69 @@ class PocketIssueMatrixTest {
             "#243: a bare LHS is a silent JS global write: " + js,
         )
     }
+
+    @Test
+    fun `issue 246 - a 3-ary destructuring over a Triple stays an array pattern`() {
+        // pocket2's shop diff, found in game: one chain destructuring the SAME Triple 1, 2 and 3
+        // ways. `Triple(a, b, c)` emits the `[a, b, c]` literal `a to b` does, so the 1- and 2-ary
+        // parameters were array patterns — and the 3-ary one was not, because the #147 rewrite was
+        // gated on the ENTRY COUNT ("3+ entries can never be a pair/entry record"). It dispatched
+        // `__ktox_d.component1()` on an array: `component1 is not a function`, one card into the
+        // first refresh, and in panorama an uncaught throw takes the rest of the panel with it.
+        val js =
+            transpileSource(
+                """
+                class Offer(val offerId: Int, val enabled: Boolean)
+
+                fun refresh(incoming: Map<String, Offer>, current: Map<String, Offer>): Int {
+                    var replaced = 0
+                    incoming.asSequence()
+                        .map { (key, offer) -> Triple(key.length, offer, current[key]) }
+                        .onEach { (index) -> replaced += index }
+                        .filter { (_, newOffer) -> newOffer.enabled }
+                        .forEach { (index, newOffer, oldOffer) ->
+                            replaced += index + newOffer.offerId + (oldOffer?.offerId ?: 0)
+                        }
+                    return replaced
+                }
+                """,
+            )
+        assertContains(js, "([index, newOffer, oldOffer]) =>", message = "#246: the 3-ary parameter is a pattern: $js")
+        // The controls — the arities that were always right, in the same chain over the same Triple.
+        assertContains(js, "([index]) =>", message = "#246: the 1-ary parameter is a pattern: $js")
+        assertContains(js, "([_, newOffer]) =>", message = "#246: the 2-ary parameter is a pattern: $js")
+        assertFalse(
+            js.contains("component1"),
+            "#246: a Triple is an array and carries no componentN method: $js",
+        )
+    }
+
+    @Test
+    fun `issue 246 - a 3-ary destructuring over a componentN CLASS still dispatches componentN`() {
+        // The other side of the same gate, and the shape #147 was reported for (pocket2's AiMoveOption
+        // declares operator component1..3): a class instance is not an array, so its entries must read
+        // through the methods it declares. An array pattern over one is `TypeError: … is not iterable`.
+        val js =
+            transpileSource(
+                """
+                class Option(val name: String, val power: Int, val speed: Int) {
+                    operator fun component1(): String = name
+                    operator fun component2(): Int = power
+                    operator fun component3(): Int = speed
+                }
+
+                fun best(options: List<Option>): Int {
+                    var total = 0
+                    options.asSequence().forEach { (name, power, speed) -> total += power + speed + name.length }
+                    return total
+                }
+                """,
+            )
+        assertContains(js, "const power = __ktox_d.component2();", message = "#246: class entries dispatch: $js")
+        assertContains(js, "const speed = __ktox_d.component3();", message = "#246: class entries dispatch: $js")
+        assertFalse(
+            js.contains("([name, power, speed])"),
+            "#246: a class instance must not be destructured as an array: $js",
+        )
+    }
 }

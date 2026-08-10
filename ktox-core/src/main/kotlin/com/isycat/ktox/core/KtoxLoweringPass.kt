@@ -313,6 +313,13 @@ class KtoxLoweringPass(
             setOf("String", "CharSequence", "Char", "Int", "Long", "Short", "Byte", "Float", "Double", "Boolean")
 
         /**
+         * FQN prefixes of the types NO target emits as an object of its own — a value of one of
+         * these is a native array/table/scalar by the time a callback receives it, so no member
+         * a Kotlin signature promises on it exists to be called.
+         */
+        private val STDLIB_TYPE_PACKAGES: List<String> = listOf("kotlin.", "java.", "javax.", "kotlinx.")
+
+        /**
          * Names the language modules dispatch on for NAME-BASED stdlib BARE-call lowerings
          * (collection/map/sequence constructors, scalar min/max, kotlin.math, println/print, bare
          * scope functions). Classified separately from [STDLIB_CALL_NAMES] because bare calls have
@@ -728,15 +735,30 @@ class KtoxLoweringPass(
      * `function(a, b, c)` for a ONE-argument callback, and the record stamps unpack
      * positionally — both wrong for a class instance).
      *
-     * Gated on entry count > 2: a 2-ary destructuring stays on the Pair/entry RECORD routing
-     * (those runtime shapes have no componentN methods); 3+ entries can never be a
-     * pair/entry record, so componentN dispatch is the only valid reading.
+     * Gated on the element's TYPE, because that — and only that — says whether the value the emitters
+     * hand the callback carries componentN methods at all. The gate used to be the ENTRY COUNT, on the
+     * claim that "3+ entries can never be a pair/entry record", and `Triple` is three entries and IS a
+     * record: both emitters render `Triple(a, b, c)` as the same positional literal the infix `to`
+     * renders, so pocket2's shop `.forEach { (index, newOffer, oldOffer) -> … }` emitted
+     * `__ktox_d.component1()` against a JS ARRAY — `component1 is not a function`, one card into the
+     * refresh (KTOX-ISSUES #246). In lua the same shape failed the BUILD instead, on the
+     * unlowered-member guard.
+     *
+     * [KtoxAnalysis.destructuredParameterTypeFqn] answers what the element is, and anything the
+     * STDLIB owns stays positional: the tuple/entry records ([KotlinMetadata.POSITIONAL_COMPONENT_TYPE_BASES])
+     * plus every list/array shape that destructures through Kotlin's own componentN EXTENSIONS, none
+     * of which exist as methods on an emitted array/table. Only a class the PROGRAM declares emits an
+     * object whose componentN can be called — which is exactly the shape #147 was about.
+     *
+     * An UNRESOLVABLE element type keeps the positional routing too. That is the conservative
+     * direction: positional is what the working 1- and 2-ary paths already do, and reading `[1]` off
+     * an object is a wrong value, while calling `componentN()` on an array is a hard throw.
      */
     private fun rewriteComponentNDestructuredLambda(lambda: org.jetbrains.kotlin.psi.KtLambdaExpression) {
         val param = lambda.valueParameters.singleOrNull() ?: return
         val destructuring = param.destructuringDeclaration ?: return
         val entries = destructuring.entries
-        if (entries.size <= 2) return
+        if (destructuresPositionally(KtoxAnalysis.destructuredParameterTypeFqn(param))) return
         val body = lambda.functionLiteral.bodyExpression ?: return
         val paramName = "__ktox_d"
         // Locals first (insert BEFORE mutating the parameter list): one per entry, skipping
@@ -752,6 +774,23 @@ class KtoxLoweringPass(
         // Swap the destructuring parameter for the plain one.
         val donor = factory.createExpression("{ $paramName -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
         param.replace(donor.valueParameters.single())
+    }
+
+    /**
+     * Whether a destructured element of type [elementFqn] is read POSITIONALLY by the emitters —
+     * true also when [elementFqn] is null (type unknown), which is the conservative answer.
+     *
+     * The STDLIB namespaces settle it: no stdlib value survives into a target as an object carrying
+     * methods. Pair/Triple are the `to` literal, Map.Entry and IndexedValue are the `entries` /
+     * `withIndex` records, and a List/Array element destructures through Kotlin's componentN
+     * EXTENSIONS — extensions, so there is nothing on the value to call either. Enumerating those
+     * bases instead would leave every stdlib shape nobody thought of (`MatchResult.Destructured`
+     * next) dispatching componentN into an array, which is the #246 failure again.
+     */
+    private fun destructuresPositionally(elementFqn: String?): Boolean {
+        val fqn = elementFqn?.trimEnd('?')?.substringBefore('<')?.trim() ?: return true
+        if (fqn.substringAfterLast('.') in KotlinMetadata.POSITIONAL_COMPONENT_TYPE_BASES) return true
+        return STDLIB_TYPE_PACKAGES.any { fqn.startsWith(it) }
     }
 
     private fun qualifyBareMemberWrite(

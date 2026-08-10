@@ -205,6 +205,31 @@ object KtoxAnalysis {
             fqnOf(type)
         }
 
+    /**
+     * The FQN of the type a DESTRUCTURING lambda parameter binds — `{ (a, b, c) -> … }`'s single
+     * element — or null when analysis cannot answer.
+     *
+     * A destructuring parameter has no name and no type reference, so nothing PSI-shaped names its
+     * type; only the frontend knows it, and it knows it two ways. The descriptor is asked first, and
+     * the resolved `componentN` call second: a lambda whose parameter type came from an
+     * INFERRED-generic chain (`asSequence().map { … }.forEach { (a, b, c) -> … }`) may carry no
+     * parameter descriptor while the component calls the destructuring itself resolved to still name
+     * their receiver.
+     *
+     * This is what decides whether an element is read POSITIONALLY or through `componentN()` —
+     * see [KtoxLoweringPass.rewriteComponentNDestructuredLambda]. Null means "unknown", and the
+     * caller must treat unknown as the conservative case, never as "not a tuple".
+     */
+    fun destructuredParameterTypeFqn(param: org.jetbrains.kotlin.psi.KtParameter): String? =
+        KtoxTiming.count("KtoxAnalysis.destructuredParameterTypeFqn") {
+            val context = providers[param.project]?.get()?.invoke(param) ?: return@count null
+            context[BindingContext.VALUE_PARAMETER, param]?.type?.let { return@count fqnOf(it) }
+            val entry = param.destructuringDeclaration?.entries?.firstOrNull() ?: return@count null
+            val component = context[BindingContext.COMPONENT_RESOLVED_CALL, entry] ?: return@count null
+            val receiver = component.dispatchReceiver ?: component.extensionReceiver ?: return@count null
+            fqnOf(receiver.type)
+        }
+
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null
