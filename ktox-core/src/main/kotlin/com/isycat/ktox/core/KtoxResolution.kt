@@ -573,9 +573,49 @@ class KtoxResolution(
      * source-defined `@NativeName` function by argument types, and to let a receiver-aware caller choose the
      * member that actually belongs to the receiver type (e.g. a plain data-class field vs. an unrelated
      * `@NativeName` accessor of the same name on a different type). [resolveSymbol] returns only the first;
-     * this returns every match.
+     * this returns every match — minus the ones this file cannot see ([visibleHere]).
      */
-    fun resolveSymbols(name: String): List<KtNamedDeclaration> = symbolIndex.declarationsNamed(name)
+    fun resolveSymbols(name: String): List<KtNamedDeclaration> = visibleHere(symbolIndex.declarationsNamed(name))
+
+    /** This file's identity for the by-name file comparison [visibleHere] does; see its KDoc. */
+    private val ownFileId: String by lazy { "${file.packageFqName.asString()}|${file.name}" }
+
+    /**
+     * True when this declaration is `private` at the top level of a DIFFERENT file — i.e. Kotlin does
+     * not make it visible in [file] at all, so it is not a candidate for anything resolved here.
+     *
+     * File identity is compared as `package|name` STRINGS, never PSI identity: the tree being
+     * transpiled is a lowered COPY of the indexed tree, so `===` is false even of a declaration's own
+     * indexed twin (the same convention `topLevelNameIsTakenByAnotherFile` and
+     * [KtFileTranspiler.visibleTopLevelExtensions] already key on).
+     */
+    private fun KtNamedDeclaration.isForeignFilePrivateTopLevel(): Boolean =
+        parent is KtFile &&
+            hasModifier(org.jetbrains.kotlin.lexer.KtTokens.PRIVATE_KEYWORD) &&
+            "${containingKtFile.packageFqName.asString()}|${containingKtFile.name}" != ownFileId
+
+    /**
+     * The candidate set as THIS file sees it, honouring the rule the extension-routing path already
+     * states ([KtFileTranspiler.visibleTopLevelExtensions]): a `private` top-level declaration is
+     * visible ONLY in its declaring file.
+     *
+     * The bare symbol lookup did not honour it, and the index holds ONE winner per name in
+     * file-enumeration order — so two files that each declared `private const val PORTRAIT_TALLNESS`
+     * emitted both declarations correctly scoped by file (#222) and then resolved BOTH READS to
+     * whichever file the list enumerated first: one file silently read the other's value, its own
+     * constant declared and dead (pocket2 #236). Same for a `private fun`: `rightCalls()` returned
+     * Left's helper. Flipping the two files flipped which half was wrong, which is the tell that the
+     * referencing file was never consulted.
+     *
+     * COLLISION-TRIGGERED, and it never empties the set. When every candidate is some other file's
+     * private top-level there is nothing to re-pick, and answering null where the lookup used to
+     * answer a (wrong but harmless) declaration flips access shapes elsewhere — #222 was broken
+     * exactly once by the unconditional form of its own rename.
+     */
+    private fun visibleHere(candidates: List<KtNamedDeclaration>): List<KtNamedDeclaration> {
+        if (candidates.size < 2 || candidates.none { it.isForeignFilePrivateTopLevel() }) return candidates
+        return candidates.filterNot { it.isForeignFilePrivateTopLevel() }.ifEmpty { candidates }
+    }
 
     /**
      * Resolves a BARE reference the way Kotlin scopes it: a member declared on the OWNER
@@ -609,7 +649,13 @@ class KtoxResolution(
         // First pass: exact short-name match in all files (top-level, class members, one level of
         // nested/companion members, primary-ctor params) — an O(1) lookup in the shared project index,
         // which performs the identical traversal once per run.
-        symbolIndex.firstNamedDeep(name)?.let { return it }
+        symbolIndex.firstNamedDeep(name)?.let { deep ->
+            // That winner is pre-computed per name in file-enumeration order, so it cannot be
+            // filtered in place: when it is a private top-level THIS file cannot see, re-pick from
+            // the visibility-filtered plural set, which holds every top-level candidate (#236).
+            if (!deep.isForeignFilePrivateTopLevel()) return deep
+            return resolveSymbols(name).firstOrNull() ?: deep
+        }
         // Second pass: FQN match (also indexed).
         symbolIndex.firstByFqn(name)?.let { return it }
 

@@ -40,6 +40,19 @@ class FilePrivateTopLevelNameTest {
         return files.map { transpiler.transpile(it, allSourceFiles = files) }
     }
 
+    /** Loads [chunks] together under LuaJ (one shared global table, as the addon does) and answers `tostring(expr)`. */
+    private fun evalAll(
+        chunks: List<String>,
+        expr: String,
+    ): String {
+        val globals = org.luaj.vm2.lib.jse.JsePlatform.standardGlobals()
+        val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
+        globals.load(lib.readText(), "ktox-lib.lua").call()
+        globals.load("require = function() end", "stub.lua").call()
+        chunks.forEachIndexed { i, chunk -> globals.load(chunk, "emitted$i.lua").call() }
+        return globals.load("return tostring($expr)", "check.lua").call().tojstring()
+    }
+
     @Test
     fun `two files may each declare their own private top-level constant`() {
         val (a, b) =
@@ -76,6 +89,86 @@ class FilePrivateTopLevelNameTest {
         // the collision it fixes, because it fails at runtime with a nil instead of a wrong number.
         assertFalse(Regex("(?m)return TALLNESS\\b").containsMatchIn(a), "A's read kept the old name:\n$a")
         assertFalse(Regex("(?m)return TALLNESS\\b").containsMatchIn(b), "B's read kept the old name:\n$b")
+
+        // #236: each file must read the constant IT declares. Asserting only that the read is not
+        // bare let both reads name ONE file's constant — the winner being nothing but source-list
+        // order — so B silently answered A's 1.7 while its own 2.5 sat there declared and dead.
+        assertFalse(b.contains("TALLNESS__A"), "#236: B reads A's constant:\n$b")
+        assertFalse(a.contains("TALLNESS__B"), "#236: A reads B's constant:\n$a")
+    }
+
+    @Test
+    fun `each file's private constant answers its OWN value at runtime`() {
+        val chunks =
+            transpileAll(
+                "A.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 1.7f
+
+                    fun aReads(): Float = TALLNESS
+                    """,
+                "B.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 2.5f
+
+                    fun bReads(): Float = TALLNESS
+                    """,
+            )
+
+        assertEquals("1.7", evalAll(chunks, "aReads()"), "#236: A must answer its own constant")
+        assertEquals("2.5", evalAll(chunks, "bReads()"), "#236: B must answer its own constant")
+    }
+
+    @Test
+    fun `the reading file decides, not the order of the source list`() {
+        // The proof of mechanism: before #236 the winner was the first file the index enumerated, so
+        // swapping these two swapped WHICH read was wrong. Both orders must now agree with the source.
+        val forward =
+            transpileAll(
+                "A.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 1.7f
+
+                    fun aReads(): Float = TALLNESS
+                    """,
+                "B.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 2.5f
+
+                    fun bReads(): Float = TALLNESS
+                    """,
+            )
+        val reversed =
+            transpileAll(
+                "B.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 2.5f
+
+                    fun bReads(): Float = TALLNESS
+                    """,
+                "A.kt" to
+                    """
+                    package p
+
+                    private const val TALLNESS = 1.7f
+
+                    fun aReads(): Float = TALLNESS
+                    """,
+            )
+        assertEquals(forward[0], reversed[1], "A must transpile the same whichever end of the list it sits at")
+        assertEquals(forward[1], reversed[0], "B must transpile the same whichever end of the list it sits at")
+        assertFalse(reversed[0].contains("TALLNESS__A"), "#236: B reads A's constant when B is listed first:\n${reversed[0]}")
+        assertFalse(reversed[1].contains("TALLNESS__B"), "#236: A reads B's constant when B is listed first:\n${reversed[1]}")
     }
 
     @Test
@@ -104,6 +197,47 @@ class FilePrivateTopLevelNameTest {
         assertFalse(Regex("(?m)^function helper\\(").containsMatchIn(b), "Right emitted the bare name:\n$b")
         assertContains(a, "helper__Left")
         assertContains(b, "helper__Right")
+
+        // #236's other half, which the log did not record: a `private fun` collides exactly as a
+        // `const val` does, and `rightCalls()` silently returned Left's 1.
+        assertFalse(b.contains("helper__Left"), "#236: Right calls Left's helper:\n$b")
+        assertFalse(a.contains("helper__Right"), "#236: Left calls Right's helper:\n$a")
+        assertEquals("1", evalAll(listOf(a, b), "leftCalls()"), "#236: Left must call its own helper")
+        assertEquals("2", evalAll(listOf(a, b), "rightCalls()"), "#236: Right must call its own helper")
+    }
+
+    @Test
+    fun `a private declaration does not shadow the PUBLIC one another file declares`() {
+        // The same #236 mechanism seen from a third file: the index's winner for `helper` was the
+        // private one in Hidden.kt, so Caller.kt — which can only ever mean the public one — called
+        // `helper__Hidden()`, a nil global at runtime.
+        val (hidden, shared, caller) =
+            transpileAll(
+                "Hidden.kt" to
+                    """
+                    package p
+
+                    private fun helper(): Int = 1
+
+                    fun hiddenCalls(): Int = helper()
+                    """,
+                "Shared.kt" to
+                    """
+                    package p
+
+                    fun helper(): Int = 2
+                    """,
+                "Caller.kt" to
+                    """
+                    package p
+
+                    fun callerCalls(): Int = helper()
+                    """,
+            )
+
+        val chunks = listOf(hidden, shared, caller)
+        assertEquals("1", evalAll(chunks, "hiddenCalls()"), "#236: the declaring file means its own private helper")
+        assertEquals("2", evalAll(chunks, "callerCalls()"), "#236: another file can only mean the public helper")
     }
 
     @Test
