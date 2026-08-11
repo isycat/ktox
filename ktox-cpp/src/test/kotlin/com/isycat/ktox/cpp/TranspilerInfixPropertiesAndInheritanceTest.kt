@@ -388,4 +388,32 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             """.trimIndent(),
         )
     }
+
+    // -------------------------------------------------------------------------
+    // Extension properties (pocket2 KTOX-ISSUES #247)
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `extension property on a source class emits a free getter both sides call`() {
+        // #247: the getter emitted as a receiverless `int32_t getDoubled()` whose body read `this`,
+        // and every use site emitted `s.doubled` — a member the class does not declare. C++ at least
+        // refuses to compile that, unlike the lua and JS twins which shipped it silently; the fix is
+        // the same free face the extension FUNCTION below already had.
+        val cpp = transpileSource(
+            """
+            class Slot(val hp: Int)
+
+            val Slot.doubled: Int get() = hp * 2
+
+            fun Slot.describe(prefix: String): String = prefix
+
+            fun report(s: Slot): Int = s.doubled + s.describe("p").length
+            """.trimIndent(),
+        )
+        assertContains(cpp, "int32_t Slot_doubled(Slot self) {")
+        assertContains(cpp, "Slot_doubled(s)")
+        // The extension FUNCTION control: already the free face, pinned so the fix cannot regress it.
+        assertContains(cpp, "std::string describe(Slot self, std::string prefix)")
+        assertContains(cpp, "describe(s, \"p\")")
+    }
 }

@@ -2666,7 +2666,7 @@ class LuaExpressionTranspiler(
                     }
                 when {
                     ambiguous == null -> luaMemberRef(receiver, propName)
-                    ambiguous.isPrimitiveReceiver -> "${ambiguous.emittedName}($receiver)"
+                    ambiguous.isFreeFace -> "${ambiguous.emittedName}($receiver)"
                     else -> "$receiver:${ambiguous.emittedName}()"
                 }
             }
@@ -2856,11 +2856,16 @@ class LuaExpressionTranspiler(
                 // Also use dot syntax for stdlib modules (ktox_ prefix or rawReceiver in mappings).
                 val isStdlibReceiver = isStdlibModuleReceiver(rawReceiver, receiver)
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
-                    // A FREE getter (extension property on a native-class receiver, #86): the
-                    // receiver is the ARGUMENT — the class table the colon form would dispatch
-                    // through may never exist as a global in the running VM.
+                    // A FREE getter (an extension property, whose receiver may carry no dispatch at
+                    // all — #86 for a native class, #247 for the program's own): the receiver is
+                    // the ARGUMENT.
                     val call = if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
-                    "$receiver ~= nil and $call or nil"
+                    if (selector.isBooleanResultCall()) {
+                        // `x ~= nil and call or nil` degrades a false result to nil — preserve it.
+                        "ktox_safe_result($receiver, function() return $call end)"
+                    } else {
+                        "$receiver ~= nil and $call or nil"
+                    }
                 } else if (receiver in staticReceivers || isStdlibReceiver) {
                     if (selector.isBooleanResultCall()) {
                         // `x ~= nil and call or nil` degrades a false result to nil — preserve it.

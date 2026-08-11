@@ -18,7 +18,7 @@ import com.isycat.ktox.core.collectOperatorOverloadClasses
 import com.isycat.ktox.core.classpathExtensionFunctions
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.declaredNativeName
-import com.isycat.ktox.core.extensionReceiverClasspathNative
+import com.isycat.ktox.core.extensionFreeReceiverPrefix
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -333,21 +333,17 @@ class LuaFileTranspiler(
         // global at require time (KTOX-ISSUES #21). When any property precedes a function,
         // hoist ALL named functions above the rest (side-effect-free definitions, stable sort);
         // files without that shape keep exact source order.
-        // EXCEPT an extension on a class declared in THIS file: `fun CoolCat.printName()` emits
-        // `function CoolCat:printName()`, which INDEXES the class table — hoisting it above
-        // `CoolCat = {}` indexes a nil global and the whole file fails to load. Those stay put.
+        // An extension on a class declared in THIS file used to be excluded, because the colon
+        // face (`function CoolCat:printName()`) INDEXES the class table and hoisting it above
+        // `CoolCat = {}` failed the whole file's load. Every extension on a class now emits the
+        // FREE face (#247), which indexes nothing, so the exception is gone and those functions
+        // hoist with the rest.
         val declarations = file.declarations
-        val localClassNames =
-            declarations.filterIsInstance<KtClassOrObject>().mapNotNull { it.name }.toSet()
-        fun KtNamedFunction.extendsLocalClass(): Boolean {
-            val receiver = receiverTypeReference?.text ?: return false
-            return receiver.substringBefore('<').trim().removeSuffix("?") in localClassNames
-        }
         val firstPropIdx = declarations.indexOfFirst { it is KtProperty }
         val lastFunIdx = declarations.indexOfLast { it is KtNamedFunction }
         val orderedDeclarations =
             if (firstPropIdx in 0 until lastFunIdx) {
-                declarations.sortedBy { if (it is KtNamedFunction && !it.extendsLocalClass()) 0 else 1 }
+                declarations.sortedBy { if (it is KtNamedFunction) 0 else 1 }
             } else {
                 declarations
             }
@@ -720,15 +716,17 @@ class LuaFileTranspiler(
             val baseType = receiverText.substringBefore('<').substringBefore('?').trim()
             val prefix = luaExtensionPrefix(receiverText)
             val luaName = decl.declaredNativeName() ?: kotlinName
-            // A NATIVE-class (or value-class) receiver routes like a primitive: the declaration
-            // emits a FREE function (`<Native>_<name>(recv)`) because host class tables may never
-            // exist as globals in the running VM (#86) and value-class instances are raw
-            // numbers/strings (#92) — colon dispatch could never resolve. Applies to extension
-            // PROPERTIES and FUNCTIONS alike (#95: the colon-install face load-crashed the module
-            // when the engine class global didn't exist).
-            val nativeReceiver =
+            // A CLASS receiver routes like a primitive: the declaration emits a FREE function
+            // (`<Prefix>_<name>(recv)`) because a member face needs the receiver to carry the
+            // class's dispatch. Host class tables may never exist as globals in the running VM
+            // (#86), value-class instances are raw numbers/strings (#92), and a NETWORKED table
+            // never went through the constructor that would have set its metatable (#247) —
+            // colon dispatch resolves in none of the three. Applies to extension PROPERTIES and
+            // FUNCTIONS alike (#95: the colon-install face load-crashed the module when the
+            // engine class global didn't exist).
+            val freePrefix =
                 if (prefix == null) {
-                    decl.extensionReceiverClasspathNative { simple ->
+                    decl.extensionFreeReceiverPrefix { simple ->
                         resolution.resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
                     }
                 } else {
@@ -736,17 +734,16 @@ class LuaFileTranspiler(
                 }
             val candidate =
                 when {
-                    prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isPrimitiveReceiver = true)
-                    nativeReceiver != null ->
-                        LuaExtensionCandidate(baseType, "${nativeReceiver}_$luaName", isPrimitiveReceiver = true)
-                    else -> LuaExtensionCandidate(baseType, luaName, isPrimitiveReceiver = false)
+                    prefix != null -> LuaExtensionCandidate(baseType, "${prefix}_$luaName", isFreeFace = true)
+                    freePrefix != null ->
+                        LuaExtensionCandidate(baseType, "${freePrefix}_$luaName", isFreeFace = true)
+                    else -> LuaExtensionCandidate(baseType, luaName, isFreeFace = false)
                 }
             when (decl) {
-                // SOURCE-class-receiver extension FUNCTIONS dispatch as colon methods by their
-                // (native) name at the call site — no routing map needed. Primitive/native/value
-                // receivers route to the free form.
+                // A COLON-face extension FUNCTION dispatches by its own (native) name at the call
+                // site — no routing map needed. Every free face routes.
                 is KtNamedFunction ->
-                    if (candidate.isPrimitiveReceiver) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+                    if (candidate.isFreeFace) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
                 is KtProperty -> propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
             }
         }
@@ -773,7 +770,7 @@ class LuaFileTranspiler(
             if (collidesWithMember) classLiteralGated.add(name)
             funcCandidates
                 .getOrPut(name) { mutableListOf() }
-                .add(LuaExtensionCandidate(receiverSimple, "${emittedPrefix}_$name", isPrimitiveReceiver = true))
+                .add(LuaExtensionCandidate(receiverSimple, "${emittedPrefix}_$name", isFreeFace = true))
         }
 
         fun unambiguous(candidates: List<LuaExtensionCandidate>): LuaExtensionCandidate? = candidates.distinct().singleOrNull()
@@ -791,7 +788,7 @@ class LuaFileTranspiler(
             val single = unambiguous(candidates)
             when {
                 single == null -> ambiguousProperties[name] = candidates.distinct()
-                single.isPrimitiveReceiver -> primitiveProperties[name] = single.emittedName
+                single.isFreeFace -> primitiveProperties[name] = single.emittedName
                 else -> classProperties[name] = single.emittedName
             }
         }
@@ -1026,13 +1023,15 @@ class LuaFileTranspiler(
  *
  * @property receiverBaseType receiver type with generics/nullability stripped (e.g. `List`, `CoolCat`)
  * @property emittedName the Lua name the declaration emits under
- * @property isPrimitiveReceiver true = free call `emitted(receiver, args…)`;
- *   false = colon dispatch `receiver:emitted(…)`
+ * @property isFreeFace true = free call `emitted(receiver, args…)`;
+ *   false = colon dispatch `receiver:emitted(…)` — reached only when CORE could name no free face
+ *   for the receiver (an unbounded type parameter), since an extension on a CLASS emits the free
+ *   face whether the class is native or the program's own (#247)
  */
 internal data class LuaExtensionCandidate(
     val receiverBaseType: String,
     val emittedName: String,
-    val isPrimitiveReceiver: Boolean,
+    val isFreeFace: Boolean,
 )
 
 /**

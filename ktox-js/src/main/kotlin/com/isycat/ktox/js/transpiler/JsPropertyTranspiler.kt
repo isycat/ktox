@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isEnumCompanion
 import com.isycat.ktox.core.isExternalBinding
@@ -125,6 +126,15 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
         val name = element.declaredNativeName() ?: element.name ?: return
         val keyword = if (element.isVar) "let" else "const"
 
+        // An EXTENSION property's getter is a FREE function taking the receiver as its argument.
+        // JS has no member face to fall back on — a `class` body cannot host an accessor for a
+        // type declared elsewhere, and the values an extension exists for are plain objects off
+        // the wire anyway. Before this, the getter emitted as a receiverless `function getAsOffer()`
+        // whose body read `this` (the module object) while every use site emitted a bare
+        // `offer.asOffer` field read: `undefined` for every value, and in panorama that meant a
+        // shop of zero cards with no error anywhere (#247).
+        if (transpileExtensionPropertyGetter(element, context, writer)) return
+
         // `by lazy { }` → getter function pattern
         val delegate = element.delegate
         val isLazyDelegate =
@@ -198,5 +208,51 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             writer.line("$keyword $name;")
         }
         writer.line()
+    }
+
+    /**
+     * Emits an extension property's getter as `function <Prefix>_<name>(self) { … }`, the shape
+     * every use site of it calls. [Prefix] is CORE's — the lowering resolved which prefix the free
+     * face is named with and stamped the declaration, and the same resolution renamed the reads, so
+     * re-deriving it here could only disagree with them.
+     *
+     * Returns false when core named NO free face for the receiver (a primitive-ish receiver, whose
+     * names the language owns, or an unbounded type parameter): JS routes neither, so the caller's
+     * historic emission stands rather than a new name nothing calls.
+     *
+     * Only the GETTER: core routes no extension-property WRITE in any backend, so a setter here
+     * would be a function no use site reaches.
+     */
+    private fun transpileExtensionPropertyGetter(
+        element: KtProperty,
+        context: TranspilerContext,
+        writer: JsWriter,
+    ): Boolean {
+        if (element.receiverTypeReference == null) return false
+        val prefix = element.declaredExtensionReceiverPrefix() ?: return false
+        val ctx = context as? JsFileTranspiler.JsTranspilerContext ?: return false
+        val body = element.getter?.bodyExpression ?: return false
+        // The property's own @NativeName renames the free function's suffix — the same
+        // composition core's read resolution uses, so the two cannot drift apart.
+        val emittedName = element.declaredNativeName() ?: element.name ?: return false
+        // `this` in the body IS the receiver parameter — the same rebinding an extension FUNCTION's
+        // body gets (JsFunctionTranspiler), so both faces of one receiver read it the same way.
+        val bodyExpr =
+            JsExpressionTranspiler(
+                writer,
+                ctx.expressionTranspiler.getOwnerClass(),
+                ctx.fileTranspiler,
+                receiverAlias = "self",
+            )
+        val bodyCtx = context.makeInner(writer, bodyExpr)
+        writer.beginBlock("function ${prefix}_$emittedName(self)")
+        if (body is KtBlockExpression) {
+            bodyExpr.transpileBlock(body, bodyCtx)
+        } else {
+            writer.line("return ${bodyExpr.asExpression(body, bodyCtx)};")
+        }
+        writer.endBlock()
+        writer.line()
+        return true
     }
 }

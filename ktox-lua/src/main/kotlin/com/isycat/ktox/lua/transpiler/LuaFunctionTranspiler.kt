@@ -2,7 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
-import com.isycat.ktox.core.declaredReceiverNativeType
+import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
@@ -124,15 +124,16 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // Extension function: dispatch on receiver type.
             val receiverText = receiverTypeRef.text
             val prefix = LuaFileTranspiler.luaExtensionPrefix(receiverText)
-            // NATIVE-class and value-class receivers emit the same FREE form as primitives
-            // (`function <Native>_<name>(self, ...)`): host class tables may never exist as
+            // CLASS receivers emit the same FREE form as primitives
+            // (`function <Prefix>_<name>(self, ...)`): host class tables may never exist as
             // globals (an install onto one load-crashed the module when the global was nil,
-            // pocket2 #95; a deferred install left the method nil in foreign VMs, #86) and
-            // value-class instances are raw numbers/strings (#92). Call sites route through
+            // pocket2 #95; a deferred install left the method nil in foreign VMs, #86),
+            // value-class instances are raw numbers/strings (#92), and a NETWORKED table carries
+            // no metatable for a colon call to dispatch through (#247). Call sites route through
             // the extension routing map exactly like extension properties.
-            val nativeReceiver = if (prefix == null) element.declaredReceiverNativeType() else null
-            if (prefix != null || nativeReceiver != null) {
-                val luaName = "${prefix ?: nativeReceiver}_$kotlinName"
+            val freePrefix = if (prefix == null) element.declaredExtensionReceiverPrefix() else null
+            if (prefix != null || freePrefix != null) {
+                val luaName = "${prefix ?: freePrefix}_$kotlinName"
                 val extParams = fileTranspiler.buildExtensionParamList(element)
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {
@@ -152,9 +153,9 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
                     }
                 }
             } else {
-                // SOURCE-class receiver: emit as `function ClassName:name(...)` (colon style) —
-                // ktox class tables always exist, so the install is safe and calls dispatch
-                // via the instance metatable.
+                // A receiver CORE could name no free face for (an unbounded type parameter):
+                // emit as `function T:name(...)` (colon style). Every class receiver takes the
+                // free face above.
                 val baseType = receiverText.substringBefore("<").substringBefore("?").trim()
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {

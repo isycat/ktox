@@ -2,8 +2,8 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
-import com.isycat.ktox.core.declaredReceiverNativeType
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -102,14 +102,16 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
                     }
                 } else {
-                    // Class receiver. The lowering stamp carries the receiver's @NativeName (and
-                    // resolves type-parameter receivers through their bound). A NATIVE receiver
-                    // emits a FREE getter (`function <Native>_<name>(self)`) — host class tables
-                    // may never exist as globals in the running VM, so a method install can
-                    // never be relied on (#86); reads call the free form. A plain Kotlin-class
-                    // receiver keeps the colon-method style on its own table.
+                    // Class receiver. The lowering stamp carries the prefix CORE named the free
+                    // face with, and a class receiver always has one: the getter emits as
+                    // `function <Prefix>_<name>(self)` and every read calls it. A method install
+                    // would only resolve for a receiver carrying the class's metatable — host
+                    // class tables may never exist as globals at all (#86), and a NETWORKED table
+                    // is a plain table built by the engine's event layer, never by the constructor
+                    // that sets one (#247). The colon face survives only for a receiver core could
+                    // name no prefix for (an unbounded type parameter).
                     val baseTypeRaw = receiverText.substringBefore("<").substringBefore("?").trim()
-                    val stamped = element.declaredReceiverNativeType()
+                    val stamped = element.declaredExtensionReceiverPrefix()
                     val header =
                         if (stamped != null) {
                             "function ${stamped}_$kotlinName(self)"

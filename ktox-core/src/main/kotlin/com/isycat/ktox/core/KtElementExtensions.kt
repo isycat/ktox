@@ -2651,25 +2651,38 @@ fun KtCallExpression.isStdlibEligibleCall(): Boolean {
 fun KtBinaryExpression.sourceCalleeName(): String? = getUserData(KtoxLoweringPass.SOURCE_CALLEE_NAME)
 
 /**
- * The native class name an extension declaration's emitted method must land on, resolved by the
- * lowering from the receiver type's classpath `@NativeName` (`fun Unit.heal()` → `CEngineUnit`),
- * with type-parameter receivers resolved through their extends-bound. Null when the receiver is a
- * plain Kotlin type (or the tree is unlowered) — the source receiver name is correct then.
+ * The prefix an extension declaration's emitted FREE face is named with, resolved once by the
+ * lowering (`fun Unit.heal()` → `CEngineUnit`, `val ShopItem.asOffer` → `ShopItem`). Null when
+ * the receiver names nothing a free face can be built from — a primitive-ish type the LANGUAGE
+ * names itself, or an unbounded type parameter — or when the tree is unlowered.
  */
-fun KtCallableDeclaration.declaredReceiverNativeType(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_NATIVE)
+fun KtCallableDeclaration.declaredExtensionReceiverPrefix(): String? = getUserData(KtoxLoweringPass.DECLARED_RECEIVER_PREFIX)
 
 /**
- * CORE classifier: the receiver's free-call prefix for extension [this] when NO class table can
- * carry the member at runtime, recomputed from the declaration — works on UNLOWERED (index)
- * trees where [declaredReceiverNativeType]'s stamp is absent. Three faces:
+ * CORE classifier: the receiver's free-call prefix for extension [this], recomputed from the
+ * declaration — works on UNLOWERED (index) trees where [declaredExtensionReceiverPrefix]'s stamp
+ * is absent. Faces:
  *  - a classpath `@NativeName` receiver → the native class name (host tables may never exist as
  *    globals in the running VM, #86);
+ *  - a SOURCE `@NativeName` receiver → the same, for the same reason (#151);
  *  - a TYPE-PARAMETER receiver resolves through its extends-bound;
  *  - a VALUE-CLASS receiver → its own simple name (the instance is IDENTITY — a raw
- *    number/string — so colon dispatch can never resolve, #92).
- * Null for plain Kotlin receivers: those keep dispatching on their own class tables.
+ *    number/string — so colon dispatch can never resolve, #92);
+ *  - a PLAIN SOURCE class/interface receiver → its own simple name (#247).
+ *
+ * That last face is the one that took a silent miscompile to find. A member face — lua's
+ * `function ShopItem:asOffer()`, JS's bare `.asOffer` read — resolves only for a value that
+ * carries the class's dispatch, and an extension exists precisely because its receivers may not:
+ * every type in pocket2's shared module is a NETWORKED snapshot, a plain table in lua and a plain
+ * object in JS, built by the engine's event layer and never through a constructor. The colon call
+ * found no method and the field read found no field, so `shopItem.asOffer` answered nil/undefined
+ * for every offer and the shop rendered zero cards with no error anywhere.
+ *
+ * Null only when the receiver names nothing this can build a prefix from: a primitive-ish type
+ * (the LANGUAGE owns those names — lua's `string_<name>` — so answering here would rename the
+ * call site off its declaration) or an unbounded type parameter.
  */
-fun KtCallableDeclaration.extensionReceiverClasspathNative(
+fun KtCallableDeclaration.extensionFreeReceiverPrefix(
     resolveSourceClass: ((String) -> org.jetbrains.kotlin.psi.KtClassOrObject?)? = null,
 ): String? {
     val receiverText = receiverTypeReference?.text ?: return null
@@ -2689,13 +2702,18 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(
     // receiver and emitted a colon install that indexed a nil global at load (#95).
     val classpathNative = resolveFqn(base, containingKtFile)?.let { resolveNativeNameFromClasspath(it) }
     if (classpathNative != null) return classpathNative
-    // A SOURCE-declared extern (class-level @NativeName in THIS project — pocket2's
-    // PocketUnit) is just as table-less at runtime as a classpath one: the extension must
-    // emit the FREE face, or the colon install indexes a nil global at load (#151).
     resolveSourceClass?.invoke(base)?.let { cls ->
+        // A SOURCE-declared extern (class-level @NativeName in THIS project — pocket2's
+        // PocketUnit) is just as table-less at runtime as a classpath one: the extension must
+        // emit the FREE face, or the colon install indexes a nil global at load (#151).
         cls.annotationEntries
             .firstOrNull { it.shortName?.asString() == "NativeName" }
             ?.let { return cls.nativeName() ?: base }
+        // A PLAIN source class/interface: the FREE face too (#247). The class table exists here,
+        // so the colon install LOADS — which is exactly why this shipped silently. What the
+        // install cannot do is reach a receiver that never went through the constructor, and an
+        // extension's receivers routinely have not.
+        return base
     }
     // TYPE-PARAMETER receiver whose bound carried no classpath @NativeName: keep the bound's
     // simple name as the free-call prefix (the historic #82 behavior).
@@ -2707,17 +2725,22 @@ fun KtCallableDeclaration.extensionReceiverClasspathNative(
 }
 
 /**
- * The FREE-call prefix for a CLASSPATH extension's receiver: the class-level `@NativeName`
- * when the receiver is engine-native, the simple name when it is a value class, null for a
- * plain receiver. The classpath analog of [extensionReceiverClasspathNative] — CORE
- * resolves, language modules render (they route imported jar extensions through this).
+ * The FREE-call prefix for a CLASSPATH extension's receiver: the class-level `@NativeName` when
+ * the receiver is engine-native, otherwise its simple name. The classpath analog of
+ * [extensionFreeReceiverPrefix] — CORE resolves, language modules render (they route imported jar
+ * extensions through this), and the two MUST agree: a jar bundles the transpiled output that
+ * DEFINES the emitted name, so a consumer that composes it differently calls a function nobody
+ * declared. Returning null for a plain compiled receiver was that disagreement (#247): the source
+ * face now emits the free form for a plain class, so the classpath face must route to it.
  */
 fun classpathExtensionReceiverPrefix(
     receiverFqn: String,
     file: KtFile,
 ): String? =
     resolveNativeNameFromClasspath(receiverFqn)
-        ?: receiverFqn.substringAfterLast('.').takeIf { isValueClassOrTypealias(receiverFqn, file) }
+        ?: receiverFqn.substringAfterLast('.').takeIf {
+            isValueClassOrTypealias(receiverFqn, file) || forNameOrPropertyType(receiverFqn) != null
+        }
 
 /** Whether [name] is a `value class` declared in [file] (the classpath face is
  * [isValueClassOrTypealias]; cross-file SOURCE value classes resolve via the symbol index

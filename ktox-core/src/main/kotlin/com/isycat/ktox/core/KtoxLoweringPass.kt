@@ -195,12 +195,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.scopeFunction")
 
         /**
-         * Stamped on an EXTENSION-FUNCTION declaration whose receiver type carries a `@NativeName`:
-         * the native class name the emitted method must land on (`fun Unit.heal()` →
-         * `CEngineUnit`). Resolved ONCE at lowering; languages render the stamp, never resolve.
+         * Stamped on an EXTENSION declaration (function or property) whose receiver names something
+         * a FREE face can be built from: the prefix that face is named with (`fun Unit.heal()` →
+         * `CEngineUnit`, `val ShopItem.asOffer` → `ShopItem`). Resolved ONCE at lowering by
+         * [extensionFreeReceiverPrefix]; languages render the stamp, never resolve.
          */
-        val DECLARED_RECEIVER_NATIVE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
-            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverNative")
+        val DECLARED_RECEIVER_PREFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverPrefix")
 
         /**
          * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
@@ -780,12 +781,12 @@ class KtoxLoweringPass(
      * Whether a destructured element of type [elementFqn] is read POSITIONALLY by the emitters —
      * true also when [elementFqn] is null (type unknown), which is the conservative answer.
      *
-     * The STDLIB namespaces settle it: no stdlib value survives into a target as an object carrying
-     * methods. Pair/Triple are the `to` literal, Map.Entry and IndexedValue are the `entries` /
-     * `withIndex` records, and a List/Array element destructures through Kotlin's componentN
-     * EXTENSIONS — extensions, so there is nothing on the value to call either. Enumerating those
-     * bases instead would leave every stdlib shape nobody thought of (`MatchResult.Destructured`
-     * next) dispatching componentN into an array, which is the #246 failure again.
+     * The tuple/entry records are named outright, in the set the EXPLICIT-call form
+     * ([tupleComponentIndex]) reads too — one question, one answer, wherever it is asked. The stdlib
+     * NAMESPACES then cover the rest, because no stdlib value survives into a target as an object
+     * carrying methods: a List/Array element destructures through Kotlin's componentN EXTENSIONS, so
+     * there is nothing on the value to call there either, and the next shape nobody enumerated
+     * (`MatchResult.Destructured`) would otherwise dispatch componentN into an array — #246 again.
      */
     private fun destructuresPositionally(elementFqn: String?): Boolean {
         val fqn = elementFqn?.trimEnd('?')?.substringBefore('<')?.trim() ?: return true
@@ -1310,14 +1311,14 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Stamps an extension declaration (function OR property) with its receiver type's native class
-     * name so declaration emitters render the stamp instead of resolving. Delegates to the shared
-     * [extensionReceiverClasspathNative] classifier: classpath `@NativeName` renames, TYPE-PARAMETER
-     * receivers through their extends-bound, and VALUE-CLASS receivers (identity at runtime — no
-     * class table exists, so their simple name becomes the free-call prefix, #92).
+     * Stamps an extension declaration (function OR property) with the prefix its FREE face is named
+     * with, so declaration emitters render the stamp instead of resolving. Delegates to the shared
+     * [extensionFreeReceiverPrefix] classifier: `@NativeName` renames (classpath and source),
+     * TYPE-PARAMETER receivers through their extends-bound, VALUE-CLASS receivers, and plain SOURCE
+     * classes (#247).
      */
     private fun stampExtensionReceiver(decl: org.jetbrains.kotlin.psi.KtCallableDeclaration) {
-        decl.extensionReceiverClasspathNative(sourceClassResolver)?.let { decl.putUserData(DECLARED_RECEIVER_NATIVE, it) }
+        decl.extensionFreeReceiverPrefix(sourceClassResolver)?.let { decl.putUserData(DECLARED_RECEIVER_PREFIX, it) }
     }
 
     /**
@@ -1812,12 +1813,23 @@ class KtoxLoweringPass(
         val name = access.name
         if (name.any { !it.isLetterOrDigit() && it != '_' } || !name.first().let { it.isLetter() || it == '_' }) return null
         // Resolve the property's type NOW (the source name won't exist after the rewrite) and stamp it.
-        resolution.getReceiverFqn(e, owner)?.let { e.putUserData(RETURN_TYPE_FQN, it) }
+        val propertyTypeFqn = resolution.getReceiverFqn(e, owner)
+        propertyTypeFqn?.let { e.putUserData(RETURN_TYPE_FQN, it) }
         // AST-level child replacement: PsiElement.replace() runs reference-name reconstruction that
         // rejects swapping a name reference for a call expression in some tree shapes.
         val newCall = factory.createExpression("$name()")
         e.node.replaceChild(selector.node, newCall.node)
         if (access.isFreeFunction) e.putUserData(FREE_FUNCTION_CALL, true)
+        // A SAFE read of a BOOLEAN-typed accessor gets the same false-preserving tag a safe
+        // Boolean CALL gets ([classifyBooleanResult]). The nil-guard shapes built from `and`/`or`
+        // degrade a `false` result to nil, and this rewrite is what turns a read into a call —
+        // without the tag, `slot?.usable` answered nil for a slot that was merely unusable.
+        if (e is KtSafeQualifiedExpression) {
+            val simple = propertyTypeFqn?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+            if (simple == "Boolean" || simple == "boolean") {
+                (e.selectorExpression as? KtCallExpression)?.putUserData(BOOLEAN_RESULT, true)
+            }
+        }
         return null
     }
 

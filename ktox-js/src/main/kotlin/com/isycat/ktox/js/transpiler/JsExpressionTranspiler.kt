@@ -1436,7 +1436,7 @@ class JsExpressionTranspiler(
                 ) {
                     transpileKotlinRandomCall(funcName, selector, context)?.let { return it }
                 }
-                renderExtensionSelectorCall(receiver, funcName, selector, context, e.receiverExpression)
+                renderExtensionSelectorCall(e, receiver, funcName, selector, context)
                     ?: transpileDotCall(receiver, funcName, selector, context, e.receiverExpression)
             }
 
@@ -1462,21 +1462,27 @@ class JsExpressionTranspiler(
      * (#184; the lua emitter had the identical hole in its temp-chain renderer).
      */
     private fun renderExtensionSelectorCall(
+        qualified: KtQualifiedExpression,
         receiver: String,
         funcName: String,
         selector: KtCallExpression,
         context: TranspilerContext,
-        receiverExpr: KtExpression,
     ): String? {
+        val receiverExpr = qualified.receiverExpression
+        fun freeCall(jsName: String): String {
+            val args = buildCallArgList(selector, context)
+            return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
+        }
+        // CORE already decided this one: an extension-PROPERTY read the lowering rewrote to
+        // `recv.<Prefix>_<name>()`, whose emitted implementation takes the receiver as its
+        // ARGUMENT. The tree looks like a method call, and rendering it as one called a method no
+        // plain object has (#247) — the stamp is what tells the two apart.
+        if (qualified.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) return freeCall(funcName)
         // The maps below are keyed by NAME, so ANY extension of that name in the module claims the
         // call — including one the compiler never resolved to. A class member sitting beside a
         // same-named extension was routed into the extension's free face, receiver and all (#210).
         // The frontend already picked; when it says MEMBER, this rendering does not apply.
         if (selector.getUserData(KtoxLoweringPass.RESOLVED_CALLEE)?.isExtension == false) return null
-        fun freeCall(jsName: String): String {
-            val args = buildCallArgList(selector, context)
-            return if (args.isEmpty()) "$jsName($receiver)" else "$jsName($receiver, $args)"
-        }
         fileTranspiler.extensionFunctions[funcName]?.let { return freeCall(it) }
         // Same name visible on several receiver types → pick by the receiver's inferred
         // type (KTOX-ISSUES #16).
@@ -1530,7 +1536,7 @@ class JsExpressionTranspiler(
                 // (`units?.forEachIndexed` was a TypeError, with the Kotlin (index, element) param
                 // order). #140 delegated to transpileDotCall, one level BELOW the extension routing,
                 // so a safe-called extension still emitted method dispatch on the receiver (#184).
-                renderExtensionSelectorCall(receiver, funcName, selector, context, e.receiverExpression)
+                renderExtensionSelectorCall(e, receiver, funcName, selector, context)
                     ?.let { return "($receiver != null ? $it : null)" }
                 val innerWriter = writer.createInnerWriter().also { it.indent() }
                 val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
@@ -1594,6 +1600,16 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
+        // An extension property's getter is a FREE function taking the receiver as its ARGUMENT
+        // (#86 for a native receiver, #247 for the program's own classes): the object carries no
+        // such method, so the member form is a TypeError.
+        if (access.isFreeFunction) {
+            return if (qualified is KtSafeQualifiedExpression) {
+                "($receiver != null ? ${access.name}($receiver) : null)"
+            } else {
+                "${access.name}($receiver)"
+            }
+        }
         val member = "${access.name}()"
         return if (qualified is KtSafeQualifiedExpression) {
             if (fileTranspiler.useOptionalChaining) {

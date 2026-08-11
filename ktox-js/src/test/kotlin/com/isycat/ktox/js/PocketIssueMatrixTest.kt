@@ -572,11 +572,15 @@ class PocketIssueMatrixTest {
                 """,
             )
         // Whatever shape the emitter gives an extension-property read, the BARE one must be the
-        // SAME shape as the explicit one with `this` in the receiver slot. That equivalence is
-        // the whole contract; the bug was that the bare form was a receiverless global instead.
+        // SAME shape as the explicit one with the enclosing extension's receiver parameter in the
+        // receiver slot. That equivalence is the whole contract; the bug was that the bare form was
+        // a receiverless global instead. Derived by substituting the receiver TOKEN rather than by
+        // splicing a prefix, so the shape itself is free to change — and it did, from a member read
+        // to the free getter call every extension property now emits (#247).
         val explicitForm = Regex("""return (\S+) != null;""").find(js)?.groupValues?.get(1)
         assertTrue(explicitForm != null, "#189: the explicit-receiver read did not emit: " + js)
-        val bareForm = "this" + explicitForm!!.removePrefix("e")
+        val bareForm = Regex("""\be\b""").replace(explicitForm!!, "self")
+        assertTrue(bareForm != explicitForm, "#189: the explicit read named no receiver: " + js)
         assertContains(js, "const b = $bareForm;", false, "#189: the bare read binds the receiver: " + js)
         assertFalse(js.contains("const b = bus"), "#189: never a receiverless global read: " + js)
     }
@@ -949,5 +953,87 @@ class PocketIssueMatrixTest {
             js.contains("([name, power, speed])"),
             "#246: a class instance must not be destructured as an array: $js",
         )
+    }
+
+    @Test
+    fun `issue 247 - an extension PROPERTY on a source class emits a free getter both sides call`() {
+        // pocket2's shop, found in game: `val ShopItem.asOffer` on a class the program declares.
+        // The declaration emitted a receiverless `function getAsOffer()` whose body read `this`,
+        // and NOTHING called it — every use site emitted the bare field read `offer.asOffer`,
+        // `undefined` for every value. The shop rendered zero cards and no error was raised
+        // anywhere, in either the console or the panorama log.
+        val js =
+            transpileSource(
+                """
+                open class ShopItem(var enabled: Boolean)
+
+                open class GenericShopOffer(enabled: Boolean, val offerId: String, val unitId: String) : ShopItem(enabled)
+
+                val ShopItem.asOffer: GenericShopOffer?
+                    get() = (this as GenericShopOffer?).takeIf { !it?.offerId.isNullOrEmpty() }
+
+                fun cards(slots: List<ShopItem>): Int = slots.count { it.asOffer != null }
+                """,
+            )
+        assertContains(js, "function ShopItem_asOffer(self)", false, "#247: the getter takes the receiver: $js")
+        assertContains(js, "ShopItem_asOffer(it)", false, "#247: the read calls the getter: $js")
+        assertFalse(
+            Regex("""\.asOffer\b""").containsMatchIn(js),
+            "#247: a bare field read is undefined on every value: $js",
+        )
+        assertFalse(js.contains("function getAsOffer"), "#247: no receiverless getter: $js")
+        // The receiver reaches the body as the PARAMETER. `this` inside a free function is the
+        // module object (or undefined), which is what made the old shape unusable even if called.
+        val getterBody = js.substringAfter("function ShopItem_asOffer(self)").substringBefore("\n}")
+        assertContains(getterBody, "self", false, "#247: the body reads the parameter: $js")
+        assertFalse(getterBody.contains("this"), "#247: the body must not read `this`: $js")
+    }
+
+    @Test
+    fun `issue 247 - an extension FUNCTION on a source class keeps its free face, a MEMBER keeps its own`() {
+        // The two controls for #247. The extension FUNCTION half was already right here (JS never
+        // had a member face for extensions) — pinned so the property fix cannot regress it. And a
+        // genuine MEMBER must stay a member: only extensions move.
+        val js =
+            transpileSource(
+                """
+                class ShopItem(var enabled: Boolean) {
+                    val label: String
+                        get() = "slot"
+                }
+
+                fun ShopItem.describe(prefix: String): String = prefix + enabled
+
+                fun report(item: ShopItem): String = item.describe("p") + item.label
+                """,
+            )
+        assertContains(js, "function ShopItem_N_ext_describe(self, prefix)", false, "#247: free face: $js")
+        assertContains(js, "ShopItem_N_ext_describe(item, \"p\")", false, "#247: the call passes the receiver: $js")
+        assertFalse(js.contains("item.describe("), "#247: never a method call on the value: $js")
+        // The MEMBER control: a real member accessor stays a method ON the class.
+        assertContains(js, "getLabel()", false, "#247: the member keeps its accessor: $js")
+        assertContains(js, "item.getLabel()", false, "#247: the member read stays a member call: $js")
+        assertFalse(js.contains("ShopItem_label"), "#247: a member must not move to a free face: $js")
+    }
+
+    @Test
+    fun `issue 247 - an extension property IMPORTED from a jar reads as the same free getter`() {
+        // The shape the bug was reported in: pocket2's panorama module reads `val ShopItem.asOffer`
+        // across a module boundary (`import com.isycat.pocket.shared.asOffer`), so it never sees the
+        // declaration — only the compiled facade. Core resolved that face to the free getter all
+        // along; JS then rendered it as `slot.WireSlot_slotOffer()`, a method on a plain wire object,
+        // which is a TypeError the moment anything reads it.
+        val js =
+            transpileSource(
+                """
+                import com.isycat.ktox.js.fixtures.WireSlot
+                import com.isycat.ktox.js.fixtures.slotOffer
+
+                fun label(slot: WireSlot): String = slot.slotOffer ?: "-"
+                """,
+            )
+        assertContains(js, "WireSlot_slotOffer(slot)", false, "#247: the jar face is the free getter: $js")
+        assertFalse(js.contains("slot.WireSlot_slotOffer"), "#247: never a method call on the value: $js")
+        assertFalse(js.contains("slot.slotOffer"), "#247: never a bare field read: $js")
     }
 }

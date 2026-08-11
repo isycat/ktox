@@ -1704,11 +1704,11 @@ class KtoxResolution(
             } else {
                 receiverFqn
             }
-        // An EXTENSION PROPERTY on a NATIVE-class receiver reads as a FREE getter call —
-        // `<Native>_<name>(recv)`. Host class tables cannot carry the method: they may never
-        // exist as globals in the running VM, so both the declaration and every read go
-        // through the free function (#86). Source-declared first (recomputed from the
-        // declaration — the index tree carries no lowering stamps):
+        // An EXTENSION PROPERTY reads as a FREE getter call — `<Prefix>_<name>(recv)`. A member
+        // face needs the receiver to carry the class's dispatch, and an extension's receivers may
+        // not: a native class table may never exist as a global in the running VM (#86), and a
+        // networked snapshot never went through a constructor at all (#247). Source-declared first
+        // (recomputed from the declaration — the index tree carries no lowering stamps):
         if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null &&
             // POSITIVE receiver-type match required (#163): a same-named plain FIELD read on
             // an unattributable or UNRELATED receiver must never ride the extension's free
@@ -1719,11 +1719,11 @@ class KtoxResolution(
             val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
                 resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
             }
-            resolved.extensionReceiverClasspathNative(srcResolver)?.let { native ->
+            resolved.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
                 // The property's own @NativeName renames the free function's suffix, matching
                 // the declaration emission.
-                val luaName = resolved.declaredNativeName() ?: propName
-                return PropertyAccessInfo("${native}_$luaName", isFunctionCall = true, isFreeFunction = true)
+                val emittedName = resolved.declaredNativeName() ?: propName
+                return PropertyAccessInfo("${prefix}_$emittedName", isFunctionCall = true, isFreeFunction = true)
             }
         }
         // …then the IMPORTED classpath face (compiled `val R.name get() = …`, e.g.

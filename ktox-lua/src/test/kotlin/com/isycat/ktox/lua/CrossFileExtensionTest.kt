@@ -7,6 +7,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -69,7 +70,11 @@ class CrossFileExtensionTest {
     }
 
     @Test
-    fun `cross-file class extension property routes to the colon getter`() {
+    fun `cross-file class extension property routes to the free getter`() {
+        // The colon getter this used to expect was the #247 miscompile: a metatable method a
+        // networked receiver never carries. Cross-file the free face has the same obligation as
+        // the primitive one above — the getter is a global defined in the OTHER file, so that
+        // file has to be required.
         val lua =
             transpile(
                 "Caller.kt",
@@ -87,7 +92,9 @@ class CrossFileExtensionTest {
                         """,
                 ),
             )
-        assertTrue(lua.contains("u:doubledHp()"), "cross-file extension property must call the getter:\n$lua")
+        assertTrue(lua.contains("Unit2_doubledHp(u)"), "cross-file extension property must call the free getter:\n$lua")
+        assertTrue(lua.contains("ktox_require(\"Model\")"), "declaring file must be required:\n$lua")
+        assertFalse(lua.contains("u:doubledHp"), "cross-file extension property must not be colon dispatch:\n$lua")
     }
 
     @Test

@@ -3214,9 +3214,14 @@ class PocketIssueMatrixTest {
                 """,
             )
         assertContains(lua, "return a and any_asWire(a)", message = "#173: safe read uses the free face:\n$lua")
-        assertContains(lua, "return h and h:tag()", message = "#173: safe read uses the method face:\n$lua")
+        // The `Holder` line asserted the METHOD face until #247: a class receiver takes the free
+        // face too, since a networked table carries no metatable to dispatch through. What #173 is
+        // actually about survives unchanged — a safe read and a temp chain must reach the same
+        // getter the direct read does, never degrade to a raw field.
+        assertContains(lua, "return h ~= nil and Holder_tag(h) or nil", message = "#173: safe read uses the free face:\n$lua")
         assertFalse(lua.contains(".asWire"), "#173: no raw extension-property field read:\n$lua")
         assertFalse(lua.contains("__t0.tag"), "#173: no raw field read in the temp chain:\n$lua")
+        assertFalse(lua.contains("h:tag"), "#173: a class receiver is not colon-dispatched:\n$lua")
     }
 
     @Test
@@ -4981,5 +4986,78 @@ class PocketIssueMatrixTest {
             "#246: a class instance must not be unpacked positionally: " + NL + lua,
         )
         assertLoads(lua, "#246")
+    }
+
+    @Test
+    fun `issue 247 - an extension on a source class emits the free face, never a metatable method`() {
+        // pocket2's shop, found in game: `val ShopItem.asOffer` on a class the program declares
+        // emitted `function ShopItem:asOffer()` — a method on the class table, which only a value
+        // carrying that metatable can reach. Every value it is called on came off the WIRE: a plain
+        // table built by the engine's event layer, never by `ShopItem:new`. The call found no
+        // method, and in lua that is a nil-index error deep inside a handler; in the JS twin it was
+        // a silent `undefined`. The extension FUNCTION half is the same hole, and had no prior art
+        // in pocket2 at all, which is why nothing caught either.
+        val lua =
+            transpileSource(
+                """
+                open class ShopItem(var enabled: Boolean) {
+                    val label: String
+                        get() = "slot"
+                }
+
+                open class GenericShopOffer(enabled: Boolean, val offerId: String, val unitId: String) : ShopItem(enabled)
+
+                val ShopItem.asOffer: GenericShopOffer?
+                    get() = (this as GenericShopOffer?).takeIf { !it?.offerId.isNullOrEmpty() }
+
+                fun ShopItem.describe(prefix: String): String = prefix + enabled
+
+                fun report(item: ShopItem): String {
+                    return item.describe("p") + (item.asOffer?.unitId ?: "") + item.label
+                }
+                """,
+            )
+        // The PROPERTY: declaration and read both go through the free face.
+        assertContains(lua, "function ShopItem_asOffer(self)", message = "#247: the getter takes the receiver:$NL$lua")
+        assertContains(lua, "ShopItem_asOffer(item)", message = "#247: the read calls the getter:$NL$lua")
+        assertFalse(lua.contains("ShopItem:asOffer"), "#247: no metatable method:$NL$lua")
+        assertFalse(lua.contains("item.asOffer"), "#247: no raw field read:$NL$lua")
+        // The FUNCTION: the same hole, the same fix.
+        assertContains(
+            lua,
+            "function ShopItem_describe(self, prefix)",
+            message = "#247: the function takes the receiver:$NL$lua",
+        )
+        assertContains(lua, "ShopItem_describe(item, \"p\")", message = "#247: the call passes the receiver:$NL$lua")
+        assertFalse(lua.contains("item:describe"), "#247: no colon dispatch on a wire table:$NL$lua")
+        // The MEMBER control: a real member accessor stays a method ON the class. Only extensions move.
+        assertContains(lua, "function ShopItem:getLabel()", message = "#247: the member keeps its accessor:$NL$lua")
+        assertContains(lua, "item:getLabel()", message = "#247: the member read stays colon dispatch:$NL$lua")
+        assertFalse(lua.contains("ShopItem_label"), "#247: a member must not move to a free face:$NL$lua")
+        assertLoads(lua, "#247")
+    }
+
+    @Test
+    fun `issue 247 - a BOOLEAN extension property read through a safe call keeps a false result`() {
+        // The free face's null guard is `recv ~= nil and call or nil`, which turns a `false` result
+        // into nil — #247 routed every class-receiver extension property into that guard, so a
+        // Boolean one would have started answering nil for false the moment it was read through
+        // `?.`. Boolean-typed reads take the false-preserving helper instead.
+        val lua =
+            transpileSource(
+                """
+                class Slot(val enabled: Boolean)
+
+                val Slot.usable: Boolean get() = enabled
+
+                fun check(s: Slot?): Boolean? = s?.usable
+                """,
+            )
+        assertContains(
+            lua,
+            "ktox_safe_result(s, function() return Slot_usable(s) end)",
+            message = "#247: a false result survives the safe read:$NL$lua",
+        )
+        assertLoads(lua, "#247")
     }
 }

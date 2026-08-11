@@ -11,6 +11,7 @@ import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtSymbolResolver
 import com.isycat.ktox.core.KtExpressionTranspiler
 import com.isycat.ktox.core.KtWhenTranspiler
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
@@ -870,6 +871,14 @@ class CppExpressionTranspiler(
                         "$receiver::$funcName($cppArgs)"
                     }
                 }
+                // CORE already decided this one: an extension-PROPERTY read the lowering rewrote to
+                // `recv.<Prefix>_<name>()`, whose emitted implementation takes the receiver as its
+                // ARGUMENT. The tree looks like a method call; rendering it as one names a member
+                // the struct does not have (#247).
+                if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
+                    val freeArgs = buildCallArgList(selector, context)
+                    return if (freeArgs.isEmpty()) "$funcName($receiver)" else "$funcName($receiver, $freeArgs)"
+                }
                 // If this is a same-file extension function, emit as free call: funcName(receiver, args)
                 if (funcName in fileTranspiler.extensionFunctions) {
                     val cppName = fileTranspiler.extensionFunctions[funcName] ?: funcName
@@ -1664,6 +1673,16 @@ class CppExpressionTranspiler(
         val receiverExpr = qualified.receiverExpression
         val isSuper = receiverExpr is KtSuperExpression
         val receiver = asExpression(receiverExpr, context)
+        // An extension property's getter is a FREE function taking the receiver as its ARGUMENT
+        // (#86 for a native receiver, #247 for the program's own classes): the type declares no
+        // such member, so the member form does not compile.
+        if (access.isFreeFunction) {
+            return if (qualified is KtSafeQualifiedExpression) {
+                "ktox::safe_get($receiver, [&](auto& __it) { return ${access.name}(__it); })"
+            } else {
+                "${access.name}($receiver)"
+            }
+        }
         val sep =
             when {
                 isSuper -> "::"

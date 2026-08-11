@@ -1336,8 +1336,15 @@ class TranspilerInfixAndExtensionTest {
     // Class receiver extension functions and properties
     // -------------------------------------------------------------------------
 
+    // These four asserted the COLON face for a user-class receiver — a method installed on the
+    // class table, dispatched through the receiver's metatable. That face was the #247 miscompile:
+    // it resolves only for a value the class's own constructor built, and an extension exists
+    // precisely because its receivers may not be — pocket2's shared types are all networked
+    // snapshots, plain tables the engine's event layer hands over. The free face is what both
+    // kinds of receiver can reach, so it is what these now pin, in the same four positions.
+
     @Test
-    fun `extension function on user class emits colon-style method`() {
+    fun `extension function on user class emits the free face`() {
         val lua =
             transpileSource(
                 """
@@ -1347,24 +1354,24 @@ class TranspilerInfixAndExtensionTest {
                 fun CoolCat.printName() = println(this.name)
                 """.trimIndent(),
             )
-        // Must be defined as a class method, not a global function
+        // Must be defined as a free function taking the receiver
         assertContains(
             lua,
             """
-            function CoolCat:printName()
+            function CoolCat_printName(self)
                 return println(self.name)
             end
             """.trimIndent(),
         )
-        // Must NOT be defined as a global function with explicit self
+        // Must NOT be installed on the class table
         assertFalse(
-            lua.contains("function printName(self)"),
-            "class extension must not be a global function with self param",
+            lua.contains("function CoolCat:printName"),
+            "class extension must not be a metatable method: a networked receiver carries none",
         )
     }
 
     @Test
-    fun `call to class extension function uses colon syntax`() {
+    fun `call to class extension function passes the receiver`() {
         val lua =
             transpileSource(
                 """
@@ -1373,21 +1380,21 @@ class TranspilerInfixAndExtensionTest {
                 fun test(cat: CoolCat) = cat.printName()
                 """.trimIndent(),
             )
-        // Call site must use colon syntax like a regular method call
+        // Call site must pass the receiver as the first argument
         assertContains(
             lua,
             """
             function test(cat)
-                return cat:printName()
+                return CoolCat_printName(cat)
             end
             """.trimIndent(),
         )
-        // Must NOT use the old global-function-with-receiver style
-        assertFalse(lua.contains("printName(cat)"), "class extension call must not pass receiver as argument")
+        // Must NOT dispatch through the receiver's metatable
+        assertFalse(lua.contains("cat:printName"), "class extension call must not be colon dispatch")
     }
 
     @Test
-    fun `extension property on user class emits colon-style getter`() {
+    fun `extension property on user class emits the free getter`() {
         val lua =
             transpileSource(
                 """
@@ -1396,24 +1403,24 @@ class TranspilerInfixAndExtensionTest {
                     get() = "Hello, " + this.name + "!"
                 """.trimIndent(),
             )
-        // Must be defined as a class method (colon style)
+        // Must be defined as a free function taking the receiver
         assertContains(
             lua,
             """
-            function CoolCat:greeting()
+            function CoolCat_greeting(self)
                 return "Hello, " .. self.name .. "!"
             end
             """.trimIndent(),
         )
-        // Must NOT be a global function with explicit self
+        // Must NOT be installed on the class table
         assertFalse(
-            lua.contains("function greeting(self)"),
-            "class extension property must not be a global function",
+            lua.contains("function CoolCat:greeting"),
+            "class extension property must not be a metatable method",
         )
     }
 
     @Test
-    fun `extension property access on user class uses colon call`() {
+    fun `extension property access on user class calls the free getter`() {
         val lua =
             transpileSource(
                 """
@@ -1423,19 +1430,23 @@ class TranspilerInfixAndExtensionTest {
                 fun test(cat: CoolCat): String = cat.greeting
                 """.trimIndent(),
             )
-        // Call site: cat:greeting()
+        // Call site: CoolCat_greeting(cat)
         assertContains(
             lua,
             """
             function test(cat)
-                return cat:greeting()
+                return CoolCat_greeting(cat)
             end
             """.trimIndent(),
         )
-        // Must NOT use field access
+        // Must NOT use field access, and must NOT dispatch through the metatable
         assertFalse(
             lua.contains("cat.greeting"),
             "class extension property access must not be a field access",
+        )
+        assertFalse(
+            lua.contains("cat:greeting"),
+            "class extension property access must not be colon dispatch",
         )
     }
 
