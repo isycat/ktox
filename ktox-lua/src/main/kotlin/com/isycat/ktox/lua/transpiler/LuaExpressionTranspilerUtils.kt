@@ -266,6 +266,60 @@ fun KtTryExpression.bodyPropagatesReturn(): Boolean {
         }
 }
 
+/**
+ * [rendered] made safe to hang a `:method()` / `.field` off, parenthesising it when lua's grammar
+ * will not accept it bare.
+ *
+ * Lua only allows a member access on a PREFIX EXPRESSION — a name, an index, a call, or a
+ * parenthesised expression. A literal and an operator expression are neither, so `"abc":get(1)` and
+ * `"a" .. "b":x()` are not "a nil method at runtime", they are LOAD-TIME SYNTAX ERRORS that take the
+ * whole emitted module down (and the second one silently binds the colon to the LAST operand when it
+ * does parse). Five String probes emitted exactly that (KTOX-ISSUES #235).
+ *
+ * Parenthesised only where needed: wrapping every receiver would be valid lua but would churn the
+ * output of every existing chain.
+ */
+fun luaPrefixExpression(rendered: String): String =
+    if (isLuaPrefixExpression(rendered)) rendered else "($rendered)"
+
+/**
+ * Whether [rendered] is already a lua prefix expression: it neither starts with a literal/constructor
+ * nor carries a binary operator at bracket depth 0.
+ */
+private fun isLuaPrefixExpression(rendered: String): Boolean {
+    val text = rendered.trim()
+    if (text.isEmpty()) return true
+    if (text.first().let { it == '"' || it == '\'' || it == '{' || it.isDigit() || it == '-' }) return false
+    if (text.startsWith("[[") || text.startsWith("function")) return false
+    var depth = 0
+    var quote = ' '
+    var index = 0
+    while (index < text.length) {
+        val c = text[index]
+        when {
+            quote != ' ' -> {
+                if (c == '\\') index++ else if (c == quote) quote = ' '
+            }
+            c == '"' || c == '\'' -> quote = c
+            c == '(' || c == '[' || c == '{' -> depth++
+            c == ')' || c == ']' || c == '}' -> depth--
+            depth == 0 && c == ' ' -> {
+                // An operator at depth 0 is always surrounded by spaces in this emitter's output, so a
+                // space-delimited token scan is enough to find one — and cannot mistake the `-` of a
+                // negative literal or the `.` of a field access for one.
+                val token = text.drop(index + 1).takeWhile { it != ' ' }
+                if (token in LUA_BINARY_OPERATORS) return false
+            }
+        }
+        index++
+    }
+    return true
+}
+
+/** The operator tokens this emitter puts at depth 0 between operands. */
+private val LUA_BINARY_OPERATORS =
+    setOf("..", "+", "-", "*", "/", "%", "^", "==", "~=", "<", ">", "<=", ">=", "and", "or")
+
 /** A clean lua identifier: letters/digits/underscore, not starting with a digit. */
 fun String.isCleanLuaIdentifierName(): Boolean =
     isNotEmpty() && (first().isLetter() || first() == '_') && all { it.isLetterOrDigit() || it == '_' }
@@ -278,15 +332,53 @@ fun String.isCleanLuaIdentifierName(): Boolean =
 fun luaMemberRef(
     owner: String,
     member: String,
-): String = if (member.isCleanLuaIdentifierName()) "$owner.$member" else "$owner[\"$member\"]"
+): String =
+    luaPrefixExpression(owner).let { safe ->
+        if (member.isCleanLuaIdentifierName()) "$safe.$member" else "$safe[\"$member\"]"
+    }
 
-/** True when [name] should be routed through a `ktox_<name>` helper. */
+/**
+ * Every `ktox_*` helper ktox-lib.lua actually DEFINES, read from the resource this emitter ships.
+ *
+ * Both spellings count: `function ktox_x(…)` and the top-level aliases (`ktox_toLong = ktox_toInt`).
+ * Column 0 is required for the alias form so a local assignment inside a helper body cannot pass for
+ * a definition.
+ */
+private val ktoxLibHelpers: Set<String> by lazy {
+    val source =
+        checkNotNull(KotlinMetadata::class.java.getResource("/ktox-lib.lua")) {
+            "ktox-lib.lua is not on the classpath — the lua emitter cannot know what it may route to"
+        }.readText()
+    Regex("""^(?:function\s+(ktox_[A-Za-z0-9_]+)|(ktox_[A-Za-z0-9_]+)\s*=)""", RegexOption.MULTILINE)
+        .findAll(source)
+        .map { it.groupValues[1].ifEmpty { it.groupValues[2] } }
+        .toSet()
+}
+
+/**
+ * True when [name] should be routed through a `ktox_<name>` helper — which means the LIBRARY DEFINES
+ * `ktox_<name>`, not merely that some registry in core lists the name.
+ *
+ * The registry answer was the bug (KTOX-ISSUES #235). Every name added to
+ * [KotlinMetadata.STRING_FUNCTIONS] was routed to a helper AND — because
+ * [LuaExpressionTranspiler.rejectUnloweredCollectionMember] trusts this predicate — exempted from the
+ * unlowered-member guard. Fifteen of those helpers did not exist, so the emitter cheerfully called a
+ * nil global and the guard that exists to catch exactly that stayed silent; pocket2 shipped a
+ * `ktox_replaceFirstChar` call into its addon tree on the strength of it. Asking the resource makes
+ * the two answers the same answer.
+ */
 fun isKtoxLibFunction(name: String): Boolean =
-    name in KotlinMetadata.SCOPE_FUNCTIONS ||
-        name in KotlinMetadata.ITERABLE_FUNCTIONS ||
-        name in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
-        name in KotlinMetadata.MAP_FUNCTIONS ||
-        name in KotlinMetadata.STRING_FUNCTIONS
+    (
+        name in KotlinMetadata.SCOPE_FUNCTIONS ||
+            name in KotlinMetadata.ITERABLE_FUNCTIONS ||
+            name in KotlinMetadata.MUTABLE_COLLECTION_FUNCTIONS ||
+            name in KotlinMetadata.MAP_FUNCTIONS ||
+            name in KotlinMetadata.STRING_FUNCTIONS
+    ) &&
+        "ktox_$name" in ktoxLibHelpers
+
+/** Whether ktox-lib.lua defines `ktox_<name>` — the routing question, asked directly. */
+fun ktoxLibDefines(name: String): Boolean = "ktox_$name" in ktoxLibHelpers
 
 fun LuaExpressionTranspiler.transpileIfExpression(
     e: KtIfExpression,

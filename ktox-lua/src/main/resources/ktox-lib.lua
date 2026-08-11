@@ -876,8 +876,11 @@ end
 
 -- contains: true if value is present in the sequence, is a key in a map, or is
 -- a substring of a string.
-function ktox_contains(t, value)
+function ktox_contains(t, value, ignoreCase)
     if type(t) == "string" then
+        -- The flag arrived in `find`'s init offset when it was rendered positionally, so the search
+        -- started one character in AND stayed case-sensitive (KTOX-ISSUES #235).
+        if ignoreCase then return string.lower(t):find(string.lower(value), 1, true) ~= nil end
         return t:find(value, 1, true) ~= nil
     end
     local n = #t
@@ -2882,6 +2885,11 @@ function ktox_toMap(m)
     return r
 end
 
+-- toMutableMap: the same COPY. Registered in MAP_FUNCTIONS with no helper behind it, so every
+-- `m.toMutableMap()` emitted a call to a nil global — the sixteenth instance of #235's
+-- registered-but-absent defect, found by LuaLibraryHelperCoverageTest rather than by a crash.
+ktox_toMutableMap = ktox_toMap
+
 -- keys: returns an array of the map's keys.
 function ktox_keys(m)
     local r, n = {}, 0
@@ -3048,19 +3056,44 @@ function ktox_lowercase(s)
 end
 ktox_toLowerCase = ktox_lowercase
 
--- trim: removes leading and trailing whitespace.
-function ktox_trim(s)
-    return (s:match("^%s*(.-)%s*$"))
+-- The trim family. Kotlin's argument is a Char VARARG or a PREDICATE, and both used to be dropped on
+-- the floor: `"xxaxx".trim('x')` emitted `ktox_trim("xxaxx", 'x')` against a one-parameter helper and
+-- answered the whole receiver back, whitespace-trimmed (KTOX-ISSUES #235).
+--
+-- `chars` is a single character, a table of them, or nil; `predicate` is a function or nil. With
+-- neither, the trimmed set is whitespace, which is Kotlin's no-argument overload.
+local function _ktox_trim_predicate(chars, predicate)
+    if predicate ~= nil then return predicate end
+    if chars == nil then return function(c) return c:match("%s") ~= nil end end
+    if type(chars) == "string" then return function(c) return c == chars end end
+    return function(c)
+        for i = 1, #chars do if chars[i] == c then return true end end
+        return false
+    end
 end
 
--- trimStart: removes leading whitespace.
-function ktox_trimStart(s)
-    return (s:match("^%s*(.*)$"))
+local function _ktox_trim(s, chars, predicate, fromStart, fromEnd)
+    local drop = _ktox_trim_predicate(chars, predicate)
+    local first, last = 1, #s
+    if fromStart then
+        while first <= last and drop(s:sub(first, first)) do first = first + 1 end
+    end
+    if fromEnd then
+        while last >= first and drop(s:sub(last, last)) do last = last - 1 end
+    end
+    return s:sub(first, last)
 end
 
--- trimEnd: removes trailing whitespace.
-function ktox_trimEnd(s)
-    return (s:match("^(.-)%s*$"))
+function ktox_trim(s, chars, predicate)
+    return _ktox_trim(s, chars, predicate, true, true)
+end
+
+function ktox_trimStart(s, chars, predicate)
+    return _ktox_trim(s, chars, predicate, true, false)
+end
+
+function ktox_trimEnd(s, chars, predicate)
+    return _ktox_trim(s, chars, predicate, false, true)
 end
 
 -- trimIndent: removes common leading whitespace from all non-blank lines,
@@ -3143,11 +3176,17 @@ end
 -- indexOf: for strings, returns the 0-based index of the first occurrence of sub,
 -- starting at optional startIndex (0-based). For lists, returns the 0-based index
 -- of the first occurrence of sub (element equality). Returns -1 if not found.
-function ktox_indexOf(s, sub, startIndex)
+-- `ignoreCase` is the third slot on the string side, and it USED to arrive in `startIndex`: the
+-- emitter rendered Kotlin's arguments positionally, so `indexOf(x, ignoreCase = true)` became
+-- `ktox_indexOf(s, x, true)` — arithmetic on a boolean at best, a search from the wrong offset at
+-- worst, and the flag itself ignored (KTOX-ISSUES #235). Lowercasing both sides preserves the INDEX
+-- because it is byte-wise here.
+function ktox_indexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
         for i = 1, #s do if s[i] == sub then return i - 1 end end
         return -1
     end
+    if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
     local lua_start = startIndex and (startIndex + 1) or 1
     local pos = s:find(sub, lua_start, true)
     if pos == nil then return -1 end
@@ -3157,11 +3196,12 @@ end
 -- lastIndexOf: for strings, returns the 0-based index of the last occurrence of sub.
 -- For lists, returns the 0-based index of the last occurrence of sub (element equality).
 -- Returns -1 if not found.
-function ktox_lastIndexOf(s, sub)
+function ktox_lastIndexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
         for i = #s, 1, -1 do if s[i] == sub then return i - 1 end end
         return -1
     end
+    if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
     local result = -1
     local pos = 1
     while true do
@@ -3173,21 +3213,43 @@ function ktox_lastIndexOf(s, sub)
     return result
 end
 
--- startsWith: returns true if s starts with the given prefix.
-function ktox_startsWith(s, prefix)
-    return s:sub(1, #prefix) == prefix
+-- startsWith: true when s starts with prefix AT startIndex (0-based, default 0). The startIndex
+-- overload used to be dropped, so `"abc".startsWith("bc", 1)` tested the string's own start.
+function ktox_startsWith(s, prefix, startIndex, ignoreCase)
+    local at = (startIndex or 0) + 1
+    local window = s:sub(at, at + #prefix - 1)
+    if ignoreCase then return string.lower(window) == string.lower(prefix) end
+    return window == prefix
 end
 
 -- endsWith: returns true if s ends with the given suffix.
-function ktox_endsWith(s, suffix)
+function ktox_endsWith(s, suffix, ignoreCase)
     if #suffix == 0 then return true end
-    return s:sub(-#suffix) == suffix
+    local window = s:sub(-#suffix)
+    if ignoreCase then return string.lower(window) == string.lower(suffix) end
+    return window == suffix
 end
 
 -- replace: replaces all plain-text occurrences of old with new in s.
 -- Corresponds to Kotlin's String.replace(old: String, new: String).
-function ktox_replace(s, old, new_val)
+--
+-- `ignoreCase` cannot go through gsub at all — the SEARCH is case-blind while the kept text is not —
+-- so it scans. Rendered positionally the flag used to land in gsub's COUNT slot.
+function ktox_replace(s, old, new_val, ignoreCase)
     if #old == 0 then return s end
+    if ignoreCase then
+        local haystack, needle = string.lower(s), string.lower(old)
+        local out, at = {}, 1
+        while true do
+            local found = haystack:find(needle, at, true)
+            if found == nil then break end
+            out[#out + 1] = s:sub(at, found - 1)
+            out[#out + 1] = new_val
+            at = found + #old
+        end
+        out[#out + 1] = s:sub(at)
+        return table.concat(out)
+    end
     local escaped_old = old:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
     local escaped_new = new_val:gsub("%%", "%%%%")
     return (s:gsub(escaped_old, escaped_new))
@@ -3209,26 +3271,35 @@ function ktox_replaceFirst(s, old, new_val)
     return (s:gsub(escaped_old, escaped_new, 1))
 end
 
--- split: splits s by the given delimiter string, returning a list.
--- Corresponds to Kotlin's String.split(delimiter: String).
-function ktox_split(s, delimiter)
-    if delimiter == nil then delimiter = " " end
+-- split: splits s by EVERY given delimiter, honouring Kotlin's `limit`.
+--
+-- `delimiters` is one string or a table of them. Two Kotlin parameters used to be lost here: the
+-- vararg's second delimiter was read as the next positional slot (`split("1","2")` → the "2" became a
+-- limit) and `limit` was ignored outright. Kotlin's limit is a MAXIMUM PART COUNT whose last part
+-- keeps everything left unsplit — not a truncation — and 0 means no limit.
+function ktox_split(s, delimiters, ignoreCase, limit)
+    local list = delimiters
+    if list == nil then list = { " " } elseif type(list) == "string" then list = { list } end
     local r, n = {}, 0
-    if #delimiter == 0 then
+    if #list == 1 and #list[1] == 0 then
         for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
         return r
     end
-    local escaped = delimiter:gsub("([%(%)%.%%%+%-%*%?%[%^%$])", "%%%1")
+    local max = (limit == nil or limit <= 0) and math.huge or limit
     local search_pos = 1
-    while true do
-        local found_start, found_end = s:find(escaped, search_pos)
-        if not found_start then
-            n = n + 1; r[n] = s:sub(search_pos)
-            break
+    while n < max - 1 do
+        local best_start, best_len = nil, 0
+        for i = 1, #list do
+            local found = s:find(list[i], search_pos, true)
+            if found ~= nil and (best_start == nil or found < best_start) then
+                best_start, best_len = found, #list[i]
+            end
         end
-        n = n + 1; r[n] = s:sub(search_pos, found_start - 1)
-        search_pos = found_end + 1
+        if best_start == nil then break end
+        n = n + 1; r[n] = s:sub(search_pos, best_start - 1)
+        search_pos = best_start + best_len
     end
+    n = n + 1; r[n] = s:sub(search_pos)
     return r
 end
 
@@ -3500,8 +3571,320 @@ end
 
 -- format: formats the string as a printf-style format string.
 -- Corresponds to Kotlin's String.format(vararg args).
+--
+-- NOT reachable from a Kotlin `String.format` any more: core rejects that member on both dynamic
+-- targets, because Java's format spec is not lua's (`%1$s`, `%b`, `%,d`, locale rules) and JS has
+-- nothing at all — so this answered plausibly for the specs the two happen to share and mangled the
+-- rest, while the JS emitter threw. Kept for the engine-facing callers that pass a lua format string.
 function ktox_format(fmt, ...)
     return string.format(fmt, ...)
+end
+
+-- ---------------------------------------------------------------------------
+-- The rest of the String surface, and the Char surface (KTOX-ISSUES #235)
+--
+-- Fifteen names were REGISTERED in core's STRING_FUNCTIONS and defined NOWHERE here, so the emitter
+-- routed to `ktox_<name>` and called a nil global — while `isKtoxLibFunction` answered "registered"
+-- and thereby exempted every one of them from the unlowered-member guard that exists to catch exactly
+-- that. pocket2 shipped a `ktox_replaceFirstChar` call into its addon tree on the strength of it.
+-- ---------------------------------------------------------------------------
+
+-- A Char is a ONE-CHARACTER STRING in this target: it has no methods, no `.code`, and indexing a
+-- literal (`'a'.code`) is not even valid lua. Every Char member is a helper for that reason.
+--
+-- The classification predicates are ASCII: lua 5.1 has no Unicode tables at all and `%a` is byte-wise.
+-- Above U+007F they FAIL LOUDLY rather than answer false — a wrong `isLetter` is a silent data bug,
+-- and the JS twin (which can ask a Unicode-aware regex) is correct there, so answering false would
+-- also mean the two targets disagreeing.
+local function _ktox_char_byte(c)
+    local b = string.byte(c, 1)
+    if b == nil then
+        error("ktox: a Char member on an EMPTY string — a Kotlin Char is always exactly one character")
+    end
+    return b
+end
+
+local function _ktox_ascii_char(c, member)
+    local b = _ktox_char_byte(c)
+    if b > 127 then
+        error(
+            "ktox: Char." .. member .. " is ASCII-only in the lua target (got byte " .. b ..
+                ") — lua 5.1 carries no Unicode tables, and answering false for a character it cannot " ..
+                "classify would be a silent wrong answer AND disagree with the JS target"
+        )
+    end
+    return b
+end
+
+-- code: the Char's code point. Read as a FIELD (`c.code`) this was nil in every lua build.
+function ktox_charCode(c)
+    return _ktox_char_byte(c)
+end
+
+-- Char.toChar() is the identity; Int.toChar() is the character AT that code point.
+function ktox_charFromCode(v)
+    if type(v) == "number" then return string.char(v) end
+    return v
+end
+
+function ktox_uppercaseChar(c)
+    return string.upper(c)
+end
+
+function ktox_lowercaseChar(c)
+    return string.lower(c)
+end
+
+function ktox_isDigit(c)
+    local b = _ktox_ascii_char(c, "isDigit")
+    return b >= 48 and b <= 57
+end
+
+function ktox_isLetter(c)
+    local b = _ktox_ascii_char(c, "isLetter")
+    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+end
+
+function ktox_isLetterOrDigit(c)
+    local b = _ktox_ascii_char(c, "isLetterOrDigit")
+    return (b >= 48 and b <= 57) or (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+end
+
+function ktox_isWhitespace(c)
+    local b = _ktox_ascii_char(c, "isWhitespace")
+    return b == 32 or (b >= 9 and b <= 13)
+end
+
+function ktox_isUpperCase(c)
+    local b = _ktox_ascii_char(c, "isUpperCase")
+    return b >= 65 and b <= 90
+end
+
+function ktox_isLowerCase(c)
+    local b = _ktox_ascii_char(c, "isLowerCase")
+    return b >= 97 and b <= 122
+end
+
+-- digitToInt honours a radix and THROWS on a non-digit; `byte - 48` would answer 17 for 'A'.
+local function _ktox_digit_value(c, radix)
+    local b = _ktox_char_byte(c)
+    local v = nil
+    if b >= 48 and b <= 57 then v = b - 48
+    elseif b >= 97 and b <= 122 then v = b - 87
+    elseif b >= 65 and b <= 90 then v = b - 55 end
+    if v == nil or v >= (radix or 10) then return nil end
+    return v
+end
+
+function ktox_digitToInt(c, radix)
+    local v = _ktox_digit_value(c, radix)
+    if v == nil then
+        ktox_throw("IllegalArgumentException", "Char " .. tostring(c) .. " is not a digit")
+    end
+    return v
+end
+
+function ktox_digitToIntOrNull(c, radix)
+    return _ktox_digit_value(c, radix)
+end
+
+-- Int.digitToChar: the digit VALUE's character, which is not tostring(n) above 9.
+function ktox_digitToChar(n, radix)
+    local r = radix or 10
+    if n < 0 or n >= r then
+        ktox_throw("IllegalArgumentException", tostring(n) .. " is not a digit in radix " .. r)
+    end
+    if n < 10 then return string.char(48 + n) end
+    return string.char(55 + n)
+end
+
+-- equals / compareTo: methods on a Kotlin String, operators in lua. compareTo answers the DIFFERENCE
+-- of the first differing characters (or of the lengths) — the sign alone is not the contract, since a
+-- comparator built on it may use the magnitude.
+function ktox_equals(s, other, ignoreCase)
+    if ignoreCase and type(s) == "string" and type(other) == "string" then
+        return string.lower(s) == string.lower(other)
+    end
+    return s == other
+end
+
+function ktox_compareTo(s, other, ignoreCase)
+    local a, b = s, other
+    if ignoreCase then a, b = string.lower(a), string.lower(b) end
+    local m = math.min(#a, #b)
+    for i = 1, m do
+        local ca, cb = string.byte(a, i), string.byte(b, i)
+        if ca ~= cb then return ca - cb end
+    end
+    return #a - #b
+end
+
+-- subSequence: a Kotlin CharSequence IS a lua string here, so this is a substring.
+function ktox_subSequence(s, startIndex, endIndex)
+    return s:sub(startIndex + 1, endIndex)
+end
+
+-- prependIndent: the indent in front of EVERY line, and a blank line shorter than the indent becomes
+-- the indent itself rather than trailing whitespace.
+function ktox_prependIndent(s, indent)
+    if indent == nil then indent = "    " end
+    local out = {}
+    for _, line in ipairs(ktox_lines(s)) do
+        if line:match("%S") == nil and #line < #indent then
+            out[#out + 1] = indent
+        else
+            out[#out + 1] = indent .. line
+        end
+    end
+    return table.concat(out, "\n")
+end
+
+-- replaceIndent: strip the indent COMMON to the non-blank lines, then apply the new one. Blank
+-- first/last lines are dropped, as in trimIndent.
+function ktox_replaceIndent(s, newIndent)
+    if newIndent == nil then newIndent = "" end
+    local lines = ktox_lines(s)
+    while #lines > 0 and lines[1]:match("%S") == nil do table.remove(lines, 1) end
+    while #lines > 0 and lines[#lines]:match("%S") == nil do table.remove(lines) end
+    local common = nil
+    for _, line in ipairs(lines) do
+        if line:match("%S") then
+            local width = #(line:match("^%s*"))
+            if common == nil or width < common then common = width end
+        end
+    end
+    common = common or 0
+    local out = {}
+    for _, line in ipairs(lines) do
+        if line:match("%S") == nil then
+            out[#out + 1] = ""
+        else
+            out[#out + 1] = newIndent .. line:sub(common + 1)
+        end
+    end
+    return table.concat(out, "\n")
+end
+
+-- ifBlank: the LAMBDA's value for a blank receiver. Its lambda takes no argument, which is why the
+-- collection `ifEmpty` cannot stand in for it.
+function ktox_ifBlank(s, default)
+    if s == nil or s:match("%S") == nil then return default() end
+    return s
+end
+
+-- replaceRange / removeRange: the two-Int splice. Both were in no registry at all, so neither reached
+-- a lowering nor a reject guard.
+function ktox_replaceRange(s, startIndex, endIndex, replacement)
+    return s:sub(1, startIndex) .. (replacement or "") .. s:sub(endIndex + 1)
+end
+
+function ktox_removeRange(s, startIndex, endIndex)
+    return s:sub(1, startIndex) .. s:sub(endIndex + 1)
+end
+
+-- replaceFirstChar: the lambda over the FIRST character, receiver unchanged when empty. LIVE IN
+-- POCKET2 — AbilityKVUtil.lua calls this, and until now nothing defined it.
+function ktox_replaceFirstChar(s, transform)
+    if s == nil or #s == 0 then return s end
+    return transform(s:sub(1, 1)) .. s:sub(2)
+end
+
+-- indexOfAny / lastIndexOfAny: the first (or last) position at which ANY needle occurs — not the
+-- first needle's position, which a fold over indexOf would give.
+local function _ktox_index_of_any(s, needles, startIndex, last)
+    local list = needles
+    if type(needles) == "string" then list = { needles } end
+    local best = -1
+    for i = 1, #list do
+        local at
+        if last then at = ktox_lastIndexOf(s, list[i]) else at = ktox_indexOf(s, list[i], startIndex) end
+        if at ~= -1 and (best == -1 or (last and at > best) or (not last and at < best)) then
+            best = at
+        end
+    end
+    return best
+end
+
+function ktox_indexOfAny(s, needles, startIndex)
+    return _ktox_index_of_any(s, needles, startIndex, false)
+end
+
+function ktox_lastIndexOfAny(s, needles, startIndex)
+    return _ktox_index_of_any(s, needles, startIndex, true)
+end
+
+-- The strict Boolean parser: exactly "true" or "false", no case folding. The lenient `toBoolean` is a
+-- different function answering a different value.
+function ktox_toBooleanStrictOrNull(s)
+    if s == "true" then return true end
+    if s == "false" then return false end
+    return nil
+end
+
+function ktox_toBooleanStrict(s)
+    local v = ktox_toBooleanStrictOrNull(s)
+    if v == nil then
+        ktox_throw("IllegalArgumentException", "The string doesn't represent a Boolean value: " .. tostring(s))
+    end
+    return v
+end
+
+-- toByteOrNull / toShortOrNull: the Int parse, range-checked to the narrower type.
+function ktox_toByteOrNull(s, radix)
+    local n = ktox_toIntOrNull(s, radix)
+    if n == nil or n > 127 or n < -128 then return nil end
+    return n
+end
+
+function ktox_toShortOrNull(s, radix)
+    local n = ktox_toIntOrNull(s, radix)
+    if n == nil or n > 32767 or n < -32768 then return nil end
+    return n
+end
+
+-- concatToString: a CharArray back to its string.
+function ktox_concatToString(chars)
+    if type(chars) == "string" then return chars end
+    return table.concat(chars)
+end
+
+-- plus: Kotlin's `String.plus(other: Any?)` is CONCATENATION. Routed to the list-append `ktox_plus`
+-- it answered a two-element TABLE, printed as `table: 0x…` wherever the string was used.
+function ktox_stringPlus(s, other)
+    return s .. tostring(other)
+end
+
+-- The pattern-based twins of replaceFirst / split / contains.
+--
+-- All three used to reach a helper meant for PLAIN text, and each was silently wrong rather than
+-- broken: `replaceFirst(Regex, …)` shared ktox_replaceRegex with `replace` and so replaced EVERY
+-- match, `split(Regex)` reached the plain-delimiter split and so never split at all, and
+-- `contains(Regex)` reached a plain `find`, right only when the pattern is literal text.
+--
+-- These are lua PATTERNS, not regex: `%` is the escape, there is no alternation, and `\d` matches a
+-- literal d. That is the lua target's standing Regex divergence.
+function ktox_replaceFirstRegex(s, pattern, replacement)
+    local escaped_repl = replacement:gsub("%%", "%%%%")
+    return (s:gsub(pattern, escaped_repl, 1))
+end
+
+function ktox_splitRegex(s, pattern)
+    local r, n = {}, 0
+    local at = 1
+    while true do
+        local found_start, found_end = s:find(pattern, at)
+        -- A zero-width match would not advance; treat it as no match rather than loop forever.
+        if found_start == nil or found_end < found_start then
+            n = n + 1; r[n] = s:sub(at)
+            return r
+        end
+        n = n + 1; r[n] = s:sub(at, found_start - 1)
+        at = found_end + 1
+    end
+end
+
+function ktox_containsRegex(s, pattern)
+    return s:find(pattern) ~= nil
 end
 
 

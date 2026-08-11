@@ -18,8 +18,16 @@ import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxResolution
+import com.isycat.ktox.core.charMember
+import com.isycat.ktox.core.hasCharSequenceReceiver
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.engineMember
+import com.isycat.ktox.core.stdlibArgument
+import com.isycat.ktox.core.stdlibVarargArguments
+import com.isycat.ktox.core.stringElementOp
+import com.isycat.ktox.core.stringSurfaceRejection
+import com.isycat.ktox.core.suppliesStdlibParameter
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
@@ -117,6 +125,26 @@ private val arrayMethods: Set<String> =
  */
 private val setMethods: Set<String> =
     setOf("add", "clear", "delete", "entries", "forEach", "has", "keys", "values")
+
+/**
+ * What `String.prototype` actually carries — the only names a Kotlin String receiver may be handed
+ * verbatim, since a Kotlin String IS a bare JS string.
+ *
+ * Kotlin's `padStart`/`padEnd`/`repeat`/`trim`/`startsWith`/`endsWith`/`indexOf`/`split`/`substring`
+ * are on this list on purpose: JS spells them the same way with the same meaning for the overloads
+ * core lets through, so passthrough IS their lowering. The overloads where the two DISAGREE (an
+ * `ignoreCase` flag, a `limit`, a `radix`, a `trim` argument) never reach here — core resolves the
+ * overload and the lowerings below render each parameter into its own slot (#235).
+ */
+private val stringMethods: Set<String> =
+    setOf(
+        "at", "charAt", "charCodeAt", "codePointAt", "concat", "endsWith", "includes",
+        "indexOf", "isWellFormed", "lastIndexOf", "localeCompare", "match", "matchAll",
+        "normalize", "padEnd", "padStart", "repeat", "replace", "replaceAll", "search",
+        "slice", "split", "startsWith", "substr", "substring", "toLocaleLowerCase",
+        "toLocaleUpperCase", "toLowerCase", "toString", "toUpperCase", "toWellFormed",
+        "trim", "trimEnd", "trimStart", "valueOf",
+    )
 
 private val mapMethods: Set<String> =
     setOf("clear", "delete", "entries", "forEach", "get", "has", "keys", "set", "values")
@@ -1442,6 +1470,10 @@ class JsExpressionTranspiler(
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
+                // A Char is a one-character JS string, so `c.code` read `undefined` — a NUMBER-shaped
+                // hole that then flowed into arithmetic as NaN. Core typed the receiver (#235).
+                e.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
+                e.charMember()?.let { return charMemberRead(it, receiver) }
                 transpileDotProperty(receiver, propName, e.receiverExpression, e.isStdlibEligibleMember())
             }
 
@@ -1625,12 +1657,124 @@ class JsExpressionTranspiler(
     /**
      * Handles method calls on a receiver — maps Kotlin stdlib methods to their JS equivalents.
      */
+    /**
+     * Whether the call site asked for case-insensitive matching — core's resolved answer, since a
+     * positional `true` is indistinguishable from a startIndex in a rendered argument list.
+     *
+     * A literal `ignoreCase = false` is the default spelled out, and needs no lowering at all.
+     */
+    private fun ignoresCase(call: KtCallExpression): Boolean =
+        call.suppliesStdlibParameter("ignoreCase") &&
+            call.stdlibArgument("ignoreCase")?.text?.trim() != "false"
+
+    /** A rendered operand, lowercased — the case-insensitive comparison both sides go through. */
+    private fun String.lowered(): String = "$this.toLowerCase()"
+
+    /**
+     * Kotlin's `trim`/`trimStart`/`trimEnd` argument as a JS PREDICATE over one character: the
+     * `predicate` overload's lambda as it stands, or a membership test built from the `chars` vararg.
+     * Null for the no-argument (whitespace) spelling.
+     */
+    private fun charPredicateArgument(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String? {
+        call.stdlibArgument("predicate")?.let { predicate ->
+            return when (predicate) {
+                is KtLambdaExpression -> transpileLambda(predicate, context)
+                else -> asExpression(predicate, context)
+            }
+        }
+        val chars = call.stdlibVarargArguments("chars").map { asExpression(it, context) }
+        if (chars.isEmpty()) return null
+        return "((__c) => ${chars.joinToString(" || ") { "__c === $it" }})"
+    }
+
+    /**
+     * A parser IIFE with Kotlin's contract: an optional sign, at least one digit VALID IN THE RADIX,
+     * nothing else, and null outside [floor]…[bound].
+     *
+     * `parseInt` alone answers none of that — it is prefix-lenient ("12abc" → 12), radix-blind when the
+     * radix is dropped, and range-blind ("2147483648" is not an Int and Kotlin says so).
+     */
+    private fun radixParser(
+        bound: String,
+        floor: String,
+    ): String =
+        "((__v, __r) => { const __alpha = \"0123456789abcdefghijklmnopqrstuvwxyz\".substring(0, __r); " +
+            "let __b = __v; let __sign = 1; " +
+            "if (__b.charAt(0) === \"+\") { __b = __b.substring(1); } " +
+            "else if (__b.charAt(0) === \"-\") { __sign = -1; __b = __b.substring(1); } " +
+            "if (__b.length === 0) return null; " +
+            "for (const __c of __b.toLowerCase()) { if (__alpha.indexOf(__c) === -1) return null; } " +
+            "const __n = __sign * parseInt(__b, __r); " +
+            "return (__n > $bound || __n < $floor) ? null : __n; })"
+
+    /**
+     * A `Char` member READ (`c.code`), rendered against the one-character string a Kotlin Char is.
+     *
+     * [receiver] is interpolated once per use, so every shape here uses it exactly once — a Char
+     * receiver is routinely a call (`s.first().code`).
+     */
+    private fun charMemberRead(
+        member: String,
+        receiver: String,
+    ): String =
+        when (member) {
+            "code" -> "$receiver.charCodeAt(0)"
+            else -> error("ktox: no JS rendering for the Char member '$member' — core stamped it CHAR_MEMBER")
+        }
+
+    /**
+     * A `Char` member CALL, rendered against the one-character string a Kotlin Char is.
+     *
+     * The predicates are Unicode-correct here (`\p{L}`, `\p{Lu}`, `\p{Nd}`) because a JS regex can be;
+     * ktox-lib.lua's twins are ASCII and say so loudly above U+007F rather than answering `false` for
+     * a letter lua cannot classify. Both agree on every ASCII input, which is the whole of the
+     * addon-facing surface.
+     */
+    private fun charMemberCall(
+        member: String,
+        receiver: String,
+        args: String,
+    ): String =
+        when (member) {
+            "uppercaseChar" -> "$receiver.toUpperCase()"
+            "lowercaseChar" -> "$receiver.toLowerCase()"
+            "isDigit" -> "(/^\\p{Nd}$/u.test($receiver))"
+            "isLetter" -> "(/^\\p{L}$/u.test($receiver))"
+            "isLetterOrDigit" -> "(/^[\\p{L}\\p{Nd}]$/u.test($receiver))"
+            "isWhitespace" -> "(/^\\s$/u.test($receiver))"
+            "isUpperCase" -> "(/^\\p{Lu}$/u.test($receiver))"
+            "isLowerCase" -> "(/^\\p{Ll}$/u.test($receiver))"
+            // Kotlin's digitToInt THROWS on a non-digit and honours a radix; `charCodeAt() - 48`
+            // would answer a negative number for '!' and 17 for 'A'.
+            "digitToInt", "digitToIntOrNull" -> {
+                val onBad =
+                    if (member.endsWith("OrNull")) {
+                        "null"
+                    } else {
+                        "(() => { throw new Error(\"ktox: '\" + __c + \"' is not a digit\"); })()"
+                    }
+                "((__c, __r) => { const __d = parseInt(__c, __r); " +
+                    "return Number.isNaN(__d) ? $onBad : __d; })($receiver, ${args.ifEmpty { "10" }})"
+            }
+            // Int.digitToChar answers the digit VALUE's character, which is not `String(n)` above 9.
+            "digitToChar" ->
+                "((__n, __r) => { if (__n < 0 || __n >= __r) " +
+                    "throw new Error(\"ktox: \" + __n + \" is not a digit in radix \" + __r); " +
+                    "return __n.toString(__r).toUpperCase(); })($receiver, ${args.ifEmpty { "10" }})"
+            "toChar" -> receiver
+            else -> error("ktox: no JS rendering for the Char member '$member' — core stamped it CHAR_MEMBER")
+        }
+
     private fun transpileDotCall(
         receiver: String,
         funcName: String,
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
+        charSequenceExploded: Boolean = false,
     ): String {
         // kotlin.math receiver EXTENSIONS (import-gated, parity with ktox-lua's
         // extFnMappings): x.pow(y) -> Math.pow(x, y), x.roundToInt() -> Math.round(x).
@@ -1815,6 +1959,46 @@ class JsExpressionTranspiler(
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
+        // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE the
+        // name-keyed lowerings below, not in their fall-through: `contains`, `replace`, `replaceFirst`
+        // and `split` all HAVE a lowering for their plain-String overload, so their Regex overload
+        // reached that lowering and emitted `new Regex(...)` — a ReferenceError, since JS has no such
+        // binding — while the guard at the bottom never saw the call (#235).
+        call.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
+
+        // Kotlin's `Regex` has no JS binding at all: `Regex("b")` emitted `new Regex("b")`, a
+        // ReferenceError, and `s.matches(...)`/`replace(Regex, …)`/`split(Regex)` all led there. JS
+        // does have `RegExp`, but Kotlin's Regex is a CLASS with find/groups/matchEntire behind it, so
+        // lowering the constructor alone would trade a loud ReferenceError for a silent partial API.
+        // Refused until the class has a lowering; the lua target answers this one (with lua patterns).
+        call.engineMember()?.let {
+            throw KtoxUnsupportedException(com.isycat.ktox.core.KtoxStringSurface.noEngineMessage(call, it))
+        }
+
+        // A Char member: core typed the receiver, which is the one fact this emitter cannot work out
+        // for itself — a Char is a one-character string with no methods of its own.
+        call.charMember()?.let { return charMemberCall(it, receiver, args) }
+
+        // A collection op on a STRING receiver is the CHAR-SEQUENCE overload: the characters are the
+        // elements, so the receiver is exploded and the result put back into the shape Kotlin's own
+        // overload answers. Both halves are core's decision (#235) — this only renders them. The
+        // recursion re-enters with the exploded receiver, and the flag is what stops it looping.
+        call.stringElementOp()
+            ?.takeIf { !charSequenceExploded }
+            ?.let { op ->
+                val exploded =
+                    transpileDotCall(
+                        "Array.from($receiver)", funcName, call, context, receiverExpr,
+                        charSequenceExploded = true,
+                    )
+                return when (op.resultShape) {
+                    com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING -> "$exploded.join(\"\")"
+                    com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING_LIST ->
+                        "$exploded.map((__w) => __w.join(\"\"))"
+                    com.isycat.ktox.core.KtoxStringSurface.ResultShape.AS_IS -> exploded
+                }
+            }
+
         // Kotlin's keys/values/entries are WRITE-THROUGH views; a materialized snapshot cannot honour
         // that, so a mutation through one landed on the COPY and vanished with no error. Fail the
         // build instead — the idiom is rare and always rewritable as a direct map mutation.
@@ -1874,6 +2058,10 @@ class JsExpressionTranspiler(
             receiver.startsWith("KtoxSequence.") ||
                 receiver.startsWith("ktox_generateSequence(") ||
                 (receiverExpr != null && receiverExpr.resolvesToSequenceReceiver())
+
+        // CORE's answer, not a guess: the emitter has no resolution, and "is this receiver a string"
+        // is the fact that decides which prototype the reject guard may measure against.
+        val receiverIsCharSequence = call.hasCharSequenceReceiver()
 
         return when (funcName) {
             // Scope functions
@@ -2373,7 +2561,15 @@ class JsExpressionTranspiler(
                         receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> "has"
                         else -> "includes"
                     }
-                "$receiver.$method($args)"
+                // `contains(x, ignoreCase = true)` rendered positionally as `includes(x, true)`, whose
+                // second parameter is a search POSITION: the flag was ignored and the search skipped a
+                // character. Lowercasing both sides is the substring test the flag asks for.
+                if (ignoresCase(call)) {
+                    val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "\"\""
+                    "$receiver.toLowerCase().includes(${other.lowered()})"
+                } else {
+                    "$receiver.$method($args)"
+                }
             }
 
             // Kotlin's containsAll is `every element of the argument is present`. Absent from every
@@ -2401,8 +2597,22 @@ class JsExpressionTranspiler(
                 "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
                     "($listReceiver, new Set(${argAt(0, "[]")}))"
 
-            "indexOf" -> {
-                "$listReceiver.indexOf($args)"
+            // `indexOf`/`lastIndexOf` share JS's spelling and its startIndex, but Kotlin's third
+            // parameter is `ignoreCase` — rendered positionally it became the START POSITION, so
+            // `"aXbXc".indexOf("x", ignoreCase = true)` searched from index 1 and answered -1 where
+            // Kotlin answers 1. Lowercasing both sides preserves the INDEX (a length-preserving map
+            // on every character JS's toLowerCase touches one-to-one) while making the match
+            // case-blind.
+            "indexOf", "lastIndexOf" -> {
+                if (!ignoresCase(call)) {
+                    "$listReceiver.$funcName($args)"
+                } else {
+                    val needle =
+                        (call.stdlibArgument("string") ?: call.stdlibArgument("char"))
+                            ?.let { asExpression(it, context) } ?: "\"\""
+                    val fromIndex = call.stdlibArgument("startIndex")?.let { ", ${asExpression(it, context)}" } ?: ""
+                    "$receiver.toLowerCase().$funcName(${needle.lowered()}$fromIndex)"
+                }
             }
 
             // In-place mutators are container-shape-sensitive: a JS Set/Map is a real Set/Map
@@ -2846,16 +3056,21 @@ class JsExpressionTranspiler(
                 "$receiver.toLowerCase()"
             }
 
-            "trim" -> {
-                "$receiver.trim()"
-            }
-
-            "trimStart" -> {
-                "$receiver.trimStart()"
-            }
-
-            "trimEnd" -> {
-                "$receiver.trimEnd()"
+            // Kotlin's trim family takes a Char vararg or a PREDICATE, and both were dropped: the
+            // argument vanished and `"xxaxx".trim('x')` answered the whole receiver back. The
+            // no-argument spelling is whitespace and stays JS's own `trim`.
+            "trim", "trimStart", "trimEnd" -> {
+                val predicate = charPredicateArgument(call, context)
+                if (predicate == null) {
+                    "$receiver.${if (funcName == "trim") "trim" else funcName}()"
+                } else {
+                    val fromStart = funcName != "trimEnd"
+                    val fromEnd = funcName != "trimStart"
+                    "((__s, __p) => { let __a = 0; let __b = __s.length; " +
+                        (if (fromStart) "while (__a < __b && __p(__s[__a])) __a++; " else "") +
+                        (if (fromEnd) "while (__b > __a && __p(__s[__b - 1])) __b--; " else "") +
+                        "return __s.substring(__a, __b); })($receiver, $predicate)"
+                }
             }
 
             // Kotlin's trimIndent is NOT trimStart: it strips the indent COMMON to every non-blank
@@ -2884,23 +3099,68 @@ class JsExpressionTranspiler(
                     "return __o.join(\"\\n\"); })($receiver, $prefix)"
             }
 
-            "startsWith" -> {
-                "$receiver.startsWith($args)"
-            }
-
-            "endsWith" -> {
-                "$receiver.endsWith($args)"
+            // `ignoreCase = true` USED TO BE RENDERED POSITIONALLY, which is JS's search-POSITION
+            // parameter on startsWith/endsWith/indexOf and nothing at all on includes: the flag was
+            // both ignored AND corrupted the search. Core resolved which parameter each argument
+            // fills, so each one is rendered into its own slot here and never by position.
+            "startsWith", "endsWith" -> {
+                val affix = call.stdlibArgument("prefix") ?: call.stdlibArgument("suffix")
+                val affixJs = affix?.let { asExpression(it, context) } ?: "\"\""
+                val fromIndex = call.stdlibArgument("startIndex")?.let { asExpression(it, context) }
+                val op = if (funcName == "startsWith") "startsWith" else "endsWith"
+                when {
+                    !ignoresCase(call) && fromIndex == null -> "$receiver.$op($affixJs)"
+                    !ignoresCase(call) -> "$receiver.startsWith($affixJs, $fromIndex)"
+                    fromIndex == null -> "$receiver.toLowerCase().$op(${affixJs.lowered()})"
+                    else -> "$receiver.toLowerCase().startsWith(${affixJs.lowered()}, $fromIndex)"
+                }
             }
 
             "replace" -> {
                 // Kotlin String.replace(old, new) replaces ALL occurrences; JS String.replace(str, str)
                 // replaces only the FIRST. split/join is the all-occurrences lowering — and unlike a
                 // RegExp-based global replace it needs no escaping of the search string.
-                "$receiver.split(${argAt(0, "\"\"")}).join(${argAt(1, "\"\"")})"
+                //
+                // `ignoreCase = true` cannot go through split/join at all (the SEARCH is
+                // case-insensitive while the KEPT text is not), so it scans instead.
+                val old = call.stdlibArgument("oldValue") ?: call.stdlibArgument("oldChar")
+                val new = call.stdlibArgument("newValue") ?: call.stdlibArgument("newChar")
+                val oldJs = old?.let { asExpression(it, context) } ?: "\"\""
+                val newJs = new?.let { asExpression(it, context) } ?: "\"\""
+                if (!ignoresCase(call)) {
+                    "$receiver.split($oldJs).join($newJs)"
+                } else {
+                    "((__s, __o, __n) => { if (__o.length === 0) return __s; " +
+                        "const __l = __s.toLowerCase(); const __q = __o.toLowerCase(); " +
+                        "let __r = \"\"; let __i = 0; " +
+                        "for (let __j = __l.indexOf(__q); __j !== -1; __j = __l.indexOf(__q, __i)) { " +
+                        "__r += __s.substring(__i, __j) + __n; __i = __j + __o.length; } " +
+                        "return __r + __s.substring(__i); })($receiver, $oldJs, $newJs)"
+                }
             }
 
+            // Kotlin's split takes a VARARG of delimiters and a `limit` whose contract is not JS's:
+            // Kotlin keeps the unsplit REMAINDER in the last part, JS truncates it. Rendering the
+            // argument list positionally read delimiter #2 as JS's limit ("a1b2c".split("1","2") →
+            // ["a","b2c"]) and handed a Kotlin limit straight to the truncating one.
             "split" -> {
-                "$receiver.split($args)"
+                val delimiters = call.stdlibVarargArguments("delimiters").map { asExpression(it, context) }
+                val limit = call.stdlibArgument("limit")?.let { asExpression(it, context) }
+                val single = delimiters.singleOrNull()
+                if (limit == null && single != null) {
+                    "$receiver.split($single)"
+                } else {
+                    // `limit = 0` is Kotlin's "no limit", and the last part keeps everything left
+                    // unsplit — which is why the scan stops at limit - 1 splits and pushes the tail.
+                    "((__s, __d, __k) => { const __m = __k <= 0 ? Infinity : __k; " +
+                        "const __o = []; let __i = 0; " +
+                        "while (__o.length < __m - 1) { let __j = -1; let __w = 0; " +
+                        "for (const __x of __d) { const __p = __s.indexOf(__x, __i); " +
+                        "if (__p !== -1 && (__j === -1 || __p < __j)) { __j = __p; __w = __x.length; } } " +
+                        "if (__j === -1) break; __o.push(__s.substring(__i, __j)); __i = __j + __w; } " +
+                        "__o.push(__s.substring(__i)); return __o; })" +
+                        "($receiver, [${delimiters.joinToString(", ")}], ${limit ?: "0"})"
+                }
             }
 
             "substring" -> {
@@ -2990,6 +3250,102 @@ class JsExpressionTranspiler(
                 "$receiver.split(/\\r\\n|\\n|\\r/)"
             }
 
+            // `equals`/`compareTo` are METHODS on a Kotlin String and operators on a JS one, so both
+            // emitted verbatim and were `equals is not a function` at first use. `compareTo` answers
+            // the difference of the first differing characters (or of the lengths), which is what a
+            // comparator built on it sorts by — the SIGN alone is not the contract.
+            "equals" -> {
+                val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "null"
+                if (ignoresCase(call)) "($receiver.toLowerCase() === ${other.lowered()})" else "($receiver === $other)"
+            }
+
+            "compareTo" -> {
+                val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "\"\""
+                val a = if (ignoresCase(call)) "$receiver.toLowerCase()" else receiver
+                val b = if (ignoresCase(call)) other.lowered() else other
+                "((__a, __b) => { const __m = Math.min(__a.length, __b.length); " +
+                    "for (let __i = 0; __i < __m; __i++) { " +
+                    "if (__a[__i] !== __b[__i]) return __a.charCodeAt(__i) - __b.charCodeAt(__i); } " +
+                    "return __a.length - __b.length; })($a, $b)"
+            }
+
+            // A Kotlin CharSequence IS a JS string, so subSequence is a substring — the name just does
+            // not exist on String.prototype.
+            "subSequence" -> {
+                val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) } ?: "0"
+                val end = call.stdlibArgument("endIndex")?.let { asExpression(it, context) } ?: "0"
+                "$receiver.substring($start, $end)"
+            }
+
+            // Kotlin prepends the indent to EVERY line, and leaves a blank line that is shorter than
+            // the indent as the indent itself rather than as trailing whitespace.
+            "prependIndent" -> {
+                val indent = call.stdlibArgument("indent")?.let { asExpression(it, context) } ?: "\"    \""
+                "((__s, __i) => __s.split(/\\r\\n|\\n|\\r/).map((__l) => " +
+                    "__l.trim().length === 0 ? (__l.length < __i.length ? __i : __i + __l) : __i + __l" +
+                    ").join(\"\\n\"))($receiver, $indent)"
+            }
+
+            // ifBlank/ifEmpty answer the LAMBDA's value for a blank/empty receiver — and the lambda
+            // takes no argument, so it cannot be rendered as a collection `ifEmpty`.
+            "ifBlank", "ifEmpty" -> {
+                val test = if (funcName == "ifBlank") "__s.trim().length === 0" else "__s.length === 0"
+                "((__s) => $test ? (${funcExpr(null)})() : __s)($receiver)"
+            }
+
+            // Kotlin's replaceFirstChar hands the lambda the first CHARACTER and answers the receiver
+            // unchanged when it is empty. LIVE IN POCKET2: AbilityKVUtil emitted
+            // `ktox_replaceFirstChar(name, …)` into the shipped addon tree against a helper
+            // ktox-lib.lua never defined (#235).
+            "replaceFirstChar" -> {
+                "((__s, __t) => __s.length === 0 ? __s : __t(__s[0]) + __s.substring(1))" +
+                    "($receiver, ${funcExpr("it")})"
+            }
+
+            // Kotlin's strict Boolean parser: exactly "true" or "false", nothing else, no case
+            // folding — the lenient `toBoolean` is a different function and answers a different value.
+            "toBooleanStrict", "toBooleanStrictOrNull" -> {
+                val onBad =
+                    if (funcName.endsWith("OrNull")) {
+                        "null"
+                    } else {
+                        "(() => { throw new Error(\"ktox: '\" + __v + \"' is not a Boolean\"); })()"
+                    }
+                "((__v) => __v === \"true\" ? true : (__v === \"false\" ? false : $onBad))($receiver)"
+            }
+
+            // indexOfAny/lastIndexOfAny answer the FIRST (or last) position at which ANY of the
+            // needles occurs — not the first needle's position, which a fold over indexOf would give.
+            "indexOfAny", "lastIndexOfAny" -> {
+                val needles =
+                    (call.stdlibVarargArguments("chars").takeIf { it.isNotEmpty() }
+                        ?: call.stdlibArgument("strings")?.let { listOf(it) }
+                        ?: call.stdlibArgument("chars")?.let { listOf(it) }
+                        ?: emptyList()).map { asExpression(it, context) }
+                val list = if (needles.size == 1) needles.single() else "[${needles.joinToString(", ")}]"
+                val probe = if (funcName == "indexOfAny") "indexOf" else "lastIndexOf"
+                val better = if (funcName == "indexOfAny") "__p < __best" else "__p > __best"
+                val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) } ?: "undefined"
+                "((__s, __n, __f) => { let __best = -1; " +
+                    "for (const __x of __n) { const __p = __s.$probe(__x, __f); " +
+                    "if (__p !== -1 && (__best === -1 || $better)) __best = __p; } return __best; })" +
+                    "($receiver, $list, $start)"
+            }
+
+            "concatToString" -> "$receiver.join(\"\")"
+
+            // The two-Int splice family. Neither was in any registry, so neither reached a lowering
+            // OR a reject guard: `s.replaceRange(1, 3, "X")` emitted verbatim and was
+            // `replaceRange is not a function` at first use (#235). The IntRange spellings are
+            // rejected in core — a range is not a value either target carries.
+            "replaceRange", "removeRange" -> {
+                val start = call.stdlibArgument("startIndex")?.let { asExpression(it, context) } ?: "0"
+                val end = call.stdlibArgument("endIndex")?.let { asExpression(it, context) } ?: "0"
+                val middle =
+                    call.stdlibArgument("replacement")?.let { " + ${asExpression(it, context)}" } ?: ""
+                "((__s) => __s.substring(0, $start)$middle + __s.substring($end))($receiver)"
+            }
+
             "isBlank" -> {
                 "($receiver.trim().length === 0)"
             }
@@ -3000,8 +3356,25 @@ class JsExpressionTranspiler(
 
             // Kotlin's *OrNull parsers answer null unless the WHOLE string is a number. parseInt's
             // prefix leniency ("12abc" → 12) is not that contract, and `Number("")` is 0.
-            "toIntOrNull", "toLongOrNull" -> {
-                "((__v) => /^[+-]?\\d+$/.test(__v) ? parseInt(__v, 10) : null)($receiver)"
+            //
+            // Two more things Kotlin's contract says and this did not: `toIntOrNull` answers null
+            // OUTSIDE 32 bits (both targets answered 2147483648 for "2147483648"), and the `radix`
+            // overload parses in that base — the radix was dropped, so `"ff".toIntOrNull(16)` went to
+            // `parseInt("ff", 10)` and answered NaN dressed as a number.
+            "toIntOrNull", "toLongOrNull", "toByteOrNull", "toShortOrNull" -> {
+                val radix = call.stdlibArgument("radix")?.let { asExpression(it, context) } ?: "10"
+                val bound =
+                    when (funcName) {
+                        "toByteOrNull" -> "127"
+                        "toShortOrNull" -> "32767"
+                        // A Kotlin Long is a JS double here, whose exact-integer range is smaller than
+                        // Long's; the Int bound is the honest one for `toIntOrNull` and the double's
+                        // own safe bound is the honest one for `toLongOrNull`.
+                        "toLongOrNull" -> "Number.MAX_SAFE_INTEGER"
+                        else -> "2147483647"
+                    }
+                val floor = if (funcName == "toLongOrNull") "(-Number.MAX_SAFE_INTEGER - 1)" else "(-$bound - 1)"
+                "${radixParser(bound, floor)}($receiver, $radix)"
             }
 
             "toDoubleOrNull", "toFloatOrNull" -> {
@@ -3031,8 +3404,26 @@ class JsExpressionTranspiler(
                     "return __a.substring(__a.length - __i); })($receiver, $args)"
             }
 
-            "toInt" -> {
-                "parseInt($receiver, 10)"
+            // Kotlin's throwing parsers are the *OrNull parse plus a NumberFormatException — the same
+            // digit-and-range contract, including the `radix` overload `parseInt(v, 10)` dropped.
+            //
+            // STRING receivers only, on core's say-so: `toInt` is also `Number.toInt()`, whose job is
+            // truncation, and handing a number to a character-by-character digit check is a TypeError.
+            // The same registry serving both receiver kinds is #234's numeric half.
+            "toInt", "toLong", "toByte", "toShort" -> {
+                if (!receiverIsCharSequence) return "parseInt($receiver, 10)"
+                val radix = call.stdlibArgument("radix")?.let { asExpression(it, context) } ?: "10"
+                val bound =
+                    when (funcName) {
+                        "toByte" -> "127"
+                        "toShort" -> "32767"
+                        "toLong" -> "Number.MAX_SAFE_INTEGER"
+                        else -> "2147483647"
+                    }
+                val floor = if (funcName == "toLong") "(-Number.MAX_SAFE_INTEGER - 1)" else "(-$bound - 1)"
+                "((__v) => { const __p = ${radixParser(bound, floor)}(__v, $radix); " +
+                    "if (__p === null) throw new Error(\"For input string: \\\"\" + __v + \"\\\"\"); " +
+                    "return __p; })($receiver)"
             }
 
             "toDouble", "toFloat" -> {
@@ -3099,11 +3490,21 @@ class JsExpressionTranspiler(
                 // The available set has to follow the RECEIVER'S SHAPE, not just sequence-vs-array:
                 // a Map and a Set carry neither `push` nor `slice` nor `includes`, so every
                 // Set-missing name passed the build against `arrayMethods` and threw at runtime.
+                // Core resolved the OVERLOAD and found no rendering for it — a Regex argument, an
+                // IntRange, a Java format spec. Its message names the parameter and says why, which a
+                // name-keyed guard cannot: the NAME is fine, the spelling is not (#235).
+                call.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
                 val available =
                     when {
                         receiverIsSequence -> sequenceMethods
                         receiverIsMap -> mapMethods
                         receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead() -> setMethods
+                        // A Kotlin String is a bare JS string, so the only names it may be handed
+                        // verbatim are `String.prototype`'s own. Nothing tested that at all: every
+                        // unlowered String/Char member fell straight through to `plainDotCall()`, and
+                        // the eleven rejections that did fire came from the COLLECTION guard catching
+                        // a receiver core happened to type as an array (#235).
+                        receiverIsCharSequence -> stringMethods
                         else -> arrayMethods
                     }
                 // MAP_MEMBERS is the read-only twin of MUTABLE_COLLECTION_MEMBERS and belongs in the
@@ -3116,13 +3517,28 @@ class JsExpressionTranspiler(
                     funcName in KotlinMetadata.ITERABLE_FUNCTIONS ||
                         funcName in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS ||
                         funcName in KotlinMetadata.MAP_MEMBERS ||
-                        funcName in KotlinMetadata.SET_ALGEBRA_FUNCTIONS
+                        funcName in KotlinMetadata.SET_ALGEBRA_FUNCTIONS ||
+                        // The String and Char registries were in NEITHER set, so an unlowered String
+                        // or Char member was not even a candidate for rejection — #234's asymmetry,
+                        // one type over, for the whole second half of the surface (#235).
+                        //
+                        // Only for a receiver CORE TYPED as a string, though: `hashCode` is in
+                        // STRING_FUNCTIONS and is also an ordinary method on a program class, which
+                        // this guard must not swallow.
+                        (
+                            receiverIsCharSequence &&
+                                (
+                                    funcName in KotlinMetadata.STRING_FUNCTIONS ||
+                                        funcName in KotlinMetadata.CHAR_FUNCTIONS
+                                )
+                        )
                 if (kotlinCollectionMember && funcName !in available) {
                     val shape =
                         when {
                             receiverIsSequence -> "KtoxSequence"
                             receiverIsMap -> "a JS Map"
                             available === setMethods -> "a JS Set"
+                            available === stringMethods -> "a JS string"
                             else -> "a JS array"
                         }
                     throw KtoxUnsupportedException(
@@ -3202,6 +3618,11 @@ class JsExpressionTranspiler(
             "length" -> "$receiver.length"
             "indices" -> "Array.from({length: $receiver.length}, (_, i) => i)"
             "lastIndex" -> "$receiver.length - 1"
+            // A range is modelled as its materialized array, so its `last` is that array's tail — read
+            // through an IIFE because the receiver is usually a whole `indices` expression and must be
+            // evaluated once. `s.indices.last` answered `undefined`, which then flowed into arithmetic
+            // as NaN (#235).
+            "last" -> "((__a) => __a[__a.length - 1])($receiver)"
             "first" -> "$receiver[0]"
             "second" -> "$receiver[1]"
             "third" -> "$receiver[2]"

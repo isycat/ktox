@@ -419,13 +419,17 @@ class TranspilerStringTest {
     }
 
     @Test
-    fun `reversed on string routed to ktox_reversed`() {
+    fun `reversed on string reverses its CHARACTERS and answers a string`() {
         val lua = transpileSource(
             """
             fun test(s: String) = s.reversed()
             """.trimIndent()
         )
-        assertContains(lua, "ktox_reversed(s)")
+        // Was `ktox_reversed(s)`, which ran a LIST helper over a lua string: `#s` is its length but
+        // `s[i]` is nil, so it answered a table of nothing — and Kotlin's `String.reversed()` answers a
+        // STRING either way, where a table prints as `table: 0x…` (KTOX-ISSUES #235). The old
+        // expectation pinned that; this one pins the character reversal Kotlin specifies.
+        assertContains(lua, "table.concat(ktox_reversed(ktox_toCharArray(s)))")
     }
 
     @Test

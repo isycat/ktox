@@ -1513,4 +1513,73 @@ class PocketIssueMatrixTest {
             """.trimIndent(),
         )
     }
+
+    // ── #235: the rest of the String surface ─────────────────────────────────────────────────
+
+    @Test
+    fun `issue 235 - the String and Char surface answers what Kotlin answers, under node`() {
+        // Executed rather than string-matched, because the whole defect was output that LOOKS right:
+        // twenty JS spellings answered plausible WRONG values (`trim('x')` gave the receiver back,
+        // `indexOf(x, ignoreCase = true)` gave -1, `reversed()` gave an array of characters) and
+        // thirty-eight more parsed clean and were a TypeError at first use.
+        //
+        // The lua twin runs the same shapes; `replaceFirstChar` is the one pocket2 already ships.
+        val js =
+            transpileForNode(
+                """
+                fun titleCase(name: String): String = name.replaceFirstChar { c -> c.uppercase() }
+                fun digits(s: String): String = s.filter { c -> c.isDigit() }
+                fun codes(s: String): Int = s.sumOf { c -> c.code }
+                fun backwards(s: String): String = s.reversed()
+                fun pairs(s: String): String = s.chunked(2).joinToString("|")
+                fun stripped(s: String): String = s.trim('x')
+                fun found(s: String): Int = s.indexOf("x", ignoreCase = true)
+                fun starts(s: String): Boolean = s.startsWith("AB", ignoreCase = true)
+                fun parts(s: String): String = s.split("1", "2").joinToString("|")
+                fun capped(s: String): String = s.split("_", limit = 2).joinToString("|")
+                fun hex(s: String): Int = s.toInt(16)
+                fun tooBig(s: String): Int? = s.toIntOrNull()
+                """,
+            )
+        runNode(
+            js,
+            """
+            assert.strictEqual(titleCase("ability_name"), "Ability_name", "replaceFirstChar (live in pocket2)");
+            assert.strictEqual(titleCase(""), "", "an empty receiver is unchanged");
+            assert.strictEqual(digits("a1b2"), "12", "filter answers a String, and it.isDigit() resolves");
+            assert.strictEqual(codes("ab"), 195, "a Char's code is a number");
+            assert.strictEqual(backwards("abc"), "cba", "reversed answers a String, not an array");
+            assert.strictEqual(pairs("abcdef"), "ab|cd|ef", "chunked answers Strings");
+            assert.strictEqual(stripped("xxaxx"), "a", "trim's Char argument is not dropped");
+            assert.strictEqual(found("aXbXc"), 1, "ignoreCase is not a search position");
+            assert.strictEqual(starts("abc"), true, "startsWith honours ignoreCase");
+            assert.strictEqual(parts("a1b2c"), "a|b|c", "every vararg delimiter splits");
+            // Kotlin's limit keeps the REMAINDER in the last part; JS's own split truncates it.
+            assert.strictEqual(capped("a_b_c"), "a|b_c", "split's limit keeps the remainder");
+            assert.strictEqual(hex("ff"), 255, "toInt honours its radix");
+            assert.strictEqual(tooBig("2147483648"), null, "an Int parse answers null outside 32 bits");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 235 - a member with no faithful JS answer fails the BUILD`() {
+        // The loud half. Each of these used to emit clean JS that throws the first time it runs —
+        // which in panorama abandons the rest of the script, taking the panel and its caller with it.
+        for (source in
+            listOf(
+                """fun f(s: String) = s.hashCode()""",
+                """fun f(s: String) = s.replace(Regex("[0-9]"), "#")""",
+                """fun f(s: String) = "%d".format(1)""",
+                """fun f(s: String) = s.substring(1..2)""",
+                """fun f(c: Char) = c.category""",
+            )
+        ) {
+            val thrown =
+                assertFailsWith<KtoxUnsupportedException>("#235: `$source` must not emit") {
+                    transpileSource(source)
+                }
+            assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
+        }
+    }
 }

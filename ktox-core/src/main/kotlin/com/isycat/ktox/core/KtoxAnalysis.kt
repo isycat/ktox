@@ -114,6 +114,52 @@ object KtoxAnalysis {
         }
 
     /**
+     * The TYPE ARGUMENTS of [expr]'s type, as FQNs — `List<String>` answers ["kotlin.String"].
+     *
+     * [typeFqnOf] deliberately drops them (a raw FQN is what receiver routing keys on), but a
+     * String-receiver collection op is told from its neighbours by its ELEMENT type and nothing
+     * else: `"abcdef".chunked(2)` is a List<String> and `"abc".toList()` a List<Char>, and the two
+     * have to be re-shaped differently (KTOX-ISSUES #235). Empty when the type has no arguments or
+     * analysis is unavailable.
+     */
+    fun typeArgumentFqns(expr: KtExpression): List<String> =
+        KtoxTiming.count("KtoxAnalysis.typeArgumentFqns") {
+            val context = contextOf(expr) ?: return@count emptyList()
+            val type = context.getType(expr) ?: return@count emptyList()
+            type.arguments.map { fqnOf(it.type) ?: "?" }
+        }
+
+    /**
+     * The parameters [call] SUPPLIES a value for, in declaration order, each mapped to the
+     * [ValueArgument]s that fill it — several for a vararg, none for a parameter left to its default.
+     *
+     * The emitters render arguments positionally, so `indexOf(x, 2)` and `indexOf(x, true)` are
+     * indistinguishable to them: both are "two arguments", and reading the second as a startIndex is
+     * how `ignoreCase = true` became a search POSITION (KTOX-ISSUES #235). Overload resolution and
+     * argument mapping are the frontend's job and it has already done both; this hands that answer
+     * to the lowering, which stamps it for the emitters.
+     *
+     * Null — never an empty map — when [call] is outside the analyzed tree or unresolved, so a
+     * caller cannot mistake "not analyzed" for "nothing supplied".
+     */
+    fun suppliedArguments(
+        call: KtCallExpression,
+    ): Map<String, List<org.jetbrains.kotlin.psi.ValueArgument>>? =
+        KtoxTiming.count("KtoxAnalysis.suppliedArguments") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val supplied = LinkedHashMap<String, List<org.jetbrains.kotlin.psi.ValueArgument>>()
+            for (parameter in resolved.resultingDescriptor.valueParameters) {
+                val argument = resolved.valueArguments[parameter] ?: continue
+                if (argument is org.jetbrains.kotlin.resolve.calls.model.DefaultValueArgument) continue
+                val arguments = argument.arguments
+                if (arguments.isEmpty()) continue
+                supplied[parameter.name.asString()] = arguments
+            }
+            supplied
+        }
+
+    /**
      * The function [call] ACTUALLY resolves to, as the frontend's own overload resolution bound it.
      *
      * Looking a callee up by NAME cannot answer this. `parent.addNewModifier(caster, null, "X")`

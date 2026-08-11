@@ -5393,4 +5393,93 @@ class PocketIssueMatrixTest {
             "#248: a plain class is identity, unchanged",
         )
     }
+
+    // ── #235: the rest of the String surface ─────────────────────────────────────────────────
+
+    @Test
+    fun `issue 235 - the live AbilityKVUtil shape lowers to a helper that EXISTS and runs`() {
+        // pocket2's `AbilityKVUtil.kt:207` writes `name.replaceFirstChar { c -> c.uppercase() }`, and the
+        // shipped `build/ktox-dota/.../AbilityKVUtil.lua` carries `ktox_replaceFirstChar(name, …)` —
+        // a helper ktox-lib.lua never defined. It was harmless only because nothing in the lua tree
+        // calls that function; the standing "pocket2 uses none of #235's surface" guard was already
+        // breached. Executed rather than string-matched: the whole defect was output that LOOKS right.
+        val lua =
+            transpileSource(
+                """
+                fun titleCase(name: String): String = name.replaceFirstChar { c -> c.uppercase() }
+                """,
+            )
+        assertEquals("Ability_name", evalWith(lua, """titleCase("ability_name")"""), "#235: $lua")
+        assertEquals("", evalWith(lua, """titleCase("")"""), "#235: an empty receiver is unchanged: $lua")
+    }
+
+    @Test
+    fun `issue 235 - a String's characters are its elements, and the answer keeps Kotlin's shape`() {
+        // Every collection op ran over a lua STRING: `#s` is its length but `s[i]` is nil, so
+        // `ktox_take` answered a table of nothing, `ktox_first` nil, and `filter` indexed a nil
+        // predicate argument. The ones that "worked" answered a TABLE where Kotlin answers a String —
+        // `table: 0x…` wherever the value was used.
+        val lua =
+            transpileSource(
+                """
+                fun digits(s: String): String = s.filter { c -> c.isDigit() }
+                fun head(s: String): String = s.take(2)
+                fun tail(s: String): String = s.dropLast(2)
+                fun firstChar(s: String): String = s.first().toString()
+                fun codes(s: String): Int = s.sumOf { c -> c.code }
+                fun pairs(s: String): String = s.chunked(2).joinToString("|")
+                """,
+            )
+        assertEquals("12", evalWith(lua, """digits("a1b2")"""), "#235: filter answers a String: $lua")
+        assertEquals("ab", evalWith(lua, """head("abcdef")"""), "#235: take answers a String: $lua")
+        assertEquals("abcd", evalWith(lua, """tail("abcdef")"""), "#235: dropLast answers a String: $lua")
+        assertEquals("a", evalWith(lua, """firstChar("abc")"""), "#235: first answers a Char: $lua")
+        assertEquals("195", evalWith(lua, """codes("ab")"""), "#235: a Char's code is readable: $lua")
+        assertEquals("ab|cd|ef", evalWith(lua, """pairs("abcdef")"""), "#235: chunked answers Strings: $lua")
+    }
+
+    @Test
+    fun `issue 235 - an argument the emitter used to drop reaches the helper`() {
+        // The eleven silent argument drops. Each of these used to answer the receiver back, -1, false,
+        // or NaN, because the emitter rendered Kotlin's arguments POSITIONALLY into helper slots that
+        // mean something else — `ignoreCase` into a startIndex, delimiter #2 into a limit.
+        val lua =
+            transpileSource(
+                """
+                fun stripped(s: String): String = s.trim('x')
+                fun found(s: String): Int = s.indexOf("x", ignoreCase = true)
+                fun starts(s: String): Boolean = s.startsWith("AB", ignoreCase = true)
+                fun offset(s: String): Boolean = s.startsWith("bc", 1)
+                fun parts(s: String): String = s.split("1", "2").joinToString("|")
+                fun capped(s: String): String = s.split("_", limit = 2).joinToString("|")
+                """,
+            )
+        assertEquals("a", evalWith(lua, """stripped("xxaxx")"""), "#235: trim's Char argument: $lua")
+        assertEquals("1", evalWith(lua, """found("aXbXc")"""), "#235: indexOf's ignoreCase: $lua")
+        assertEquals("true", evalWith(lua, """starts("abc")"""), "#235: startsWith's ignoreCase: $lua")
+        assertEquals("true", evalWith(lua, """offset("abc")"""), "#235: startsWith's startIndex: $lua")
+        assertEquals("a|b|c", evalWith(lua, """parts("a1b2c")"""), "#235: every vararg delimiter: $lua")
+        // Kotlin's limit keeps the REMAINDER in the last part; a truncating split answers "a|b".
+        assertEquals("a|b_c", evalWith(lua, """capped("a_b_c")"""), "#235: split's limit: $lua")
+    }
+
+    @Test
+    fun `issue 235 - a member with no faithful lua answer fails the BUILD`() {
+        // The loud half. Each of these used to emit output that loads clean and dies (or lies) at
+        // runtime: `ktox_hashCode` was a nil global, and `Regex.find` routed to the LIST helper
+        // `ktox_find` and answered nil rather than failing.
+        for (source in
+            listOf(
+                """fun f(s: String) = s.hashCode()""",
+                """fun f(s: String) = Regex("a").find(s)""",
+                """fun f(s: String) = s.substring(1..2)""",
+            )
+        ) {
+            val thrown =
+                assertFailsWith<KtoxUnsupportedException>("#235: `$source` must not emit") {
+                    transpileSource(source)
+                }
+            assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
+        }
+    }
 }

@@ -29,6 +29,15 @@ import com.isycat.ktox.core.isJumpExpression
 import com.isycat.ktox.core.referenceExtensionReceiverFqn
 import com.isycat.ktox.core.destructuringLambdaArg
 import com.isycat.ktox.core.hasDestructuringLambdaArg
+import com.isycat.ktox.core.KtoxStringSurface
+import com.isycat.ktox.core.charMember
+import com.isycat.ktox.core.engineMember
+import com.isycat.ktox.core.hasCharSequenceReceiver
+import com.isycat.ktox.core.hasRegexReceiver
+import com.isycat.ktox.core.stdlibArgument
+import com.isycat.ktox.core.stdlibVarargArguments
+import com.isycat.ktox.core.stringElementOp
+import com.isycat.ktox.core.stringSurfaceRejection
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
@@ -373,6 +382,31 @@ class LuaExpressionTranspiler(
         val parenthesized = call.valueArguments.filter { it !is org.jetbrains.kotlin.psi.KtLambdaArgument }
         val unnamed = parenthesized.filter { it.getArgumentName() == null }
         var unnamedCursor = 0
+        // CORE's resolved slots when it has them. A NAMED argument is findable from the PSI, but a
+        // positional one is not: `startsWith("AB", true)` binds `true` to `ignoreCase` while
+        // `startsWith("bc", 1)` binds `1` to `startIndex`, and the two are the same shape from here.
+        // Overload resolution is the frontend's job, it has already done it, and core stamped the
+        // answer — which is the whole of what the String surface was missing (#235).
+        if (KtoxStringSurface.hasResolvedSlots(call)) {
+            val resolved =
+                params.map { spec ->
+                    val filling =
+                        slotNames(spec).firstNotNullOfOrNull { name ->
+                            call.stdlibVarargArguments(name).takeIf { it.isNotEmpty() }
+                        }.orEmpty()
+                    when {
+                        filling.isEmpty() -> "nil"
+                        filling.size == 1 -> transpileExpression(filling.single(), context)
+                        // A vararg with several arguments becomes ONE lua table: a helper cannot take a
+                        // variable-length slot in the middle of a fixed signature, and reading
+                        // delimiter #2 as the NEXT parameter is exactly how `split("1", "2")` came to
+                        // pass "2" as a limit.
+                        else -> filling.joinToString(", ", "{", "}") { transpileExpression(it, context) }
+                    }
+                }.toMutableList()
+            while (resolved.isNotEmpty() && resolved.last() == "nil") resolved.removeLast()
+            return resolved.joinToString(", ")
+        }
         val slots =
             params.map { spec ->
                 val takesLambda = spec.startsWith("&")
@@ -421,6 +455,120 @@ class LuaExpressionTranspiler(
         )
 
     /**
+     * The same fixed slotting for the String surface, consulted ONLY for a char-sequence receiver.
+     *
+     * Every one of these has a parameter the emitter used to render POSITIONALLY into a helper slot
+     * that means something else — `ignoreCase` into a startIndex, delimiter #2 into a limit, a `radix`
+     * into nothing at all (#235). They cannot be merged into [slottedStdlibSignatures]: `contains`,
+     * `indexOf` and `toInt` are shared names whose LIST and NUMBER overloads have different parameter
+     * names, and slotting a list's `contains(element)` against `other` would empty the slot.
+     */
+    private val stringSlottedSignatures: Map<String, List<String>> =
+        mapOf(
+            "indexOf" to listOf("string|char", "startIndex", "ignoreCase"),
+            "lastIndexOf" to listOf("string|char", "startIndex", "ignoreCase"),
+            "startsWith" to listOf("prefix", "startIndex", "ignoreCase"),
+            "endsWith" to listOf("suffix", "ignoreCase"),
+            "contains" to listOf("other", "ignoreCase"),
+            "replace" to listOf("oldValue|oldChar", "newValue|newChar", "ignoreCase"),
+            "replaceFirst" to listOf("oldValue", "newValue", "ignoreCase"),
+            "split" to listOf("*delimiters", "ignoreCase", "limit"),
+            "equals" to listOf("other", "ignoreCase"),
+            "compareTo" to listOf("other", "ignoreCase"),
+            "trim" to listOf("*chars", "&predicate"),
+            "trimStart" to listOf("*chars", "&predicate"),
+            "trimEnd" to listOf("*chars", "&predicate"),
+            "toInt" to listOf("radix"),
+            "toIntOrNull" to listOf("radix"),
+            "toLong" to listOf("radix"),
+            "toLongOrNull" to listOf("radix"),
+            "toByte" to listOf("radix"),
+            "toByteOrNull" to listOf("radix"),
+            "toShort" to listOf("radix"),
+            "toShortOrNull" to listOf("radix"),
+            "subSequence" to listOf("startIndex", "endIndex"),
+            "replaceRange" to listOf("startIndex", "endIndex", "replacement"),
+            "removeRange" to listOf("startIndex", "endIndex"),
+            "indexOfAny" to listOf("*chars|strings", "startIndex"),
+            "lastIndexOfAny" to listOf("*chars|strings", "startIndex"),
+        )
+
+    /** The Kotlin parameter names a slot spec accepts, in preference order (`"chars|strings"`). */
+    private fun slotNames(spec: String): List<String> =
+        spec.removePrefix("&").removePrefix("*").split('|')
+
+    /**
+     * A `Char` member call, rendered against the one-character lua string a Kotlin Char is.
+     *
+     * The helper is `ktox_<member>` for everything but `code`, whose Kotlin name is a PROPERTY on one
+     * side and `string.byte` on the other.
+     */
+    private fun charMemberCall(
+        member: String,
+        receiver: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val helper = CHAR_MEMBER_HELPERS[member] ?: member
+        if (!ktoxLibDefines(helper)) {
+            throw KtoxUnsupportedException(
+                "ktox: the Char member '$member' has no lua lowering — `${call.text.take(120)}` at " +
+                    "${call.containingKtFile.name} line ${call.kotlinLine()}. A Char is a one-character " +
+                    "lua string and carries no methods, so emitting the call would load fine and be a " +
+                    "nil method the first time it runs. Add a ktox_$helper helper to ktox-lib.lua.",
+            )
+        }
+        return ktoxCall(helper, receiver, transpileArgs(call, context))
+    }
+
+    /** Char members whose helper is not simply `ktox_<name>`. */
+    private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode", "toChar" to "charFromCode")
+
+    /** Names whose STRING-receiver meaning is a different helper from the collection one. */
+    private val STRING_RECEIVER_HELPERS = mapOf("plus" to "stringPlus", "get" to "charAt")
+
+    /** The PATTERN-based helper for each String member that takes a Regex. */
+    private val REGEX_HELPERS =
+        mapOf(
+            "replace" to "replaceRegex",
+            "replaceFirst" to "replaceFirstRegex",
+            "split" to "splitRegex",
+            "contains" to "containsRegex",
+            "containsMatchIn" to "containsRegex",
+            "matches" to "matches",
+        )
+
+    /**
+     * A collection op on a String receiver: the receiver exploded to its characters, the op applied,
+     * and the answer put back into the shape [ElementOp.resultShape] names.
+     */
+    private fun renderStringElementOp(
+        op: com.isycat.ktox.core.KtoxStringSurface.ElementOp,
+        receiver: String,
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        rejectUnloweredCollectionMember(call, op.name)
+        val args =
+            call.valueArguments.withIndex().mapNotNull { (index, argument) ->
+                argument.getArgumentExpression()?.let { expr ->
+                    val rendered = transpileExpression(expr, context)
+                    // A char-sequence ARGUMENT is a sequence of characters too: `"ab".zip("cd")` pairs
+                    // characters with characters, and a lua string cannot be indexed like the table the
+                    // helper walks.
+                    if (index in op.charSequenceArguments) "ktox_toCharArray($rendered)" else rendered
+                }
+            }.joinToString(", ")
+        val applied = ktoxCall(op.name, "ktox_toCharArray($receiver)", args)
+        return when (op.resultShape) {
+            com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING -> "table.concat($applied)"
+            com.isycat.ktox.core.KtoxStringSurface.ResultShape.STRING_LIST ->
+                "ktox_map($applied, function(__w) return table.concat(__w) end)"
+            com.isycat.ktox.core.KtoxStringSurface.ResultShape.AS_IS -> applied
+        }
+    }
+
+    /**
      * The arguments a `ktox_<helper>` / `seq:<helper>` call is handed: the by-name slotting for a
      * fixed multi-parameter signature, source order for everything else.
      */
@@ -439,7 +587,10 @@ class LuaExpressionTranspiler(
                 return if (existing.isEmpty()) "\"$typeName\"" else "$existing, \"$typeName\""
             }
         }
-        return slottedStdlibSignatures[helperName]
+        val signature =
+            slottedStdlibSignatures[helperName]
+                ?: stringSlottedSignatures[helperName]?.takeIf { call.hasCharSequenceReceiver() }
+        return signature
             ?.let { stdlibSlottedArgs(call, it, context) }
             ?: transpileArgs(call, context)
     }
@@ -1393,6 +1544,10 @@ class LuaExpressionTranspiler(
         // The view-mutation rejection carries the ACTIONABLE reason ("mutate the map directly"), so it
         // wins over the generic no-lowering message for a name that happens to have neither.
         rejectMapViewMutation(call, name, (call.parent as? KtQualifiedExpression)?.receiverExpression)
+        // Core resolved the OVERLOAD and found no rendering for it — a Regex argument, an IntRange, a
+        // Java format spec. The message it built names the parameter and says why, which a name-keyed
+        // guard here could not: the name is fine, the spelling is not (#235).
+        call.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
         if (isKtoxLibFunction(name)) return
         // MAP_MEMBERS is the read-only twin of MUTABLE_COLLECTION_MEMBERS and belongs in the SAME
         // condition: without it there was no reject-set for the Map surface at all, so
@@ -1404,7 +1559,19 @@ class LuaExpressionTranspiler(
         // failed the build at arities 1 and 2 and emitted `recv:component3()` at 3: a nil method the
         // first time it runs, the very outcome this guard exists to prevent. A componentN on a class
         // the PROGRAM declares no longer reaches here at all; core stamps it a member call.
-        if (name !in KotlinMetadata.ITERABLE_FUNCTIONS &&
+        // STRING_FUNCTIONS and the Char registries belong in the SAME condition. Without them the
+        // whole String surface had no reject-set at all: a name core CLAIMED and this emitter never
+        // implemented (`replaceFirstChar`, `subSequence`, `ifBlank`, `toBooleanStrict`, the entire
+        // Char family) went out as a colon call on a lua string — loads clean, nil method the first
+        // time it runs, and on a string LITERAL receiver it does not even load (#235).
+        // The String and Char registries only count for a receiver CORE TYPED as a string: `hashCode`
+        // is in STRING_FUNCTIONS and is also a perfectly ordinary method on a program class, and the
+        // reject-set must not swallow that. A receiver core could not type keeps the old behaviour.
+        val stringSurface =
+            call.hasCharSequenceReceiver() &&
+                (name in KotlinMetadata.STRING_FUNCTIONS || name in KotlinMetadata.CHAR_FUNCTIONS)
+        if (!stringSurface &&
+            name !in KotlinMetadata.ITERABLE_FUNCTIONS &&
             name !in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS &&
             name !in KotlinMetadata.MAP_MEMBERS &&
             name !in KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS
@@ -1412,7 +1579,7 @@ class LuaExpressionTranspiler(
             return
         }
         throw KtoxUnsupportedException(
-            "ktox: '$name' has no lua lowering and a lua table has no such method — " +
+            "ktox: '$name' has no lua lowering and a lua string/table has no such method — " +
                 "`${call.text.take(120)}` at ${call.containingKtFile.name} line ${call.kotlinLine()}. " +
                 "Emitting it would load fine and be a nil method the first time it runs. Add a " +
                 "ktox_$name helper, or rewrite the call (build a NEW list rather than mutating in place).",
@@ -2421,6 +2588,48 @@ class LuaExpressionTranspiler(
                     (selector.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName() ?: return "$receiver.${transpileExpression(selector, context)}"
 
+                // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE
+                // the name-keyed lowerings, not in the fall-through guard: `replace`/`replaceFirst`/
+                // `split` all HAVE a lowering for their plain-String overload, so the Regex overload
+                // reached a helper that treats the pattern as a lua PATTERN — plausible answers for
+                // the syntax the two languages happen to share, wrong for the rest (#235).
+                selector.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
+
+                // The lua target's Regex IS a lua pattern string, so `x.toRegex()` is `x` — the
+                // conversion has no runtime object to build. Emitted as a colon call it was
+                // `("a.c"):toRegex()`: a nil method, and before the receiver was parenthesised a chunk
+                // that did not even load (#235).
+                //
+                // Lua patterns are NOT regex (`%` escapes, no alternation, `\d` is a literal d), so an
+                // answer here agrees with Kotlin only for the syntax the two share. That is the lua
+                // target's standing Regex divergence — reported, not introduced by this fix.
+                if (selector.engineMember() == "toRegex") return receiver
+
+                // A Char member: core typed the receiver, which is the one fact this emitter cannot
+                // work out for itself — a Char is a one-character lua string with no methods at all.
+                selector.charMember()?.let { member ->
+                    return charMemberCall(member, receiver, selector, context)
+                }
+
+                // A collection op on a STRING receiver is the CHAR-SEQUENCE overload: the characters
+                // are the elements, so the receiver is exploded and the answer is put back into the
+                // shape Kotlin's own overload has. Both halves are core's decision (#235); this
+                // renders them. Without it every helper ran over a lua STRING — `#s` is its length but
+                // `s[i]` is nil, so `ktox_take` answered a table of nothing and `ktox_first` nil.
+                selector.stringElementOp()?.let { op ->
+                    return renderStringElementOp(op, receiver, selector, context)
+                }
+
+                // Two shared names whose STRING meaning is a different helper entirely: `plus` is
+                // CONCATENATION (routed to the list-append helper it answered a two-element table that
+                // printed as `table: 0x…`) and `get` is a character read (it reached no helper at all
+                // and emitted `("abc"):get(1)`).
+                if (selector.hasCharSequenceReceiver()) {
+                    STRING_RECEIVER_HELPERS[funcName]?.let { helper ->
+                        return ktoxCall(helper, receiver, transpileArgs(selector, context))
+                    }
+                }
+
                 // Numeric coercion receiver extensions (coerceAtMost/coerceAtLeast/coerceIn) → the math
                 // lib (auto-imported, no import to key off): x.coerceAtMost(hi) → ktox_math.min(x, hi),
                 // coerceAtLeast → max, coerceIn(lo, hi) → ktox_math.clamp(x, lo, hi).
@@ -2477,11 +2686,25 @@ class LuaExpressionTranspiler(
                         return "(function(self)\n$body\n${outerIndent}end)($receiver)"
                     }
                 }
-                // String.replace(Regex, replacement) → ktox_replaceRegex(s, pattern, replacement)
-                if ((funcName == "replace" || funcName == "replaceFirst") &&
-                    selector.isStdlibEligibleCall() && selector.isFirstArgRegex
-                ) {
-                    return ktoxCall("replaceRegex", receiver, transpileArgs(selector, context))
+                // The Regex overloads, over lua patterns. Each is a DIFFERENT helper because the
+                // pattern-based answer differs from the plain-string one: `replaceFirst(Regex, …)`
+                // shared `ktox_replaceRegex` with `replace` and so replaced EVERY match — a silently
+                // wrong answer, not a crash; `split(Regex)` reached the plain-delimiter helper and so
+                // never split at all; and `contains(Regex)` reached a plain `find`, which is only right
+                // when the pattern happens to be literal text (#235).
+                if (selector.engineMember() != null || (selector.isStdlibEligibleCall() && selector.isFirstArgRegex)) {
+                    REGEX_HELPERS[funcName]?.let { helper ->
+                        val args = transpileArgs(selector, context)
+                        // `regex.matches(s)` is the same test as `s.matches(regex)` with the operands
+                        // the other way round, and the pattern search takes the INPUT first: rendering
+                        // the receiver as the input searched `"abc"` inside the pattern and answered
+                        // false for a match (#235).
+                        return if (selector.hasRegexReceiver()) {
+                            ktoxCall(helper, args, receiver)
+                        } else {
+                            ktoxCall(helper, receiver, args)
+                        }
+                    }
                 }
                 // receiver.toString() → tostring(receiver): uses __tostring metamethod if defined, safe for all types
                 if (funcName == "toString" && selector.valueArguments.isEmpty() &&
@@ -2551,7 +2774,7 @@ class LuaExpressionTranspiler(
                     // the rejection belongs here and not before the dot-syntax branches above —
                     // `Random.shuffle(xs)` is a stdlib MODULE call that shares a mutator's name.
                     rejectUnloweredCollectionMember(selector, funcName)
-                    "$receiver:$nativeName($args)"
+                    "${luaPrefixExpression(receiver)}:$nativeName($args)"
                 }
             }
 
@@ -2586,7 +2809,18 @@ class LuaExpressionTranspiler(
     ): String {
         val propName = selector.getReferencedName()
         val stdlibEligible = e.isStdlibEligibleMember()
+        // A Char has no runtime identity in lua — it is a one-character string — so `c.code` emitted
+        // `c.code` (nil) and, on a Char LITERAL, `'a'.code`, which does not even LOAD. Core typed the
+        // receiver; the parenthesising is [luaMemberRef]'s job and the VALUE is this one's (#235).
+        e.stringSurfaceRejection()?.let { throw KtoxUnsupportedException(it) }
+        e.charMember()?.let { member ->
+            return ktoxCall(CHAR_MEMBER_HELPERS[member] ?: member, receiver, "")
+        }
         return when {
+            // A range is materialized as a table, so its `last` is that table's final element. The raw
+            // field read answered nil, which then flowed into arithmetic (#235).
+            stdlibEligible && propName == "last" -> "ktox_last($receiver)"
+
             // A MAP's `size` is its ENTRY COUNT, and a map lives in a table's HASH part — `#(m)` is
             // 0 there, so `m.size` answered a plain wrong NUMBER with no error anywhere. It was
             // right only by accident when the keys happened to be 1..n, and `m.keys.size` (the same

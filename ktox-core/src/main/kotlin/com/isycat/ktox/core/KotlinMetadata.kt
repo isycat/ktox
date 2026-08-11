@@ -907,6 +907,16 @@ object KotlinMetadata {
             "toShort",
             "toShortOrNull",
             "concatToString",
+            // The splice and re-indent family: in no registry at all, so no lowering AND no reject
+            // guard — `s.replaceRange(1, 3, "X")` emitted verbatim and was a missing method the first
+            // time it ran, #234's mechanism for the last three names on the surface (#235).
+            "replaceRange",
+            "removeRange",
+            "replaceIndent",
+            // Registered so the surface classifier SEES it and refuses it. `toRegex` was in no set, so
+            // `"a.c".toRegex()` was never classified: lua emitted a colon call on a string literal that
+            // does not even LOAD, JS a `new Regex(...)` ReferenceError.
+            "toRegex",
             "takeLastWhile",
             "dropLastWhile",
             "indexOfAny",

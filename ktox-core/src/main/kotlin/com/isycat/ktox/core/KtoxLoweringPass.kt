@@ -327,6 +327,11 @@ class KtoxLoweringPass(
                 KotlinMetadata.SET_ALGEBRA_FUNCTIONS +
                 KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys +
                 KotlinMetadata.STRING_FUNCTIONS +
+                // The Char surface was in NO dispatch set, so `c.isDigit()` was never classified at
+                // all — not stdlib-eligible, so no emitter branch and no reject guard, and the call
+                // went out as a verbatim member on the one-character string a Char lowers to. The
+                // registry existed; nothing consulted it (#235).
+                KotlinMetadata.CHAR_FUNCTIONS +
                 KotlinMetadata.KOTLIN_MATH_INT_EXTENSION_FUNCTIONS +
                 setOf(
                     "to", "toString", "get", "set", "size", "length", "put",
@@ -1421,7 +1426,7 @@ class KtoxLoweringPass(
         // into a raw method-call emission, a runtime crash on a plain table/Array
         // (pocket2 KTOX-ISSUES #55).
         if (receiverExpr != null && receiverExpr.resolvesToCollectionType()) {
-            call.putUserData(STDLIB_ELIGIBLE, true)
+            markStdlibEligible(call, source, receiverExpr)
             return
         }
         val receiverFqn = receiverExpr?.let { resolution.getReceiverFqn(it, owner) }
@@ -1433,7 +1438,7 @@ class KtoxLoweringPass(
         if (receiverFqn?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
             in STDLIB_OWNED_RECEIVER_TYPES
         ) {
-            call.putUserData(STDLIB_ELIGIBLE, true)
+            markStdlibEligible(call, source, receiverExpr)
             return
         }
         // Last, ask the COMPILER what the receiver is. The two escapes above are syntactic, and a
@@ -1442,11 +1447,29 @@ class KtoxLoweringPass(
         // member anywhere in the module claimed it (pocket2 KTOX-ISSUES #200). The oracle types it
         // outright, and no user declaration can add a member to a stdlib type.
         if (receiverExpr != null && KtoxAnalysis.typeFqnOf(receiverExpr).isStdlibOwnedType()) {
-            call.putUserData(STDLIB_ELIGIBLE, true)
+            markStdlibEligible(call, source, receiverExpr)
             return
         }
         if (claimsQualifiedAccess(resolution.resolveSymbolForReceiver(source, receiverFqn))) return
+        markStdlibEligible(call, source, receiverExpr)
+    }
+
+    /**
+     * Stamps [STDLIB_ELIGIBLE] and, for a String/Char receiver, the OVERLOAD the frontend resolved.
+     *
+     * The two go together: eligibility is a PERMISSION to apply a name-based lowering, and a name is
+     * not enough to render a String member — which parameters the call site filled decides whether
+     * `indexOf(x, true)` searches from index 1 or matches case-insensitively, and the emitters cannot
+     * see that (KTOX-ISSUES #235). Every eligibility stamp on this path therefore carries the
+     * overload with it, so no route into the emitters can arrive without it.
+     */
+    private fun markStdlibEligible(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+    ) {
         call.putUserData(STDLIB_ELIGIBLE, true)
+        KtoxStringSurface.classify(call, source, receiverExpr)
     }
 
     /**
@@ -1969,6 +1992,10 @@ class KtoxLoweringPass(
             // property lowerings may apply. (A rename or a user member disqualifies.)
             if (!claimsQualifiedAccess(resolution.resolveSymbolForReceiver(propName, receiverFqn))) {
                 e.putUserData(STDLIB_ELIGIBLE, true)
+                // A Char has no runtime identity in either target, so `c.code` read `undefined` in JS
+                // and, on a Char LITERAL, emitted lua that does not even LOAD. The emitters have no
+                // resolution; this is the only place the receiver's Char-ness is known (#235).
+                KtoxStringSurface.classifyCharProperty(e, propName, receiverExpr)
             }
             return null
         }

@@ -260,11 +260,15 @@ class TranspilerInfixAndExtensionTest {
                 fun test(s: String): Boolean = s.matches("hello".toRegex())
                 """.trimIndent(),
             )
+        // The lua target's Regex IS a pattern string, so `toRegex()` has no runtime object to build and
+        // the conversion is the receiver itself. It used to emit `"hello":toRegex()` — a colon call on a
+        // string LITERAL, which is not merely a nil method but a chunk that does not LOAD, taking the
+        // whole vscript with it (KTOX-ISSUES #235). The old expectation pinned that text.
         assertContains(
             lua,
             """
             function test(s)
-                return ktox_matches(s, "hello":toRegex())
+                return ktox_matches(s, "hello")
             end
             """.trimIndent(),
         )

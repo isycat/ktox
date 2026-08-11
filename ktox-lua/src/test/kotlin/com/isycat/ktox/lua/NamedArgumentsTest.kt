@@ -193,13 +193,13 @@ class NamedArgumentsTest {
                         true,
                         player0,
                         player0,
-                        player0.hashCode(),
+                        player0.toString().length,
                     )
                     // Mixed: (unitName, origin, team = 2, npcOwner = player0, findClearSpace = true, entityOwner = player0)
                     createUnitByName(
                         "npc_dota_hero_antimage",
                         Vector(0f, 0f, 0f),
-                        team = player0.hashCode(),
+                        team = player0.toString().length,
                         npcOwner = player0,
                         findClearSpace = true,
                         entityOwner = player0,
@@ -210,7 +210,7 @@ class NamedArgumentsTest {
                         Vector(0f, 0f, 0f),
                         npcOwner = player0,
                         entityOwner = player0,
-                        team = player0.hashCode(),
+                        team = player0.toString().length,
                         findClearSpace = true,
                     )
                 }
@@ -218,8 +218,14 @@ class NamedArgumentsTest {
             )
         println(lua)
 
+        // The Int-typed slot used to be `player0.hashCode()`, which emitted `ktox_hashCode(player0)` —
+        // a helper ktox-lib.lua has never defined, so this reordering test was pinning a call to a nil
+        // global (KTOX-ISSUES #235). `hashCode` has no faithful lua answer at all (Kotlin's is a
+        // 32-bit-wrapping accumulation, and identity-based for an arbitrary Any), so the scaffolding
+        // moved to a member that HAS a lowering; the reordering assertion is unchanged.
         val expected =
-            "CreateUnitByName(\"npc_dota_hero_antimage\", Vector:new(0, 0, 0), true, player0, player0, ktox_hashCode(player0))"
+            "CreateUnitByName(\"npc_dota_hero_antimage\", Vector:new(0, 0, 0), true, player0, player0, " +
+                "#(tostring(player0)))"
         // All calls should transpile to the same Lua code because they are just reordered versions of the first
         assertTrue(lua.contains(expected), "Should find call to CreateUnitByName, but found:\n$lua")
         val occurrences = lua.split(expected).size - 1
