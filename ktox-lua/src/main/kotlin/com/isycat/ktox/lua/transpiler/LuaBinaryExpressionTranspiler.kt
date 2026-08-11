@@ -20,6 +20,7 @@ import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.operatorNativeName
 import com.isycat.ktox.core.sourceCalleeName
+import com.isycat.ktox.core.structuralEqualityClassName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -213,10 +214,21 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.EQEQ -> {
+                    // Kotlin's `==` is `a?.equals(b)`, so for a data class or a class overriding
+                    // equals it is STRUCTURAL — and a raw `==` on two tables is table IDENTITY, false
+                    // for two distinct values Kotlin calls equal. The `__eq` metamethod is not enough:
+                    // pocket2's wire snapshots are plain tables with no metatable, and under 5.1 `__eq`
+                    // only fires when BOTH operands carry the same handler.
+                    structuralEqualityComparer(e, expressionTranspiler)?.let {
+                        return "$it($left, $right)"
+                    }
                     return comparison(left, "==", right)
                 }
 
                 KtTokens.EXCLEQ -> {
+                    structuralEqualityComparer(e, expressionTranspiler)?.let {
+                        return "not $it($left, $right)"
+                    }
                     return comparison(left, "~=", right)
                 }
 
@@ -571,6 +583,16 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         op: String,
         right: String,
     ): String = "${parenthesizeAndOrChain(left)} $op ${parenthesizeAndOrChain(right)}"
+
+    /**
+     * The name of the free comparer this `==`/`!=` must go through (`Row.__ktox_eq`), or null when
+     * lua's own `==` is the whole answer. CORE decides — see
+     * [com.isycat.ktox.core.structuralEqualityClassName]; this only names the emitted function.
+     */
+    private fun structuralEqualityComparer(
+        e: KtBinaryExpression,
+        expressionTranspiler: KtExpressionTranspiler,
+    ): String? = e.structuralEqualityClassName(expressionTranspiler.resolution())?.let { "$it.__ktox_eq" }
 
     /**
      * Emit an integer bitwise operation honoring the target [LuaVersion]: a native operator

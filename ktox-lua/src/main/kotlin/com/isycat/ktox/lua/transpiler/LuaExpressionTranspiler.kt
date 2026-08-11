@@ -1398,9 +1398,16 @@ class LuaExpressionTranspiler(
         // condition: without it there was no reject-set for the Map surface at all, so
         // `m.withDefault { … }`, `e.setValue(9)` and `m.iterator()` each landed as a colon call on a
         // plain table — loads clean, nil method the first time it runs (#234, one type over).
+        // [KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS] joins them for ARITY consistency. MAP_MEMBERS
+        // registers `component1`/`component2` (Map.Entry has exactly two) and nothing registers
+        // `component3`, so a componentN call core left stdlib-eligible — an unresolvable receiver —
+        // failed the build at arities 1 and 2 and emitted `recv:component3()` at 3: a nil method the
+        // first time it runs, the very outcome this guard exists to prevent. A componentN on a class
+        // the PROGRAM declares no longer reaches here at all; core stamps it a member call.
         if (name !in KotlinMetadata.ITERABLE_FUNCTIONS &&
             name !in KotlinMetadata.MUTABLE_COLLECTION_MEMBERS &&
-            name !in KotlinMetadata.MAP_MEMBERS
+            name !in KotlinMetadata.MAP_MEMBERS &&
+            name !in KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS
         ) {
             return
         }

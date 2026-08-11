@@ -5,6 +5,7 @@ import org.junit.Before
 import java.io.File
 import java.nio.file.Files
 import com.isycat.ktox.core.KtoxUnsupportedException
+import org.luaj.vm2.lib.jse.JsePlatform
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
@@ -5059,5 +5060,337 @@ class PocketIssueMatrixTest {
             message = "#247: a false result survives the safe read:$NL$lua",
         )
         assertLoads(lua, "#247")
+    }
+    // ── #248: data-class members, destructuring routing and structural `==` ──────────────────
+
+    /** Loads emitted [lua] under LuaJ and answers `tostring(<expr>)`, with `require` stubbed out. */
+    private fun evalWith(
+        lua: String,
+        expr: String,
+    ): String {
+        val globals = JsePlatform.standardGlobals()
+        val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
+        globals.load(lib.readText(), "ktox-lib.lua").call()
+        // The emitted file opens with `require("ktox-lib")`; the lib is already in these globals, and
+        // LuaJ's package path cannot find it by name.
+        globals.load("require = function() end", "stub.lua").call()
+        globals.load(lua, "emitted.lua").call()
+        return globals.load("return tostring($expr)", "check.lua").call().tojstring()
+    }
+
+    @Test
+    fun `issue 248 - a data class destructures at EVERY arity, in the lambda form and the statement form`() {
+        // The build FAILED on this. `component1`/`component2` are registered in MAP_MEMBERS (the
+        // Map.Entry components), and the destructuring lowering's synthesized receiver has no
+        // resolvable type — so the call was classified stdlib-eligible and the unlowered-member guard
+        // threw "'component1' has no lua lowering". `component3` is in no registry, so the SAME
+        // destructuring compiled at arity 3 and failed at 1 and 2.
+        val lua =
+            transpileSource(
+                """
+                data class Row2(val a: Int, val b: Int)
+                data class Row3(val a: Int, val b: Int, val c: Int)
+
+                fun lambda2(rows: List<Row2>): Int {
+                    var t = 0
+                    rows.forEach { (a, b) -> t += a + b }
+                    return t
+                }
+
+                fun lambda3(rows: List<Row3>): Int {
+                    var t = 0
+                    rows.forEach { (a, b, c) -> t += a + b + c }
+                    return t
+                }
+
+                fun statement3(r: Row3): Int {
+                    val (a, b, c) = r
+                    return a + b + c
+                }
+
+                fun loop3(rows: List<Row3>): Int {
+                    var t = 0
+                    for ((a, b, c) in rows) t += a + b + c
+                    return t
+                }
+
+                fun twoInOneBlock(r: Row2, s: Row2): Int {
+                    val (a, b) = r
+                    val (c, d) = s
+                    return a + b + c + d
+                }
+                """,
+            )
+        // The LAMBDA form: a class instance carries the methods, so every arity dispatches them.
+        assertContains(lua, "local a = __ktox_d:component1()", message = "#248: lambda arity 1:$NL$lua")
+        assertContains(lua, "local b = __ktox_d:component2()", message = "#248: lambda arity 2:$NL$lua")
+        assertContains(lua, "local c = __ktox_d:component3()", message = "#248: lambda arity 3:$NL$lua")
+        // The STATEMENT form, which was positional whatever the type — `__ktox_d[1]` off an instance
+        // is nil, with no error anywhere.
+        assertContains(lua, "local __ktox_d1 = r", message = "#248: statement binds the value once:$NL$lua")
+        assertContains(lua, "local a = __ktox_d1:component1()", message = "#248: statement arity 1:$NL$lua")
+        assertContains(lua, "local c = __ktox_d1:component3()", message = "#248: statement arity 3:$NL$lua")
+        // The FOR-LOOP form, positional for the same reason.
+        assertContains(lua, "for _, __ktox_d in ipairs(rows) do", message = "#248: loop binds the element:$NL$lua")
+        // Two statement destructurings in ONE block get DISTINCT temps. In lua a repeated `local`
+        // merely shadows, but the same lowering in JS makes `const __ktox_d` a hard redeclaration
+        // SyntaxError, so the numbering is the shared contract.
+        assertContains(lua, "local __ktox_d2 = r", message = "#248: first temp in the block:$NL$lua")
+        assertContains(lua, "local __ktox_d3 = s", message = "#248: second temp in the block:$NL$lua")
+        assertLoads(lua, "#248")
+    }
+
+    @Test
+    fun `issue 248 - every stdlib record still destructures POSITIONALLY, in both forms`() {
+        // The routing control for #147/#246, extended to the statement form: a Pair, a Triple, a
+        // Map.Entry, an IndexedValue and a List are all arrays/tables in this backend and carry NO
+        // componentN method, so every one of them must stay an index read. This is the assertion that
+        // stops the class fix from being applied one type too wide.
+        val lua =
+            transpileSource(
+                """
+                fun pairLambda(xs: List<Pair<Int, Int>>): Int {
+                    var t = 0
+                    xs.forEach { (a, b) -> t += a + b }
+                    return t
+                }
+
+                fun pairStatement(p: Pair<Int, Int>): Int {
+                    val (a, b) = p
+                    return a + b
+                }
+
+                fun tripleStatement(p: Triple<Int, Int, Int>): Int {
+                    val (a, b, c) = p
+                    return a + b + c
+                }
+
+                fun entryLoop(m: Map<String, Int>): Int {
+                    var t = 0
+                    for ((k, v) in m) t += k.length + v
+                    return t
+                }
+
+                fun entryForEach(m: Map<String, Int>): Int {
+                    var t = 0
+                    m.forEach { (k, v) -> t += k.length + v }
+                    return t
+                }
+
+                fun indexedLambda(xs: List<String>): Int {
+                    var t = 0
+                    xs.withIndex().forEach { (i, s) -> t += i + s.length }
+                    return t
+                }
+
+                fun indexedStatement(v: IndexedValue<String>): Int {
+                    val (i, s) = v
+                    return i + s.length
+                }
+
+                fun listStatement(xs: List<Int>): Int {
+                    val (a, b) = xs
+                    return a + b
+                }
+                """,
+            )
+        assertFalse(
+            lua.contains("component1"),
+            "#248: no stdlib record carries a componentN method:$NL$lua",
+        )
+        // Pair / Triple / IndexedValue / List: 1-based index reads off the record.
+        assertContains(lua, "local a = __ktox_e[1]", message = "#248: the pair lambda reads by index:$NL$lua")
+        assertContains(lua, "local __ktox_d = p", message = "#248: the pair statement binds once:$NL$lua")
+        assertContains(lua, "local i = __ktox_d[1]", message = "#248: IndexedValue reads by index:$NL$lua")
+        // Map.Entry: the (k, v) helper and the pairs walk — the entry never becomes an object.
+        assertContains(lua, "for k, v in pairs(m) do", message = "#248: the entry loop walks pairs:$NL$lua")
+        assertContains(lua, "ktox_mapForEach(m, function(k, v)", message = "#248: the entry callback:$NL$lua")
+        assertLoads(lua, "#248")
+    }
+
+    @Test
+    fun `issue 248 - a class DECLARING operator componentN dispatches its own methods, in both forms`() {
+        val lua =
+            transpileSource(
+                """
+                class Opt(val name: String, val power: Int) {
+                    operator fun component1(): String = name
+                    operator fun component2(): Int = power
+                }
+
+                fun lambda(options: List<Opt>): Int {
+                    var t = 0
+                    options.forEach { (n, p) -> t += n.length + p }
+                    return t
+                }
+
+                fun statement(o: Opt): Int {
+                    val (n, p) = o
+                    return n.length + p
+                }
+                """,
+            )
+        assertContains(lua, "local n = __ktox_d:component1()", message = "#248: declared componentN, lambda:$NL$lua")
+        assertContains(
+            lua,
+            "local n = __ktox_d1:component1()",
+            message = "#248: declared componentN, statement:$NL$lua",
+        )
+        assertFalse(lua.contains("__ktox_d1[1]"), "#248: an instance must not be unpacked positionally:$NL$lua")
+        assertLoads(lua, "#248")
+    }
+
+    @Test
+    fun `issue 248 - an EXPLICIT componentN is a member call on a record and a build failure on an untyped receiver`() {
+        // The mid-chain spelling of the same fork, and the arity-consistency proof. A data class's
+        // componentN is SYNTHESIZED, so no source declaration claims the name — which is exactly why
+        // the guard used to reject `row.component1()` while compiling `row.component3()`.
+        val lua =
+            transpileSource(
+                """
+                data class Row3(val a: Int, val b: Int, val c: Int)
+
+                fun onRecord(r: Row3): Int = r.component1() + r.component2() + r.component3()
+
+                fun onEntry(e: Map.Entry<String, Int>): Int = e.component1().length + e.component2()
+                """,
+            )
+        assertContains(
+            lua,
+            "return r:component1() + r:component2() + r:component3()",
+            message = "#248: a declared record's componentN is a member call:$NL$lua",
+        )
+        assertContains(lua, "return #(e[1]) + e[2]", message = "#248: an entry's componentN is an index read:$NL$lua")
+        assertLoads(lua, "#248")
+        // An UNTYPED receiver is neither shape, and the guard must say so at EVERY arity — arity 3 used
+        // to emit `v:component3()`, a nil method the first time it runs.
+        for (arity in 1..3) {
+            val failure =
+                assertFailsWith<KtoxUnsupportedException> {
+                    transpileSource("fun f(v: NotDeclaredAnywhere): Int = v.component$arity()")
+                }
+            assertContains(
+                failure.message ?: "",
+                "'component$arity' has no lua lowering",
+                message = "#248: arity $arity must be rejected like the others",
+            )
+        }
+    }
+
+    @Test
+    fun `issue 248 - == on a data class compares by VALUE, including a value that never met the constructor`() {
+        // pocket2's shop diff compares a wire snapshot against the previous one. A raw `==` on two
+        // tables is table IDENTITY, so every refresh looked changed; and `__eq` cannot save it — a wire
+        // record has no metatable at all, and under 5.1 `__eq` is only consulted when BOTH operands
+        // carry the same handler. Hence a FREE comparer named by the static type.
+        val lua =
+            transpileSource(
+                """
+                data class Offer(val id: Int, val prices: List<Int>, val nested: Offer?)
+
+                fun same(a: Offer, b: Offer): Boolean = a == b
+                fun different(a: Offer, b: Offer): Boolean = a != b
+                """,
+            )
+        assertContains(lua, "return Offer.__ktox_eq(a, b)", message = "#248: `==` routes to the comparer:$NL$lua")
+        assertContains(lua, "return not Offer.__ktox_eq(a, b)", message = "#248: `!=` negates it:$NL$lua")
+        // A non-nullable scalar field keeps lua's own `==`; a list and a nested record go through the
+        // comparer, so the compare is DEEP through both.
+        assertContains(
+            lua,
+            "return self.id == other.id and Offer.__ktox_eq(self.prices, other.prices) and " +
+                "Offer.__ktox_eq(self.nested, other.nested)",
+            message = "#248: the field rule:$NL$lua",
+        )
+        assertFalse(lua.contains("function Offer:__ktox_eq"), "#248: the comparer is not a method:$NL$lua")
+        assertLoads(lua, "#248")
+
+        // And the RUNTIME contract, which is the whole point of the shape.
+        val constructed = "Offer:new(1, {10, 20}, nil)"
+        val wire = """{id = 1, prices = {[1] = 10, [2] = 20}}"""
+        assertEquals(
+            "true",
+            evalWith(lua, "same($constructed, Offer:new(1, {10, 20}, nil))"),
+            "#248: two equal constructed records are equal",
+        )
+        assertEquals(
+            "true",
+            evalWith(lua, "same($wire, {id = 1, prices = {[1] = 10, [2] = 20}})"),
+            "#248: two equal WIRE records — no metatable, no methods — are equal",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, "same($wire, {id = 1, prices = {[1] = 10, [2] = 99}})"),
+            "#248: a differing nested list is NOT equal (the compare is deep)",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, "same($constructed, Offer:new(2, {10, 20}, nil))"),
+            "#248: a differing scalar field is not equal",
+        )
+        assertEquals(
+            "true",
+            evalWith(lua, "same(nil, nil)"),
+            "#248: two nils are equal, as Kotlin's `null == null` is",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, "same(nil, $constructed)"),
+            "#248: one nil side is not equal",
+        )
+        assertEquals(
+            "true",
+            evalWith(
+                lua,
+                "same(Offer:new(1, {10}, Offer:new(2, {}, nil)), Offer:new(1, {10}, Offer:new(2, {}, nil)))",
+            ),
+            "#248: a nested RECORD field compares structurally",
+        )
+    }
+
+    @Test
+    fun `issue 248 - a hand-written equals decides ==, and a plain class keeps identity`() {
+        // The two controls. A class overriding `equals` is the same fact as a data class seen from the
+        // other side, so it routes the same way; a class with NEITHER has identity semantics in Kotlin
+        // too, and must keep the raw `==` — deep-comparing an engine handle field by field would call
+        // two DIFFERENT handles equal.
+        val lua =
+            transpileSource(
+                """
+                class Handmade(val id: Int) {
+                    override fun equals(other: Any?): Boolean = other is Handmade && other.id == id
+                    override fun hashCode(): Int = id
+                }
+
+                class Plain(val id: Int)
+
+                fun handmade(a: Handmade, b: Handmade): Boolean = a == b
+                fun plain(a: Plain, b: Plain): Boolean = a == b
+                fun ints(a: Int, b: Int): Boolean = a == b
+                """,
+            )
+        assertContains(lua, "return Handmade.__ktox_eq(a, b)", message = "#248: an override routes too:$NL$lua")
+        assertContains(lua, "Handmade.__ktox_eq = function(a, b)", message = "#248: the comparer is emitted:$NL$lua")
+        assertFalse(lua.contains("Plain.__ktox_eq"), "#248: a plain class emits no comparer:$NL$lua")
+        assertLoads(lua, "#248")
+        val plainBody = lua.substringAfter("function plain(a, b)").substringBefore("end")
+        assertContains(plainBody, "return a == b", false, "#248: a plain class keeps identity:$NL$lua")
+        val intsBody = lua.substringAfter("function ints(a, b)").substringBefore("end")
+        assertContains(intsBody, "return a == b", false, "#248: two scalars keep the raw operator:$NL$lua")
+        assertEquals(
+            "true",
+            evalWith(lua, "handmade(Handmade:new(7), Handmade:new(7))"),
+            "#248: the hand-written equals decides",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, "handmade(Handmade:new(7), Handmade:new(8))"),
+            "#248: and it decides both ways",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, "plain(Plain:new(7), Plain:new(7))"),
+            "#248: a plain class is identity, unchanged",
+        )
     }
 }

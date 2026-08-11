@@ -228,10 +228,32 @@ class TranspilerPackageAndFunctionTest {
                 function Point:component2()
                     return self.y
                 end
+                Point.__ktox_eq = function(a, b)
+                    if a == b then return true end
+                    if a == nil or b == nil then return false end
+                    if type(a) ~= "table" or type(b) ~= "table" then return a ~= a and b ~= b end
+                    if type(a.equals) == "function" then return a.equals(a, b) == true end
+                    if getmetatable(a) ~= nil or getmetatable(b) ~= nil then return false end
+                    local count = 0
+                    for k, v in pairs(a) do
+                        count = count + 1
+                        if not Point.__ktox_eq(v, b[k]) then return false end
+                    end
+                    for _ in pairs(b) do count = count - 1 end
+                    return count == 0
+                end
 
                 local p = Point:new(1, 2)
             end
         """.trimIndent().trim()
+        )
+        // A data class emits its structural comparer wherever it is declared, nested included — `==`
+        // lowers to `Point.__ktox_eq(...)`, so a nested declaration that skipped it would emit a call
+        // to a nil field (#248). A FREE function on the class table, never a method: the values it is
+        // handed may have no metatable at all.
+        assertFalse(
+            lua.contains("function Point:__ktox_eq"),
+            "the comparer must not be a method — a bare record cannot dispatch one:\n$lua",
         )
     }
 

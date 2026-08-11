@@ -8,6 +8,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
+import com.isycat.ktox.core.fieldComparesStructurally
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -252,6 +253,12 @@ object LuaClassTranspiler : KtClassTranspiler {
             emitDataClassMethods(cls, name, ctorParams, context)
         }
 
+        // The free structural comparer `==` lowers to, for a data class AND for any class that
+        // overrides equals — one shape for both, because Kotlin treats them alike.
+        if (context.expressionTranspiler.resolution()?.declaresStructuralEquality(cls) == true) {
+            emitStructuralComparer(name, context)
+        }
+
         // Non-data classes: ensure __tostring is always set so Lua's tostring() dispatches
         // correctly (including for inherited toString via the __index chain).
         // Classes with `override fun toString()` already get __tostring from emitOperatorMetamethods.
@@ -483,7 +490,21 @@ object LuaClassTranspiler : KtClassTranspiler {
             if (fields.isEmpty()) {
                 writer.line("return true")
             } else {
-                val checks = fields.joinToString(" and ") { "self.$it == other.$it" }
+                // Kotlin's generated equals compares each field with `==`, i.e. with the FIELD's own
+                // equality: a field holding another record, a list or a map is structural there too.
+                // Only the non-nullable scalars are safe to hand to lua's `==` directly — which is
+                // what core's [fieldComparesStructurally] decides, so both backends carve the same
+                // line and a `List<Int>` field arriving from the wire as `{1 = 0}` still compares by
+                // content rather than by table identity.
+                val checks =
+                    fields
+                        .mapIndexed { index, field ->
+                            if (ctorParams[index].fieldComparesStructurally()) {
+                                "$name.__ktox_eq(self.$field, other.$field)"
+                            } else {
+                                "self.$field == other.$field"
+                            }
+                        }.joinToString(" and ")
                 writer.line("return $checks")
             }
             writer.endBlock()
@@ -525,6 +546,53 @@ object LuaClassTranspiler : KtClassTranspiler {
                 writer.endBlock()
             }
         }
+    }
+
+    /**
+     * Emits `<name>.__ktox_eq(a, b)` — the FREE structural comparer Kotlin's `==` lowers to for this
+     * class.
+     *
+     * A free function keyed on the class, not a method and not the `__eq` metamethod, because the
+     * values that matter never went through the constructor: pocket2's wire snapshots arrive as plain
+     * tables with no metatable, so `a == b` on two of them is table identity and `a:equals(b)` is a
+     * nil call. `__eq` is emitted as well and still serves hand-written lua and any constructed pair,
+     * but it can never fire for a bare record — under 5.1 it is only consulted when BOTH operands
+     * carry the same handler, and a bare table carries none.
+     *
+     * Deliberately EMITTED rather than shipped in ktox-lib, so the JS backend — which has no runtime
+     * resource of its own — can render the identical semantics. One behaviour, two renderings.
+     *
+     * The order of the legs is the semantics:
+     *  - identity first, which also settles two nils, two equal scalars and the same table twice;
+     *  - a non-table pair answers the IEEE question Kotlin's `Double.equals` answers, not the one its
+     *    `==` operator answers: NaN equals NaN here, because only a FIELD read reaches this;
+     *  - a reachable `equals` WINS, so a hand-written override decides for any constructed value.
+     *    The dot call passes `a` as the receiver, so it works on a bare table too;
+     *  - a table carrying a metatable with no `equals` is a class instance whose Kotlin equality IS
+     *    identity — already answered above, so `false`. That is what keeps an engine handle from
+     *    being deep-compared field by field and declared equal to a different handle;
+     *  - only PLAIN tables — records, lists, maps as they arrive from the wire — are walked, keyed by
+     *    key so `{1 = 0}` and any other own-key shape compare by content.
+     */
+    private fun emitStructuralComparer(
+        name: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        writer.beginBlock("$name.__ktox_eq = function(a, b)")
+        writer.line("if a == b then return true end")
+        writer.line("if a == nil or b == nil then return false end")
+        writer.line("if type(a) ~= \"table\" or type(b) ~= \"table\" then return a ~= a and b ~= b end")
+        writer.line("if type(a.equals) == \"function\" then return a.equals(a, b) == true end")
+        writer.line("if getmetatable(a) ~= nil or getmetatable(b) ~= nil then return false end")
+        writer.line("local count = 0")
+        writer.beginBlock("for k, v in pairs(a) do")
+        writer.line("count = count + 1")
+        writer.line("if not $name.__ktox_eq(v, b[k]) then return false end")
+        writer.endBlock()
+        writer.line("for _ in pairs(b) do count = count - 1 end")
+        writer.line("return count == 0")
+        writer.endBlock()
     }
 
     override fun transpileInterfaceDeclaration(
