@@ -6,8 +6,10 @@ import com.isycat.ktox.js.targets.v8.KotlinToV8JsExtension
 import io.freefair.gradle.plugins.sass.SassCompile
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
 import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.SourceDirectorySet
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.SourceSetContainer
 import org.gradle.api.tasks.Sync
 
@@ -270,9 +272,51 @@ class KtoxPanoramaPlugin : Plugin<Project> {
                 task.mustRunAfter(project.tasks.withType(TranspileKotlinToJsTask::class.java))
             }
 
+        // A layout producer STAGES A FINISHED LAYOUT (KTOX-ISSUES #239). The <scripts> block used to
+        // be written only by the downstream injectPanoramaScripts, so any task graph holding a
+        // producer WITHOUT it staged a hud.xml with zero script includes — a HUD that loads and does
+        // nothing, every onload an undefined global — and ktox-dota's syncContentToDotaIncremental
+        // (which lists the producers, not the injector) then copied that into the live addon.
+        //
+        // Finishing belongs to the producer because layoutOutputDir is the producer's OWN output: a
+        // task that leaves its output half-written is lying to Gradle about it, which is also why
+        // rewriting these files from a later task kept both producers permanently out of date.
+        // Ordering cannot substitute. A finalizer is ordered only against the task it finalizes, so
+        // under org.gradle.parallel (pocket2 sets it) a consumer that depends on the producer runs
+        // BEFORE the finalizer — measured on Gradle 9.4 — and a rewrite racing the consumer's own
+        // copy of those files is worse than a late one.
+        val transpileTasks = project.tasks.withType(TranspileKotlinToJsTask::class.java)
+        val stagedScripts = project.files(ext.outputDirectory)
+        // The two directory PROVIDERS, not `ext` itself: the task action below is serialized into the
+        // configuration cache, and it must carry only the paths it reads — not the whole extension.
+        val layoutRoot = ext.layoutOutputDir
+        val scriptsRoot = ext.outputDirectory
+        fun Task.finishStagedLayouts() {
+            // The script set is only complete once the transpile and the raw-.js staging have
+            // written it; without these the producer would finish a layout against a STALE set —
+            // the same wrong file, quieter.
+            dependsOn(transpileTasks, copyRawJs)
+            // Fingerprinted: the include list is part of what the producer emits, so a producer
+            // whose own sources did not change must still re-stage when the script set changes.
+            inputs
+                .files(stagedScripts)
+                .withPropertyName("panoramaScripts")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+            doLast("stage the <scripts> block") {
+                PanoramaScriptInjector.injectAll(
+                    layoutRoot = layoutRoot.get().asFile,
+                    scriptsRoot = scriptsRoot.get().asFile,
+                )
+            }
+        }
+        copyLayout.configure { it.finishStagedLayouts() }
+        compileDotaXmlKts.configure { it.finishStagedLayouts() }
+
         // injectPanoramaScripts: auto-register the <scripts> block of every layout XML to include
         // all transpiled JS. Runs after the layouts are in place (copy + compile) and after the JS
         // is transpiled, rewriting layoutOutputDir in place. Layout authors never hand-list scripts.
+        // Kept as the tree-wide pass `assemble` and a manual invocation can name; with the producers
+        // finishing their own output it rewrites nothing.
         val injectScripts =
             project.tasks.register("injectPanoramaScripts", InjectPanoramaScriptsTask::class.java) { task ->
                 task.scriptsDir.convention(ext.outputDirectory)

@@ -5,10 +5,12 @@ import java.io.File
 /**
  * Shared logic for auto-registering the Panorama `<scripts>` block in layout XML.
  *
- * Used by BOTH the one-shot [InjectPanoramaScriptsTask] (full build) and the `dev` watch task
- * (incremental hot reload), so the two code paths can never diverge: every layout — however it was
- * produced (compiled `.dota.xml.kts`, copied plain `.xml`, or mirrored on watch) — ends up with the
- * same generated `<scripts>` block listing every transpiled JS file. Layout authors hand-list nothing.
+ * Used by every path that stages a layout, so none of them can diverge: the layout PRODUCERS
+ * themselves — a producer stages a FINISHED layout, never a scriptless one (KTOX-ISSUES #239) — the
+ * one-shot [InjectPanoramaScriptsTask] that sweeps the whole tree, and the `dev` watch task
+ * (incremental hot reload). Every layout, however it was produced (compiled `.dota.xml.kts`, copied
+ * plain `.xml`, or mirrored on watch), ends up with the same generated `<scripts>` block listing every
+ * transpiled JS file. Layout authors hand-list nothing.
  *
  * Panorama has no module system, so each layout must `<include src=…>` the script files it needs, and
  * each `CustomUIElement` layout is an isolated JS context — so the full script set is included in
