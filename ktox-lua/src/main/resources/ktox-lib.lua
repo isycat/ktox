@@ -1809,39 +1809,40 @@ function ktox_filterNot(t, fn)
     return r
 end
 
--- filterIsInstance: returns elements that are instances of cls (uses ktox_isinstance).
---
--- A nil `cls` used to mean "return EVERY element" — and the emitter dropped the reified type
--- argument, so that was the ONLY thing this ever did: `listOf<Any>(1, "a").filterIsInstance<String>()`
--- answered both elements and the caller then treated an Int as a String. Loads clean, answers wrong
--- is the worst available outcome, so an unthreaded type argument now reports itself.
--- `cls` is either a CLASS TABLE (ktox_isinstance's contract) or, for a Kotlin primitive whose runtime
--- value is not a table at all, the type NAME as a string — `ktox_isinstance` can never match a
--- String or an Int, so a class table is not enough on its own.
-local _KTOX_PRIMITIVE_LUA_TYPE = {
-    String = "string", CharSequence = "string", Char = "string",
-    Int = "number", Long = "number", Short = "number", Byte = "number",
-    Float = "number", Double = "number", Number = "number",
-    Boolean = "boolean",
-}
+-- The whole set a string `cls` may name — lua's own type() answers.
+local _KTOX_RUNTIME_KINDS = { string = true, number = true, boolean = true }
 
--- The per-element `is T` test filterIsInstance needs, where `cls` is either a CLASS TABLE or a type
--- NAME. Shared with ktox_sequence.lua's filterIsInstance, which used metatable IDENTITY — a test that
--- can never match a String or an Int (they are not tables) and misses every subclass.
+-- The per-element `is T` test filterIsInstance needs, where `cls` is either a CLASS RECORD (a class or
+-- interface table — ktox_isinstance's contract) or a runtime KIND, for a T whose values are not tables
+-- at all. Shared by the eager and lazy filterIsInstance/filterIsInstanceTo; the sequence forms used
+-- metatable IDENTITY, which can match neither a String nor a subclass.
+--
+-- The emitter used to thread the reified type argument's SOURCE TEXT here, and an unrecognized name
+-- fell back to matching the instance's own registered class name — a SUBTYPE question answered by name
+-- equality, so a subclass never matched its supertype, an interface never matched its implementor, and
+-- an extern type (registering no name at all) matched nothing whatsoever. Every unit in a consumer's
+-- battle reported zero moves for a play session, silently (KTOX-ISSUES #237). A check that CANNOT be
+-- honoured must not answer false, so both unanswerable shapes throw.
 function ktox_isinstance_of(v, cls)
     if cls == nil then
         ktox_throw(
             "IllegalArgumentException",
-            "ktox_filterIsInstance: no type argument was threaded through — the call cannot be honoured"
+            "ktox_filterIsInstance: the classifier is nil — no class of that name exists in this VM, " ..
+                "so the instance check cannot be honoured"
         )
     end
     if type(cls) ~= "string" then return ktox_isinstance(v, cls) end
-    local wantLuaType = _KTOX_PRIMITIVE_LUA_TYPE[cls]
-    if wantLuaType ~= nil then return type(v) == wantLuaType end
-    -- A named class with no table in scope: match on the recorded class name.
-    return type(v) == "table" and ktox_class_name_of(v) == cls
+    if not _KTOX_RUNTIME_KINDS[cls] then
+        ktox_throw(
+            "IllegalArgumentException",
+            "ktox_filterIsInstance: `" .. cls .. "` is not a runtime kind — a class classifier must " ..
+                "arrive as its TABLE, not its name"
+        )
+    end
+    return type(v) == cls
 end
 
+-- filterIsInstance: returns the elements `is cls` accepts (see ktox_isinstance_of).
 function ktox_filterIsInstance(t, cls)
     local r, n = {}, 0
     for i = 1, #t do
@@ -1849,24 +1850,6 @@ function ktox_filterIsInstance(t, cls)
         if ktox_isinstance_of(v, cls) then n = n + 1; r[n] = v end
     end
     return r
-end
-
--- The registered class name of a transpiled instance, walking the metatable chain the way
--- ktox_isinstance does, or nil for a plain table.
-function ktox_class_name_of(v)
-    local mt = getmetatable(v)
-    if type(mt) ~= "table" then return nil end
-    local c = mt
-    local target = rawget(c, "__index")
-    if type(target) == "table" and target ~= c then c = target end
-    local seen = {}
-    while type(c) == "table" and not seen[c] do
-        local name = rawget(c, "__ktox_class_name")
-        if name ~= nil then return name end
-        seen[c] = true
-        c = getmetatable(c)
-    end
-    return nil
 end
 
 -- filterTo: appends elements matching fn to dst and returns dst.
@@ -1906,14 +1889,14 @@ function ktox_filterIndexedTo(t, dst, fn)
 end
 
 -- filterIsInstanceTo: appends elements that are instances of cls to dst and returns dst.
+--
+-- Its reified R is inferred from the DESTINATION (`filterIsInstanceTo(mutableListOf<Move>())`), so the
+-- classifier was missing from every call site — and the `cls == nil` arm below copied EVERYTHING, the
+-- exact silent-wrong #237 is about. The shared test decides, kinds included.
 function ktox_filterIsInstanceTo(t, dst, cls)
     local n = #dst
-    if cls == nil then
-        for i = 1, #t do n = n + 1; dst[n] = t[i] end
-        return dst
-    end
     for i = 1, #t do
-        if ktox_isinstance(t[i], cls) then n = n + 1; dst[n] = t[i] end
+        if ktox_isinstance_of(t[i], cls) then n = n + 1; dst[n] = t[i] end
     end
     return dst
 end

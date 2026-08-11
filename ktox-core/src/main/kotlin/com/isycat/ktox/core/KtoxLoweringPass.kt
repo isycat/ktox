@@ -10,6 +10,7 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFunction
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
+import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
@@ -147,6 +148,29 @@ class KtoxLoweringPass(
          */
         val SAFE_CAST_INTERFACE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.safeCast.interface")
+
+        /**
+         * The runtime KIND ("number" / "string" / "boolean") that answers `filterIsInstance<T>()` when
+         * `T` is a primitive — or a value class over one, whose instances ARE the underlying value.
+         * Nothing else can answer it: a String and an Int are not class-shaped at runtime at all.
+         */
+        val INSTANCE_FILTER_KIND: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.kind")
+
+        /**
+         * The FINAL name of the runtime class RECORD that answers `filterIsInstance<T>()` — the emitted
+         * table/prototype of a source class or interface, or a name the HOST is expected to carry.
+         * Languages render a REFERENCE to it and let their own instance check walk the chain, exactly
+         * as `is` does.
+         *
+         * The reified argument used to reach lua as a QUOTED STRING that the runtime compared against
+         * the instance's own registered class name — a subtype question answered by name equality, so
+         * a subclass never matched its supertype, an interface never matched its implementor, and the
+         * exact class never matched either (class tables register no name). Only a primitive `T` was
+         * ever right (pocket2 KTOX-ISSUES #237).
+         */
+        val INSTANCE_FILTER_TABLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.instanceFilter.table")
 
         /**
          * CLASSIFICATION tag: this qualified call invokes a FUNCTION-TYPED PROPERTY of the receiver
@@ -591,6 +615,19 @@ class KtoxLoweringPass(
         }
         if (node is org.jetbrains.kotlin.psi.KtBinaryExpressionWithTypeRHS) {
             KtoxTiming.count("lower.classifySafeCast") { classifySafeCast(node) }
+        }
+        // `is` in both its shapes. Nothing is stamped — the classifier's TEXT already names what the
+        // languages check — but a classifier no runtime carries is refused here, so `is`, `as?` and
+        // `filterIsInstance` agree instead of two of them silently answering false (#237).
+        if (node is org.jetbrains.kotlin.psi.KtIsExpression) {
+            KtoxTiming.count("lower.enforceCheckableIs") {
+                enforceCheckableIsPattern(node, node.typeReference)
+            }
+        }
+        if (node is org.jetbrains.kotlin.psi.KtWhenConditionIsPattern) {
+            KtoxTiming.count("lower.enforceCheckableIs") {
+                enforceCheckableIsPattern(node, node.typeReference)
+            }
         }
         if (node is KtNameReferenceExpression) {
             KtoxTiming.count("lower.rewriteEnumEntries") { rewriteBareEnumEntries(node, owner) }?.let { return it }
@@ -2503,6 +2540,10 @@ class KtoxLoweringPass(
             e.putUserData(SAFE_CAST_PRIMITIVE, it)
             return
         }
+        // The extern gate below filters `external` only, so a SOURCE interface carrying a class-level
+        // `@NativeName` was stamped SAFE_CAST_INTERFACE and emitted a guard against a table that is
+        // never emitted — nil, so the cast was null for every value (#237's `as?` twin).
+        enforceCheckableClassifier(e, "as? $simple", simple)
         val source =
             resolution
                 .resolveSymbols(simple)
@@ -2521,26 +2562,156 @@ class KtoxLoweringPass(
             // instance-check against (the class-form check reads a nil global and returns
             // null ALWAYS, #143). Discriminate by the UNDERLYING runtime kind, exactly like
             // `is` does for typeof-discriminated sealed unions.
-            val isValueClass =
-                cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) ||
-                    cls.annotationEntries.any { it.shortName?.asString() == "JvmInline" }
-            if (isValueClass) {
-                val underlying =
-                    cls.primaryConstructor
-                        ?.valueParameters
-                        ?.firstOrNull()
-                        ?.typeReference
-                        ?.text
-                        ?.substringBefore('<')
-                        ?.trimEnd('?')
-                        ?.trim()
-                primitiveRuntimeKind(underlying)?.let { e.putUserData(SAFE_CAST_PRIMITIVE, it) }
+            if (cls.isValueClass()) {
+                valueClassRuntimeKind(cls)?.let { e.putUserData(SAFE_CAST_PRIMITIVE, it) }
                 // A value class over a non-primitive stays a type-only pass-through.
                 return
             }
             e.putUserData(SAFE_CAST_CLASS, cls.nativeName() ?: simple)
         }
     }
+
+    /**
+     * Classifies the REIFIED type argument of `filterIsInstance<T>()` / `filterIsInstanceTo<T>(dst)`:
+     * a runtime KIND when only the value's own shape can answer, else the FINAL name of the class
+     * record to check against. One decision, resolved once, for every language.
+     *
+     * This decision used to live in the lua emitter, which threaded `T`'s SOURCE TEXT through as a
+     * quoted string; the runtime then answered a SUBTYPE question with an equality on the instance's
+     * own registered class name, so every non-primitive `T` matched NOTHING — silently, and cleanly
+     * transpiled (pocket2 KTOX-ISSUES #237).
+     */
+    private fun classifyInstanceFilter(
+        call: KtCallExpression,
+        source: String,
+    ) {
+        // The frontend's answer first: a reified argument is not always written down —
+        // `filterIsInstanceTo(mutableListOf<Move>())` infers it from the destination.
+        val resolved =
+            KtoxAnalysis.reifiedTypeArgumentFqn(call)
+                ?: call.typeArguments.singleOrNull()?.typeReference?.text
+                ?: throw KtoxUnsupportedException.forUnknownReifiedType(call, source)
+        val simple = resolved.substringBefore('<').trimEnd('?').trim().substringAfterLast('.')
+        // A Char is a one-char STRING in every ktox runtime, which is also the closest thing to a
+        // check that exists for it — `primitiveRuntimeKind` leaves it out because `as? Char` is a
+        // separate question (a String would pass that guard too).
+        val kind = primitiveRuntimeKind(simple) ?: "string".takeIf { simple == "Char" }
+        if (kind != null) {
+            call.putUserData(INSTANCE_FILTER_KIND, kind)
+            return
+        }
+        val construct = "$source<$simple>()"
+        enforceCheckableClassifier(call, construct, simple)
+        val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull()
+        if (cls != null && cls.isValueClass()) {
+            val underlyingKind =
+                valueClassRuntimeKind(cls)
+                    ?: throw KtoxUnsupportedException.forUncheckableClassifier(
+                        call,
+                        construct,
+                        simple,
+                        "a value class erases to its underlying value, and that value is not one the " +
+                            "runtime can name a kind for",
+                    )
+            call.putUserData(INSTANCE_FILTER_KIND, underlyingKind)
+            return
+        }
+        // A classifier no source declaration claims (a classpath type, a stdlib container) names
+        // whatever the HOST carries under that name — the same bet `is` makes, so a class the engine
+        // defines still answers. The runtime refuses when the name resolves to nothing, so an
+        // unhonourable check fails LOUDLY instead of matching nothing.
+        call.putUserData(INSTANCE_FILTER_TABLE, cls?.nativeName() ?: simple)
+    }
+
+    /**
+     * REJECTS an instance check whose classifier is an INTERFACE the compilation does not emit — a
+     * class-level `@NativeName` over a host type, or `external`.
+     *
+     * A Kotlin interface has no runtime existence of its own: the only thing that can answer "does
+     * this value implement it" is the record the transpiler writes onto IMPLEMENTORS, keyed by the
+     * emitted interface's name. Suppress the definition and there is no such record, so `is`,
+     * `as?` and `filterIsInstance<T>()` all read a name nothing is bound to and answer false / null /
+     * nothing — for every value, with a clean transpile. pocket2's units all reported zero moves for
+     * a play session that way (KTOX-ISSUES #237).
+     *
+     * A `contract { returns(true) implies (x is Iface) }` is exempt: a contract block emits no code at
+     * all (#39), so its `is` is a COMPILE-TIME implication — and it is the sanctioned narrowing for
+     * exactly these extern types, so rejecting it would reject the fix's own escape hatch.
+     */
+    private fun enforceCheckableClassifier(
+        node: KtElement,
+        construct: String,
+        simple: String,
+    ) {
+        if (node.isInContractDeclaration()) return
+        val cls = resolution.resolveSymbols(simple).filterIsInstance<KtClass>().firstOrNull() ?: return
+        if (!cls.isInterface()) return
+        val emitsNoDefinition =
+            cls.isDefinitionSuppressed() ||
+                cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.EXTERNAL_KEYWORD)
+        if (!emitsNoDefinition) return
+        throw KtoxUnsupportedException.forUncheckableClassifier(
+            node,
+            construct,
+            simple,
+            "`$simple` is an interface whose definition is not emitted (@NativeName / external)",
+        )
+    }
+
+    /** The [enforceCheckableClassifier] gate for the two `is` shapes — an expression and a when-branch. */
+    private fun enforceCheckableIsPattern(
+        node: KtElement,
+        typeReference: org.jetbrains.kotlin.psi.KtTypeReference?,
+    ) {
+        val simple =
+            typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim()
+                ?.substringAfterLast('.')
+                ?.takeIf { it.isNotEmpty() } ?: return
+        enforceCheckableClassifier(node, "is $simple", simple)
+    }
+
+    /** Whether [this] sits inside a `kotlin.contracts.contract { … }` block, which emits nothing (#39). */
+    private fun KtElement.isInContractDeclaration(): Boolean {
+        if (containingKtFile.importDirectives.none {
+                it.importedFqName?.asString() == "kotlin.contracts.contract"
+            }
+        ) {
+            return false
+        }
+        var current: PsiElement? = this
+        while (current != null && current !is KtFile) {
+            if (current is KtCallExpression &&
+                (current.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() == "contract" &&
+                current.lambdaArguments.isNotEmpty()
+            ) {
+                return true
+            }
+            current = current.parent
+        }
+        return false
+    }
+
+    /** Whether [this] erases to its single underlying value at runtime (`value class` / `@JvmInline`). */
+    private fun KtClass.isValueClass(): Boolean =
+        hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD) ||
+            annotationEntries.any { it.shortName?.asString() == "JvmInline" }
+
+    /** The runtime kind a value class's instances actually have — its underlying value's — or null. */
+    private fun valueClassRuntimeKind(cls: KtClass): String? =
+        primitiveRuntimeKind(
+            cls.primaryConstructor
+                ?.valueParameters
+                ?.firstOrNull()
+                ?.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.trim(),
+        )
 
     /** The typeof/type() runtime kind for a Kotlin primitive-ish type name, or null. */
     private fun primitiveRuntimeKind(simple: String?): String? =
@@ -2826,6 +2997,11 @@ class KtoxLoweringPass(
             )
         if (final == null) {
             classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
+            // Only once the call is KNOWN to be the stdlib's: a user function of the same name owns
+            // its own type argument.
+            if (call.getUserData(STDLIB_ELIGIBLE) == true && source in KotlinMetadata.INSTANCE_FILTERS) {
+                KtoxTiming.count("lower.classifyInstanceFilter") { classifyInstanceFilter(call, source) }
+            }
             if (call.getUserData(STDLIB_ELIGIBLE) != true &&
                 call.getUserData(DECLARED_MEMBER_CALL) != true
             ) {

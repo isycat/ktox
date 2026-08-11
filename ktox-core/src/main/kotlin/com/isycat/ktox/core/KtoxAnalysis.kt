@@ -293,6 +293,27 @@ object KtoxAnalysis {
             fqnOf(next.returnType ?: return@count null)
         }
 
+    /**
+     * The FQN of the single REIFIED type argument [call] was resolved with — `filterIsInstance<T>()`'s
+     * `T` — or null when analysis cannot answer.
+     *
+     * A reified argument is the whole content of the call, and it is NOT always written down:
+     * `filterIsInstanceTo(mutableListOf<Move>())` infers `R` from the DESTINATION's element type, so
+     * the PSI type-argument list is empty and reading it answered "no classifier at all" — which the
+     * lua runtime's own `cls == nil` arm then read as "keep everything" (pocket2 KTOX-ISSUES #237).
+     * The frontend resolved it; this asks which.
+     */
+    fun reifiedTypeArgumentFqn(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.reifiedTypeArgumentFqn") {
+            val context = contextOf(call) ?: return@count null
+            val resolved = call.getResolvedCall(context) ?: return@count null
+            val reified =
+                resolved.typeArguments.entries
+                    .singleOrNull { it.key.isReified }
+                    ?.value ?: return@count null
+            fqnOf(reified)
+        }
+
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null

@@ -1514,6 +1514,41 @@ class PocketIssueMatrixTest {
         )
     }
 
+    @Test
+    fun `issue 237 - an instance check against an EXTERN interface is rejected here too`() {
+        // The decision is CORE's, so both targets refuse it: a Kotlin interface whose definition is
+        // suppressed has no runtime identity in a JS prototype chain either — `x instanceof PocketMove`
+        // names a binding nothing declares. js already refused `filterIsInstance` for want of a
+        // lowering; the `is` / `as?` twins used to compile and answer false for every value.
+        val externAbilities =
+            """
+            @NativeName("PocketMove")
+            interface PocketMove {
+                @NativeName("GetAbilityName")
+                fun getAbilityName(): String = externalSource()
+            }
+
+            class RealMove : PocketMove {
+                override fun getAbilityName(): String = "tackle"
+            }
+            """
+        for (construct in listOf(
+            "fun check(x: Any): Boolean = x is PocketMove",
+            "fun cast(x: Any): String = (x as? PocketMove)?.getAbilityName() ?: \"not\"",
+            "fun moves(xs: List<Any>): List<PocketMove> = xs.filterIsInstance<PocketMove>()",
+        )) {
+            val failure =
+                assertFailsWith<KtoxUnsupportedException>("#237: `$construct` must be rejected") {
+                    transpileSource(externAbilities + "\n\n" + construct)
+                }
+            assertContains(
+                failure.message ?: "",
+                "PocketMove",
+                message = "#237: the rejection must name the classifier for `$construct`",
+            )
+        }
+    }
+
     // ── #235: the rest of the String surface ─────────────────────────────────────────────────
 
     @Test

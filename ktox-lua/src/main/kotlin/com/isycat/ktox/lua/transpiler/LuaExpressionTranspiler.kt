@@ -578,13 +578,17 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         // `filterIsInstance<T>()`'s classifier is a REIFIED TYPE ARGUMENT, not a value argument, so it
-        // was dropped entirely — and ktox_filterIsInstance's own `cls == nil ⇒ everything` branch meant
-        // the call silently answered EVERY element (`listOf<Any>(1, "a").filterIsInstance<String>().size`
-        // was 2 where Kotlin answers 1, and the caller then treated an Int as a String).
-        if (helperName == "filterIsInstance" || helperName == "filterIsInstanceTo") {
-            reifiedTypeArgumentName(call)?.let { typeName ->
+        // has to be appended here — dropped, ktox_filterIsInstance's own `cls == nil ⇒ everything`
+        // branch answered EVERY element. CORE classified what T means at runtime (#237): a class
+        // RECORD is referenced so the runtime's metatable + interface-closure walk answers subtypes,
+        // and a primitive travels as its KIND because a String or an Int is not a table at all.
+        if (helperName in KotlinMetadata.INSTANCE_FILTERS) {
+            val classifier =
+                call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_KIND)?.let { "\"$it\"" }
+                    ?: call.getUserData(KtoxLoweringPass.INSTANCE_FILTER_TABLE)
+            if (classifier != null) {
                 val existing = transpileArgs(call, context)
-                return if (existing.isEmpty()) "\"$typeName\"" else "$existing, \"$typeName\""
+                return if (existing.isEmpty()) classifier else "$existing, $classifier"
             }
         }
         val signature =
@@ -594,23 +598,6 @@ class LuaExpressionTranspiler(
             ?.let { stdlibSlottedArgs(call, it, context) }
             ?: transpileArgs(call, context)
     }
-
-    /**
-     * The single explicit type argument's simple NAME (`filterIsInstance<String>()` → "String"), or
-     * null when the call site wrote none. Passed to the helper as a string, because a Kotlin primitive
-     * has no class table for `ktox_isinstance` to match against — a String and an Int are not tables
-     * at all at runtime.
-     */
-    private fun reifiedTypeArgumentName(call: KtCallExpression): String? =
-        call.typeArguments
-            .singleOrNull()
-            ?.typeReference
-            ?.text
-            ?.substringBefore('<')
-            ?.removeSuffix("?")
-            ?.substringAfterLast('.')
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
 
     /**
      * The `ktox_concatLists(...)` build for a list factory whose argument list contains a `*spread`,

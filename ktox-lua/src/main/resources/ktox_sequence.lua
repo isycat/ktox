@@ -1597,7 +1597,10 @@ function KtoxSequence:filterIsInstanceTo(dst, cls)
     local n = #dst
     local v = gen()
     while v ~= nil do
-        if type(v) == "table" and getmetatable(v) == cls then n = n + 1; dst[n] = v end
+        -- The SHARED `is T` test, as the eager and the lazy filterIsInstance both use. Metatable
+        -- IDENTITY can never match a String or an Int (they are not tables at all) and misses every
+        -- subclass — the #237 defect, one method over.
+        if ktox_isinstance_of(v, cls) then n = n + 1; dst[n] = v end
         v = gen()
     end
     return dst

@@ -5394,6 +5394,154 @@ class PocketIssueMatrixTest {
         )
     }
 
+    /** The extern shape #237 was filed against: pocket2's PocketUnit.kt, trimmed to the ability side. */
+    private val externAbilities =
+        """
+        @NativeName("BaseAbility")
+        interface BaseAbility {
+            @NativeName("GetAbilityName")
+            fun getAbilityName(): String = externalSource()
+        }
+
+        @NativeName("PocketMove")
+        interface PocketMove : BaseAbility
+
+        interface Marker
+
+        class RealMove : PocketMove, Marker {
+            override fun getAbilityName(): String = "tackle"
+        }
+
+        class Blank
+        """
+
+    @Test
+    fun `issue 237 - filterIsInstance over an EXTERN interface is rejected, not silently answered false`() {
+        // pocket2's `getAbilities(...).filterIsInstance<PocketMove>()`. PocketMove's definition is
+        // SUPPRESSED (@NativeName over an engine handle), so no `PocketMove` table is emitted and
+        // nothing at runtime carries the interface's identity: the filter answered NOTHING, every
+        // unit reported zero moves, and the battle cast Struggle with every unit on the field — no
+        // error, no warning, a clean transpile.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    externAbilities +
+                        """
+
+                        fun moves(xs: List<Any>): List<PocketMove> = xs.filterIsInstance<PocketMove>()
+                        """,
+                )
+            }
+        val message = failure.message ?: ""
+        assertContains(message, "filterIsInstance<PocketMove>()", message = "#237: name the construct: $message")
+        assertContains(message, "PocketMove", message = "#237: name the classifier: $message")
+        assertContains(message, "Test.kt", message = "#237: name the file: $message")
+    }
+
+    @Test
+    fun `issue 237 - is and as-safe over an EXTERN interface are rejected the same way`() {
+        // The adjacent silent-falses, from the same emission: `ktox_isinstance(it, PocketMove)` and
+        // `ktox_as_instance(x, PocketMove)` both read a nil GLOBAL, so the check was false and the
+        // cast null for every value. Same root fact as the filter — an interface nobody emits has no
+        // runtime identity — so it must fail the same way, at compile time.
+        for (construct in listOf(
+            "fun check(x: Any): Boolean = x is PocketMove",
+            "fun check(x: Any): Boolean = x !is PocketMove",
+            "fun cast(x: Any): String = (x as? PocketMove)?.getAbilityName() ?: \"not\"",
+            "fun branch(x: Any): String = when (x) { is PocketMove -> \"move\" else -> \"not\" }",
+        )) {
+            val failure =
+                assertFailsWith<KtoxUnsupportedException>("#237: `$construct` must be rejected") {
+                    transpileSource(externAbilities + "\n\n" + construct)
+                }
+            assertContains(
+                failure.message ?: "",
+                "PocketMove",
+                message = "#237: the rejection must name the classifier for `$construct`",
+            )
+        }
+    }
+
+    @Test
+    fun `issue 237 - a contract's is-implication is not a runtime check and still compiles`() {
+        // The sanctioned narrowing pocket2 uses INSTEAD (`isPocketMove`, whose contract smart-casts
+        // off the engine's IsValidEntity). A `contract { }` block emits nothing at all, so its `is`
+        // is a compile-time implication — rejecting it would have failed the consumer's own
+        // workaround for this issue.
+        val lua =
+            transpileSource(
+                """
+                import kotlin.contracts.ExperimentalContracts
+                import kotlin.contracts.contract
+
+                $externAbilities
+
+                @OptIn(ExperimentalContracts::class)
+                fun isPocketMove(ability: Any?): Boolean {
+                    contract { returns(true) implies (ability is PocketMove) }
+                    return ability != null
+                }
+                """,
+            )
+        assertFalse(lua.contains("ktox_isinstance"), "#237: a contract block emits no check:$NL$lua")
+        assertFalse(lua.contains("contract("), "#237: `contract` is not a runtime call (#39):$NL$lua")
+        assertLoads(lua, "#237")
+    }
+
+    @Test
+    fun `issue 237 - a SOURCE class or interface answers the subtype question through its table`() {
+        // The other half of the same decision: the classifier travelled as a QUOTED STRING and the
+        // runtime compared it against the instance's own registered class name, so even the EXACT
+        // class answered false (class tables register no name) and a subclass never matched its
+        // supertype. The classifier must be the emitted TABLE, which is what `is` already checks.
+        val lua =
+            transpileSource(
+                """
+                interface Marker
+                open class Base
+                class Derived : Base()
+                class Tagged : Marker
+                class Blank
+
+                fun marked(xs: List<Any>): Int = xs.filterIsInstance<Marker>().size
+                fun exact(xs: List<Any>): Int = xs.filterIsInstance<Tagged>().size
+                fun sub(xs: List<Any>): Int = xs.filterIsInstance<Base>().size
+                fun texts(xs: List<Any>): Int = xs.filterIsInstance<String>().size
+                """,
+            )
+        assertContains(lua, "ktox_filterIsInstance(xs, Marker)", message = "#237: the TABLE, not a name:$NL$lua")
+        assertContains(lua, "ktox_filterIsInstance(xs, Tagged)", message = "#237: the TABLE, not a name:$NL$lua")
+        assertContains(lua, "ktox_filterIsInstance(xs, Base)", message = "#237: the TABLE, not a name:$NL$lua")
+        // A primitive is the one T with no table to reference: its runtime KIND is the whole answer.
+        assertContains(lua, "ktox_filterIsInstance(xs, \"string\")", message = "#237: a primitive KIND:$NL$lua")
+        assertFalse(
+            lua.contains("ktox_filterIsInstance(xs, \"Marker\")"),
+            "#237: a classifier NAME is the bug — the runtime cannot answer a subtype question with it:$NL$lua",
+        )
+        assertLoads(lua, "#237")
+        assertEquals("1", evalWith(lua, "marked({Tagged:new(), Blank:new()})"), "#237: an interface matches")
+        assertEquals("1", evalWith(lua, "exact({Tagged:new(), Blank:new()})"), "#237: the exact class matches")
+        assertEquals("1", evalWith(lua, "sub({Derived:new(), Blank:new()})"), "#237: a subclass matches its super")
+        assertEquals("1", evalWith(lua, "texts({1, \"a\"})"), "#237: a primitive still matches")
+    }
+
+    @Test
+    fun `issue 237 - a classifier with no table in scope FAILS LOUDLY instead of matching nothing`() {
+        // The runtime backstop for every classifier the transpiler cannot attribute to a source
+        // declaration (a classpath type, a stdlib container, a module that was never required): the
+        // name-equality fallback made those answer FALSE for every element. An instance check that
+        // cannot be honoured must not answer false.
+        val lua = transpileSource("fun f(xs: List<Any>): Int = xs.filterIsInstance<Marker>().size")
+        assertContains(lua, "ktox_filterIsInstance(xs, Marker)", message = "#237: the classifier is a table:$NL$lua")
+        val thrown =
+            evalWith(
+                lua,
+                "(function() local ok, err = pcall(function() return f({1, \"a\"}) end) " +
+                    "return ok and \"NO ERROR\" or (type(err) == \"table\" and err.message or tostring(err)) end)()",
+            )
+        assertContains(thrown, "cannot be honoured", message = "#237: a nil classifier must throw, not answer 0")
+    }
+
     // ── #235: the rest of the String surface ─────────────────────────────────────────────────
 
     @Test

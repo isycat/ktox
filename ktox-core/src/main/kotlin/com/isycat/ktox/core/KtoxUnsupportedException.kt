@@ -139,6 +139,48 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * An instance check (`is`, `as?`, `filterIsInstance<T>()`) names a classifier NOTHING can
+         * carry the identity of at runtime — an INTERFACE whose definition is suppressed
+         * (`@NativeName` over a host type, `external`), or a VALUE CLASS that erases to a bare
+         * primitive-less value. A Kotlin interface has no runtime existence of its own: the only
+         * thing that can answer "does this value implement it" is the record the transpiler writes
+         * onto implementors, and a suppressed interface has none.
+         *
+         * So the check answered FALSE for every value, silently. pocket2's `filterIsInstance<PocketMove>()`
+         * over engine ability handles passed NOTHING, every unit reported zero moves, and the battle
+         * cast Struggle with every unit on the field for a whole play session (KTOX-ISSUES #237).
+         */
+        fun forUncheckableClassifier(
+            element: KtElement,
+            construct: String,
+            classifier: String,
+            because: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "ktox: `$construct` cannot be answered at runtime — $because, so nothing carries " +
+                    "`$classifier`'s identity and the check would be FALSE for every value. Narrow with a " +
+                    "test the runtime can actually make (a member probe on the handle, a contract-backed " +
+                    "predicate) instead of an instance check.\n" +
+                    "  At: ${locationOf(element)}",
+            )
+
+        /**
+         * `filterIsInstance()` reached the emitters with no classifier at all: neither written down nor
+         * recoverable from the frontend. The reified argument IS the filter, so an unknown one leaves
+         * the runtime helper to guess — and its guess was "keep everything" (KTOX-ISSUES #237).
+         */
+        fun forUnknownReifiedType(
+            element: KtElement,
+            call: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "ktox: `$call` has no resolvable reified type argument, and that argument is the whole " +
+                    "filter — without it the emitted call cannot say what to keep. Write the type " +
+                    "explicitly (`$call<T>()`).\n" +
+                    "  At: ${locationOf(element)}",
+            )
+
+        /**
          * Constructs a [KtoxUnsupportedException] from a PSI element, including its
          * type name, source snippet, and a clickable file+line+column location.
          */

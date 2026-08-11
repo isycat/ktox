@@ -200,4 +200,53 @@ class LuaSequenceRuntimeTest {
             ),
         )
     }
+
+    @Test
+    fun `filterIsInstance answers the SUBTYPE question for a class, a supertype and an interface`() {
+        // A PRIMITIVE T was the only T this ever got right (#237). The type argument reached the
+        // helper as a QUOTED STRING, and the runtime's string arm answered a SUBTYPE question with
+        // `ktox_class_name_of(v) == cls` — an equality on the instance's OWN registered name. So the
+        // exact class matched nothing (class tables register no name at all), a subclass never
+        // matched its supertype, and a marker interface never matched its implementor: every case
+        // below answered 0 where Kotlin answers 1, silently, in both the eager and the lazy path.
+        assertKotlinParity(
+            prelude =
+                """
+                interface Marker
+                open class Base
+                class Derived : Base()
+                class Tagged : Marker
+                class Blank
+                """.trimIndent(),
+            cases =
+                listOf(
+                    "listOf<Any>(Tagged(), Blank()).filterIsInstance<Marker>().size" to
+                        listOf<Any>(Tagged(), Blank()).filterIsInstance<Marker>().size,
+                    "listOf<Any>(Tagged(), Blank()).filterIsInstance<Tagged>().size" to
+                        listOf<Any>(Tagged(), Blank()).filterIsInstance<Tagged>().size,
+                    "listOf<Any>(Derived(), Blank()).filterIsInstance<Base>().size" to
+                        listOf<Any>(Derived(), Blank()).filterIsInstance<Base>().size,
+                    "sequenceOf<Any>(Tagged(), Blank()).filterIsInstance<Marker>().count()" to
+                        sequenceOf<Any>(Tagged(), Blank()).filterIsInstance<Marker>().count(),
+                    "listOf<Any>(Tagged(), Blank()).filterIsInstanceTo(mutableListOf<Marker>()).size" to
+                        listOf<Any>(Tagged(), Blank()).filterIsInstanceTo(mutableListOf<Marker>()).size,
+                    "sequenceOf<Any>(Tagged(), Blank()).filterIsInstanceTo(mutableListOf<Marker>()).size" to
+                        sequenceOf<Any>(Tagged(), Blank()).filterIsInstanceTo(mutableListOf<Marker>()).size,
+                ),
+        )
+    }
 }
+
+/*
+ * The mirror declarations the prelude above transpiles: every expected value is the REAL Kotlin
+ * answer, computed in this JVM against the same shapes.
+ */
+private interface Marker
+
+private open class Base
+
+private class Derived : Base()
+
+private class Tagged : Marker
+
+private class Blank
