@@ -22,11 +22,30 @@ class KtoxSequence {
     // Factory helpers
     // -----------------------------------------------------------------------
 
-    /** Wrap an Iterable (Array, Set, Map, …) as a lazy KtoxSequence. */
+    /**
+     * Wrap an Iterable (Array, Set, Map, …) as a lazy KtoxSequence.
+     *
+     * A MAP receiver is special: Kotlin's `Map.asSequence()` yields `Map.Entry`, and iterating a JS
+     * Map yields a BARE `[k, v]` array. So `m.asSequence().map { it.key }` — the canonical entry
+     * idiom, emitted as a verbatim property read — answered `undefined` for every element, with no
+     * throw, while the LIST-side `entries` lowering attached `.key`/`.value` to the same `[k, v]`
+     * array and lua routed the identical Kotlin through `ktox_entryRecord`, which attaches them too.
+     * Both faces are attached here so ONE Kotlin idiom has ONE runtime shape on every receiver and in
+     * both languages.
+     */
     static of(source) {
+        const sourceIsMap = source instanceof Map;
         return new KtoxSequence(() => {
             const iter = source[Symbol.iterator]();
-            return () => iter.next();
+            if (!sourceIsMap) return () => iter.next();
+            return () => {
+                const r = iter.next();
+                if (r.done) return r;
+                const e = r.value;
+                e.key = e[0];
+                e.value = e[1];
+                return r;
+            };
         });
     }
 
@@ -347,8 +366,20 @@ class KtoxSequence {
         return KtoxSequence.of(result);
     }
 
+    // IndexedValue with BOTH faces: `[0]`/`[1]`, because a destructuring lambda parameter ALWAYS emits
+    // an ARRAY PATTERN (`([i, v]) => …`), and `index`/`value`, because a property read is emitted
+    // verbatim. This used to build `{index, value}` alone while the LIST lowering built the dual-faced
+    // array, so `xs.asSequence().withIndex().forEach { (i, v) -> … }` aimed an array pattern at an
+    // object and threw `TypeError: object is not iterable` at the FIRST element — clean JS, no build
+    // diagnostic, and in panorama a TypeError abandons the remainder of the script. One Kotlin idiom
+    // ran or died depending on whether the receiver happened to be a List or a Sequence.
     withIndex() {
-        return this.mapIndexed((i, v) => ({ index: i, value: v }));
+        return this.mapIndexed((i, v) => {
+            const e = [i, v];
+            e.index = i;
+            e.value = v;
+            return e;
+        });
     }
 
     runningFold(initial, operation) {

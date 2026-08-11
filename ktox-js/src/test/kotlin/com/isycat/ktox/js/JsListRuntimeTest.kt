@@ -526,4 +526,103 @@ class JsListRuntimeTest {
             ),
         )
     }
+
+    // -------------------------------------------------------------------------
+    // One Kotlin record, one runtime shape — on a LIST and on a SEQUENCE alike
+    // -------------------------------------------------------------------------
+
+    /**
+     * `IndexedValue` had TWO runtime shapes. The LIST lowering built a dual-faced `[i, v]` array with
+     * `.index`/`.value` attached, while the sequence runtime's `withIndex` built `{index, value}` — and
+     * a destructuring lambda parameter ALWAYS emits an ARRAY PATTERN, so
+     * `xs.asSequence().withIndex().forEach { (i, v) -> … }` aimed an array pattern at an object and threw
+     * `TypeError: object is not iterable` on the FIRST element. Clean JS, no build diagnostic, and in
+     * panorama a TypeError abandons the remainder of the script.
+     *
+     * An emission assertion cannot catch this — the emitted JS was always right. Only EXECUTING the
+     * chain against the shipped runtime can, so every case below runs under node and is checked against
+     * what the real Kotlin stdlib answers in this JVM. The list spellings sit beside the sequence ones
+     * deliberately: the defect was the two paths DISAGREEING, so both are pinned to one answer.
+     */
+    @Test
+    fun `withIndex answers one IndexedValue shape on a list and on a sequence`() {
+        assertKotlinParity(
+            prelude =
+                """
+                fun seqForEach(xs: List<String>): String {
+                    val out = mutableListOf<String>()
+                    xs.asSequence().withIndex().forEach { (i, v) -> out.add("${'$'}i${'$'}v") }
+                    return out.joinToString("|")
+                }
+
+                fun seqForLoop(xs: List<Int>): Int {
+                    var n = 0
+                    for ((i, v) in xs.asSequence().withIndex()) n += i * 10 + v
+                    return n
+                }
+                """.trimIndent(),
+            cases =
+                listOf(
+                    // The reported idiom, verbatim: destructured `forEach` over a sequence's withIndex.
+                    "seqForEach(listOf(\"a\", \"b\"))" to
+                        run {
+                            val out = mutableListOf<String>()
+                            listOf("a", "b").asSequence().withIndex().forEach { (i, v) -> out.add("$i$v") }
+                            out.joinToString("|")
+                        },
+                    // The for-loop consumer destructures through the same array pattern, and threw too.
+                    "seqForLoop(listOf(7, 8))" to
+                        run {
+                            var n = 0
+                            for ((i, v) in listOf(7, 8).asSequence().withIndex()) n += i * 10 + v
+                            n
+                        },
+                    "listOf(7, 8).asSequence().withIndex().map { (i, v) -> i + v }.toList()" to
+                        listOf(7, 8).asSequence().withIndex().map { (i, v) -> i + v }.toList(),
+                    "sequenceOf(7, 8).withIndex().map { (i, v) -> i + v }.toList()" to
+                        sequenceOf(7, 8).withIndex().map { (i, v) -> i + v }.toList(),
+                    // …and the NAMED face has to keep resolving: anything already reading `.index` or
+                    // `.value` was the ONE spelling that worked before, and must not be traded away.
+                    "listOf(7, 8).asSequence().withIndex().map { it.index }.toList()" to
+                        listOf(7, 8).asSequence().withIndex().map { it.index }.toList(),
+                    "listOf(7, 8).asSequence().withIndex().map { it.value }.toList()" to
+                        listOf(7, 8).asSequence().withIndex().map { it.value }.toList(),
+                    // The LIST path, pinned to the same answers, because the bug was the disagreement.
+                    "listOf(7, 8).withIndex().map { (i, v) -> i + v }" to
+                        listOf(7, 8).withIndex().map { (i, v) -> i + v },
+                    "listOf(7, 8).withIndex().map { it.index }" to
+                        listOf(7, 8).withIndex().map { it.index },
+                    "listOf(7, 8).withIndex().map { it.value }" to
+                        listOf(7, 8).withIndex().map { it.value },
+                ),
+        )
+    }
+
+    /**
+     * The SAME split, one receiver over: `Map.asSequence()` yields `Map.Entry`, and iterating a JS Map
+     * yields a BARE `[k, v]` array — so `it.key`, emitted as a verbatim property read, was `undefined`
+     * for every element while the LIST-side `entries` lowering attached `.key`/`.value` to that very
+     * array, and lua routed the identical Kotlin through `ktox_entryRecord`, which attaches them too.
+     * The same source answered three different things across two receivers and two languages.
+     */
+    @Test
+    fun `a map's sequence carries both faces of Map Entry`() {
+        val m = mapOf("a" to 1, "b" to 2)
+        assertKotlinParity(
+            listOf(
+                "mapOf(\"a\" to 1, \"b\" to 2).asSequence().map { it.key }.toList()" to
+                    m.asSequence().map { it.key }.toList(),
+                "mapOf(\"a\" to 1, \"b\" to 2).asSequence().map { it.value }.toList()" to
+                    m.asSequence().map { it.value }.toList(),
+                // The positional face is what a destructuring consumer reads, and it was the only one
+                // that worked — it must survive the fix.
+                "mapOf(\"a\" to 1, \"b\" to 2).asSequence().map { (k, v) -> k + v }.toList()" to
+                    m.asSequence().map { (k, v) -> k + v }.toList(),
+                "mapOf(\"a\" to 1, \"b\" to 2).asSequence().filter { it.value > 1 }.count()" to
+                    m.asSequence().filter { it.value > 1 }.count(),
+                // The entries spelling reaches the same shape by the LIST lowering; both must agree.
+                "mapOf(\"a\" to 1, \"b\" to 2).entries.map { it.key }" to m.entries.map { it.key },
+            ),
+        )
+    }
 }
