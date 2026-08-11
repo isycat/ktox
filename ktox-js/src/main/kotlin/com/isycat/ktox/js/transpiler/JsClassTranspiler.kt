@@ -401,7 +401,13 @@ object JsClassTranspiler : KtClassTranspiler {
         // what keeps the two backends answering the same: a lua table cannot represent the difference
         // at all, since a nil field is simply not a key. A key count comparison instead of this called
         // a wire record without the field UNEQUAL to a constructed one whose field is null.
-        writer.line("for (const k of Object.keys(b)) if (!(k in a) && b[k] != null) return false;")
+        // hasOwnProperty, not `in`: `in` walks the PROTOTYPE CHAIN, so a wire record carrying a key
+        // named after anything on Object.prototype — "constructor", "toString" — read as present on a
+        // side that does not have it, and that field's difference was skipped.
+        writer.line(
+            "for (const k of Object.keys(b))" +
+                " if (!Object.prototype.hasOwnProperty.call(a, k) && b[k] != null) return false;",
+        )
         writer.line("return true;")
         writer.endBlock(";")
     }
