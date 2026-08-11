@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.enumEntryArgument
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
@@ -677,16 +678,10 @@ object LuaClassTranspiler : KtClassTranspiler {
             val pairs =
                 enum.body?.enumEntries?.mapNotNull { entry ->
                     val entryName = entry.name ?: return@mapNotNull null
-                    val arg =
-                        PsiTreeUtil
-                            .getChildOfType(entry, KtInitializerList::class.java)
-                            ?.children
-                            ?.filterIsInstance<KtSuperTypeCallEntry>()
-                            ?.firstOrNull()
-                            ?.valueArgumentList
-                            ?.arguments
-                            ?.getOrNull(pIdx)
-                            ?.getArgumentExpression() ?: return@mapNotNull null
+                    // The entry's argument or the parameter's DEFAULT — core owns that resolution,
+                    // because an omitted argument still has a value and dropping it from the sidecar
+                    // made every read of it nil (#249).
+                    val arg = enumEntryArgument(entry, param, pIdx) ?: return@mapNotNull null
                     "[$name.$entryName] = ${context.expression(arg)}"
                 } ?: emptyList()
             if (pairs.isNotEmpty()) {

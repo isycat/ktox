@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.enumEntryArgument
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
@@ -313,16 +314,9 @@ object JsClassTranspiler : KtClassTranspiler {
             val pairs =
                 entries.mapNotNull { entry ->
                     val entryName = entry.name ?: return@mapNotNull null
-                    val arg =
-                        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
-                            .getChildOfType(entry, org.jetbrains.kotlin.psi.KtInitializerList::class.java)
-                            ?.children
-                            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
-                            ?.firstOrNull()
-                            ?.valueArgumentList
-                            ?.arguments
-                            ?.getOrNull(pIdx)
-                            ?.getArgumentExpression() ?: return@mapNotNull null
+                    // Core owns which expression an entry gets for this parameter — its own argument
+                    // or the parameter's default (#249).
+                    val arg = enumEntryArgument(entry, param, pIdx) ?: return@mapNotNull null
                     // A ctor arg that REFERENCES another enum's entry is constant-folded to that
                     // entry's runtime value. Panorama has no module system — load order is the
                     // XML's include order — so `Terrain.__ktox_prop_camouflageType = { …:

@@ -3,10 +3,14 @@ package com.isycat.ktox.core
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtEnumEntry
+import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtInitializerList
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 
 /**
  * Specialized interface for Kotlin-to-X class transpilers.
@@ -216,6 +220,46 @@ fun KtClass.enumCompanionProperties(): List<KtProperty> =
         ?.declarations
         ?.filterIsInstance<KtProperty>()
         ?: emptyList()
+
+/**
+ * The expression giving [entry] its value for the constructor parameter at [paramIndex] — the argument
+ * the entry passes, by NAME or by position, and otherwise the parameter's own DEFAULT.
+ *
+ * The default is the point. An entry that leaves a parameter out still HAS that value, and dropping it
+ * from the value-keyed sidecar made every read of it answer nil: a defaulted `val implemented: Boolean
+ * = true` read as nil on every entry that did not restate it, silently, on every target (pocket2
+ * KTOX-ISSUES #249).
+ *
+ * By NAME before position, because a named argument at an entry need not sit in its parameter's slot,
+ * and indexing positionally past one reads a different parameter's value.
+ */
+fun enumEntryArgument(
+    entry: KtEnumEntry,
+    param: KtParameter,
+    paramIndex: Int,
+): KtExpression? {
+    val arguments =
+        org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+            .getChildOfType(entry, KtInitializerList::class.java)
+            ?.children
+            ?.filterIsInstance<KtSuperTypeCallEntry>()
+            ?.firstOrNull()
+            ?.valueArgumentList
+            ?.arguments
+            ?: emptyList()
+    val paramName = param.name
+    arguments
+        .firstOrNull { it.getArgumentName()?.asName?.identifier == paramName }
+        ?.getArgumentExpression()
+        ?.let { return it }
+    // Positional reading stops at the first NAMED argument, as Kotlin's own does.
+    arguments
+        .takeWhile { it.getArgumentName() == null }
+        .getOrNull(paramIndex)
+        ?.getArgumentExpression()
+        ?.let { return it }
+    return param.defaultValue
+}
 
 /**
  * Rejects the enum members no target can lower, BEFORE any of them is silently dropped.
