@@ -1912,7 +1912,15 @@ class KtoxLoweringPass(
         // The implicit-`this` face of the #231 lowering — same rewrite the qualified path runs.
         rewriteNativeKClassLiteralArgs(call, source, receiverExpr = null, owner = owner)
         val final =
-            resolution.resolveCallNativeName(source, null, call.valueArguments, owner)
+            resolution.resolveCallNativeName(
+                source,
+                null,
+                call.valueArguments,
+                owner,
+                // Same rule on the implicit-`this` face: a bare call the frontend bound to an inherited
+                // member is not up for grabs by a same-named extension in scope.
+                frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
+            )
         if (final == null) {
             companionCalleeTarget(call, source, owner)?.let { dotted ->
                 call.putUserData(SOURCE_CALLEE_NAME, source)
@@ -2609,7 +2617,19 @@ class KtoxLoweringPass(
         // BEFORE the rename resolution, so the resolved tree is exactly the string-form tree (#231).
         rewriteNativeKClassLiteralArgs(call, source, e.receiverExpression, owner)
         val final =
-            resolution.resolveCallNativeName(source, e.receiverExpression, call.valueArguments, owner)
+            resolution.resolveCallNativeName(
+                source,
+                e.receiverExpression,
+                call.valueArguments,
+                owner,
+                // The FRONTEND already chose between a member and a same-named extension. When it says
+                // MEMBER, an extension candidate must not be allowed to stand in for it: the arg-type
+                // arbitration in the resolver has nothing to discriminate on when the extension takes
+                // the member's exact parameters, so it took the extension, found no @NativeName on it,
+                // and shipped the SOURCE name — neither the extension's free face nor the member's
+                // engine name, and a method the receiver does not have.
+                frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
+            )
         if (final == null) {
             classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
             if (call.getUserData(STDLIB_ELIGIBLE) != true) {

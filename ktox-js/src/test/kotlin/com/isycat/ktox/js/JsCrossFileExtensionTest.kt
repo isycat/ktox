@@ -126,6 +126,39 @@ class JsCrossFileExtensionTest {
     }
 
     @Test
+    fun `an extension reached by single-name import routes across the package boundary`() {
+        // Package-crossing is the whole of this: the same declaration called from the same package
+        // routes, so the case looked covered. Reached by the `import pkg.helper` a different package
+        // needs, the call emitted method dispatch on a receiver that has no such method.
+        val js =
+            transpile(
+                "Caller.kt",
+                mapOf(
+                    "Helpers.kt" to
+                        """
+                        package com.example.util
+
+                        class Node
+
+                        fun Node.describe(): String = "node"
+                        """,
+                    "Caller.kt" to
+                        """
+                        package com.example.app
+
+                        import com.example.util.Node
+                        import com.example.util.describe
+
+                        fun label(n: Node): String {
+                            return n.describe()
+                        }
+                        """,
+                ),
+            )
+        assertTrue(js.contains("Node_N_ext_describe(n)"), "imported extension must route to its free face:\n$js")
+    }
+
+    @Test
     fun `ambiguous extension on an untypeable receiver rejects loudly`() {
         val error =
             assertFailsWith<KtoxUnsupportedException> {

@@ -192,6 +192,29 @@ class JsNativeNameTest {
     }
 
     @Test
+    fun `a same-named extension does not strip a member's native name`() {
+        // pocket2: an engine panel declares `@NativeName("Children") fun children()`, and a helper
+        // extension of the same name was written beside it. The frontend resolved the call to the
+        // MEMBER — correctly — but the extension's presence in the routing map cost the member its
+        // native name, so the call emitted `panel.children()`: neither the extension's free face nor
+        // the engine's `Children()`, and a TypeError on a method no panel has.
+        // The member is CLASSPATH-resolved (game.CompiledNode), as an engine type always is: the
+        // same collision written entirely in transpiled source resolves correctly, so source-only
+        // coverage called this fixed.
+        val js = transpileSource(
+            """
+            import game.CompiledNode
+
+            fun CompiledNode.children(): List<CompiledNode> = emptyList()
+
+            fun walk(n: CompiledNode): Int = n.children().size
+            """.trimIndent(),
+        )
+        assertContains(js, "n.Children()")
+        assertFalse(js.contains("n.children()"), "the member keeps its native name:\n$js")
+    }
+
+    @Test
     fun `NativeName NONE suppresses class declaration`() {
         val js = transpileSource(
             """

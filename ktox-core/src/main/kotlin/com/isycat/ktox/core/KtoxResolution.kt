@@ -1261,12 +1261,18 @@ class KtoxResolution(
 
     /**
      * Resolves the `@NativeName` for a dot-call `receiver.funcName(...)`.
+     *
+     * [frontendResolvedToMember] is the K1 frontend's own member-vs-extension verdict for this call
+     * site, when the caller has it. True DISQUALIFIES every extension candidate below: the arg-type
+     * arbitration cannot tell an extension apart from the member it duplicates exactly, and picking
+     * the extension there costs the member the only name it has.
      */
     fun resolveCallNativeName(
         funcName: String,
         receiverExpr: KtExpression?,
         args: List<org.jetbrains.kotlin.psi.ValueArgument>?,
         ownerClass: KtClassOrObject?,
+        frontendResolvedToMember: Boolean = false,
     ): String? {
         // getReceiverFqn is ORACLE-FIRST (the K1-proven type, including contract smart casts),
         // with the local-declared-type and import/package heuristics as its own fallbacks — the
@@ -1344,11 +1350,20 @@ class KtoxResolution(
                             text == null || text.substringBefore('<').substringAfterLast('.').trim() == "KClass"
                         }
                 )
+        // The frontend's verdict outranks the gate: an extension it did NOT pick is not a candidate at
+        // all, whatever its parameters look like.
+        val memberWins =
+            frontendResolvedToMember &&
+                overloadResolved is KtNamedFunction &&
+                overloadResolved.receiverTypeReference != null
         val resolved =
-            if (gateApplies &&
-                args != null && !callProvesKClassArgument(args) &&
-                receiverFqn != null &&
-                classpathDeclaresMemberFunction(receiverFqn, funcName)
+            if (memberWins ||
+                (
+                    gateApplies &&
+                        args != null && !callProvesKClassArgument(args) &&
+                        receiverFqn != null &&
+                        classpathDeclaresMemberFunction(receiverFqn, funcName)
+                )
             ) {
                 null
             } else {
