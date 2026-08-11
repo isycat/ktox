@@ -5298,8 +5298,8 @@ class PocketIssueMatrixTest {
         // comparer, so the compare is DEEP through both.
         assertContains(
             lua,
-            "return self.id == other.id and Offer.__ktox_eq(self.prices, other.prices) and " +
-                "Offer.__ktox_eq(self.nested, other.nested)",
+            "return self.id == other.id and Offer.__ktox_deep(self.prices, other.prices) and " +
+                "Offer.__ktox_deep(self.nested, other.nested)",
             message = "#248: the field rule:$NL$lua",
         )
         assertFalse(lua.contains("function Offer:__ktox_eq"), "#248: the comparer is not a method:$NL$lua")

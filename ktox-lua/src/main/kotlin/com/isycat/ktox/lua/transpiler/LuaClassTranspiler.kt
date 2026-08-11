@@ -500,7 +500,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     fields
                         .mapIndexed { index, field ->
                             if (ctorParams[index].fieldComparesStructurally()) {
-                                "$name.__ktox_eq(self.$field, other.$field)"
+                                "$name.__ktox_deep(self.$field, other.$field)"
                             } else {
                                 "self.$field == other.$field"
                             }
@@ -568,6 +568,10 @@ object LuaClassTranspiler : KtClassTranspiler {
      *    `==` operator answers: NaN equals NaN here, because only a FIELD read reaches this;
      *  - a reachable `equals` WINS, so a hand-written override decides for any constructed value.
      *    The dot call passes `a` as the receiver, so it works on a bare table too;
+     *  - failing that, THIS CLASS's own `equals` decides, called with `a` as the receiver. That is the
+     *    leg the wire values need: a bare table reaches no method at all, so without it the declared
+     *    equality of the very type the call site named was skipped in favour of a generic key walk —
+     *    a walk that answers on keys the class never declared;
      *  - a table carrying a metatable with no `equals` is a class instance whose Kotlin equality IS
      *    identity — already answered above, so `false`. That is what keeps an engine handle from
      *    being deep-compared field by field and declared equal to a different handle;
@@ -579,7 +583,21 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val writer = context.writer
+        // The TYPED entry: the call site named this class, so this class's own equality is the answer
+        // even when the value carries no metatable to reach it.
         writer.beginBlock("$name.__ktox_eq = function(a, b)")
+        writer.line("if a == b then return true end")
+        writer.line("if a == nil or b == nil then return false end")
+        writer.line("if type(a) ~= \"table\" or type(b) ~= \"table\" then return a ~= a and b ~= b end")
+        writer.line("if type(a.equals) == \"function\" then return a.equals(a, b) == true end")
+        writer.line("if type($name.equals) == \"function\" then return $name.equals(a, b) == true end")
+        writer.line("return $name.__ktox_deep(a, b)")
+        writer.endBlock()
+        // The UNTYPED walk, for values whose type nothing named: a FIELD, and this function's own
+        // recursion. It must not reach for this class's equality — a list field is not an instance of
+        // it, and comparing one through it reads fields that are nil on both sides and calls every
+        // list equal.
+        writer.beginBlock("$name.__ktox_deep = function(a, b)")
         writer.line("if a == b then return true end")
         writer.line("if a == nil or b == nil then return false end")
         writer.line("if type(a) ~= \"table\" or type(b) ~= \"table\" then return a ~= a and b ~= b end")
@@ -588,7 +606,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         writer.line("local count = 0")
         writer.beginBlock("for k, v in pairs(a) do")
         writer.line("count = count + 1")
-        writer.line("if not $name.__ktox_eq(v, b[k]) then return false end")
+        writer.line("if not $name.__ktox_deep(v, b[k]) then return false end")
         writer.endBlock()
         writer.line("for _ in pairs(b) do count = count - 1 end")
         writer.line("return count == 0")

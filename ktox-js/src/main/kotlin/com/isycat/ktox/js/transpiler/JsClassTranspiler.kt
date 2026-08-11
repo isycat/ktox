@@ -283,7 +283,7 @@ object JsClassTranspiler : KtClassTranspiler {
                     fields
                         .mapIndexed { index, field ->
                             if (ctorParams[index].fieldComparesStructurally()) {
-                                "$name.__ktox_eq(this.$field, other.$field)"
+                                "$name.__ktox_deep(this.$field, other.$field)"
                             } else {
                                 "this.$field === other.$field"
                             }
@@ -345,6 +345,11 @@ object JsClassTranspiler : KtClassTranspiler {
      *  - a non-object pair answers the question `Double.equals` answers rather than the one the `==`
      *    operator answers: NaN equals NaN here, because only a FIELD read reaches this;
      *  - a reachable `equals` WINS, so a hand-written override decides for any constructed value;
+     *  - failing that, THIS CLASS's own `equals` decides, called unbound. That is the leg the wire
+     *    values need: they carry no methods, so the reachable-`equals` leg above cannot fire, and
+     *    without this one the declared equality of the very type the call site named was skipped in
+     *    favour of a generic key walk — a walk that answers on keys the class never declared and is
+     *    gated on the value's prototype, which an engine-built object does not control;
      *  - Map and Set are compared as the collections they are — `Object.keys` on a Map is EMPTY, so
      *    the generic walk below would call any two Maps equal, a silent wrong answer;
      *  - only ARRAYS and PLAIN objects are walked. An instance of a class with no reachable `equals`
@@ -355,7 +360,24 @@ object JsClassTranspiler : KtClassTranspiler {
         name: String,
         writer: JsWriter,
     ) {
+        // The TYPED entry: the call site named this class, so this class's own equality is the answer
+        // even when the value carries no method to reach it.
         writer.beginBlock("$name.__ktox_eq = function (a, b)")
+        writer.line("if (a === b) return true;")
+        writer.line("if (a == null || b == null) return a == null && b == null;")
+        writer.line("if (typeof a !== \"object\" || typeof b !== \"object\") return a !== a && b !== b;")
+        writer.line("if (typeof a.equals === \"function\") return a.equals(b) === true;")
+        writer.line(
+            "if ($name.prototype && typeof $name.prototype.equals === \"function\")" +
+                " return $name.prototype.equals.call(a, b) === true;",
+        )
+        writer.line("return $name.__ktox_deep(a, b);")
+        writer.endBlock()
+        // The UNTYPED walk, for values whose type nothing named: a FIELD, and this function's own
+        // recursion. It must not reach for this class's equality — a list field is not an instance of
+        // it, and comparing one through it reads fields that are undefined on both sides and calls
+        // every list equal.
+        writer.beginBlock("$name.__ktox_deep = function (a, b)")
         writer.line("if (a === b) return true;")
         writer.line("if (a == null || b == null) return a == null && b == null;")
         writer.line("if (typeof a !== \"object\" || typeof b !== \"object\") return a !== a && b !== b;")
@@ -363,7 +385,7 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.beginBlock("if (a instanceof Map || b instanceof Map)")
         writer.line("if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;")
         writer.beginBlock("for (const [k, v] of a)")
-        writer.line("if (!b.has(k) || !$name.__ktox_eq(v, b.get(k))) return false;")
+        writer.line("if (!b.has(k) || !$name.__ktox_deep(v, b.get(k))) return false;")
         writer.endBlock()
         writer.line("return true;")
         writer.endBlock()
@@ -374,7 +396,7 @@ object JsClassTranspiler : KtClassTranspiler {
         writer.endBlock()
         writer.line("const pa = Object.getPrototypeOf(a);")
         writer.line("if (!Array.isArray(a) && pa !== Object.prototype && pa !== null) return false;")
-        writer.line("for (const k of Object.keys(a)) if (!$name.__ktox_eq(a[k], b[k])) return false;")
+        writer.line("for (const k of Object.keys(a)) if (!$name.__ktox_deep(a[k], b[k])) return false;")
         // A key MISSING on one side is that field being null — the #51 rule one level in. It is also
         // what keeps the two backends answering the same: a lua table cannot represent the difference
         // at all, since a nil field is simply not a key. A key count comparison instead of this called

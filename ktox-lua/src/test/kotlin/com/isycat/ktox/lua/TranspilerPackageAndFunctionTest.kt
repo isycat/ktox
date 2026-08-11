@@ -233,11 +233,19 @@ class TranspilerPackageAndFunctionTest {
                     if a == nil or b == nil then return false end
                     if type(a) ~= "table" or type(b) ~= "table" then return a ~= a and b ~= b end
                     if type(a.equals) == "function" then return a.equals(a, b) == true end
+                    if type(Point.equals) == "function" then return Point.equals(a, b) == true end
+                    return Point.__ktox_deep(a, b)
+                end
+                Point.__ktox_deep = function(a, b)
+                    if a == b then return true end
+                    if a == nil or b == nil then return false end
+                    if type(a) ~= "table" or type(b) ~= "table" then return a ~= a and b ~= b end
+                    if type(a.equals) == "function" then return a.equals(a, b) == true end
                     if getmetatable(a) ~= nil or getmetatable(b) ~= nil then return false end
                     local count = 0
                     for k, v in pairs(a) do
                         count = count + 1
-                        if not Point.__ktox_eq(v, b[k]) then return false end
+                        if not Point.__ktox_deep(v, b[k]) then return false end
                     end
                     for _ in pairs(b) do count = count - 1 end
                     return count == 0

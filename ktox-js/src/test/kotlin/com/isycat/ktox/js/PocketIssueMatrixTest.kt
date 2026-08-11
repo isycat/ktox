@@ -1317,12 +1317,14 @@ class PocketIssueMatrixTest {
             )
         assertContains(js, "return Offer.__ktox_eq(a, b);", message = "#248: `==` routes to the comparer: $js")
         assertContains(js, "return !Offer.__ktox_eq(a, b);", message = "#248: `!=` negates it: $js")
-        // A non-nullable scalar field keeps `===`; a list and a nested record go through the comparer,
-        // so the compare is DEEP through both.
+        // A non-nullable scalar field keeps `===`; a list and a nested record go through the UNTYPED
+        // walk, so the compare is DEEP through both. The walk, not the typed entry: a field is a value
+        // whose type nothing named, and routing it at the entry would compare a list through this
+        // class's own equality (#252).
         assertContains(
             js,
-            "return this.id === other.id && Offer.__ktox_eq(this.prices, other.prices) && " +
-                "Offer.__ktox_eq(this.nested, other.nested);",
+            "return this.id === other.id && Offer.__ktox_deep(this.prices, other.prices) && " +
+                "Offer.__ktox_deep(this.nested, other.nested);",
             message = "#248: the field rule: $js",
         )
         // A null CHECK is still the loose null comparison #51 established, not a comparer call.
@@ -1445,6 +1447,70 @@ class PocketIssueMatrixTest {
         assertFalse(
             js.contains("now !== before"),
             "#250: identity is not the answer for a type that declares equality: $js",
+        )
+    }
+
+    @Test
+    fun `issue 252 - a bare record is compared by the class's DECLARED equality`() {
+        // The values pocket2's shop compares carry no methods: an offer read off the wire is a plain
+        // object, so the reachable-equals leg cannot fire and the comparison fell through to a generic
+        // key walk. Two things were wrong with that. The declared equality of the very type the call
+        // site named was ignored — the shop's `equals` deliberately leaves `types` out, and the walk
+        // put it back — and the walk is gated on the value's PROTOTYPE, which an engine-built object
+        // does not control.
+        val js =
+            transpileSource(
+                """
+                class Offer(val id: String, val cost: Int) {
+                    override fun equals(other: Any?): Boolean {
+                        val that = (other as Offer?) ?: return false
+                        return id == that.id && cost == that.cost
+                    }
+                    override fun hashCode(): Int = cost
+                }
+
+                fun same(a: Offer, b: Offer): Boolean = a == b
+                """,
+            )
+        assertContains(
+            js,
+            "if (Offer.prototype && typeof Offer.prototype.equals === \"function\")",
+            message = "#252: the class's own equality is a leg of its comparer: $js",
+        )
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                class Offer(val id: String, val cost: Int) {
+                    override fun equals(other: Any?): Boolean {
+                        val that = (other as Offer?) ?: return false
+                        return id == that.id && cost == that.cost
+                    }
+                    override fun hashCode(): Int = cost
+                }
+
+                fun same(a: Offer, b: Offer): Boolean = a == b
+                """,
+            )
+        runNode(
+            runnable,
+            """
+            // A WIRE record: a plain object, no prototype methods, and an UNDECLARED extra field the
+            // class never mentions (the shop's `types` arrives exactly like this).
+            const wire = (cost, extra) => ({ id: "o1", cost: cost, types: extra });
+            assert.strictEqual(same(wire(3, { 1: 4 }), wire(3, { 1: 4 })), true, "same declared fields are equal");
+            assert.strictEqual(
+              same(wire(3, { 1: 4 }), wire(3, { 1: 9 })),
+              true,
+              "a field the class does not declare cannot make two offers differ",
+            );
+            assert.strictEqual(same(wire(3, { 1: 4 }), wire(4, { 1: 4 })), false, "a declared field does");
+            // And a prototype the value did not choose is no longer the gate.
+            const nullProto = (cost) => Object.assign(Object.create(null), { id: "o1", cost: cost });
+            assert.strictEqual(same(nullProto(3), nullProto(3)), true, "a null-prototype record still compares");
+            assert.strictEqual(same(nullProto(3), wire(3, null)), true, "and mixes with a plain one");
+            """.trimIndent(),
         )
     }
 }
