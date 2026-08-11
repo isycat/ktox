@@ -2825,7 +2825,12 @@ class JsExpressionTranspiler(
             // rendering from the same name, so this is gated on the receiver's type.
             in KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS.keys -> {
                 val index = tupleComponentIndex(funcName, call, receiverExpr)
-                if (index != null) "$receiver[${index - 1}]" else plainDotCall()
+                // No tuple index and still stdlib-eligible means core could not type the receiver at
+                // all — a componentN on a class the PROGRAM declares is stamped a member call and
+                // never reaches here. Emitting `recv.componentN()` blind is the #234 shape: it parses,
+                // and it is `componentN is not a function` the first time it runs. Rejected at every
+                // arity, where lua's guard used to reject 1 and 2 and wave 3 through.
+                index?.let { "$receiver[${it - 1}]" } ?: rejectUntypedComponentN(call, funcName)
             }
 
             // String operations
@@ -3132,6 +3137,28 @@ class JsExpressionTranspiler(
             }
         }
     }
+
+    /**
+     * Fails the build on a `componentN()` whose receiver core could type as NEITHER a positional
+     * tuple/entry NOR a class the program declares.
+     *
+     * The two typed answers are both renderable — an index read, or a method call on the object that
+     * carries the method. An UNTYPED receiver is neither, and emitting the member call anyway is the
+     * #234 shape: valid JS, `componentN is not a function` the first time it runs, and in panorama an
+     * uncaught throw abandons the rest of the script. The lua guard rejected this too, but only at the
+     * arities [KotlinMetadata.MAP_MEMBERS] happens to name.
+     */
+    private fun rejectUntypedComponentN(
+        call: KtCallExpression,
+        funcName: String,
+    ): Nothing =
+        throw KtoxUnsupportedException(
+            "ktox: '$funcName' on a receiver ktox cannot type — `${call.text.take(120)}` at " +
+                "${call.containingKtFile.name} line ${call.kotlinLine()}. A tuple/entry reads by index " +
+                "and a declared class carries the method; an unknown receiver is neither, and emitting " +
+                "the call would parse fine and be a TypeError the first time it runs. Give the receiver " +
+                "an explicit type, or destructure the value instead.",
+        )
 
     /**
      * Emits a resolved enum-entry constant. Embedded JS engines expose native enums as

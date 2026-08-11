@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.enumEntryArgument
@@ -7,6 +8,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
+import com.isycat.ktox.core.fieldComparesStructurally
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -30,7 +32,15 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
  * - `open class` / `abstract class` → plain `class` (JS has no `abstract`)
  * - `interface` → not emitted (no runtime representation needed)
  * - `enum class` → frozen object literal or `Object.freeze`
- * - `data class` → `class` with `toString()` and `equals()` methods
+ * - `data class` → `class` with `equals()`, `toString()`, `copy()` and `componentN()`, plus the free
+ *   `__ktox_eq` structural comparer `==` lowers to
+ *
+ * The data-class line was a CLAIM, not a description: nothing here looked at `isData()` at all, so
+ * `data class Row(val a: Int)` emitted a bare class with no `equals`, no `toString`, no `copy` and no
+ * `componentN` — and every one of those is reachable from ordinary Kotlin. `row.copy(a = 2)` was
+ * `row.copy is not a function`, and the destructuring lowering's `__ktox_d.component1()` threw the
+ * same way one card into a shop refresh. ktox-lua synthesized all four all along; this is the
+ * missing half of that parity (pocket2 KTOX-ISSUES #248).
  */
 object JsClassTranspiler : KtClassTranspiler {
     override fun transpileClassDeclaration(
@@ -217,8 +227,161 @@ object JsClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // Data class: the members Kotlin SYNTHESIZES. ktox-lua is the reference for what they are.
+        if (cls.isData()) {
+            emitDataClassMembers(cls, name, ctorParams, context)
+        }
+
         writer.endBlock()
+
+        // The free structural comparer `==` lowers to — for a data class AND for any class that
+        // overrides equals, because Kotlin treats them alike. Emitted OUTSIDE the class body: it is
+        // a function ON the class, not a method, for the reason its own notes give.
+        if (context.expressionTranspiler.resolution()?.declaresStructuralEquality(cls) == true) {
+            emitStructuralComparer(name, writer)
+        }
         writer.line()
+    }
+
+    /**
+     * Emits `equals`, `toString`, `copy` and `componentN` for a data class — everything Kotlin
+     * synthesizes and nothing the class declares for itself.
+     *
+     * A ctor param carrying `@NativeName` is STORED under its native key, so every synthesized member
+     * must READ that key too; reading the SOURCE name yields `undefined`, which would make `copy()`
+     * drop the field, `componentN()` answer undefined and `equals()` compare undefined to undefined so
+     * the field could never differ. Parameters keep their source names — only the `this.` access is
+     * renamed. (The same rule, and the same comment, as ktox-lua: one behaviour, two renderings.)
+     */
+    private fun emitDataClassMembers(
+        cls: KtClass,
+        name: String,
+        ctorParams: List<KtParameter>,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer as? JsWriter ?: return
+        val definedMethods =
+            cls.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.mapNotNull { it.name }
+                ?.toSet()
+                ?: emptySet()
+        val fields = ctorParams.map { p -> resolveNativeName(p, p.name ?: "") ?: p.name ?: "_" }
+
+        if (KotlinInfix.EQUALS !in definedMethods) {
+            writer.beginBlock("equals(other)")
+            if (fields.isEmpty()) {
+                writer.line("return true;")
+            } else {
+                // Kotlin's generated equals compares each field with `==`, i.e. with the FIELD's own
+                // equality: a field holding another record, a list or a map is structural there too.
+                // Only the non-nullable scalars are safe to hand to `===` directly — core's
+                // [fieldComparesStructurally] draws that line for both backends at once, which is why
+                // a `List<Int>` field arriving from the wire as `{1: 0}` still compares by content.
+                val checks =
+                    fields
+                        .mapIndexed { index, field ->
+                            if (ctorParams[index].fieldComparesStructurally()) {
+                                "$name.__ktox_eq(this.$field, other.$field)"
+                            } else {
+                                "this.$field === other.$field"
+                            }
+                        }.joinToString(" && ")
+                writer.line("return $checks;")
+            }
+            writer.endBlock()
+        }
+
+        if (KotlinInfix.TO_STRING !in definedMethods) {
+            writer.beginBlock("toString()")
+            if (fields.isEmpty()) {
+                writer.line("return \"$name()\";")
+            } else {
+                val parts = fields.joinToString(", ") { "$it=\${this.$it}" }
+                writer.line("return `$name($parts)`;")
+            }
+            writer.endBlock()
+        }
+
+        if (KotlinInfix.COPY !in definedMethods) {
+            // ES6 parameter defaults, evaluated in the method's own scope — so `this` IS the receiver.
+            // An omitted slot reaches the call as `undefined` (interior slots are padded with it,
+            // trailing ones are dropped), which is exactly what triggers a default; an explicit `null`
+            // for a nullable field is NOT undefined and rightly survives.
+            val params = ctorParams.mapIndexed { i, p -> "${p.name ?: "_"} = this.${fields[i]}" }
+            writer.beginBlock("copy(${params.joinToString(", ")})")
+            writer.line("return new $name(${ctorParams.joinToString(", ") { it.name ?: "_" }});")
+            writer.endBlock()
+        }
+
+        ctorParams.forEachIndexed { index, _ ->
+            val compName = "component${index + 1}"
+            if (compName in definedMethods) return@forEachIndexed
+            writer.beginBlock("$compName()")
+            writer.line("return this.${fields[index]};")
+            writer.endBlock()
+        }
+    }
+
+    /**
+     * Emits `<name>.__ktox_eq(a, b)` — the FREE structural comparer Kotlin's `==` lowers to for this
+     * class.
+     *
+     * A function ON the class rather than a method, and keyed on the STATIC type at the call site,
+     * because the values that matter never went through the constructor: pocket2's wire snapshots
+     * arrive as plain objects with no prototype of their own, so `a === b` is reference identity and
+     * `a.equals(b)` is `equals is not a function`. Nothing here touches the prototype of the value
+     * except to PREFER an `equals` when one is reachable.
+     *
+     * Emitted rather than shipped in a runtime lib on purpose — this backend has no runtime resource
+     * of its own, and a `ktox_*` global is a ReferenceError outside panorama (the same reason
+     * `jsComparator` is self-contained). ktox-lua emits the identical semantics as `pairs` walks.
+     *
+     * The order of the legs is the semantics:
+     *  - identity first, which settles two equal scalars, the same object twice and `undefined`;
+     *  - one side null answers the loose way #51 established, so a wire record's MISSING field
+     *    (`undefined`) equals a constructed instance's `null`;
+     *  - a non-object pair answers the question `Double.equals` answers rather than the one the `==`
+     *    operator answers: NaN equals NaN here, because only a FIELD read reaches this;
+     *  - a reachable `equals` WINS, so a hand-written override decides for any constructed value;
+     *  - Map and Set are compared as the collections they are — `Object.keys` on a Map is EMPTY, so
+     *    the generic walk below would call any two Maps equal, a silent wrong answer;
+     *  - only ARRAYS and PLAIN objects are walked. An instance of a class with no reachable `equals`
+     *    has identity semantics in Kotlin (already answered), and this is what stops an engine handle
+     *    from being deep-compared field by field and declared equal to a different handle.
+     */
+    private fun emitStructuralComparer(
+        name: String,
+        writer: JsWriter,
+    ) {
+        writer.beginBlock("$name.__ktox_eq = function (a, b)")
+        writer.line("if (a === b) return true;")
+        writer.line("if (a == null || b == null) return a == null && b == null;")
+        writer.line("if (typeof a !== \"object\" || typeof b !== \"object\") return a !== a && b !== b;")
+        writer.line("if (typeof a.equals === \"function\") return a.equals(b) === true;")
+        writer.beginBlock("if (a instanceof Map || b instanceof Map)")
+        writer.line("if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;")
+        writer.beginBlock("for (const [k, v] of a)")
+        writer.line("if (!b.has(k) || !$name.__ktox_eq(v, b.get(k))) return false;")
+        writer.endBlock()
+        writer.line("return true;")
+        writer.endBlock()
+        writer.beginBlock("if (a instanceof Set || b instanceof Set)")
+        writer.line("if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;")
+        writer.line("for (const v of a) if (!b.has(v)) return false;")
+        writer.line("return true;")
+        writer.endBlock()
+        writer.line("const pa = Object.getPrototypeOf(a);")
+        writer.line("if (!Array.isArray(a) && pa !== Object.prototype && pa !== null) return false;")
+        writer.line("for (const k of Object.keys(a)) if (!$name.__ktox_eq(a[k], b[k])) return false;")
+        // A key MISSING on one side is that field being null — the #51 rule one level in. It is also
+        // what keeps the two backends answering the same: a lua table cannot represent the difference
+        // at all, since a nil field is simply not a key. A key count comparison instead of this called
+        // a wire record without the field UNEQUAL to a constructed one whose field is null.
+        writer.line("for (const k of Object.keys(b)) if (!(k in a) && b[k] != null) return false;")
+        writer.line("return true;")
+        writer.endBlock(";")
     }
 
     override fun transpileInterfaceDeclaration(

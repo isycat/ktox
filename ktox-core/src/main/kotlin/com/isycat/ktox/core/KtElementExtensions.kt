@@ -29,6 +29,7 @@ import org.jetbrains.kotlin.psi.KtLoopExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
 import org.jetbrains.kotlin.psi.KtProperty
@@ -2063,6 +2064,68 @@ fun tupleComponentIndex(
             ?.substringAfterLast('.')
             ?.trim() ?: return null
     return index.takeIf { base in KotlinMetadata.POSITIONAL_COMPONENT_TYPE_BASES }
+}
+
+/**
+ * The EMITTED class name whose structural comparer must decide this `==`/`!=`, or null when the
+ * target's own equality operator is the whole answer.
+ *
+ * Kotlin's `==` is `a?.equals(b) ?: (b === null)`, so for a data class or a class overriding
+ * `equals` it is STRUCTURAL — and every dynamic-object backend rendered it as raw identity, which is
+ * false for two distinct values that Kotlin calls equal. The decision is CORE's because it is a
+ * question about the operand's declared TYPE, and because both halves of it (a synthesized data
+ * equality and a hand-written override) have to answer the same way in every backend.
+ *
+ * Keyed on the STATIC type, never on the runtime value: the value the comparer is handed may never
+ * have gone through a constructor at all. pocket2's wire snapshots arrive as plain objects/tables
+ * with no prototype and no metatable, and comparing one against the previous snapshot is the actual
+ * use case — so a lowering to `a.equals(b)` would be a nil/undefined method on exactly the values
+ * that matter. The comparer is a FREE function named by the type instead.
+ *
+ * A `null` operand short-circuits to the target's own null comparison: the comparer handles null
+ * itself, but `x == null` is a null CHECK and must keep the loose form #51 established.
+ */
+fun KtBinaryExpression.structuralEqualityClassName(resolution: KtoxResolution?): String? {
+    // The PRE-PASS answer wins: it was taken while the operands were still the Kotlin the binding
+    // context can be asked about, and the lowerings rewrite some of them into synthesized locals it
+    // knows nothing about (a destructured lambda parameter, #250).
+    getUserData(KtoxLoweringPass.STRUCTURAL_EQUALITY_CLASS)?.let { return it }
+    return resolveStructuralEqualityClassName(resolution)
+}
+
+/**
+ * [structuralEqualityClassName] without the stamp — the resolution ITSELF, run by the pre-pass that
+ * takes the stamp and by the emitters for anything the pre-pass never saw.
+ */
+fun KtBinaryExpression.resolveStructuralEqualityClassName(resolution: KtoxResolution?): String? {
+    if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return null
+    if (resolution == null) return null
+    if (left?.text == "null" || right?.text == "null") return null
+    // Either operand's type answers: Kotlin dispatches on the LEFT, but a left operand the oracle
+    // cannot type (a chain intermediate, a synthesized node) is common and the operands of a
+    // type-checked `==` are related types, so the right one is a sound stand-in.
+    val fqn =
+        left?.let { KtoxAnalysis.typeFqnOf(it) }
+            ?: right?.let { KtoxAnalysis.typeFqnOf(it) }
+    return resolution.structuralEqualityClassName(fqn)
+}
+
+/**
+ * Whether a synthesized `equals` must compare this constructor-parameter field through the
+ * structural comparer rather than the target's primitive `==`.
+ *
+ * Kotlin's generated `equals` compares each field with `==` — i.e. with that field's OWN equality —
+ * so a field holding another record, a list or a map is structural there too. Only the
+ * NON-NULLABLE scalars ([KotlinMetadata.PRIMITIVE_EQUALITY_TYPE_BASES]) are safe to hand to the
+ * target's operator directly, which is why a `List<Int>` field that arrives from the wire as
+ * `{1: 0}` still compares by content and a `val x: Int` still compares as `x == other.x`.
+ */
+fun KtParameter.fieldComparesStructurally(): Boolean {
+    val ref = typeReference ?: return true
+    val text = KtoxAnalysis.typeFqnOfTypeReference(ref) ?: ref.text
+    val normalized = text.substringBefore('<').trim()
+    if (normalized.endsWith("?")) return true
+    return normalized.substringAfterLast('.') !in KotlinMetadata.PRIMITIVE_EQUALITY_TYPE_BASES
 }
 
 /** Map type bases and factories that produce a MUTABLE map. */

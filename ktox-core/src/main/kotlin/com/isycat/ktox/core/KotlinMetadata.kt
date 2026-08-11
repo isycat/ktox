@@ -1247,6 +1247,19 @@ object KotlinMetadata {
         setOf("Pair", "Triple", "Entry", "MutableEntry", "IndexedValue")
 
     /**
+     * Type-name bases whose values a target's OWN equality operator already compares the way Kotlin
+     * does — the scalars, NON-NULLABLE only.
+     *
+     * The carve-out for the structural comparer ([KtBinaryExpression.structuralEqualityClassName]):
+     * a field of one of these types compares with a plain `==`/`===`, everything else goes through
+     * the comparer. A NULLABLE scalar deliberately does NOT qualify: a wire record's absent field
+     * arrives as `undefined` where a constructed instance's is `null`, and `===` calls those two
+     * different — the same trap #51 closed for `== null`.
+     */
+    val PRIMITIVE_EQUALITY_TYPE_BASES: Set<String> =
+        setOf("Int", "Long", "Short", "Byte", "Double", "Float", "Boolean", "Char", "String")
+
+    /**
      * Integer bit-operation extension function names from [kotlin.math].
      *
      * These functions are often called with receiver syntax (`n.countOneBits()`)

@@ -13,6 +13,7 @@ import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToMutableMapType
 import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
+import com.isycat.ktox.core.structuralEqualityClassName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtPsiUtil
@@ -62,6 +63,20 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
+
+        // Kotlin's `==` is `a?.equals(b)`, so for a data class or a class overriding `equals` it is
+        // STRUCTURAL — and `===` is reference identity, which is false for two distinct values Kotlin
+        // calls equal. BOTH halves were ignored here: a data class's synthesized equality (which this
+        // backend did not even emit) and a hand-written `override fun equals`, which was dead code the
+        // moment it was written. CORE decides; this only names the emitted comparer.
+        //
+        // A FREE function on the class, not `a.equals(b)`: pocket2's wire snapshots arrive as plain
+        // objects with no methods, and comparing one against the previous snapshot is the actual use
+        // case — `a.equals` is not a function on exactly the values that matter.
+        e.structuralEqualityClassName(expr.resolution())?.let { comparer ->
+            val test = "$comparer.__ktox_eq($left, $right)"
+            return if (op == "!=") "!$test" else test
+        }
 
         // Named bitwise / non-short-circuit infix operators (Kotlin `and`/`or`/`xor`/`shl`/`shr`/`ushr`).
         // JS has no such keywords, so map to the symbolic operators — parenthesised, since JS bitwise

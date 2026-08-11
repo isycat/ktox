@@ -8,6 +8,7 @@ import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassLiteralExpression
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtFunction
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
@@ -86,6 +87,20 @@ class KtoxLoweringPass(
          */
         val REFERENCE_EXTENSION_RECEIVER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceExtensionReceiver")
+
+        /**
+         * The class whose STRUCTURAL comparer decides an `==`/`!=`, stamped in the same pre-pass as
+         * [RESOLVED_CALLEE] and for the same reason: the answer is a question about the operands'
+         * declared TYPES, and the lowerings below rewrite operands into synthesized locals the binding
+         * context knows nothing about.
+         *
+         * A destructured lambda parameter is the shape that found this — `.filter { (_, a, b) -> a != b }`
+         * over a list of Triples lost both operands' types to the componentN rewrite, so a hand-written
+         * `equals` was emitted and never called, and the comparison fell back to identity: two snapshots
+         * of one unchanged wire value compared UNEQUAL, and the shop rebuilt every card on every push.
+         */
+        val STRUCTURAL_EQUALITY_CLASS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.structuralEqualityClass")
 
         /**
          * Whether a `::` reference's left side is a TYPE (`Npc::poke`) rather than an EXPRESSION
@@ -256,6 +271,22 @@ class KtoxLoweringPass(
          */
         val STDLIB_ELIGIBLE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.stdlibEligible")
+
+        /**
+         * CLASSIFICATION tag: this call is a member of a class the PROGRAM declares, settled by the
+         * lowering itself — no name-based classification may touch it.
+         *
+         * The tag exists because a call the lowering SYNTHESIZES has no type to resolve. The
+         * destructuring rewrite builds `__ktox_d.componentK()` from an element it has already typed
+         * as a program class, but the synthesized receiver is a fresh parameter the binding context
+         * knows nothing about, so the name-based pass saw an untyped receiver calling `component1` —
+         * a name [KotlinMetadata.MAP_MEMBERS] registers for `Map.Entry` — stamped it
+         * [STDLIB_ELIGIBLE], and lua's unlowered-member guard failed the BUILD on the most ordinary
+         * data class there is. `component3` is not in that registry, so the same destructuring
+         * failed at arities 1 and 2 and compiled at 3.
+         */
+        val DECLARED_MEMBER_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.declaredMemberCall")
 
         /**
          * CLASSIFICATION tag: a constructor call of a CLASSPATH Kotlin data class with no declaration
@@ -438,6 +469,10 @@ class KtoxLoweringPass(
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
+        // A PRE-pass, unlike its lambda twin, because it replaces ONE statement with several: the
+        // walker's child snapshot predates the insertion, so rewriting mid-walk would leave both the
+        // moved initializer and the new locals unlowered.
+        rewriteComponentNDestructuringStatements(file)
         lowerChildren(file, owner = null)
         file.putUserData(LOWERED, true)
     }
@@ -454,6 +489,13 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+            }
+        }
+        KtoxTiming.count("lower.stampStructuralEquality") {
+            file.collectDescendantsOfType<KtBinaryExpression>().forEach { binary ->
+                binary.resolveStructuralEqualityClassName(resolution)?.let {
+                    binary.putUserData(STRUCTURAL_EQUALITY_CLASS, it)
+                }
             }
         }
         KtoxTiming.count("lower.stampResolvedReferences") {
@@ -515,6 +557,11 @@ class KtoxLoweringPass(
         if (node is org.jetbrains.kotlin.psi.KtLambdaExpression) {
             KtoxTiming.count("lower.rewriteComponentNDestructuredLambda") {
                 rewriteComponentNDestructuredLambda(node)
+            }
+        }
+        if (node is org.jetbrains.kotlin.psi.KtForExpression) {
+            KtoxTiming.count("lower.rewriteComponentNDestructuredFor") {
+                rewriteComponentNDestructuredFor(node)
             }
         }
         if (node is KtQualifiedExpression) {
@@ -764,18 +811,119 @@ class KtoxLoweringPass(
         val paramName = "__ktox_d"
         // Locals first (insert BEFORE mutating the parameter list): one per entry, skipping
         // Kotlin's `_` placeholders — componentK is still SKIPPED positionally, not renumbered.
-        val anchor = body.firstChild
-        entries.forEachIndexed { i, entry ->
-            val name = entry.name ?: return@forEachIndexed
-            if (name == "_") return@forEachIndexed
-            val local = factory.createProperty("val $name = $paramName.component${i + 1}()")
-            body.addBefore(local, anchor)
-            body.addBefore(factory.createNewLine(), anchor)
-        }
+        insertComponentLocals(entries, paramName, body, body.firstChild)
         // Swap the destructuring parameter for the plain one.
         val donor = factory.createExpression("{ $paramName -> 0 }") as org.jetbrains.kotlin.psi.KtLambdaExpression
         param.replace(donor.valueParameters.single())
     }
+
+    /**
+     * The `for ((a, b) in xs)` face of [rewriteComponentNDestructuredLambda], gated on the same
+     * element TYPE: a loop over a program-declared class binds its entries through the methods that
+     * class carries, while the tuple/entry records stay the positional reads every emitter models
+     * them as.
+     *
+     * Without it the loop form was positional UNCONDITIONALLY — `for ((name, power) in options)`
+     * read `[1]`/`[2]` off a class instance, which is nil in lua and undefined in JS with no error
+     * anywhere, the silent half of #246.
+     */
+    private fun rewriteComponentNDestructuredFor(loop: org.jetbrains.kotlin.psi.KtForExpression) {
+        val destructuring = loop.destructuringDeclaration ?: return
+        val param = loop.loopParameter ?: return
+        val range = loop.loopRange ?: return
+        if (destructuresPositionally(KtoxAnalysis.loopElementTypeFqn(range))) return
+        val body = loop.body?.let { blockBodyOf(loop, it) } ?: return
+        val anchor = body.statements.firstOrNull() ?: return
+        val paramName = "__ktox_d"
+        insertComponentLocals(destructuring.entries, paramName, body, anchor)
+        param.replace(factory.createParameter(paramName))
+    }
+
+    /**
+     * [body] as a BLOCK, wrapping a braceless single-expression body (`for (x in xs) total += x`) in
+     * one so locals can be declared alongside it.
+     *
+     * The original expression is MOVED node-for-node, never re-parsed from text: the pre-pass has
+     * already stamped the frontend's answers ([RESOLVED_CALLEE] and friends) onto the calls inside it,
+     * and a PSI copy would drop every one of them — a named argument in a braceless loop body would
+     * then reorder against nothing.
+     */
+    private fun blockBodyOf(
+        loop: org.jetbrains.kotlin.psi.KtForExpression,
+        body: KtExpression,
+    ): KtBlockExpression? {
+        if (body is KtBlockExpression) return body
+        val donor = factory.createBlock("__ktox_body")
+        val placeholder = donor.statements.singleOrNull() ?: return null
+        val bodyNode = body.node
+        // The body hangs off the loop through a CONTAINER node, not the loop directly, so the loop is
+        // not its parent and cannot replace it.
+        body.parent.node.replaceChild(bodyNode, donor.node)
+        placeholder.parent.node.replaceChild(placeholder.node, bodyNode)
+        return donor
+    }
+
+    /**
+     * Statement-form destructuring — `val (a, b) = row` — lowered to the temp-plus-`componentK()`
+     * locals Kotlin DEFINES it as, whenever the initializer is a program-declared class.
+     *
+     * The gate is [destructuresPositionally], the same one the lambda and loop forms use, so one
+     * value cannot be read three ways. Both emitters lowered this form POSITIONALLY whatever the
+     * type: lua read `__ktox_d[1]` off a class instance (nil, no error) and JS emitted `const [a, b]
+     * = row`, an array pattern against a non-iterable class instance — `TypeError: row is not
+     * iterable`, which in panorama abandons the rest of the script.
+     *
+     * The temp is NUMBERED. Two destructurings in one block both binding a fixed `__ktox_d` is a
+     * hard `SyntaxError: Identifier '__ktox_d' has already been declared` in JS (lua would merely
+     * shadow), and the numbering also keeps it clear of the lambda form's `__ktox_d` PARAMETER when
+     * a lowered statement lands inside a lowered lambda.
+     */
+    private fun rewriteComponentNDestructuringStatements(file: KtFile) {
+        for (decl in file.collectDescendantsOfType<KtDestructuringDeclaration>()) {
+            val block = decl.parent as? KtBlockExpression ?: continue
+            val init = decl.initializer ?: continue
+            if (destructuresPositionally(KtoxAnalysis.typeFqnOf(init))) continue
+            val entries = decl.entries
+            if (entries.isEmpty()) continue
+            val tempName = "__ktox_d${++statementDestructuringTemps}"
+            val holder = factory.createProperty("val $tempName = __ktox_init")
+            val placeholder = holder.initializer ?: continue
+            // The initializer subtree is MOVED, never rebuilt from text.
+            placeholder.parent.node.replaceChild(placeholder.node, init.node.also { decl.node.removeChild(it) })
+            block.addBefore(holder, decl)
+            block.addBefore(factory.createNewLine(), decl)
+            insertComponentLocals(entries, tempName, block, decl)
+            decl.delete()
+        }
+    }
+
+    /**
+     * Inserts one `val <name> = <receiver>.componentK()` local per destructuring entry into [block]
+     * before [anchor], stamping each synthesized call [DECLARED_MEMBER_CALL].
+     *
+     * Kotlin's `_` placeholders bind nothing, and componentK is still SKIPPED positionally rather
+     * than renumbered. The stamp is what keeps the name-based stdlib pass off a call whose receiver
+     * the binding context cannot type — see [DECLARED_MEMBER_CALL].
+     */
+    private fun insertComponentLocals(
+        entries: List<org.jetbrains.kotlin.psi.KtDestructuringDeclarationEntry>,
+        receiverName: String,
+        block: KtBlockExpression,
+        anchor: PsiElement,
+    ) {
+        entries.forEachIndexed { i, entry ->
+            val name = entry.name ?: return@forEachIndexed
+            if (name == "_") return@forEachIndexed
+            val local = factory.createProperty("val $name = $receiverName.component${i + 1}()")
+            val inserted = block.addBefore(local, anchor) as? KtProperty
+            block.addBefore(factory.createNewLine(), anchor)
+            ((inserted?.initializer as? KtQualifiedExpression)?.selectorExpression as? KtCallExpression)
+                ?.putUserData(DECLARED_MEMBER_CALL, true)
+        }
+    }
+
+    /** Numbers the statement-form destructuring temps within one file — see the rewrite's notes. */
+    private var statementDestructuringTemps = 0
 
     /**
      * Whether a destructured element of type [elementFqn] is read POSITIONALLY by the emitters —
@@ -1251,6 +1399,20 @@ class KtoxLoweringPass(
         owner: KtClassOrObject?,
     ) {
         if (source !in STDLIB_CALL_NAMES) return
+        // `componentN()` written OUT — what an author reaches for mid-chain, where destructuring is
+        // unavailable — is the same fork [rewriteComponentNDestructuredLambda] decides: a tuple/entry
+        // receiver reads POSITIONALLY, and a class the program declares carries the method. Only the
+        // positional side is the stdlib's, so a class receiver is stamped a member call here; without
+        // it `row.component1()` on a data class was stdlib-eligible and lua's unlowered-member guard
+        // failed the build on it, while `row.component3()` compiled — the name registry covers
+        // arities 1 and 2 only.
+        if (source in KotlinMetadata.TUPLE_COMPONENT_FUNCTIONS &&
+            receiverExpr != null &&
+            !destructuresPositionally(KtoxAnalysis.typeFqnOf(receiverExpr))
+        ) {
+            call.putUserData(DECLARED_MEMBER_CALL, true)
+            return
+        }
         // A receiver that POSITIVELY resolves to a collection is stdlib no matter what user
         // symbols share the name: the veto below keys on the resolved symbol for the receiver
         // FQN, and an unattributable receiver (inferred-type local `val xs = mutableListOf()`,
@@ -2610,6 +2772,11 @@ class KtoxLoweringPass(
         val call = e.selectorExpression as? KtCallExpression ?: return
         val calleeRef = call.calleeExpression as? KtNameReferenceExpression ?: return
         val source = calleeRef.getReferencedName()
+        // A member call the lowering itself built against a class it has already typed is settled.
+        // Everything below classifies by NAME against a resolvable receiver, and neither applies:
+        // the receiver is synthesized, so the stdlib pass would claim the name and the extern-call
+        // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
+        if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         classifyExplicitInvoke(call, source, e.receiverExpression)
@@ -2632,7 +2799,9 @@ class KtoxLoweringPass(
             )
         if (final == null) {
             classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
-            if (call.getUserData(STDLIB_ELIGIBLE) != true) {
+            if (call.getUserData(STDLIB_ELIGIBLE) != true &&
+                call.getUserData(DECLARED_MEMBER_CALL) != true
+            ) {
                 enforceExternCallResolution(call, source, e, owner)
             }
             return

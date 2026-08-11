@@ -102,12 +102,22 @@ class JsScopeFunctionsTest {
             }
             """.trimIndent(),
         )
-        // Constructor call appears exactly once
-        val count = js.split("new Msg").size - 1
-        assert(count == 1) { "Expected exactly one `new Msg(...)` but found $count in:\n$js" }
+        // Scoped to the CALL SITE. The whole-file count was correct only while a data class emitted
+        // nothing of its own: `Msg`'s synthesized `copy()` legitimately contains a `new Msg(...)` of
+        // its own (#248), so counting file-wide now measures the class, not the `also` lowering. The
+        // claim under test — the receiver is constructed once and the return re-uses the binding — is
+        // a claim about `test()`.
+        val body = js.substringAfter("function test() {").substringBefore("\n}")
+        val count = body.split("new Msg").size - 1
+        assert(count == 1) { "Expected exactly one `new Msg(...)` in test() but found $count in:\n$js" }
         assertFalse(
-            js.contains("return new Msg"),
+            body.contains("return new Msg"),
             "Receiver must not be re-created in the return — should return the same binding",
         )
+        // The assertion the count was standing in for: the return names the BINDING. Without this,
+        // any lowering that re-created the receiver under a different spelling would still pass.
+        assertContains(body, "return it; })()", false, "the also returns the bound receiver: $js")
+        // And the other `new Msg` is the data class's own copy(), not a second construction here.
+        assertContains(js, "return new Msg(text);", message = "copy() rebuilds the record: $js")
     }
 }

@@ -145,6 +145,63 @@ class KtoxResolution(
             }
     }
 
+    /**
+     * Whether Kotlin compares two values of [cls] STRUCTURALLY rather than by identity: a `data`
+     * class (whose `equals` the compiler synthesizes) or any class whose SOURCE supertype closure
+     * declares `override fun equals`.
+     *
+     * The single question behind both halves of the `==` defect: a data class's synthesized equality
+     * and a hand-written override are the same fact seen from two sides, and an emitter that
+     * dispatches one and not the other answers `==` differently for two classes that Kotlin treats
+     * alike. The supertype walk is load-bearing too — `class Sub : Base()` where Base overrides
+     * `equals` compares structurally in Kotlin, and the Sub call site is what names the comparer.
+     *
+     * The exclusions are the types with NO object identity to compare in the first place: an enum
+     * entry erases to its wire value, a `value class` erases to its underlying value, and an
+     * interface names no emitted class the comparer could hang off.
+     */
+    fun declaresStructuralEquality(cls: KtClass): Boolean {
+        if (cls.isEnum() || cls.isInterface() || cls.isAnnotation()) return false
+        if (cls.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) return false
+        val seen = mutableSetOf<String>()
+        fun walk(current: KtClassOrObject): Boolean {
+            if (!seen.add(current.name ?: return false)) return false
+            if (current is KtClass && current.isData()) return true
+            val declaresEquals =
+                current.body
+                    ?.declarations
+                    ?.filterIsInstance<KtNamedFunction>()
+                    ?.any { it.name == KotlinInfix.EQUALS } == true
+            if (declaresEquals) return true
+            return current.superTypeListEntries.any { entry ->
+                val superName =
+                    entry.typeReference
+                        ?.text
+                        ?.substringBefore('<')
+                        ?.substringBefore('(')
+                        ?.trim() ?: return@any false
+                resolveSymbols(superName)
+                    .filterIsInstance<KtClassOrObject>()
+                    .firstOrNull()
+                    ?.let { walk(it) } == true
+            }
+        }
+        return walk(cls)
+    }
+
+    /**
+     * The EMITTED name of the class whose structural comparer decides `==` between values typed
+     * [fqn], or null when identity is the whole answer (a plain class, a stdlib type, an unresolved
+     * type). Honours `@NativeName` on the class, because that is the name the comparer is emitted
+     * under.
+     */
+    fun structuralEqualityClassName(fqn: String?): String? {
+        val normalized = fqn?.substringBefore('<')?.trimEnd('?')?.trim() ?: return null
+        val cls = sourceClassByFqn(normalized) as? KtClass ?: return null
+        if (!declaresStructuralEquality(cls)) return null
+        return cls.nativeName() ?: cls.name
+    }
+
     /** Simple names of [cls] and every SOURCE class in its supertype closure (cycle-guarded). */
     private fun sourceSupertypeClosureNames(cls: KtClassOrObject): Set<String> {
         val names = mutableSetOf<String>()

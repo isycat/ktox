@@ -224,6 +224,29 @@ object KtoxAnalysis {
             fqnOf(descriptor.type)
         }
 
+    /**
+     * The FQN of the ELEMENT type a `for` loop iterates — what `for ((a, b) in xs)` unpacks — or null
+     * when analysis cannot answer.
+     *
+     * The loop twin of [destructuredParameterTypeFqn], and it has to ask a DIFFERENT question: a
+     * destructuring loop parameter carries no descriptor of its own (only its entries do), so both
+     * `VALUE_PARAMETER` and `VARIABLE` answer null and the destructuring gate would read "unknown" for
+     * every loop — i.e. positional, whatever the element is.
+     *
+     * The frontend's own `next()` call on the range is the exact answer, and the only sound one: the
+     * range's first TYPE ARGUMENT looks equivalent and is not — iterating a `Map<String, Offer>`
+     * yields `Map.Entry`, not `String`, and reading the key type there would rewrite every entry loop
+     * in the program into componentN calls on a two-element record.
+     */
+    fun loopElementTypeFqn(range: KtExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.loopElementTypeFqn") {
+            val context = contextOf(range) ?: return@count null
+            val next =
+                context[BindingContext.LOOP_RANGE_NEXT_RESOLVED_CALL, range]?.resultingDescriptor
+                    ?: return@count null
+            fqnOf(next.returnType ?: return@count null)
+        }
+
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null

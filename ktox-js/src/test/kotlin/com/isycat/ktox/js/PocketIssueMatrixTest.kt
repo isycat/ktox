@@ -11,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.junit.Assume.assumeTrue
 
 /**
  * Verification matrix for the pocket2 KTOX-ISSUES list (JS side): one test per issue whose
@@ -1035,5 +1036,415 @@ class PocketIssueMatrixTest {
         assertContains(js, "WireSlot_slotOffer(slot)", false, "#247: the jar face is the free getter: $js")
         assertFalse(js.contains("slot.WireSlot_slotOffer"), "#247: never a method call on the value: $js")
         assertFalse(js.contains("slot.slotOffer"), "#247: never a bare field read: $js")
+    }
+    // ── #248: data-class members, destructuring routing and structural `==` ──────────────────
+
+    private val nodeOnPath: Boolean by lazy {
+        runCatching {
+            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    /** Transpiles for the V8 target — an inline script, no import/require to resolve. */
+    private fun transpileForNode(source: String): String {
+        val v8 = KotlinToJsTranspiler(useV8 = true)
+        try {
+            val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+            return v8.transpile(file, allSourceFiles = listOf(file))
+        } finally {
+            v8.close()
+        }
+    }
+
+    /** Runs [js] under node with [checks] appended; a non-zero exit is the failure. */
+    private fun runNode(
+        js: String,
+        checks: String,
+    ) {
+        val script = "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n$js\n\n$checks\n"
+        val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
+        val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "the emitted JS did not satisfy the Kotlin contract:\n$output\n\n$script")
+    }
+
+    @Test
+    fun `issue 248 - a data class emits equals, toString, copy and componentN`() {
+        // This emitter had NO isData() branch at all — its own KDoc claimed "data class -> class with
+        // toString() and equals()" and none of the four existed. Every one is reachable from ordinary
+        // Kotlin: `row.copy(a = 2)` was `row.copy is not a function`, `"$row"` printed
+        // `[object Object]`, and the destructuring lowering's `__ktox_d.component1()` threw one card
+        // into a shop refresh. ktox-lua is the reference for WHAT to synthesize.
+        val js =
+            transpileSource(
+                """
+                data class Row(val a: Int, val b: String)
+                """,
+            )
+        assertContains(js, "equals(other) {", message = "#248: equals is synthesized: $js")
+        assertContains(js, "return this.a === other.a && this.b === other.b;", message = "#248: field-wise: $js")
+        assertContains(js, "return `Row(a=\${this.a}, b=\${this.b})`;", message = "#248: toString: $js")
+        // copy() takes per-field defaults read off the receiver, so an omitted slot keeps its value.
+        assertContains(js, "copy(a = this.a, b = this.b) {", message = "#248: copy defaults: $js")
+        assertContains(js, "return new Row(a, b);", message = "#248: copy rebuilds: $js")
+        assertContains(js, "component1() {", message = "#248: component1: $js")
+        assertContains(js, "return this.b;", message = "#248: component2 reads the 2nd field: $js")
+    }
+
+    @Test
+    fun `issue 248 - a data class member the class DECLARES is not synthesized twice, and NativeName fields are honoured`() {
+        val js =
+            transpileSource(
+                """
+                import com.isycat.ktox.annotations.NativeName
+
+                data class Item(@NativeName("item_name") val name: String) {
+                    override fun toString(): String = "Item[" + name + "]"
+                    override fun equals(other: Any?): Boolean = other is Item && other.name == name
+                    override fun hashCode(): Int = name.length
+                }
+                """,
+            )
+        // One toString, one equals — the declared ones. Anchored to METHOD position: the comparer's
+        // body legitimately mentions `a.equals(b)`, and a bare name count would read that as a second
+        // declaration.
+        assertEquals(1, Regex("""(?m)^ {4}toString\(\) \{""").findAll(js).count(), "#248: one toString: $js")
+        assertEquals(1, Regex("""(?m)^ {4}equals\(other\) \{""").findAll(js).count(), "#248: one equals: $js")
+        // A renamed ctor param is STORED under its native key, so every synthesized member must READ
+        // that key. Reading the source name yields undefined: copy() would drop the field and
+        // componentN would answer undefined, silently.
+        assertContains(js, "copy(name = this.item_name) {", message = "#248: copy reads the native key: $js")
+        assertContains(js, "return this.item_name;", message = "#248: componentN reads the native key: $js")
+    }
+
+    @Test
+    fun `issue 248 - a data class destructures at EVERY arity, in the lambda form and the statement form`() {
+        // The statement form was `const [a, b, c] = row` — an ARRAY PATTERN against a class instance,
+        // which is `TypeError: row is not iterable`, and in panorama an uncaught throw abandons the rest
+        // of the script. The lambda form dispatched componentN correctly but the methods did not exist.
+        val js =
+            transpileSource(
+                """
+                data class Row2(val a: Int, val b: Int)
+                data class Row3(val a: Int, val b: Int, val c: Int)
+
+                fun lambda2(rows: List<Row2>): Int {
+                    var t = 0
+                    rows.forEach { (a, b) -> t += a + b }
+                    return t
+                }
+
+                fun lambda3(rows: List<Row3>): Int {
+                    var t = 0
+                    rows.forEach { (a, b, c) -> t += a + b + c }
+                    return t
+                }
+
+                fun statement3(r: Row3): Int {
+                    val (a, b, c) = r
+                    return a + b + c
+                }
+
+                fun loop3(rows: List<Row3>): Int {
+                    var t = 0
+                    for ((a, b, c) in rows) t += a + b + c
+                    return t
+                }
+
+                fun twoInOneBlock(r: Row2, s: Row2): Int {
+                    val (a, b) = r
+                    val (c, d) = s
+                    return a + b + c + d
+                }
+                """,
+            )
+        assertContains(js, "const a = __ktox_d.component1();", message = "#248: lambda arity 1: $js")
+        assertContains(js, "const c = __ktox_d.component3();", message = "#248: lambda arity 3: $js")
+        assertContains(js, "const __ktox_d1 = r;", message = "#248: the statement binds the value once: $js")
+        assertContains(js, "const a = __ktox_d1.component1();", message = "#248: statement arity 1: $js")
+        assertContains(js, "const c = __ktox_d1.component3();", message = "#248: statement arity 3: $js")
+        assertContains(js, "for (const __ktox_d of rows)", message = "#248: the loop binds the element: $js")
+        assertFalse(
+            js.contains("const [a, b, c] = r"),
+            "#248: a class instance is not iterable — an array pattern is a TypeError: $js",
+        )
+        // Two statement destructurings in ONE block must get DISTINCT temps: a repeated `const
+        // __ktox_d` is `SyntaxError: Identifier '__ktox_d' has already been declared`, which fails the
+        // whole file to parse and takes every other function in it down.
+        assertContains(js, "const __ktox_d2 = r;", message = "#248: first temp in the block: $js")
+        assertContains(js, "const __ktox_d3 = s;", message = "#248: second temp in the block: $js")
+    }
+
+    @Test
+    fun `issue 248 - every stdlib record still destructures POSITIONALLY, in both forms`() {
+        // The routing control for #147/#246, extended to the statement form. A Pair, a Triple, a
+        // Map.Entry, an IndexedValue and a List are all ARRAYS here and carry no componentN method, so
+        // each must stay an array pattern — this is what stops the class fix going one type too wide.
+        val js =
+            transpileSource(
+                """
+                fun pairLambda(xs: List<Pair<Int, Int>>): Int {
+                    var t = 0
+                    xs.forEach { (a, b) -> t += a + b }
+                    return t
+                }
+
+                fun pairStatement(p: Pair<Int, Int>): Int {
+                    val (a, b) = p
+                    return a + b
+                }
+
+                fun tripleStatement(p: Triple<Int, Int, Int>): Int {
+                    val (a, b, c) = p
+                    return a + b + c
+                }
+
+                fun entryLoop(m: Map<String, Int>): Int {
+                    var t = 0
+                    for ((k, v) in m) t += k.length + v
+                    return t
+                }
+
+                fun entryForEach(m: Map<String, Int>): Int {
+                    var t = 0
+                    m.forEach { (k, v) -> t += k.length + v }
+                    return t
+                }
+
+                fun indexedLambda(xs: List<String>): Int {
+                    var t = 0
+                    xs.withIndex().forEach { (i, s) -> t += i + s.length }
+                    return t
+                }
+
+                fun indexedStatement(v: IndexedValue<String>): Int {
+                    val (i, s) = v
+                    return i + s.length
+                }
+
+                fun listStatement(xs: List<Int>): Int {
+                    val (a, b) = xs
+                    return a + b
+                }
+                """,
+            )
+        assertFalse(js.contains("component1"), "#248: no stdlib record carries a componentN method: $js")
+        assertContains(js, "xs.forEach(([a, b]) =>", message = "#248: the pair lambda is a pattern: $js")
+        assertContains(js, "const [a, b] = p;", message = "#248: the pair statement is a pattern: $js")
+        assertContains(js, "const [a, b, c] = p;", message = "#248: the triple statement is a pattern: $js")
+        assertContains(js, "const [i, s] = v;", message = "#248: IndexedValue is a pattern: $js")
+        assertContains(js, "const [a, b] = xs;", message = "#248: a List is a pattern: $js")
+        assertContains(js, "for (const [k, v] of m)", message = "#248: the entry loop is a pattern: $js")
+        assertContains(js, "forEach(([k, v]) =>", message = "#248: the entry callback is a pattern: $js")
+    }
+
+    @Test
+    fun `issue 248 - a class DECLARING operator componentN dispatches its own methods, in both forms`() {
+        val js =
+            transpileSource(
+                """
+                class Opt(val name: String, val power: Int) {
+                    operator fun component1(): String = name
+                    operator fun component2(): Int = power
+                }
+
+                fun lambda(options: List<Opt>): Int {
+                    var t = 0
+                    options.forEach { (n, p) -> t += n.length + p }
+                    return t
+                }
+
+                fun statement(o: Opt): Int {
+                    val (n, p) = o
+                    return n.length + p
+                }
+                """,
+            )
+        assertContains(js, "const n = __ktox_d.component1();", message = "#248: declared componentN, lambda: $js")
+        assertContains(js, "const n = __ktox_d1.component1();", message = "#248: declared componentN, statement: $js")
+        assertFalse(js.contains("const [n, p] = o"), "#248: an instance is not iterable: $js")
+    }
+
+    @Test
+    fun `issue 248 - an EXPLICIT componentN is a member call on a record and a build failure on an untyped receiver`() {
+        val js =
+            transpileSource(
+                """
+                data class Row3(val a: Int, val b: Int, val c: Int)
+
+                fun onRecord(r: Row3): Int = r.component1() + r.component2() + r.component3()
+
+                fun onEntry(e: Map.Entry<String, Int>): Int = e.component1().length + e.component2()
+                """,
+            )
+        assertContains(
+            js,
+            "return r.component1() + r.component2() + r.component3();",
+            message = "#248: a declared record's componentN is a member call: $js",
+        )
+        assertContains(js, "return e[0].length + e[1];", message = "#248: an entry's componentN is an index read: $js")
+        // An UNTYPED receiver is neither shape. Emitting the member call blind is the #234 shape: it
+        // parses, and it is `componentN is not a function` the first time it runs. Rejected at EVERY
+        // arity — the lua guard's registry named only 1 and 2, and this emitter rejected none at all.
+        for (arity in 1..3) {
+            val failure =
+                assertFailsWith<KtoxUnsupportedException> {
+                    transpileSource("fun f(v: NotDeclaredAnywhere): Int = v.component$arity()")
+                }
+            assertContains(
+                failure.message ?: "",
+                "'component$arity' on a receiver ktox cannot type",
+                message = "#248: arity $arity must be rejected like the others",
+            )
+        }
+    }
+
+    @Test
+    fun `issue 248 - == on a data class compares by VALUE, including a value that never met the constructor`() {
+        // `==` emitted `===` unconditionally, so a data class's structural equality was reference
+        // identity: pocket2's shop diff called every refresh changed. The comparer is a FREE function on
+        // the class rather than `a.equals(b)`, because a wire snapshot arrives as a plain object with no
+        // methods and comparing one against the previous snapshot is the actual use case.
+        val js =
+            transpileSource(
+                """
+                data class Offer(val id: Int, val prices: List<Int>, val nested: Offer?)
+
+                fun same(a: Offer, b: Offer): Boolean = a == b
+                fun different(a: Offer, b: Offer): Boolean = a != b
+                fun nullCheck(a: Offer?): Boolean = a == null
+                """,
+            )
+        assertContains(js, "return Offer.__ktox_eq(a, b);", message = "#248: `==` routes to the comparer: $js")
+        assertContains(js, "return !Offer.__ktox_eq(a, b);", message = "#248: `!=` negates it: $js")
+        // A non-nullable scalar field keeps `===`; a list and a nested record go through the comparer,
+        // so the compare is DEEP through both.
+        assertContains(
+            js,
+            "return this.id === other.id && Offer.__ktox_eq(this.prices, other.prices) && " +
+                "Offer.__ktox_eq(this.nested, other.nested);",
+            message = "#248: the field rule: $js",
+        )
+        // A null CHECK is still the loose null comparison #51 established, not a comparer call.
+        assertContains(js, "return a == null;", message = "#248: `== null` stays a null check: $js")
+        assertFalse(js.contains("equals(other) { return this === other"), "#248: never identity: $js")
+
+        // And the RUNTIME contract, which is the whole point of the shape.
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                data class Offer(val id: Int, val prices: List<Int>, val nested: Offer?)
+
+                fun same(a: Offer, b: Offer): Boolean = a == b
+                """,
+            )
+        runNode(
+            runnable,
+            """
+            const constructed = new Offer(1, [10, 20], null);
+            // A WIRE record: no constructor, no prototype, and its List field arrived from the engine
+            // as a 1-based object rather than an array.
+            const wire = { id: 1, prices: { 1: 10, 2: 20 }, nested: null };
+            assert.strictEqual(same(constructed, new Offer(1, [10, 20], null)), true, "constructed pair");
+            assert.strictEqual(same(wire, { id: 1, prices: { 1: 10, 2: 20 }, nested: null }), true, "wire pair");
+            assert.strictEqual(same(wire, { id: 1, prices: { 1: 10, 2: 99 }, nested: null }), false, "deep list");
+            assert.strictEqual(same(constructed, new Offer(2, [10, 20], null)), false, "scalar field");
+            assert.strictEqual(same(null, null), true, "null == null");
+            assert.strictEqual(same(null, constructed), false, "one null side");
+            // undefined is null here (#51): a wire record's MISSING field must equal an explicit null.
+            assert.strictEqual(same({ id: 1, prices: [] }, { id: 1, prices: [], nested: null }), true, "undefined");
+            assert.strictEqual(
+                same(new Offer(1, [], new Offer(2, [], null)), new Offer(1, [], new Offer(2, [], null))),
+                true,
+                "nested record",
+            );
+            assert.strictEqual(
+                same(new Offer(1, [], new Offer(2, [], null)), new Offer(1, [], new Offer(3, [], null))),
+                false,
+                "nested record differs",
+            );
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 248 - a hand-written equals decides ==, and a plain class keeps identity`() {
+        // An `override fun equals` in this backend was dead code the moment it was written: `==`
+        // emitted `===` and never called it. A class with NEITHER data nor an override has identity
+        // semantics in Kotlin too and must keep `===` — deep-comparing an engine handle field by field
+        // would call two DIFFERENT handles equal.
+        val js =
+            transpileSource(
+                """
+                class Handmade(val id: Int) {
+                    override fun equals(other: Any?): Boolean = other is Handmade && other.id == id
+                    override fun hashCode(): Int = id
+                }
+
+                class Plain(val id: Int)
+
+                fun handmade(a: Handmade, b: Handmade): Boolean = a == b
+                fun plain(a: Plain, b: Plain): Boolean = a == b
+                fun ints(a: Int, b: Int): Boolean = a === b
+                """,
+            )
+        assertContains(js, "return Handmade.__ktox_eq(a, b);", message = "#248: an override routes too: $js")
+        assertContains(js, "Handmade.__ktox_eq = function (a, b)", message = "#248: the comparer is emitted: $js")
+        assertFalse(js.contains("Plain.__ktox_eq"), "#248: a plain class emits no comparer: $js")
+        val plainBody = js.substringAfter("function plain(a, b)").substringBefore("\n}")
+        assertContains(plainBody, "return a === b;", false, "#248: a plain class keeps identity: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                class Handmade(val id: Int) {
+                    override fun equals(other: Any?): Boolean = other is Handmade && other.id == id
+                    override fun hashCode(): Int = id
+                }
+
+                class Plain(val id: Int)
+
+                fun handmade(a: Handmade, b: Handmade): Boolean = a == b
+                fun plain(a: Plain, b: Plain): Boolean = a == b
+                """,
+            )
+        runNode(
+            runnable,
+            """
+            assert.strictEqual(handmade(new Handmade(7), new Handmade(7)), true, "the override decides");
+            assert.strictEqual(handmade(new Handmade(7), new Handmade(8)), false, "and it decides both ways");
+            assert.strictEqual(plain(new Plain(7), new Plain(7)), false, "a plain class is identity");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 250 - a destructured lambda operand keeps its structural equality`() {
+        // The shape pocket2's shop diff is written in. The componentN rewrite replaces a destructured
+        // lambda parameter with synthesized locals the binding context knows nothing about, so both
+        // operands' TYPES were gone by the time `==` was rendered — the hand-written comparer was
+        // emitted and never called, and the comparison fell back to identity. Two snapshots of one
+        // unchanged wire value then compared UNEQUAL and every card was rebuilt on every push.
+        val js =
+            transpileSource(
+                """
+                open class Offer(val id: String, val cost: Int) {
+                    override fun equals(other: Any?): Boolean {
+                        val that = (other as Offer?) ?: return false
+                        return id == that.id && cost == that.cost
+                    }
+                }
+
+                fun changed(rows: List<Triple<Int, Offer?, Offer?>>): List<Triple<Int, Offer?, Offer?>> =
+                    rows.filter { (_, now, before) -> now != before }
+                """,
+            )
+        assertContains(js, "Offer.__ktox_eq(", message = "#250: the destructured operands still route: $js")
+        assertFalse(
+            js.contains("now !== before"),
+            "#250: identity is not the answer for a type that declares equality: $js",
+        )
     }
 }
