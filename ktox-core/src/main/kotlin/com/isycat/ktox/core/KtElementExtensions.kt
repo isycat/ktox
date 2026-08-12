@@ -84,6 +84,21 @@ fun KtCallableReferenceExpression.referenceLhsIsType(): Boolean? =
     getUserData(KtoxLoweringPass.REFERENCE_LHS_IS_TYPE)
 
 /**
+ * The class name this reference must be qualified with because it names a COMPANION member — a
+ * static, in every target — or null when it names anything else.
+ *
+ * Present for every SPELLING of the same member, which is the whole point: `Card.Companion::isSet`,
+ * `Card::isSet` and `Companion::isSet` name one static and have to emit one thing. The receiver's
+ * shape cannot answer that, and both wrong answers came from asking it. A dotted `Card.Companion` is
+ * not a name reference, so the object routing skipped it and the receiver's own TEXT was rendered —
+ * `Card.Companion.isSet`, reaching through an object that does not exist at runtime. `Card::isSet` is
+ * worse: its left side genuinely IS a type, so the unbound-member rewrite claimed it and turned
+ * `Card.isSet(card)` into `card.isSet()`.
+ */
+fun KtCallableReferenceExpression.referenceStaticOwner(): String? =
+    getUserData(KtoxLoweringPass.REFERENCE_STATIC_OWNER)
+
+/**
  * Whether this loop's body contains a `continue` that targets THIS loop. A `continue` sitting inside
  * a nested loop belongs to that inner loop instead.
  *

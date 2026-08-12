@@ -129,6 +129,17 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceLhsIsType")
 
         /**
+         * The class a `::` reference to a COMPANION member must be qualified with — the frontend's
+         * answer, stamped in the same pre-pass and for the same reason as [RESOLVED_CALLEE].
+         *
+         * Three spellings name one static (`X.Companion::m`, `X::m`, `Companion::m`) and only the
+         * frontend knows that; the receiver's SHAPE differs in all three. See
+         * [KtCallableReferenceExpression.referenceStaticOwner] for what each emitted before this.
+         */
+        val REFERENCE_STATIC_OWNER: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.referenceStaticOwner")
+
+        /**
          * A DOTTED `@NativeName` target for a BARE call (`@NativeName("Timers.CreateTimer")`): the
          * callee identifier cannot be rewritten in the tree (a name reference cannot hold a dot), so
          * the final dotted callee is stamped here and language emitters render `A.b(args)` directly
@@ -637,6 +648,9 @@ class KtoxLoweringPass(
                         .extensionReceiverFqnOfReference(ref)
                         ?.let { ref.putUserData(REFERENCE_EXTENSION_RECEIVER, it) }
                     KtoxAnalysis.referenceLhsIsType(ref)?.let { ref.putUserData(REFERENCE_LHS_IS_TYPE, it) }
+                    KtoxAnalysis
+                        .referenceStaticOwnerName(ref)
+                        ?.let { ref.putUserData(REFERENCE_STATIC_OWNER, it) }
                 }
         }
     }
@@ -732,6 +746,11 @@ class KtoxLoweringPass(
         ref: org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
         receiver: KtExpression,
     ): Boolean {
+        // A COMPANION member is a STATIC: the call site supplies no receiver, so there is nothing for
+        // the rewrite to synthesize. `Card::isSet` reads as unbound here — its left side really is a
+        // type — and rewriting it produced `{ r -> r.isSet() }`, calling a static as an instance
+        // method on the argument it was meant to be passed.
+        if (ref.referenceStaticOwner() != null) return false
         val name = (receiver as? KtNameReferenceExpression)?.getReferencedName()
         val sourceSymbol =
             name

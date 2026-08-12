@@ -2410,6 +2410,11 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     ?.takeUnless { receiver.isShadowedByLocalBinding(it) }
                     ?.let { rn -> resolveSourceSymbols(rn).filterIsInstance<KtClassOrObject>().firstOrNull() }
             when {
+                // A COMPANION member, however it was spelled. Core resolved the owner, so all three
+                // forms — `X.Companion::m`, `X::m`, `Companion::m` — emit the one static the bare
+                // `::m` form already emitted, and none of them reads the receiver's text or claims a
+                // receiver the call site never passes.
+                e.referenceStaticOwner() != null -> "${e.referenceStaticOwner()}.$name"
                 // `Object::member` — a detached static reference, same routing as bare
                 // `::objectFun`. Instance-like objects (#152 colon dispatch) reject loudly.
                 typeTarget is KtObjectDeclaration ->

@@ -237,6 +237,33 @@ object KtoxAnalysis {
         }
 
     /**
+     * The OUTER class of the companion object this reference's target belongs to, or null when the
+     * target is not a companion member.
+     *
+     * Asked of the DESCRIPTOR rather than the receiver, because the receiver is spelled three ways for
+     * the same static and none of them is decisive: `Card.Companion::isSet` is a dot-qualified
+     * expression, `Card::isSet` is a type, `Companion::isSet` is an object name. The declaration the
+     * frontend bound is the same in all three.
+     *
+     * A PLAIN object is deliberately not reported: `Obj::member` already has its own routing, which
+     * refuses an instance-like object loudly (#152), and answering here would quietly take that over.
+     */
+    fun referenceStaticOwnerName(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.referenceStaticOwnerName") {
+            val context = contextOf(e) ?: return@count null
+            val descriptor =
+                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
+                        as? org.jetbrains.kotlin.descriptors.CallableDescriptor
+                    ?: return@count null
+            val owner =
+                descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor
+                    ?: return@count null
+            if (!owner.isCompanionObject) return@count null
+            (owner.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor)?.name?.asString()
+        }
+
+    /**
      * Everything the lowering needs to REPLACE an unbound `Type::member` reference with the lambda
      * Kotlin defines it as — see [KtoxLoweringPass.rewriteUnboundMemberReferences].
      *

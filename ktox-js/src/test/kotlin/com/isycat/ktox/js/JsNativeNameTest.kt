@@ -6,6 +6,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContains
+import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 
 class JsNativeNameTest {
@@ -699,6 +700,12 @@ class JsNativeNameTest {
         assertContains(js, "it.SetCatName(\"teacup\")")
         assertContains(js, "it.GetCatName()")
         assertContains(js, ".every(")
+        // `.every(` alone passed for years while the CALLBACK named `TestCatOwooOo.Companion.isCute` —
+        // an object that does not exist at runtime, since companion members emit as statics on the
+        // class. A well-formed call around a broken callback looks exactly like a working one, so the
+        // callback is what has to be asserted.
+        assertContains(js, "TestCatOwooOo.isCute")
+        assertTrue(!js.contains("TestCatOwooOo.Companion"), "the companion is not a runtime object:\n$js")
     }
 
     @Test
