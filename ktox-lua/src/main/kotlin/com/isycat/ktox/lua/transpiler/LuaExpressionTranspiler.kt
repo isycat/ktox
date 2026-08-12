@@ -610,6 +610,7 @@ class LuaExpressionTranspiler(
     private fun listConstructorSpreadParts(
         call: KtCallExpression,
         context: TranspilerContext,
+        substitutedArg: String? = null,
     ): String? {
         val args = call.valueArguments
         if (args.none { it.getSpreadElement() != null }) return null
@@ -622,7 +623,9 @@ class LuaExpressionTranspiler(
             }
         }
         for (arg in args) {
-            val rendered = transpileExpression(arg.getArgumentExpression(), context)
+            // A substituted argument (the caller's temp-chain local) is only ever the call's single
+            // one, and re-transpiling it would evaluate the whole `?.` chain a second time.
+            val rendered = substitutedArg ?: transpileExpression(arg.getArgumentExpression(), context)
             if (arg.getSpreadElement() != null) {
                 flush()
                 parts += rendered
@@ -3189,9 +3192,11 @@ class LuaExpressionTranspiler(
 
         val chain = singleArgNullSafeChain(e)
         if (chain != null) {
-            // The temp chain wraps the ARGUMENT; it does not change who owns the CALLEE. Ask the
-            // same question the plain path asks, or this branch emits a bare global (#217).
-            val chainCallee = implicitReceiverCallee(e, calleeRef, calleeName, callee) ?: callee
+            // The temp chain wraps the ARGUMENT; the CALL renders exactly as it does anywhere else,
+            // with the chain's local (or its elvis default) standing in for the argument text.
+            fun render(argText: String) =
+                renderBareCall(e, calleeRef, calleeName, callee, argText, context, argIsSubstituted = true)
+
             val elvisDefault = chain.elvisDefault
             // A JUMP default (`foo(x?.y ?: return)`) has to stay STATEMENTS: wrapping it in an
             // IIFE would return from the wrapper instead of the enclosing function.
@@ -3208,14 +3213,15 @@ class LuaExpressionTranspiler(
                 inner.emitNullSafeBlock(chain, innerCtx) { finalVar ->
                     if (elvisDefault != null) {
                         innerWriter.beginBlock("if $finalVar ~= nil then")
-                        innerWriter.line("return $chainCallee($finalVar)")
+                        innerWriter.line("return ${render(finalVar)}")
                         innerWriter.dedent()
                         innerWriter.line("else")
                         innerWriter.indent()
-                        innerWriter.line("return $chainCallee(${inner.transpileExpression(elvisDefault, innerCtx)})")
+                        val default = inner.transpileExpression(elvisDefault, innerCtx)
+                        innerWriter.line("return ${render(default)}")
                         innerWriter.endBlock()
                     } else {
-                        innerWriter.line("return $chainCallee($finalVar)")
+                        innerWriter.line("return ${render(finalVar)}")
                     }
                 }
                 innerWriter.endBlock("end)()")
@@ -3223,7 +3229,7 @@ class LuaExpressionTranspiler(
             }
             emitNullSafeBlock(chain, context) { finalVar ->
                 writer.beginBlock("if $finalVar ~= nil then")
-                writer.line("$chainCallee($finalVar)")
+                writer.line(render(finalVar))
                 writer.dedent()
                 writer.line("else")
                 writer.indent()
@@ -3233,11 +3239,43 @@ class LuaExpressionTranspiler(
             return ""
         }
 
-        // The FINAL callee name for simple (unqualified) calls, already resolved by CORE
-        // (overload-aware, e.g. addThing(5) → AddByCount) and passed in — never resolved here. Null
-        // strictly means the callee is not a simple name (callee is then the transpiled expression).
-        val resolvedCallee = callee
+        return renderBareCall(e, calleeRef, calleeName, callee, args, context)
+    }
 
+    /**
+     * Renders a BARE (unqualified) call from its callee and its already-rendered argument TEXT:
+     * every stdlib lowering, then the implicit-receiver question, then the plain fallback.
+     *
+     * ONE renderer for EVERY path that emits such a call, which is the whole point. This used to be
+     * the tail of [transpileFunctionCall], so the null-safe-chain branch — which returns some two
+     * hundred lines earlier to build its temp chain — reached none of it and spliced the raw source
+     * name: `listOfNotNull(__t1)`, `listOf(__t1)`, `setOf(__t1)`, nil globals in every VM, beside a
+     * correct `ktox_listOfNotNull(a, b)` from the identical callee one argument to the left
+     * (KTOX-ISSUES #212). #217 factored out only the callee's OWNER, which left the other half of
+     * the same question — whether the stdlib renders this call as a call at all — still duplicated;
+     * `listOf(x?.y)` is the table literal `{__t1}` and no name lookup can express that.
+     *
+     * [resolvedCallee] is the FINAL callee name for simple (unqualified) calls, already resolved by
+     * CORE (overload-aware, e.g. addThing(5) → AddByCount) and passed in — never resolved here.
+     * [calleeName] is null strictly when the callee is not a simple name (and [resolvedCallee] is
+     * then the transpiled callee expression).
+     *
+     * [argIsSubstituted] says [args] is a rendering of the call's ONE value argument that the
+     * argument PSI no longer describes — the temp-chain local, or its elvis default. The two
+     * branches that re-read that PSI (a `*spread` list factory, a map factory's `k to v` pairs) must
+     * take the text instead: re-transpiling would splice the safe call back in and evaluate every
+     * step of the chain a second time. The scope-function forms need no such care — `with`/`run`
+     * take a LAMBDA, which is never a null-safe chain, so they cannot be reached this way.
+     */
+    private fun renderBareCall(
+        e: KtCallExpression,
+        calleeRef: KtNameReferenceExpression?,
+        calleeName: String?,
+        resolvedCallee: String,
+        args: String,
+        context: TranspilerContext,
+        argIsSubstituted: Boolean = false,
+    ): String {
         // with(receiver) { ... } → (function(self) body end)(receiver)
         if (e.isScopeFunctionCall("with") && e.valueArguments.isNotEmpty()) {
             val receiverExpression = transpileExpression(e.valueArguments[0].getArgumentExpression(), context)
@@ -3340,7 +3378,7 @@ class LuaExpressionTranspiler(
             // `listOf(*arr)` rendered `{arr}` — a ONE-element list whose single element is the array,
             // silently, with every index read wrong from there. A lua table constructor cannot splice,
             // so the spread forms build through a helper instead.
-            val spreadParts = listConstructorSpreadParts(e, context)
+            val spreadParts = listConstructorSpreadParts(e, context, args.takeIf { argIsSubstituted })
             if (spreadParts != null) return spreadParts
             return "{$args}"
         }
@@ -3366,20 +3404,26 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
+            // A substituted argument carries a Pair VALUE, never the `k to v` literal this reads for
+            // — a `?.` chain cannot BE that literal — so it renders as the argument it is.
             val pairs =
-                e.valueArguments.joinToString(", ") { arg ->
-                    val argExpression = arg.getArgumentExpression()
-                    if (argExpression is KtBinaryExpression &&
-                        argExpression.operationReference.text == "to"
-                    ) {
-                        "[${
-                            transpileExpression(
-                                argExpression.left,
-                                context,
-                            )
-                        }] = ${transpileExpression(argExpression.right, context)}"
-                    } else {
-                        transpileExpression(argExpression, context)
+                if (argIsSubstituted) {
+                    args
+                } else {
+                    e.valueArguments.joinToString(", ") { arg ->
+                        val argExpression = arg.getArgumentExpression()
+                        if (argExpression is KtBinaryExpression &&
+                            argExpression.operationReference.text == "to"
+                        ) {
+                            "[${
+                                transpileExpression(
+                                    argExpression.left,
+                                    context,
+                                )
+                            }] = ${transpileExpression(argExpression.right, context)}"
+                        } else {
+                            transpileExpression(argExpression, context)
+                        }
                     }
                 }
             return "{$pairs}"
@@ -3395,13 +3439,10 @@ class LuaExpressionTranspiler(
      * How a BARE call must address the member it actually targets — `Sizes.measure`, `Sizes:measure`
      * or `self:measure` — or null when the callee really is a free function.
      *
-     * ONE answer for EVERY render path, which is the whole point. This used to be three blocks at
-     * the tail of [transpileFunctionCall], so the null-safe-chain branch — which returns some two
-     * hundred lines earlier to build its temp chain — never reached them and spliced the raw name:
-     * `measure(__t1)`, a lua global nothing defines, beside a correct `Sizes.measure(a)` from the
-     * identical call one argument to the left. The file loads and the call is nil the moment it
-     * runs (KTOX-ISSUES #217). A wrapper does not change who owns the callee, so no branch that
-     * renders a call may answer this question differently — or skip asking it.
+     * ONE answer for EVERY render path: this used to be three blocks the null-safe-chain branch
+     * never reached, and it spliced the raw name `measure(__t1)` — a lua global nothing defines —
+     * beside a correct `Sizes.measure(a)` from the identical call one argument to the left
+     * (KTOX-ISSUES #217). Every caller now comes through [renderBareCall], which asks this once.
      *
      * Separators mirror the DEFINITION side's #152 keying: a plain object defines DOT members, an
      * instance-like one (it has supertypes) defines COLON members, and a dot call against a colon

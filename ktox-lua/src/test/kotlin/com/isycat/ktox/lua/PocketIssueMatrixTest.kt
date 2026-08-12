@@ -3565,6 +3565,58 @@ class PocketIssueMatrixTest {
         assertContains(lua, "ktox_listOfNotNull(a, b)", message = "#177: compacting factory:\n$lua")
     }
 
+    @Test
+    fun `issue 212 - a stdlib bare call renders the same with ONE null-safe argument`() {
+        // pocket2 Generic.spreadTargets: `listOfNotNull(aimed?.asPocketUnit)` — the SAME callee #177
+        // pinned, one argument instead of two. A single `?.` argument takes the temp-chain branch,
+        // which returned two hundred lines before every stdlib branch and spliced the raw source
+        // name: `listOfNotNull(__t1)`, `listOf(__t1)`, `setOf(__t1)` — nil globals in every VM,
+        // beside a correct `ktox_listOfNotNull(a, b)` from the identical callee at arity 2.
+        val lua =
+            transpileSource(
+                """
+                class Aimed(val asPocketUnit: String?)
+
+                object Sizes {
+                    fun measure(s: String?): Int = if (s == null) 0 else 1
+
+                    fun of(aimed: Aimed?): Int = measure(aimed?.asPocketUnit)
+                }
+
+                fun spreadTargets(aimed: Aimed?): List<String> = listOfNotNull(aimed?.asPocketUnit)
+
+                fun boxed(aimed: Aimed?): List<String?> = listOf(aimed?.asPocketUnit)
+
+                fun distinct(aimed: Aimed?): Set<String?> = setOf(aimed?.asPocketUnit)
+
+                fun fallback(aimed: Aimed?): List<String> = listOfNotNull(aimed?.asPocketUnit ?: "pichu")
+                """,
+            )
+        assertContains(lua, "ktox_listOfNotNull(__t1)", message = "#212: the compacting factory:$NL$lua")
+        assertFalse(lua.contains("return listOfNotNull("), "#212: bare listOfNotNull is a nil global:$NL$lua")
+        // The renderings that are not a callee-name swap at all, so only running the SAME tail can
+        // produce them: a list constructor is a table literal, a set is the dedupe factory.
+        assertContains(lua, "return {__t1}", message = "#212: listOf is a table literal:$NL$lua")
+        assertFalse(lua.contains("listOf(__t1)"), "#212: bare listOf is a nil global:$NL$lua")
+        assertContains(lua, "return ktox_setOf({__t1})", message = "#212: setOf dedupes:$NL$lua")
+        assertFalse(lua.contains("return setOf("), "#212: bare setOf is a nil global:$NL$lua")
+        // An elvis default renders through the SAME renderer from its own arm — both were bare.
+        val elseArm = """return ktox_listOfNotNull("pichu")"""
+        assertContains(lua, elseArm, message = "#212: the else arm too:$NL$lua")
+        // #217's half of the same question — who owns the callee — must still be answered here.
+        assertContains(lua, "return Sizes.measure(__t1)", message = "#212: the object still owns it:$NL$lua")
+        assertLoads(lua, "#212")
+        val spread = """spreadTargets(Aimed:new("pikachu"))"""
+        assertEquals(
+            "1:pikachu",
+            evalWith(lua, """#$spread .. ":" .. $spread[1]"""),
+            "#212: the call answers a 1-element list instead of `attempt to call nil`",
+        )
+        assertEquals("0", evalWith(lua, "#spreadTargets(nil)"), "#212: a nil chain compacts to empty")
+        assertEquals("pichu", evalWith(lua, "fallback(nil)[1]"), "#212: the default arm answers its default")
+        assertEquals("1", evalWith(lua, "Sizes.of(Aimed:new(\"pikachu\"))"), "#212: the object call runs")
+    }
+
     /** A plain `as` is a shape cast by design and must stay free of runtime checks. */
     @Test
     fun `issue 176 - unchecked as to an interface stays a type-only cast`() {
