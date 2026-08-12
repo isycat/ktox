@@ -58,6 +58,13 @@ class KtoxLoweringPass(
         private const val ENUM_ENTRIES = "entries"
 
         /**
+         * The parameters [rewriteUnboundMemberReferences] synthesizes for a `Type::member` lambda:
+         * the receiver the call site supplies as its first argument, then one per remaining slot.
+         */
+        private const val UNBOUND_RECEIVER = "__ktox_r"
+        private const val UNBOUND_ARG = "__ktox_a"
+
+        /**
          * The callee's SOURCE name, stamped on a [KtCallExpression] when the lowering renames its callee
          * to the final target name. CORE-INTERNAL resolution metadata: classpath/JVM type inference must
          * keep keying on the source name (the JVM method is `getHero`, not `GetHero`). Language modules
@@ -204,6 +211,10 @@ class KtoxLoweringPass(
          * The RESOLVED type FQN of a rewritten accessor expression (`recv.GetHealth()`), stamped at
          * lowering time because the source property name — the key type inference would have used — no
          * longer exists in the tree. Checked FIRST by receiver-type / initializer-type inference.
+         *
+         * Also carried by a SYNTHESIZED expression that never had a source name to key on at all —
+         * the parameter references of [rewriteUnboundMemberReferences]' lambda — for the same reason:
+         * the frontend proved the type, and nothing in the rewritten tree can re-derive it.
          */
         val RETURN_TYPE_FQN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.returnTypeFqn")
@@ -540,6 +551,10 @@ class KtoxLoweringPass(
         }
         rejectNonLocalReturns(file)
         stampResolvedTargets(file)
+        // A PRE-pass for the same reason as the stamping above: the frontend is the only source for
+        // the synthesized lambda's arity and receiver type, and it can only be asked about the
+        // pristine reference node.
+        rewriteUnboundMemberReferences(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
@@ -582,6 +597,108 @@ class KtoxLoweringPass(
                     KtoxAnalysis.referenceLhsIsType(ref)?.let { ref.putUserData(REFERENCE_LHS_IS_TYPE, it) }
                 }
         }
+    }
+
+    /**
+     * Replaces every UNBOUND `Type::member` reference with the lambda Kotlin DEFINES it as —
+     * `{ __ktox_r, __ktox_a0… -> __ktox_r.member(__ktox_a0…) }` — so the member's OWN rendering
+     * applies to it: stdlib mappings, `@NativeName` renames, accessor-call synthesis, extension
+     * routing, all of it (#253).
+     *
+     * A rendering-level wrapper cannot be right here, which is why every language either rejected the
+     * shape or emitted a wrong one. `(recv, …args) => recv.member(…args)` is a method call under the
+     * SOURCE name whatever the member is: `String::isEmpty` is not a method on a JS string or a lua
+     * one, `Card::offerId` is a FIELD, and `BaseNPC::unitName` is `GetUnitName()` in-engine. Only the
+     * lowering can turn the reference into the access the emitters already know how to render.
+     *
+     * The synthesized subtree is not analyzable, so the frontend's answers travel IN it, twice over:
+     *  - each parameter is DECLARED with its type, the route
+     *    [KtElementExtensions.resolveLocalVariableType] takes for a hand-written `{ it: T -> … }`, so
+     *    the language modules' own receiver inference (extension routing, cpp's parameter rendering)
+     *    reads it as they read any typed lambda. The SIMPLE name, for the same reason: that is what
+     *    every one of those consumers normalizes a declared type to.
+     *  - each parameter REFERENCE carries [RETURN_TYPE_FQN], so core resolves against the frontend's
+     *    exact type instead of re-deriving one from the use site's imports — a simple name resolved
+     *    there is a fabricated FQN whenever the type is not imported (#180).
+     * The call itself carries [RESOLVED_CALLEE] the way [insertComponentLocals] carries
+     * [DECLARED_MEMBER_CALL] — see that key's KDoc for what an unstamped synthesized call costs.
+     *
+     * What is deliberately left alone, to fall on core's loud rejection rather than a guess:
+     *  - a reference whose target the frontend cannot name (no analysis ⇒ no arity, no receiver type);
+     *  - one whose call arity is 0, i.e. a receiver already BOUND (an object's member);
+     *  - one with more arguments than the target has slots to take them, vararg included.
+     * A source `object` LHS is skipped too: `Cleaner::wipe` is a detached STATIC, not an unbound
+     * member, and the emitters route it as one (#165).
+     */
+    private fun rewriteUnboundMemberReferences(file: KtFile) {
+        KtoxTiming.count("lower.rewriteUnboundMemberReferences") {
+            for (ref in file.collectDescendantsOfType<org.jetbrains.kotlin.psi.KtCallableReferenceExpression>()) {
+                val receiver = ref.receiverExpression ?: continue
+                if (!referenceLhsIsUnboundType(ref, receiver)) continue
+                val target = KtoxAnalysis.referenceTargetOfReference(ref) ?: continue
+                val receiverTypeFqn = target.receiverTypeFqn?.trimEnd('?') ?: continue
+                val argCount = target.callArity - 1
+                // Past the declared slots only a TRAILING vararg can absorb arguments; anything else
+                // is an arity no synthesized call could satisfy.
+                if (argCount < 0 ||
+                    (argCount > target.callee.valueParameters.size && target.varargElementTypeFqn == null)
+                ) {
+                    continue
+                }
+                val argTypeFqns =
+                    (0 until argCount).map {
+                        (target.valueParameterTypeFqns.getOrNull(it) ?: target.varargElementTypeFqn)?.trimEnd('?')
+                    }
+                val member = ref.callableReference.getReferencedName()
+                val params =
+                    (
+                        listOf("$UNBOUND_RECEIVER: ${receiverTypeFqn.substringAfterLast('.')}") +
+                            argTypeFqns.mapIndexed { i, fqn ->
+                                if (fqn == null) "$UNBOUND_ARG$i" else "$UNBOUND_ARG$i: ${fqn.substringAfterLast('.')}"
+                            }
+                    ).joinToString(", ")
+                val args = (0 until argCount).joinToString(", ") { "$UNBOUND_ARG$it" }
+                val access =
+                    if (target.isProperty) "$UNBOUND_RECEIVER.$member" else "$UNBOUND_RECEIVER.$member($args)"
+                val lambda =
+                    factory.createExpression("{ $params -> $access }")
+                        as? org.jetbrains.kotlin.psi.KtLambdaExpression ?: continue
+                val body = lambda.bodyExpression?.statements?.singleOrNull() as? KtQualifiedExpression ?: continue
+                body.receiverExpression.putUserData(RETURN_TYPE_FQN, receiverTypeFqn)
+                val call = body.selectorExpression as? KtCallExpression
+                call?.valueArguments?.forEachIndexed { i, arg ->
+                    argTypeFqns.getOrNull(i)?.let { arg.getArgumentExpression()?.putUserData(RETURN_TYPE_FQN, it) }
+                }
+                if (!target.targetFqn.startsWith("kotlin.")) {
+                    // The same carve-out [KtoxAnalysis.resolvedCallee] makes, and for its reason: a
+                    // stdlib callable is emitted as the runtime's own helper, whose face is not the
+                    // Kotlin declaration's.
+                    call?.putUserData(RESOLVED_CALLEE, target.callee)
+                }
+                ref.node.treeParent.replaceChild(ref.node, lambda.node)
+            }
+        }
+    }
+
+    /**
+     * Whether [ref] is the UNBOUND form — its left side a TYPE whose members the call site supplies a
+     * receiver for. The frontend's [REFERENCE_LHS_IS_TYPE] stamp decides; its absence falls back to
+     * the source-symbol lookup the emitters used before it existed, which cannot see a CLASSPATH type
+     * (#213) and so answers conservatively.
+     */
+    private fun referenceLhsIsUnboundType(
+        ref: org.jetbrains.kotlin.psi.KtCallableReferenceExpression,
+        receiver: KtExpression,
+    ): Boolean {
+        val name = (receiver as? KtNameReferenceExpression)?.getReferencedName()
+        val sourceSymbol =
+            name
+                ?.takeUnless { receiver.isShadowedByLocalBinding(it) }
+                ?.let { resolution.resolveSymbols(it).filterIsInstance<KtClassOrObject>().firstOrNull() }
+        // An `object`'s member is a detached STATIC in every target — the reference names no receiver
+        // to synthesize, and the emitters have their own routing for it (#152/#165).
+        if (sourceSymbol is KtObjectDeclaration) return false
+        return ref.getUserData(REFERENCE_LHS_IS_TYPE) ?: (sourceSymbol != null)
     }
 
     /**

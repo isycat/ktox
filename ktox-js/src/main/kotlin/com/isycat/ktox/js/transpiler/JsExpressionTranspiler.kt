@@ -959,19 +959,6 @@ class JsExpressionTranspiler(
             ?: "(..._args) => $receiver.$name(..._args)"
 
     /**
-     * `Type::extension` — the free face ALREADY takes the receiver first, so the unbound reference
-     * is exactly it. Everything else keeps core's loud rejection: JS has no unbound member form.
-     */
-    override fun transpileUnboundMemberCallableReference(
-        e: KtCallableReferenceExpression,
-        name: String,
-        context: TranspilerContext,
-    ): String =
-        extensionReferenceFreeName(e, name)
-            ?.let { "(recv, ..._args) => $it(recv, ..._args)" }
-            ?: super.transpileUnboundMemberCallableReference(e, name, context)
-
-    /**
      * The scoped free-function name a `::` reference routes to, or null when the reference names a
      * MEMBER and the plain method expansion is right.
      *

@@ -237,6 +237,96 @@ object KtoxAnalysis {
         }
 
     /**
+     * Everything the lowering needs to REPLACE an unbound `Type::member` reference with the lambda
+     * Kotlin defines it as — see [KtoxLoweringPass.rewriteUnboundMemberReferences].
+     *
+     * Deliberately NO `kotlin.*` carve-out, unlike [resolvedCallee] and
+     * [extensionReceiverFqnOfReference]: those answer "what does this call site's own emission look
+     * like", where a stdlib callable is not the function that gets called. This answers "what access
+     * does this reference NAME", and the stdlib members are precisely the ones that must be lowered —
+     * `String::isEmpty` has to become the read `it.isEmpty()` so the mapping fires (#253).
+     *
+     * [callArity] — how many arguments the call site passes, receiver included — is read from the
+     * EXPECTED type, not from the reference's own. They differ exactly when Kotlin ADAPTS the
+     * reference: `Card::tag` for `tag(prefix: String, loud: Boolean = false)` assigned to a
+     * `(Card, String) -> String` is a `KFunction3` whose call site passes TWO arguments, and
+     * synthesizing the third slot would hand the callee an explicit nil where Kotlin hands it the
+     * declared default. A vararg collapses the same way (`(Card, String) -> Int` over
+     * `all(vararg names: String)`). The reference's own type is the fallback, for the shapes where no
+     * expected type was recorded; null when neither is a function/property type, which is the caller's
+     * cue to leave the reference alone for the loud rejection.
+     */
+    fun referenceTargetOfReference(e: org.jetbrains.kotlin.psi.KtCallableReferenceExpression): ReferenceTarget? =
+        KtoxTiming.count("KtoxAnalysis.referenceTargetOfReference") {
+            val context = contextOf(e) ?: return@count null
+            val descriptor =
+                e.callableReference.getResolvedCall(context)?.resultingDescriptor
+                    ?: context[BindingContext.REFERENCE_TARGET, e.callableReference]
+                        as? org.jetbrains.kotlin.descriptors.CallableDescriptor
+                    ?: return@count null
+            val callArity =
+                referenceCallArity(context[BindingContext.EXPECTED_EXPRESSION_TYPE, e])
+                    ?: referenceCallArity(context.getType(e))
+                    ?: return@count null
+            val receiverParameter =
+                descriptor.extensionReceiverParameter ?: descriptor.dispatchReceiverParameter
+            val lhsType =
+                e.receiverExpression
+                    ?.let { context[BindingContext.DOUBLE_COLON_LHS, it] }
+                    ?.let { it as? org.jetbrains.kotlin.types.expressions.DoubleColonLHS.Type }
+                    ?.type
+            ReferenceTarget(
+                targetFqn = descriptor.fqNameSafe.asString(),
+                callArity = callArity,
+                isProperty = descriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor,
+                // The LHS type is what the synthesized parameter IS (`String::isEmpty` takes a
+                // String, though the extension it binds declares CharSequence); the declared
+                // receiver stands in only when the frontend recorded no LHS type.
+                receiverTypeFqn =
+                    (lhsType ?: receiverParameter?.type)?.let { fqnOf(it) }?.removeSuffix("?"),
+                // A VARARG slot takes an ELEMENT, not the array the descriptor declares it as — the
+                // reference `(Card, String) -> Int` over `all(vararg names: String)` passes one String.
+                valueParameterTypeFqns =
+                    descriptor.valueParameters.map { param -> parameterTypeFqn(param.varargElementType ?: param.type) },
+                varargElementTypeFqn =
+                    descriptor.valueParameters
+                        .lastOrNull()
+                        ?.varargElementType
+                        ?.let { parameterTypeFqn(it) },
+                callee =
+                    ResolvedCallee(
+                        valueParameters =
+                            descriptor.valueParameters.map {
+                                ResolvedParamInfo(it.name.asString(), it.declaresDefaultValue())
+                            },
+                        isExtension = descriptor.extensionReceiverParameter != null,
+                    ),
+            )
+        }
+
+    /**
+     * A synthesized parameter's declared type, or null when it is not a CLASS type — a type parameter
+     * has no name a declaration could be written with, and guessing one would put a fabricated type in
+     * the tree. An untyped slot is the honest answer there.
+     */
+    private fun parameterTypeFqn(type: KotlinType): String? =
+        type
+            .takeIf { it.constructor.declarationDescriptor is org.jetbrains.kotlin.descriptors.ClassDescriptor }
+            ?.let { fqnOf(it) }
+
+    /**
+     * The number of arguments a callable-reference [type] is called with, receiver included — the
+     * arity encoded in its `KFunction`/`KProperty` name. Null when [type] is neither.
+     */
+    private fun referenceCallArity(type: KotlinType?): Int? {
+        val simple = type?.constructor?.declarationDescriptor?.name?.asString() ?: return null
+        return REFERENCE_TYPE_ARITY.matchEntire(simple)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    private val REFERENCE_TYPE_ARITY =
+        Regex("K?(?:Suspend)?(?:Function|Property|MutableProperty)(\\d+)")
+
+    /**
      * The RESOLVED type of a TYPE REFERENCE as a base FQN, typealiases EXPANDED
      * (`VectorWeak` → `kotlin.collections.List`). Compiled signatures erase aliases, so
      * anything that must agree with a JAR-FACE view of a declaration — extension free-face
@@ -322,3 +412,25 @@ object KtoxAnalysis {
         return if (type.isMarkedNullable) "$fqn?" else fqn
     }
 }
+
+/**
+ * What an unbound `Type::member` reference NAMES, as the frontend bound it — the input to the
+ * lowering that replaces the reference with a synthesized lambda (see
+ * [KtoxAnalysis.referenceTargetOfReference]).
+ *
+ * [receiverTypeFqn] and [valueParameterTypeFqns] are written into the synthesized lambda as DECLARED
+ * parameter types: the subtree is not analyzable, so the frontend's answers have to travel in the
+ * tree itself for the name-based passes (`@NativeName` resolution, accessor rewriting, stdlib
+ * classification, extension routing) to classify it exactly as they classify a hand-written
+ * `{ it: T -> it.member() }`.
+ */
+data class ReferenceTarget(
+    val targetFqn: String,
+    val callArity: Int,
+    val isProperty: Boolean,
+    val receiverTypeFqn: String?,
+    val valueParameterTypeFqns: List<String?>,
+    /** The element type of a TRAILING vararg parameter — the type of every slot past the declared ones. */
+    val varargElementTypeFqn: String?,
+    val callee: ResolvedCallee,
+)

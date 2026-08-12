@@ -2423,10 +2423,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     }
 
     /**
-     * Transpiles `Type::member` — an UNBOUND instance-member reference whose call site
-     * passes the receiver as the FIRST argument. The default REJECTS loudly: silently
-     * rendering the TYPE as the receiver was a nil global / argument shift (#165).
-     * Language modules override with a receiver-taking wrapper.
+     * Transpiles `Type::member` — an UNBOUND instance-member reference whose call site passes the
+     * receiver as the FIRST argument. Nothing REACHES this in a lowered tree:
+     * [KtoxLoweringPass.rewriteUnboundMemberReferences] rewrites the reference into the member ACCESS
+     * itself, because no wrapper a language module could render is right for every target member
+     * (#253 — a receiver-taking `recv.member(args)` is a nil method for a stdlib mapping, a field
+     * called as a method for a `val`, and the un-renamed Kotlin name for a `@NativeName` accessor).
+     *
+     * So this REJECTS, loudly, for the residue: a reference the lowering could not rewrite because
+     * the frontend could not name its target (no arity, no receiver type). A wrapper here instead of a
+     * rejection is what hid all three wrong shapes in lua — it emitted clean, plausible code for
+     * every one of them.
      */
     fun transpileUnboundMemberCallableReference(
         e: KtCallableReferenceExpression,

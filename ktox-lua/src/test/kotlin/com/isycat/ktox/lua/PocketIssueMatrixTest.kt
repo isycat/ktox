@@ -3087,7 +3087,10 @@ class PocketIssueMatrixTest {
             }
             """,
         )
-        assertContains(lua, "function(recv, ...) return recv:Destroy(...) end", message = "#165: unbound ref binds arg1:\n$lua")
+        // Re-pinned on #253's lowered shape: the reference is the member ACCESS now, so the vararg
+        // spread is gone (the arity is known) and the receiver is the synthesized parameter. Same
+        // dispatch, same engine name, one argument slot instead of an unbounded forward.
+        assertContains(lua, "return __ktox_r:Destroy()", message = "#165: unbound ref binds arg1:\n$lua")
         assertContains(lua, "Cleaner.wipe", message = "#165: object refs stay detached statics:\n$lua")
         assertFalse(lua.contains("Ent:Destroy"), "#165: never the TYPE table as receiver:\n$lua")
     }
@@ -4802,8 +4805,11 @@ class PocketIssueMatrixTest {
 
     @Test
     fun `issue 213 - the UNBOUND face of the same reference routes free too`() {
-        // `Type::extension` expands to `function(recv, ...) return recv:name(...) end` — the same
-        // member dispatch, one shape along. The free face already TAKES the receiver first.
+        // The unbound face of the same collision. Re-pinned on #253's lowered shape: the
+        // reference is an ordinary extension CALL on a synthesized receiver now, so the routing
+        // runs off the receiver's DECLARED type and the `::class` gate off the argument's - both
+        // written into the tree by the lowering, because the frontend cannot be asked about a
+        // synthesized node.
         val lua =
             transpileSource(
                 """
@@ -4818,11 +4824,11 @@ class PocketIssueMatrixTest {
             )
         assertContains(
             lua,
-            "SameNameNPC_markPocket(recv, ...)",
+            "SameNameNPC_markPocket(__ktox_r, __ktox_a0)",
             message = "#213: the unbound reference must route free as well: " + NL + lua,
         )
         assertFalse(
-            "recv:markPocket" in lua || "recv:MarkPocket" in lua,
+            "__ktox_r:markPocket" in lua || "__ktox_r:MarkPocket" in lua,
             "#213: member dispatch on an unbound extension reference: " + NL + lua,
         )
         assertLoads(lua, "#213")
@@ -5891,5 +5897,150 @@ class PocketIssueMatrixTest {
                 }
             assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
         }
+    }
+
+    // ── #253: `Type::member` is the member ACCESS, lowered ───────────────────────────────────
+
+    @Test
+    fun `issue 253 - an unbound member reference is lowered to the access it names`() {
+        // The rendering wrapper this replaces was `function(recv, ...) return recv:member(...) end` —
+        // a METHOD call under the SOURCE name, whatever the member is. Silently wrong three ways at
+        // once: a stdlib member has no method on a lua string (`recv:isEmpty()` is "attempt to call
+        // nil"), a FIELD was called as a method, and a `@get:NativeName` accessor kept the Kotlin
+        // name. No emitter could fix that — the member's own rendering is the answer, so the
+        // reference lowers to the access and the ordinary machinery renders it.
+        val lua =
+            transpileSource(
+                """
+                class Card(val offerId: String) {
+                    fun ready(): Boolean = offerId.isEmpty()
+                }
+
+                fun blanks(names: List<String>): List<String> = names.filter(String::isEmpty)
+
+                fun lengths(names: List<String>): List<Int> = names.map(String::length)
+
+                fun shout(names: List<String>): List<String> = names.map(String::uppercase)
+
+                fun ids(cards: List<Card>): List<String> = cards.map(Card::offerId)
+
+                fun ready(cards: List<Card>): List<Card> = cards.filter(Card::ready)
+
+                fun unitNames(units: List<BaseNPC>): List<String> = units.map(BaseNPC::unitName)
+                """,
+            )
+        // A stdlib-mapped member FUNCTION takes the runtime helper, exactly as `{ it.isEmpty() }` does.
+        assertContains(lua, "return ktox_isEmpty(__ktox_r)", message = "#253: the stdlib mapping:$NL$lua")
+        assertContains(lua, "return ktox_uppercase(__ktox_r)", message = "#253: and for every mapping:$NL$lua")
+        // A stdlib PROPERTY is the operator its read lowers to.
+        assertContains(lua, "return #(__ktox_r)", message = "#253: the stdlib property lowering:$NL$lua")
+        // A source FIELD is a field read, not a call.
+        assertContains(lua, "return __ktox_r.offerId", message = "#253: a field stays a field:$NL$lua")
+        // A source METHOD keeps its method dispatch (the one shape the wrapper got right).
+        assertContains(lua, "return __ktox_r:ready()", message = "#253: a source method dispatches:$NL$lua")
+        // And a `@get:NativeName` accessor is the engine accessor CALL.
+        assertContains(lua, "return __ktox_r:GetUnitName()", message = "#253: the accessor rename:$NL$lua")
+        assertFalse(lua.contains("__ktox_r:isEmpty"), "#253: a lua string has no isEmpty method:$NL$lua")
+        assertFalse(lua.contains("__ktox_r:length"), "#253: nor a length one:$NL$lua")
+        assertFalse(lua.contains("__ktox_r:offerId"), "#253: a field called as a method is nil:$NL$lua")
+        assertFalse(lua.contains("__ktox_r:unitName"), "#253: the source accessor name is nil in-engine:$NL$lua")
+        assertLoads(lua, "#253")
+        // The runtime pin: the emitted wrapper used to die with "attempt to call nil" on the first
+        // element. The empty string is the one the filter must KEEP.
+        assertEquals(
+            "1",
+            evalWith(lua, "#blanks({\"\", \"a\"})"),
+            "#253: filter(String::isEmpty) keeps exactly the blank",
+        )
+        assertEquals("3", evalWith(lua, "lengths({\"abc\"})[1]"), "#253: map(String::length) measures")
+        assertEquals("AB", evalWith(lua, "shout({\"ab\"})[1]"), "#253: map(String::uppercase) shouts")
+    }
+
+    @Test
+    fun `issue 253 - the pocket2 takeUnless shape survives the round trip`() {
+        // `card.offerId.takeUnless(String::isEmpty)` is the call site the issue was filed from —
+        // it failed the JS build outright and emitted a nil method call in lua.
+        val lua =
+            transpileSource(
+                """
+                class Card(val offerId: String)
+
+                fun offerOf(card: Card): String? = card.offerId.takeUnless(String::isEmpty)
+                """,
+            )
+        assertContains(lua, "ktox_isEmpty(__ktox_r)", message = "#253: the predicate is the mapping:$NL$lua")
+        assertLoads(lua, "#253")
+        assertEquals("o1", evalWith(lua, "offerOf(Card:new(\"o1\"))"), "#253: a set id survives")
+        assertEquals("nil", evalWith(lua, "offerOf(Card:new(\"\"))"), "#253: a blank id is dropped")
+    }
+
+    @Test
+    fun `issue 253 - the synthesized arity is the CALL SITE's, not the declaration's`() {
+        // Kotlin ADAPTS a reference, so the target's parameter count is not the lambda's. `Card::tag`
+        // for `tag(prefix, loud = false)` bound to a `(Card, String) -> String` is called with TWO
+        // arguments: a slot per DECLARED parameter would bind `loud` to whatever the call site did not
+        // pass instead of leaving it to its default. A vararg adapts the other way — one declared
+        // parameter, as many call-site slots as the reference's type says.
+        val lua =
+            transpileSource(
+                """
+                class Card(val offerId: String) {
+                    fun tag(prefix: String, loud: Boolean = false): String = if (loud) prefix + "!" else prefix
+
+                    fun all(vararg names: String): Int = names.size
+                }
+
+                fun tagged(cards: List<Card>): List<String> {
+                    val f: (Card, String) -> String = Card::tag
+                    return cards.map { c -> f(c, "p") }
+                }
+
+                fun shouted(cards: List<Card>): List<String> {
+                    val f: (Card, String, Boolean) -> String = Card::tag
+                    return cards.map { c -> f(c, "p", true) }
+                }
+
+                fun counted(cards: List<Card>): List<Int> {
+                    val f: (Card, String, String) -> Int = Card::all
+                    return cards.map { c -> f(c, "x", "y") }
+                }
+                """,
+            )
+        assertContains(lua, "function(__ktox_r, __ktox_a0)", message = "#253: the adapted arity:$NL$lua")
+        assertContains(lua, "function(__ktox_r, __ktox_a0, __ktox_a1)", message = "#253: and the full one:$NL$lua")
+        assertLoads(lua, "#253")
+        assertEquals("p", evalWith(lua, "tagged({Card:new(\"o1\")})[1]"), "#253: the default still applies")
+        assertEquals("p!", evalWith(lua, "shouted({Card:new(\"o1\")})[1]"), "#253: and a passed argument arrives")
+        assertEquals("2", evalWith(lua, "counted({Card:new(\"o1\")})[1]"), "#253: a vararg takes every slot")
+    }
+
+    @Test
+    fun `issue 253 - the BOUND and OBJECT reference forms are untouched`() {
+        // Only the TYPE-qualified form lowers. A bound `recv::member` still expands to the wrapper
+        // that closes over its receiver, and an object member is still the detached static — both
+        // already carried the member's resolved name, which is why they were never wrong.
+        val lua =
+            transpileSource(
+                """
+                object Cleaner {
+                    fun wipe(u: BaseNPC) {
+                        u.removeSelf()
+                    }
+                }
+
+                fun strip(u: BaseNPC, names: List<String>) {
+                    names.forEach { n -> u.removeSelf() }
+                }
+
+                fun wipeAll(units: List<BaseNPC>) {
+                    units.forEach(Cleaner::wipe)
+                }
+
+                fun alive(u: BaseNPC, flags: List<String>): List<String> = flags.filter { f -> u.isAlive }
+                """,
+            )
+        assertContains(lua, "Cleaner.wipe", message = "#253: object refs stay detached statics:$NL$lua")
+        assertFalse(lua.contains("__ktox_r"), "#253: nothing else grows a synthesized receiver:$NL$lua")
+        assertLoads(lua, "#253")
     }
 }

@@ -1513,6 +1513,99 @@ class PocketIssueMatrixTest {
             """.trimIndent(),
         )
     }
+    // ── #253: `Type::member` is the member ACCESS, lowered ───────────────────────────────────
+
+    @Test
+    fun `issue 253 - an unbound member reference is lowered to the access it names`() {
+        // `card.offerId.takeUnless(String::isEmpty)` FAILED THE BUILD here: core rejects an unbound
+        // member reference and this module overrode only the EXTENSION case. A receiver-taking
+        // wrapper would not have been a fix either — `(recv, ...args) => recv.isEmpty(...args)` is a
+        // TypeError on a JS string, and a `@get:NativeName` member needs its engine accessor. The
+        // member's own rendering is the answer, so the reference lowers to the access.
+        val js =
+            transpileSource(
+                """
+                import js.ExternWidget
+
+                class Card(val offerId: String) {
+                    fun ready(): Boolean = offerId.isEmpty()
+                }
+
+                fun blanks(names: List<String>): List<String> = names.filter(String::isEmpty)
+
+                fun lengths(names: List<String>): List<Int> = names.map(String::length)
+
+                fun shout(names: List<String>): List<String> = names.map(String::uppercase)
+
+                fun ids(cards: List<Card>): List<String> = cards.map(Card::offerId)
+
+                fun ready(cards: List<Card>): List<Card> = cards.filter(Card::ready)
+
+                fun titles(widgets: List<ExternWidget>): List<String> = widgets.map(ExternWidget::title)
+                """,
+            )
+        // A stdlib-mapped member FUNCTION takes the mapping, exactly as `{ it.isEmpty() }` does.
+        assertContains(js, "return __ktox_r.length === 0;", message = "#253: the stdlib mapping: $js")
+        assertContains(js, "return __ktox_r.toUpperCase();", message = "#253: and for every mapping: $js")
+        // A stdlib PROPERTY is the property its read lowers to.
+        assertContains(js, "return __ktox_r.length;", message = "#253: the stdlib property lowering: $js")
+        // A source FIELD is a field read, not a call.
+        assertContains(js, "return __ktox_r.offerId;", message = "#253: a field stays a field: $js")
+        // A source METHOD keeps its call.
+        assertContains(js, "return __ktox_r.ready();", message = "#253: a source method is called: $js")
+        // And a `@get:NativeName` accessor is the engine accessor CALL.
+        assertContains(js, "return __ktox_r.GetTitle();", message = "#253: the accessor rename: $js")
+        assertFalse(js.contains("__ktox_r.isEmpty"), "#253: a JS string has no isEmpty method: $js")
+        assertFalse(js.contains("__ktox_r.uppercase"), "#253: nor an uppercase one: $js")
+        assertFalse(js.contains("__ktox_r.title"), "#253: the source accessor name is undefined: $js")
+
+        // And the RUNTIME contract, which the build failure was hiding.
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                fun blanks(names: List<String>): List<String> = names.filter(String::isEmpty)
+
+                fun lengths(names: List<String>): List<Int> = names.map(String::length)
+
+                fun offerOf(id: String): String? = id.takeUnless(String::isEmpty)
+                """,
+            )
+        runNode(
+            runnable,
+            """
+            assert.deepStrictEqual(blanks(["", "a"]), [""], "filter(String::isEmpty) keeps exactly the blank");
+            assert.deepStrictEqual(lengths(["abc"]), [3], "map(String::length) measures");
+            assert.strictEqual(offerOf("o1"), "o1", "a set id survives takeUnless");
+            assert.strictEqual(offerOf(""), null, "a blank id is dropped");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 253 - the BOUND and OBJECT reference forms are untouched`() {
+        // Only the TYPE-qualified form lowers. A bound `recv::member` still expands to the wrapper
+        // that closes over its receiver, and an object member is still the detached static.
+        val js =
+            transpileSource(
+                """
+                class Card(val offerId: String) {
+                    fun matches(name: String): Boolean = name == offerId
+                }
+
+                object Cards {
+                    fun isSet(card: Card): Boolean = card.offerId.isNotEmpty()
+                }
+
+                fun named(card: Card, names: List<String>): List<String> = names.filter(card::matches)
+
+                fun set(cards: List<Card>): List<Card> = cards.filter(Cards::isSet)
+                """,
+            )
+        assertContains(js, "card.matches(", message = "#253: a bound reference keeps its receiver: $js")
+        assertContains(js, "Cards.isSet", message = "#253: an object member stays a static: $js")
+        assertFalse(js.contains("__ktox_r"), "#253: nothing else grows a synthesized receiver: $js")
+    }
     // ── #238: the coercion family and the range operators on EVERY call path ─────────────────
 
     /** The range helpers panorama's lib provides; declared here so a missing global is never the defect. */

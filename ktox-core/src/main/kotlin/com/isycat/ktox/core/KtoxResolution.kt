@@ -58,8 +58,21 @@ class KtoxResolution(
             args.orEmpty().any { arg ->
                 val e = arg.getArgumentExpression() ?: return@any false
                 e is org.jetbrains.kotlin.psi.KtClassLiteralExpression ||
-                    KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.reflect.KClass"
+                    KtoxAnalysis.typeFqnOf(e)?.removeSuffix("?") == "kotlin.reflect.KClass" ||
+                    // A SYNTHESIZED argument is not in the analyzed tree, so the oracle answers null
+                    // for it — the unbound-reference lowering's `{ r, a0: kotlin.reflect.KClass -> … }`
+                    // failed this gate and handed a KClass-overload call straight back to the native
+                    // member's rename, which is #213 again one shape along (#253). Its DECLARED type is
+                    // the frontend's own answer, written into the tree for exactly this reason.
+                    declaredKClassParameter(e)
             }
+
+        /** The declared-type leg of [callProvesKClassArgument] — see its note on synthesized nodes. */
+        private fun declaredKClassParameter(e: KtExpression): Boolean {
+            val ref = e as? KtNameReferenceExpression ?: return false
+            val declared = ref.resolveLocalVariableType(ref.getReferencedName()) ?: return false
+            return declared.substringBefore('<').substringAfterLast('.').trim() == "KClass"
+        }
     }
 
     /**
