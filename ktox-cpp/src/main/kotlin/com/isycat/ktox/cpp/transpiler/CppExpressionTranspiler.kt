@@ -1,5 +1,6 @@
 package com.isycat.ktox.cpp.transpiler
 
+import com.isycat.ktox.core.stdlibVarargArguments
 import com.isycat.ktox.core.AsImplicitReturn
 import com.isycat.ktox.core.asElvisWithJump
 import com.isycat.ktox.core.BaseTranspilerWriter
@@ -1419,16 +1420,25 @@ class CppExpressionTranspiler(
                 "ktox::to_lower($receiver)"
             }
 
-            "trim" -> {
-                "ktox::trim($receiver)"
-            }
-
-            "trimStart" -> {
-                "ktox::ltrim($receiver)"
-            }
-
-            "trimEnd" -> {
-                "ktox::rtrim($receiver)"
+            // The chars are Kotlin's `trim(vararg chars)`; dropping them emitted a WHITESPACE trim, so
+            // `"xxaxx".trim('x')` answered the receiver unchanged.
+            "trim", "trimStart", "trimEnd" -> {
+                val helper = when (funcName) {
+                    "trimStart" -> "ltrim"
+                    "trimEnd" -> "rtrim"
+                    else -> "trim"
+                }
+                val chars = call.stdlibVarargArguments("chars").map { asExpression(it, context) }
+                when {
+                    chars.isEmpty() && call.valueArguments.isNotEmpty() ->
+                        throw KtoxUnsupportedException(
+                            "ktox: `$funcName` with a PREDICATE has no C++ rendering — " +
+                                "wrap it in a lambda over a loop instead (${call.containingKtFile.name}).",
+                        )
+                    chars.isEmpty() -> "ktox::$helper($receiver)"
+                    // One std::string of every char to strip, which is what the helper's overload takes.
+                    else -> "ktox::$helper($receiver, std::string{${chars.joinToString(", ")}})"
+                }
             }
 
             "trimIndent", "trimMargin" -> {

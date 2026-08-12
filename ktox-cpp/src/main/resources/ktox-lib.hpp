@@ -258,6 +258,25 @@ inline std::string rtrim(std::string s) {
     return s;
 }
 
+// Kotlin's trim(vararg chars); the no-argument overloads above are the whitespace form.
+inline std::string trim(std::string s, const std::string& chars) {
+    s.erase(0, s.find_first_not_of(chars));
+    const auto last = s.find_last_not_of(chars);
+    s.erase(last == std::string::npos ? 0 : last + 1);
+    return s;
+}
+
+inline std::string ltrim(std::string s, const std::string& chars) {
+    s.erase(0, s.find_first_not_of(chars));
+    return s;
+}
+
+inline std::string rtrim(std::string s, const std::string& chars) {
+    const auto last = s.find_last_not_of(chars);
+    s.erase(last == std::string::npos ? 0 : last + 1);
+    return s;
+}
+
 inline bool starts_with(const std::string& s, const std::string& prefix) {
     return s.size() >= prefix.size() && s.compare(0, prefix.size(), prefix) == 0;
 }
