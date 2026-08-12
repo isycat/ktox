@@ -371,45 +371,21 @@ class CppExpressionTranspiler(
                 }
             }
 
-        // Detect `step` wrapping: (coreRange) step n
-        val (coreRange, stepExpression) =
-            if (range is KtBinaryExpression &&
-                range.operationReference.text == KotlinInfix.STEP
-            ) {
-                Pair(range.left, asExpression(range.right, context))
-            } else {
-                Pair(range, null)
-            }
-
-        if (coreRange is KtBinaryExpression) {
-            val opRef = coreRange.operationReference.text
-            when {
-                coreRange.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
-                    val start = asExpression(coreRange.left, context)
-                    val end = asExpression(coreRange.right, context)
-                    val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $loopVar = $start; $loopVar <= $end; $loopVar += $step)")
+        // The COUNTED loop, from core's one decomposition of the range (#238) — exclusivity,
+        // direction and stride decided once, for every backend.
+        val counted = expression.getUserData(KtoxLoweringPass.NUMERIC_RANGE_LOOP)
+        if (counted != null) {
+            val start = asExpression(counted.start, context)
+            val end = asExpression(counted.end, context)
+            val stride = counted.step?.let { asExpression(it, context) } ?: "1"
+            val test =
+                when {
+                    counted.descending -> ">="
+                    counted.endExclusive -> "<"
+                    else -> "<="
                 }
-
-                opRef == KotlinInfix.UNTIL -> {
-                    val start = asExpression(coreRange.left, context)
-                    val end = asExpression(coreRange.right, context)
-                    val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $loopVar = $start; $loopVar < $end; $loopVar += $step)")
-                }
-
-                opRef == KotlinInfix.DOWN_TO -> {
-                    val start = asExpression(coreRange.left, context)
-                    val end = asExpression(coreRange.right, context)
-                    val step = stepExpression ?: "1"
-                    writer.beginBlock("for (auto $loopVar = $start; $loopVar >= $end; $loopVar -= $step)")
-                }
-
-                else -> {
-                    val rangeExpr = asExpression(range, context)
-                    writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
-                }
-            }
+            val advance = if (counted.descending) "-=" else "+="
+            writer.beginBlock("for (auto $loopVar = $start; $loopVar $test $end; $loopVar $advance $stride)")
         } else {
             val rangeExpr = asExpression(range, context)
             writer.beginBlock("for (auto& $loopVar : $rangeExpr)")
@@ -1038,9 +1014,10 @@ class CppExpressionTranspiler(
 
         // Numeric coercions route to the std algorithms: x.coerceAtMost(hi) -> std::min(x, hi),
         // x.coerceAtLeast(lo) -> std::max(x, lo), x.coerceIn(lo, hi) -> std::clamp(x, lo, hi).
-        if (funcName in KotlinMetadata.COERCE_FUNCTIONS && trailingLambda == null) {
-            val op = KotlinMetadata.COERCE_FUNCTIONS.getValue(funcName)
-            return "std::$op($receiver, $args)"
+        // WHICH op, and whether this call is the numeric overload at all, is core's decision (#238) —
+        // the name alone also matches Kotlin's Comparable overload, which no math op can render.
+        call.getUserData(KtoxLoweringPass.COERCE_LOWERING)?.let { op ->
+            if (trailingLambda == null) return "std::$op($receiver, $args)"
         }
 
         return when (funcName) {

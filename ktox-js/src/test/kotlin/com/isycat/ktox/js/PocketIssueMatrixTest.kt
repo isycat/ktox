@@ -1513,6 +1513,201 @@ class PocketIssueMatrixTest {
             """.trimIndent(),
         )
     }
+    // ── #238: the coercion family and the range operators on EVERY call path ─────────────────
+
+    /** The range helpers panorama's lib provides; declared here so a missing global is never the defect. */
+    private val rangeHelpers =
+        """
+        function ktox_rangeTo(a, b) { const t = []; for (let i = a; i <= b; i++) t.push(i); return t; }
+        function ktox_rangeUntil(a, b) { const t = []; for (let i = a; i < b; i++) t.push(i); return t; }
+        function ktox_rangeDownTo(a, b) { const t = []; for (let i = a; i >= b; i--) t.push(i); return t; }
+        """.trimIndent()
+
+    @Test
+    fun `issue 238 - coerceIn over a literal RANGE clamps to both bounds`() {
+        // The `coerceIn(range)` overload was unlowered, and the emitter's own `argAt(1, "0")` default
+        // invented a HIGH BOUND OF ZERO: `Math.min(Math.max(x, ktox_rangeTo(1, 9)), 0)` — NaN for every
+        // input, silently, on the one call shape a bounds check is most often written in.
+        val js =
+            transpileSource(
+                """
+                fun closed(x: Int): Int = x.coerceIn(1..9)
+
+                fun halfOpen(x: Int): Int = x.coerceIn(0 until 10)
+                """,
+            )
+        assertContains(js, "Math.min(Math.max(x, 1), 9)", message = "#238: both bounds are numbers: $js")
+        assertFalse(js.contains("ktox_rangeTo(1, 9)"), "#238: the range must not be a bound: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        runNode(
+            transpileForNode(
+                """
+                fun closed(x: Int): Int = x.coerceIn(1..9)
+
+                fun halfOpen(x: Int): Int = x.coerceIn(0 until 10)
+
+                fun atLeast(x: Int?): Int? = x?.coerceAtLeast(1)
+                """,
+            ),
+            """
+            assert.strictEqual(closed(99), 9, "clamped to the high bound");
+            assert.strictEqual(closed(-5), 1, "clamped to the low bound");
+            assert.strictEqual(closed(5), 5, "an in-range value passes through");
+            assert.strictEqual(halfOpen(99), 9, "an exclusive high bound is one less");
+            assert.strictEqual(atLeast(-4), 1, "the safe path clamps");
+            assert.strictEqual(atLeast(null), null, "and still answers null for null");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 238 - a NON-NUMERIC Comparable coerce is rejected, not routed to a math op`() {
+        // `s.coerceAtLeast("b")` is legal Kotlin on any Comparable and emitted `Math.max(s, "b")` —
+        // NaN, no error, no warning. No target has a generic comparison clamp, so it is refused.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource("""fun pick(s: String): String = s.coerceAtLeast("b")""")
+            }
+        assertContains(failure.message ?: "", "coerceAtLeast", false, "#238: the message names the call")
+        assertContains(failure.message ?: "", "Test.kt", false, "#238: the message names the file")
+    }
+
+    @Test
+    fun `issue 238 - coerceIn over a NON-LITERAL range is rejected`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource("fun clampTo(x: Int, r: IntRange): Int = x.coerceIn(r)")
+            }
+        assertContains(failure.message ?: "", "coerceIn", false, "#238: the message names the call")
+    }
+
+    @Test
+    fun `issue 238 - a stepped numeric for-loop emits a parseable loop`() {
+        // `for (i in 0 until n step 2)` emitted `for (const i of ktox_rangeUntil(0, n) step 2)` — a
+        // SyntaxError, so the whole emitted file failed to parse and every function in it was lost.
+        // `KotlinInfix.STEP` was referenced by ktox-lua and ktox-cpp and by nothing in ktox-js: one
+        // decision, duplicated per backend, and one backend simply forgot it.
+        val js =
+            transpileSource(
+                """
+                fun evens(n: Int): Int {
+                    var t = 0
+                    for (i in 0 until n step 2) t += i
+                    return t
+                }
+
+                fun odds(n: Int): Int {
+                    var t = 0
+                    for (i in n downTo 1 step 2) t += i
+                    return t
+                }
+                """,
+            )
+        assertContains(js, "for (let i = 0; i < n; i += 2)", message = "#238: the stepped loop is numeric: $js")
+        assertContains(js, "for (let i = n; i >= 1; i -= 2)", message = "#238: a stepped downTo steps down: $js")
+        assertFalse(js.contains(" step "), "#238: `step` is not JavaScript: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        runNode(
+            transpileForNode(
+                """
+                fun evens(n: Int): Int {
+                    var t = 0
+                    for (i in 0 until n step 2) t += i
+                    return t
+                }
+
+                fun odds(n: Int): Int {
+                    var t = 0
+                    for (i in n downTo 1 step 2) t += i
+                    return t
+                }
+
+                fun exclusive(n: Int): Int {
+                    var t = 0
+                    for (i in 0..<n) t += i
+                    return t
+                }
+                """,
+            ),
+            """
+            assert.strictEqual(evens(6), 6, "0+2+4");
+            assert.strictEqual(odds(5), 9, "5+3+1");
+            assert.strictEqual(exclusive(4), 6, "0+1+2+3");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 238 - the CALL spelling of until, downTo and rangeTo is the infix spelling`() {
+        // `0.until(n)` emitted verbatim — `0.until(n)` is a SyntaxError in JS too — and `n.downTo(0)`
+        // was `n.downTo is not a function`. Both spellings are the same function; core normalizes.
+        val js =
+            transpileSource(
+                """
+                fun sumUntil(n: Int): Int {
+                    var t = 0
+                    for (i in 0.until(n)) t += i
+                    return t
+                }
+
+                fun untilValue(n: Int): IntRange = 0.until(n)
+                """,
+            )
+        assertContains(js, "for (let i = 0; i < n; i++)", message = "#238: the call form is the same loop: $js")
+        assertContains(js, "ktox_rangeUntil(0, n)", message = "#238: the value form is the helper: $js")
+        assertFalse(js.contains("0.until"), "#238: never emitted verbatim: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        runNode(
+            transpileForNode(
+                """
+                fun sumUntil(n: Int): Int {
+                    var t = 0
+                    for (i in 0.until(n)) t += i
+                    return t
+                }
+
+                fun sumDown(n: Int): Int {
+                    var t = 0
+                    for (i in n.downTo(1)) t += i
+                    return t
+                }
+
+                fun sumTo(n: Int): Int {
+                    var t = 0
+                    for (i in 1.rangeTo(n)) t += i
+                    return t
+                }
+
+                fun untilValue(n: Int): IntRange = 0.until(n)
+                """,
+            ),
+            """
+            $rangeHelpers
+            assert.strictEqual(sumUntil(4), 6, "0+1+2+3");
+            assert.strictEqual(sumDown(3), 6, "3+2+1");
+            assert.strictEqual(sumTo(3), 6, "1+2+3");
+            assert.deepStrictEqual(untilValue(3), [0, 1, 2], "the value form is the range");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 238 - a stepped range VALUE is rejected in both spellings`() {
+        // Outside a loop there is no stepped range in either runtime — JS has no `step` on an array
+        // and the infix spelling is not even parseable. Refused, rather than emitted broken.
+        for (source in listOf(
+            "fun r(n: Int) = 0 until n step 2",
+            "fun r(n: Int) = (0 until n).step(2)",
+        )) {
+            val failure = assertFailsWith<KtoxUnsupportedException>("#238: `$source` must be refused") {
+                transpileSource(source)
+            }
+            assertContains(failure.message ?: "", "step", false, "#238: the message names the construct")
+        }
+    }
 
     @Test
     fun `issue 237 - an instance check against an EXTERN interface is rejected here too`() {

@@ -288,6 +288,36 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.lowered")
 
         /**
+         * The MATH OP a numeric-coercion call lowers to — "min" (`coerceAtMost`), "max"
+         * (`coerceAtLeast`) or "clamp" (`coerceIn`) — stamped on the selector call once core has
+         * settled which OVERLOAD the call site means and normalized its arguments to plain bounds.
+         *
+         * The lowering used to be a name-based branch in each backend, sitting on ONE of the four
+         * paths that render a call: the DIRECT dot form lowered and the safe-call forms did not, so
+         * `args.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(1)` emitted `__t1:coerceAtLeast(1)` —
+         * indexing a lua number, thrown the first time a player passed the argument (#238). The
+         * overload choice is core's alone: only core holds the PSI to unpack `coerceIn(1..9)` into
+         * two bounds, and only core can see that a `String` receiver means the `Comparable` overload,
+         * which no target can render as a math op.
+         */
+        val COERCE_LOWERING: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.coerceLowering")
+
+        /**
+         * The (start, end, exclusivity, step, direction) decomposition of a `for` loop over a NUMERIC
+         * range, stamped on the [org.jetbrains.kotlin.psi.KtForExpression]. Languages render one
+         * counted-loop shape from it and never inspect the range's PSI.
+         *
+         * Each backend used to decompose the range itself, which is why ktox-lua handled `step` and
+         * ktox-js — which referenced `KotlinInfix.STEP` nowhere at all — emitted
+         * `for (const i of ktox_rangeUntil(0, n) step 2)`: a file that does not parse, so every
+         * function in it was lost (#238). `..<` was a second casualty of the same duplication: lua
+         * matched only the `until` spelling and fell through to iterating a materialized range.
+         */
+        val NUMERIC_RANGE_LOOP: org.jetbrains.kotlin.com.intellij.openapi.util.Key<NumericRangeLoop> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.numericRangeLoop")
+
+        /**
          * CLASSIFICATION tag: resolution found NO user or native member for this qualified access —
          * the languages MAY apply their name-based stdlib lowerings (`size` → `#recv`/`.length`, Pair
          * indices, …). Absent on a LOWERED tree = a user member claims the name; the language must emit
@@ -418,6 +448,21 @@ class KtoxLoweringPass(
                 // `new Array(3, fn)` is the TWO-element array [3, fn] in JS and `Array:new(3, fn)`
                 // indexes a nil global in lua.
                 KotlinMetadata.SIZED_COLLECTION_FACTORIES.keys
+
+        /**
+         * The range operators' CALL spelling mapped to the INFIX spelling that means the same thing.
+         * `a.until(b)` and `a until b` are one function; only the infix form was ever lowered, so the
+         * call form emitted a method call on a number — a lua SYNTAX error for `until` (a lua keyword)
+         * and a TypeError in JS (#238).
+         */
+        private val RANGE_OPERATOR_SPELLINGS: Map<String, String> =
+            mapOf(
+                KotlinInfix.UNTIL to KotlinInfix.UNTIL,
+                KotlinInfix.DOWN_TO to KotlinInfix.DOWN_TO,
+                KotlinInfix.STEP to KotlinInfix.STEP,
+                KotlinInfix.RANGE_TO to "..",
+                KotlinInfix.RANGE_UNTIL to "..<",
+            )
 
         /** Compound-assignment tokens mapped to their binary operator. */
         private val COMPOUND_OPS =
@@ -592,6 +637,15 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.rewriteComponentNDestructuredFor") {
                 rewriteComponentNDestructuredFor(node)
             }
+            // BEFORE the range's own subtree is dispatched: the decomposition reads the range as
+            // WRITTEN, and the step rejection below keys on this stamp already being present.
+            KtoxTiming.count("lower.classifyNumericRangeLoop") { classifyNumericRangeLoop(node, owner) }
+        }
+        // The CALL spelling of a range operator is the INFIX spelling — normalized FIRST, so the
+        // selector machinery below never sees `0.until(n)` as a method call to classify.
+        if (node is KtDotQualifiedExpression) {
+            KtoxTiming.count("lower.normalizeRangeOperatorCall") { normalizeRangeOperatorCall(node, owner) }
+                ?.let { return it }
         }
         if (node is KtQualifiedExpression) {
             KtoxTiming.count("lower.rewriteEnumEntries") { rewriteQualifiedEnumEntries(node) }?.let { return it }
@@ -599,6 +653,9 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.rewriteReadAccessor") { rewriteReadAccessor(node, owner) }?.let { effective = it }
         }
         if (node is KtBinaryExpression) {
+            // A stepped range only exists as a for-loop range core has decomposed; anywhere else it
+            // has no rendering in either dynamic target.
+            KtoxTiming.count("lower.rejectSteppedRangeValue") { rejectSteppedRangeValue(node, owner) }
             val jumpGuard = KtoxTiming.count("lower.rewriteBareJumpElvis") { rewriteBareJumpElvis(node) }
             if (jumpGuard != null) return jumpGuard
             val replaced = KtoxTiming.count("lower.rewriteSetterAssignment") { rewriteSetterAssignment(node, owner) }
@@ -1507,6 +1564,285 @@ class KtoxLoweringPass(
     ) {
         call.putUserData(STDLIB_ELIGIBLE, true)
         KtoxStringSurface.classify(call, source, receiverExpr)
+    }
+
+    /**
+     * Settles a `kotlin.ranges` COERCION call (`x.coerceAtLeast(1)`, `x.coerceIn(1..9)`): which
+     * overload the call site means, and — for the range overload — what its two bounds are. The
+     * answer travels as [COERCE_LOWERING]; every backend then renders its math op from ONE decision
+     * instead of re-deriving it per call path (#238: three of lua's four paths never did).
+     *
+     * Two shapes are REFUSED rather than lowered, because both emitted a silently wrong value:
+     *  - a NON-NUMERIC `Comparable` receiver (`s.coerceAtLeast("b")` — legal Kotlin) has no math op
+     *    at all: lua raised "expected number, got string" and JS answered NaN;
+     *  - a range the lowering cannot SEE (`x.coerceIn(r)`) cannot be unpacked into bounds, and the
+     *    unlowered emission passed the range itself as the LOW bound.
+     */
+    private fun classifyCoerceCall(
+        call: KtCallExpression,
+        source: String,
+        receiverExpr: KtExpression?,
+        owner: KtClassOrObject?,
+    ) {
+        val op = KotlinMetadata.COERCE_FUNCTIONS[source] ?: return
+        if (call.lambdaArguments.isNotEmpty()) return
+        // Every backend reads the bounds POSITIONALLY, and named arguments may be written in either
+        // order — `coerceIn(maximumValue = 9, minimumValue = 1)` would clamp to [9, 1] and answer 9
+        // for every input, silently.
+        if (call.valueArguments.any { it.getArgumentName() != null }) {
+            throw KtoxUnsupportedException(
+                "`$source` with NAMED bounds " +
+                    "(${call.containingKtFile.name} line ${call.kotlinLine()}: `${call.text.take(80)}`) — " +
+                    "the math op every target lowers this to takes its bounds by POSITION, and a named " +
+                    "call may write them in either order. Pass them positionally.",
+            )
+        }
+        // The receiver decides WHICH overload this is. `coerceAtLeast` and friends are declared on
+        // every Comparable, and only the numeric one has a math op.
+        val receiverBase =
+            receiverExpr?.let { expr ->
+                (KtoxAnalysis.typeFqnOf(expr) ?: resolution.getReceiverFqn(expr, owner))
+                    ?.trimEnd('?')
+                    ?.substringBefore('<')
+                    ?.substringAfterLast('.')
+                    ?.trim()
+            }
+        // A type nothing can resolve keeps the numeric lowering — these names exist for numbers, and
+        // an unresolvable receiver is where the shape came from in the first place (a `?.` chain).
+        if (receiverBase != null && receiverBase !in KotlinMetadata.NUMERIC_TYPE_BASES) {
+            throw KtoxUnsupportedException(
+                "`$source` on a $receiverBase receiver " +
+                    "(${call.containingKtFile.name} line ${call.kotlinLine()}: `${call.text.take(80)}`) is " +
+                    "Kotlin's COMPARABLE overload, and no target has a generic comparison clamp — the " +
+                    "numeric lowering would answer NaN (JS) or raise (lua). Write the comparison out: " +
+                    "`if (a < b) b else a`.",
+            )
+        }
+        // `coerceIn(a..b)` / `coerceIn(a until b)`: ONE argument that is a range. Unpacking it is
+        // core's job — it holds the PSI — so every backend sees the same two-bound call.
+        if (op == "clamp" && call.valueArguments.size == 1) rewriteCoerceInRangeArgument(call, source, owner)
+        val expected = if (op == "clamp") 2 else 1
+        if (call.valueArguments.size != expected) return
+        call.putUserData(COERCE_LOWERING, op)
+    }
+
+    /**
+     * Rewrites `x.coerceIn(lo..hi)` into `x.coerceIn(lo, hi)` (`lo until hi` → `lo, hi - 1`) so the
+     * range overload IS the two-bound overload by the time any language renders it. The bound nodes
+     * are MOVED, not re-parsed, so whatever the pre-pass stamped on them survives.
+     */
+    private fun rewriteCoerceInRangeArgument(
+        call: KtCallExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ) {
+        val list = call.valueArgumentList ?: return
+        val argument = list.arguments.singleOrNull() ?: return
+        val rangeExpr = argument.getArgumentExpression() ?: return
+        // The CALL spelling of the range (`x.coerceIn(0.until(n))`) is the same range; normalize it
+        // to the infix form first so one unpacking serves both spellings.
+        val range =
+            (rangeExpr as? KtDotQualifiedExpression)?.let { normalizeRangeOperatorCall(it, owner) } ?: rangeExpr
+        val bounds =
+            literalRangeBounds(range)?.takeIf { !it.descending }
+                ?: throw KtoxUnsupportedException(
+                    "`$source` over a range this lowering cannot read " +
+                        "(${call.containingKtFile.name} line ${call.kotlinLine()}: `${call.text.take(80)}`). " +
+                        "Only a range WRITTEN at the call site (`1..9`, `0 until n`) can be unpacked into " +
+                        "the two bounds every target's clamp takes — a range VALUE was emitted as the LOW " +
+                        "bound. Pass the bounds directly: `coerceIn(lo, hi)`.",
+                )
+        val skeleton =
+            factory.createExpression(
+                if (bounds.endExclusive) "f(__ktox_lo, __ktox_hi - 1)" else "f(__ktox_lo, __ktox_hi)",
+            ) as KtCallExpression
+        val skeletonList = skeleton.valueArgumentList ?: return
+        val lowSlot = skeletonList.arguments[0].getArgumentExpression() ?: return
+        val highArg = skeletonList.arguments[1].getArgumentExpression() ?: return
+        val highSlot = if (bounds.endExclusive) (highArg as? KtBinaryExpression)?.left ?: return else highArg
+        val lowNode = bounds.start.node
+        val highNode = bounds.end.node
+        lowNode.treeParent.removeChild(lowNode)
+        highNode.treeParent.removeChild(highNode)
+        lowSlot.parent.node.replaceChild(lowSlot.node, lowNode)
+        highSlot.parent.node.replaceChild(highSlot.node, highNode)
+        skeleton.node.removeChild(skeletonList.node)
+        call.node.replaceChild(list.node, skeletonList.node)
+    }
+
+    /**
+     * The two bounds of a range WRITTEN at this site — `a..b`, `a..<b`, `a until b`, `a downTo b` —
+     * or null when [e] is not one. Shared by the `coerceIn` unpacking and the loop decomposition, so
+     * both read one answer about what a range literal is.
+     */
+    private fun literalRangeBounds(e: KtExpression?): NumericRangeLoop? {
+        val bare = unwrapParentheses(e) as? KtBinaryExpression ?: return null
+        val opRef = bare.operationReference.text
+        val start = bare.left ?: return null
+        val end = bare.right ?: return null
+        return when {
+            bare.operationToken == org.jetbrains.kotlin.lexer.KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO ->
+                NumericRangeLoop(start, end, endExclusive = false, step = null, descending = false)
+            bare.operationToken == org.jetbrains.kotlin.lexer.KtTokens.RANGE_UNTIL ||
+                opRef == KotlinInfix.RANGE_UNTIL || opRef == KotlinInfix.UNTIL ->
+                NumericRangeLoop(start, end, endExclusive = true, step = null, descending = false)
+            opRef == KotlinInfix.DOWN_TO ->
+                NumericRangeLoop(start, end, endExclusive = false, step = null, descending = true)
+            else -> null
+        }
+    }
+
+    private fun unwrapParentheses(e: KtExpression?): KtExpression? {
+        var cur = e
+        while (cur is org.jetbrains.kotlin.psi.KtParenthesizedExpression) cur = cur.expression
+        return cur
+    }
+
+    /**
+     * [e] with the CALL spelling of a range operator normalized to the infix one (see
+     * [normalizeRangeOperatorCall]) — the shape the decomposition below reads.
+     */
+    private fun normalizeRangeSpelling(
+        e: KtExpression?,
+        owner: KtClassOrObject?,
+    ): KtExpression? {
+        val bare = unwrapParentheses(e) ?: return null
+        return (bare as? KtDotQualifiedExpression)?.let { normalizeRangeOperatorCall(it, owner) } ?: bare
+    }
+
+    /**
+     * Decomposes a `for` loop over a NUMERIC range into [NUMERIC_RANGE_LOOP] — the one decision every
+     * backend's counted loop is rendered from (#238).
+     *
+     * A `step` the decomposition cannot carry is REFUSED: `for (i in p step 2)` over a progression
+     * VALUE emitted `ipairs(p)` in lua, which iterates the range and DROPS the step silently, and an
+     * unparseable `for (const i of p step 2)` in JS.
+     */
+    private fun classifyNumericRangeLoop(
+        loop: org.jetbrains.kotlin.psi.KtForExpression,
+        owner: KtClassOrObject?,
+    ) {
+        if (loop.loopParameter?.destructuringDeclaration != null) return
+        // The range's CALL spelling first, so `for (i in 0.until(n))` decomposes like the infix form
+        // it means — the walker has not reached the range's own subtree yet.
+        val range = normalizeRangeSpelling(loop.loopRange, owner) ?: return
+        val stepped = steppedRange(range, owner)
+        if (stepped == null) {
+            literalRangeBounds(range)?.let { loop.putUserData(NUMERIC_RANGE_LOOP, it) }
+            return
+        }
+        val (steppedCore, step) = stepped
+        val core = normalizeRangeSpelling(steppedCore, owner)
+        val bounds =
+            literalRangeBounds(core)
+                ?: throw KtoxUnsupportedException(
+                    "`step` over a range this lowering cannot decompose " +
+                        "(${loop.containingKtFile.name} line ${loop.kotlinLine()}: " +
+                        "`${range.text.take(80)}`). A counted loop needs the range's own bounds; a " +
+                        "progression VALUE has none to read, and the emitted loop dropped the step " +
+                        "silently. Write the bounds at the loop: `for (i in 0 until n step 2)`.",
+                )
+        loop.putUserData(NUMERIC_RANGE_LOOP, bounds.copy(step = step))
+    }
+
+    /**
+     * A `step` infix whose left side is the range and right side the stride, or null when [e] is not
+     * the stdlib's `step` (a user `infix fun … step` claims its own name).
+     */
+    private fun steppedRange(
+        e: KtExpression,
+        owner: KtClassOrObject?,
+    ): Pair<KtExpression, KtExpression>? {
+        val bin = e as? KtBinaryExpression ?: return null
+        if (bin.operationReference.text != KotlinInfix.STEP) return null
+        if (bin.operationReference.operationSignTokenType != null) return null
+        val left = bin.left ?: return null
+        val right = bin.right ?: return null
+        if (claimedByUser(KotlinInfix.STEP, resolution.getReceiverFqn(left, owner))) return null
+        return left to right
+    }
+
+    /**
+     * Whether a USER declaration claims [name] for [receiverFqn] — the veto that keeps a user's own
+     * `infix fun Foo.step(n: Int)` out of the range lowerings.
+     *
+     * Kotlin's OWN declaration, reached through the analysis classpath, is NOT a claim: the lowering
+     * IS that function. Counting it would silently withdraw both the lowering and the rejection that
+     * replaces it, leaving the infix keyword to fall through to raw text.
+     */
+    private fun claimedByUser(
+        name: String,
+        receiverFqn: String?,
+    ): Boolean {
+        val claim = resolution.resolveSymbolForReceiver(name, receiverFqn) ?: return false
+        if (claim.getUserData(KtoxResolution.CLASSPATH_ORIGIN)?.startsWith("kotlin.") == true) return false
+        return claimsQualifiedAccess(claim)
+    }
+
+    /**
+     * Refuses a stepped range used as a VALUE — anything but the range of a `for` loop core has
+     * decomposed. Neither dynamic target has a stepped range: lua's infix arm rendered
+     * `ktox_rangeUntil(0, n), 2`, a multiple-value expression that keeps the range and DROPS the
+     * step, and JS emitted `step` verbatim into a file that will not parse (#238).
+     */
+    private fun rejectSteppedRangeValue(
+        bin: KtBinaryExpression,
+        owner: KtClassOrObject?,
+    ) {
+        if (steppedRange(bin, owner) == null) return
+        var candidate: KtExpression = bin
+        var parent = bin.parent
+        while (parent is org.jetbrains.kotlin.psi.KtParenthesizedExpression) {
+            candidate = parent
+            parent = parent.parent
+        }
+        // A loop range hangs off the `for` through a container node, never directly — without this
+        // step every legitimate `for (i in a until b step 2)` looked like a stepped range VALUE.
+        if (parent is org.jetbrains.kotlin.psi.KtContainerNode) parent = parent.parent
+        val loop = parent as? org.jetbrains.kotlin.psi.KtForExpression
+        if (loop != null && loop.loopRange === candidate && loop.getUserData(NUMERIC_RANGE_LOOP) != null) return
+        throw KtoxUnsupportedException(
+            "A stepped range is only supported as the range of a `for` loop " +
+                "(${bin.containingKtFile.name} line ${bin.kotlinLine()}: `${bin.text.take(80)}`). No " +
+                "target has a stepped-range VALUE: the emitted lua kept the range and dropped the " +
+                "`step` silently, and the emitted JS did not parse. Iterate it directly: " +
+                "`for (i in ${bin.text.take(40)})`.",
+        )
+    }
+
+    /**
+     * Normalizes the CALL spelling of a range operator — `a.until(b)`, `a.downTo(b)`, `a.rangeTo(b)`,
+     * `r.step(n)` — into the INFIX spelling both dot forms already mean, returning the replacement.
+     *
+     * They are the same function, and only the infix form was ever lowered: the call form fell
+     * through to a method call on a number, which is a lua SYNTAX error (`until` is a lua keyword, so
+     * `0:until(n)` broke the whole emitted file) and `n.downTo is not a function` in JS (#238). A user
+     * symbol claiming the name for this receiver keeps its own call.
+     */
+    private fun normalizeRangeOperatorCall(
+        dot: KtDotQualifiedExpression,
+        owner: KtClassOrObject?,
+    ): KtExpression? {
+        val call = dot.selectorExpression as? KtCallExpression ?: return null
+        val name = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName() ?: return null
+        val infix = RANGE_OPERATOR_SPELLINGS[name] ?: return null
+        if (call.lambdaArguments.isNotEmpty()) return null
+        val valueArgument = call.valueArguments.singleOrNull() ?: return null
+        if (valueArgument.getArgumentName() != null) return null
+        val argument = valueArgument.getArgumentExpression() ?: return null
+        val receiver = dot.receiverExpression
+        if (claimedByUser(name, resolution.getReceiverFqn(receiver, owner))) return null
+        val skeleton = factory.createExpression("__ktox_a $infix __ktox_b") as KtBinaryExpression
+        val leftSlot = skeleton.left ?: return null
+        val rightSlot = skeleton.right ?: return null
+        val receiverNode = receiver.node
+        val argumentNode = argument.node
+        receiverNode.treeParent.removeChild(receiverNode)
+        argumentNode.treeParent.removeChild(argumentNode)
+        skeleton.node.replaceChild(leftSlot.node, receiverNode)
+        skeleton.node.replaceChild(rightSlot.node, argumentNode)
+        dot.parent.node.replaceChild(dot.node, skeleton.node)
+        return skeleton
     }
 
     /**
@@ -3002,6 +3338,13 @@ class KtoxLoweringPass(
             if (call.getUserData(STDLIB_ELIGIBLE) == true && source in KotlinMetadata.INSTANCE_FILTERS) {
                 KtoxTiming.count("lower.classifyInstanceFilter") { classifyInstanceFilter(call, source) }
             }
+            // Gated on the same classification, and for the same reason: a user `fun Foo.coerceIn(…)`
+            // is that function, not kotlin.ranges'.
+            if (call.getUserData(STDLIB_ELIGIBLE) == true) {
+                KtoxTiming.count("lower.classifyCoerceCall") {
+                    classifyCoerceCall(call, source, e.receiverExpression, owner)
+                }
+            }
             if (call.getUserData(STDLIB_ELIGIBLE) != true &&
                 call.getUserData(DECLARED_MEMBER_CALL) != true
             ) {
@@ -3034,4 +3377,19 @@ class KtoxLoweringPass(
 data class ExternalDataLiteral(
     val fqn: String,
     val keys: List<String>,
+)
+
+/**
+ * Payload of [KtoxLoweringPass.NUMERIC_RANGE_LOOP]: everything a counted loop needs, decided ONCE.
+ *
+ * [start] and [end] are the range's own bound expressions (still in the tree, so a language renders
+ * them exactly as it renders any expression). [endExclusive] is true for `until` / `..<`;
+ * [descending] for `downTo`, whose [step] counts DOWN. A null [step] is Kotlin's implicit 1.
+ */
+data class NumericRangeLoop(
+    val start: KtExpression,
+    val end: KtExpression,
+    val endExclusive: Boolean,
+    val step: KtExpression?,
+    val descending: Boolean,
 )

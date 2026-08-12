@@ -1822,81 +1822,38 @@ class LuaExpressionTranspiler(
         val param = loopParam?.name ?: "_"
         val range = expression.loopRange
 
-        // Detect `step` wrapping: (coreRange) step n
-        val (coreRange, stepExpression) =
-            if (range is KtBinaryExpression &&
-                range.operationReference.text == KotlinInfix.STEP
-            ) {
-                Pair(range.left, transpileExpression(range.right, context))
-            } else {
-                Pair(range, null)
-            }
-
-        if (coreRange is KtBinaryExpression) {
-            val opRef = coreRange.operationReference.text
-            when {
-                coreRange.operationToken == KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO -> {
-                    val start = transpileExpression(coreRange.left, context)
-                    val end = transpileExpression(coreRange.right, context)
-                    if (stepExpression != null) {
-                        writer.beginBlock("for $param = $start, $end, $stepExpression do")
-                    } else {
-                        writer.beginBlock("for $param = $start, $end do")
-                    }
+        // The COUNTED loop, from core's one decomposition of the range (#238): which bound is
+        // exclusive, which way it counts and what the stride is. Each backend used to decide that for
+        // itself, which is exactly how ktox-js came to have no `step` at all.
+        val counted = expression.getUserData(KtoxLoweringPass.NUMERIC_RANGE_LOOP)
+        if (counted != null) {
+            val start = transpileExpression(counted.start, context)
+            val rendered = transpileExpression(counted.end, context)
+            val end = if (counted.endExclusive) "$rendered - 1" else rendered
+            val stride = counted.step?.let { transpileExpression(it, context) }
+            val stepPart =
+                when {
+                    counted.descending -> ", -${stride ?: "1"}"
+                    stride != null -> ", $stride"
+                    else -> ""
                 }
-
-                opRef == KotlinInfix.UNTIL -> {
-                    val start = transpileExpression(coreRange.left, context)
-                    val end = "${transpileExpression(coreRange.right, context)} - 1"
-                    if (stepExpression != null) {
-                        writer.beginBlock("for $param = $start, $end, $stepExpression do")
-                    } else {
-                        writer.beginBlock("for $param = $start, $end do")
-                    }
-                }
-
-                opRef == KotlinInfix.DOWN_TO -> {
-                    val start = transpileExpression(coreRange.left, context)
-                    val end = transpileExpression(coreRange.right, context)
-                    val step = if (stepExpression != null) "-$stepExpression" else "-1"
-                    writer.beginBlock("for $param = $start, $end, $step do")
-                }
-
-                else -> {
-                    val receiver = transpileExpression(range, context)
-                    val varType =
-                        (range as? KtNameReferenceExpression)?.let { ref ->
-                            ref.resolveLocalVariableType(ref.getReferencedName())
-                        } ?: (range as? KtThisExpression)?.let { "this" }
-
-                    if (varType != null && KotlinInfix.ITERATOR in (
-                            operatorOverloadClasses[varType]
-                                ?: emptySet()
-                        )
-                    ) {
-                        writer.beginBlock("for $param in $receiver:iterator() do")
-                    } else {
-                        writer.beginBlock("for _, $param in ipairs($receiver) do")
-                    }
-                }
-            }
+            writer.beginBlock("for $param = $start, $end$stepPart do")
+        } else if (range is KtBinaryExpression) {
+            // A BINARY that is not a numeric range (`for (x in a + b)`) — the value it evaluates to
+            // is the sequence, so it iterates like any other.
+            writer.beginBlock("for _, $param in ipairs(${transpileExpression(range, context)}) do")
         } else {
             // Kotlin `for (i in xs.indices)` — `.indices` is a stdlib List/Array property with
             // no lua counterpart (the raw read is nil and ipairs(nil) crashes). Lower to the
             // numeric 0-based loop over the table length (pocket2 KTOX-ISSUES #72).
             val indicesReceiver =
-                (coreRange as? KtDotQualifiedExpression)
+                (range as? KtDotQualifiedExpression)
                     ?.takeIf {
                         (it.selectorExpression as? KtNameReferenceExpression)
                             ?.getReferencedName() == "indices"
                     }?.receiverExpression
             if (indicesReceiver != null) {
-                val r = transpileExpression(indicesReceiver, context)
-                if (stepExpression != null) {
-                    writer.beginBlock("for $param = 0, #$r - 1, $stepExpression do")
-                } else {
-                    writer.beginBlock("for $param = 0, #$r - 1 do")
-                }
+                writer.beginBlock("for $param = 0, #${transpileExpression(indicesReceiver, context)} - 1 do")
             } else {
                 val receiver = transpileExpression(range, context)
                 val varType =
@@ -2617,10 +2574,15 @@ class LuaExpressionTranspiler(
                     }
                 }
 
-                // Numeric coercion receiver extensions (coerceAtMost/coerceAtLeast/coerceIn) → the math
-                // lib (auto-imported, no import to key off): x.coerceAtMost(hi) → ktox_math.min(x, hi),
-                // coerceAtLeast → max, coerceIn(lo, hi) → ktox_math.clamp(x, lo, hi).
-                KotlinMetadata.COERCE_FUNCTIONS[funcName]?.let { mathOp ->
+                // The numeric coercion family (coerceAtMost/coerceAtLeast/coerceIn) → the math lib:
+                // x.coerceAtMost(hi) → ktox_math.min(x, hi), coerceAtLeast → max, coerceIn(lo, hi) →
+                // ktox_math.clamp(x, lo, hi).
+                //
+                // On CORE's decision, not this file's: which overload the call site means and what its
+                // bounds are is settled once in the lowering and stamped, so the SAFE-call paths lower
+                // it too. Reading the NAME here was the whole of #238 — only this path had the branch,
+                // and `x?.coerceAtLeast(1)` emitted a colon call on a number.
+                selector.getUserData(KtoxLoweringPass.COERCE_LOWERING)?.let { mathOp ->
                     return "ktox_math.$mathOp($receiver, ${transpileArgs(selector, context)})"
                 }
 
@@ -3006,6 +2968,13 @@ class LuaExpressionTranspiler(
                     (selector.calleeExpression as? KtNameReferenceExpression)
                         ?.getReferencedName()
                         ?: return "$receiver and $receiver.${transpileExpression(selector, context)}"
+                // The numeric coercion family, from the SAME core stamp the direct path reads — the
+                // flat safe path had no branch at all, so `x?.coerceAtLeast(1)` rendered
+                // `x and x:coerceAtLeast(1)`: indexing a number (#238).
+                selector.getUserData(KtoxLoweringPass.COERCE_LOWERING)?.let { mathOp ->
+                    val call = "ktox_math.$mathOp($receiver, ${transpileArgs(selector, context)})"
+                    return "$receiver ~= nil and $call or nil"
+                }
                 // Kotlin Pair constructor: a?.to(b) → a ~= nil and {a, b} or nil
                 if (funcName == "to" && selector.isStdlibEligibleCall()) {
                     val args = transpileArgs(selector, context)

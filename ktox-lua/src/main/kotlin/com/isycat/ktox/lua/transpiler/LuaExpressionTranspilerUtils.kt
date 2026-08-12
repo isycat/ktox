@@ -602,6 +602,7 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                     // render them.
                     val extensionName =
                         (step.parent as? KtQualifiedExpression)?.let { extensionSelectorName(it, step) }
+                    val coerceOp = step.getUserData(KtoxLoweringPass.COERCE_LOWERING)
                     // Rendered BEFORE the arguments: a receiver-scoped lambda is not an argument
                     // at all, and transpiling it twice would double whatever its body hoists.
                     val scopeLua = scopeFunctionStep(step, prev, context)
@@ -623,6 +624,12 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         guardStep(prev, ktoxCall(effectiveName, effectivePrev, args), step)
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
+                    } else if (coerceOp != null) {
+                        // The numeric coercion family, from the SAME core stamp the direct and
+                        // flat-safe paths read. This ladder's catch-all is where
+                        // `__t1:coerceAtLeast(1)` was born — indexing a lua number, and the shape
+                        // #238 was reported in.
+                        guardStep(prev, "ktox_math.$coerceOp($prev, $args)", step)
                     } else if (step.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                         // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the prior temp
                         // IS the function — a `:invoke()` method call is a nil method at runtime.

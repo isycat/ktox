@@ -790,32 +790,29 @@ class JsExpressionTranspiler(
                 }
             }
 
-        if (range is KtBinaryExpression) {
-            val opRef = range.operationReference.text
-            when {
-                range.operationToken == KtTokens.RANGE || opRef == "rangeTo" -> {
-                    val start = asExpression(range.left, context)
-                    val end = asExpression(range.right, context)
-                    writer.beginBlock("for (let $loopVar = $start; $loopVar <= $end; $loopVar++)")
+        // The COUNTED loop, from core's one decomposition of the range (#238). This emitter used to
+        // decompose it itself and had no `step` case anywhere — `for (i in 0 until n step 2)` emitted
+        // `for (const i of ktox_rangeUntil(0, n) step 2)`, a SyntaxError that took the whole file with
+        // it — and matched only the `until` spelling, so `..<` fell through to a materialized range.
+        val counted = expression.getUserData(KtoxLoweringPass.NUMERIC_RANGE_LOOP)
+        if (counted != null) {
+            val start = asExpression(counted.start, context)
+            val end = asExpression(counted.end, context)
+            val stride = counted.step?.let { asExpression(it, context) }
+            val test =
+                when {
+                    counted.descending -> ">="
+                    counted.endExclusive -> "<"
+                    else -> "<="
                 }
-
-                opRef == "until" -> {
-                    val start = asExpression(range.left, context)
-                    val end = asExpression(range.right, context)
-                    writer.beginBlock("for (let $loopVar = $start; $loopVar < $end; $loopVar++)")
+            val advance =
+                when {
+                    stride == null && counted.descending -> "$loopVar--"
+                    stride == null -> "$loopVar++"
+                    counted.descending -> "$loopVar -= $stride"
+                    else -> "$loopVar += $stride"
                 }
-
-                opRef == "downTo" -> {
-                    val start = asExpression(range.left, context)
-                    val end = asExpression(range.right, context)
-                    writer.beginBlock("for (let $loopVar = $start; $loopVar >= $end; $loopVar--)")
-                }
-
-                else -> {
-                    val rangeExpr = asExpression(range, context)
-                    writer.beginBlock("for (const $loopVar of $rangeExpr)")
-                }
-            }
+            writer.beginBlock("for (let $loopVar = $start; $loopVar $test $end; $advance)")
         } else {
             val rangeExpr = asExpression(range, context)
             writer.beginBlock("for (const $loopVar of $rangeExpr)")
@@ -3455,16 +3452,32 @@ class JsExpressionTranspiler(
                 "Math.sign($receiver)"
             }
 
-            "coerceIn" -> {
-                "Math.min(Math.max($receiver, ${argAt(0, "0")}), ${argAt(1, "0")})"
-            }
-
-            "coerceAtMost" -> {
-                "Math.min($receiver, $args)"
-            }
-
-            "coerceAtLeast" -> {
-                "Math.max($receiver, $args)"
+            // The numeric coercion family reads CORE's stamp, never these names: which overload the
+            // call site means and what its bounds ARE is core's decision (#238). The `argAt(1, "0")`
+            // default this replaces invented a HIGH BOUND OF ZERO, so the `coerceIn(1..9)` overload —
+            // whose single range argument core now unpacks into two bounds — answered NaN for every
+            // input, silently.
+            in KotlinMetadata.COERCE_FUNCTIONS -> {
+                when (call.getUserData(KtoxLoweringPass.COERCE_LOWERING)) {
+                    "min" -> "Math.min($receiver, $args)"
+                    "max" -> "Math.max($receiver, $args)"
+                    "clamp" -> {
+                        val bounds = regularArgs.mapNotNull { it.getArgumentExpression() }
+                        // Core normalizes every clamp to exactly two bounds before stamping it.
+                        check(bounds.size == 2) { "clamp stamped with ${bounds.size} bounds: ${call.text}" }
+                        val lo = asExpression(bounds[0], context)
+                        val hi = asExpression(bounds[1], context)
+                        "Math.min(Math.max($receiver, $lo), $hi)"
+                    }
+                    // Unstamped: core did not classify this call as the numeric family at all, so the
+                    // math op is not what it means. Nothing here can render it.
+                    else -> throw KtoxUnsupportedException(
+                        "ktox: '$funcName' has no JS lowering for this receiver " +
+                            "(${call.containingKtFile.name} line ${call.kotlinLine()}: " +
+                            "`${call.text.take(80)}`) — the numeric coercion lowering applies only " +
+                            "where core classified the call as the NUMERIC overload.",
+                    )
+                }
             }
 
             // println / print

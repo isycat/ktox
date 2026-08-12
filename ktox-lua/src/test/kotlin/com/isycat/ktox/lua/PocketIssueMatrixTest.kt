@@ -5069,8 +5069,12 @@ class PocketIssueMatrixTest {
         expr: String,
     ): String {
         val globals = JsePlatform.standardGlobals()
-        val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "ktox-lib.lua not on classpath" }
-        globals.load(lib.readText(), "ktox-lib.lua").call()
+        // BOTH runtime libs, so a missing global can never be mistaken for the defect under test: the
+        // numeric surface (#238's coerce family) lowers to `ktox_math.*`, which is the second file.
+        for (name in listOf("/ktox-lib.lua", "/ktox_math.lua")) {
+            val lib = checkNotNull(javaClass.getResource(name)) { "$name not on classpath" }
+            globals.load(lib.readText(), name).call()
+        }
         // The emitted file opens with `require("ktox-lib")`; the lib is already in these globals, and
         // LuaJ's package path cannot find it by name.
         globals.load("require = function() end", "stub.lua").call()
@@ -5392,6 +5396,212 @@ class PocketIssueMatrixTest {
             evalWith(lua, "plain(Plain:new(7), Plain:new(7))"),
             "#248: a plain class is identity, unchanged",
         )
+    }
+    // ── #238: the coercion family and the range operators on EVERY call path ─────────────────
+
+    @Test
+    fun `issue 238 - the coerce family lowers on the direct, flat-safe and temp-chain paths`() {
+        // The reported shape is the TEMP CHAIN: `args.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(1)`
+        // emitted `__t1:coerceAtLeast(1)` — indexing a number, thrown the moment a player passed the
+        // argument. `toIntOrNull` in the same chain lowered correctly, so only the coercion was
+        // missing, and only on the paths the DIRECT dot form does not take.
+        val lua =
+            transpileSource(
+                """
+                fun direct(x: Int): Int = x.coerceAtLeast(1)
+
+                fun flat(x: Int?): Int? = x?.coerceAtLeast(1)
+
+                fun flatIn(s: String): Int? = s.toIntOrNull()?.coerceIn(1, 9)
+
+                fun chain(args: List<String>): Int? = args.getOrNull(2)?.toIntOrNull()?.coerceAtLeast(1)
+                """,
+            )
+        assertLoads(lua, "#238")
+        assertFalse(lua.contains(":coerceAtLeast"), "#238: a colon call on a number:$NL$lua")
+        assertFalse(lua.contains(":coerceIn"), "#238: a colon call on a number:$NL$lua")
+        assertEquals("1", evalWith(lua, "direct(-4)"), "#238: the direct path clamps")
+        assertEquals("1", evalWith(lua, "flat(-4)"), "#238: the flat safe path clamps")
+        assertEquals("nil", evalWith(lua, "flat(nil)"), "#238: and still answers nil for nil")
+        assertEquals("9", evalWith(lua, "flatIn(\"99\")"), "#238: the flat safe path clamps both ends")
+        assertEquals(
+            "9",
+            evalWith(lua, "chain({\"a\", \"b\", \"9\"})"),
+            "#238: the temp chain clamps on the present branch",
+        )
+        assertEquals("nil", evalWith(lua, "chain({\"a\"})"), "#238: and answers nil on the absent one")
+    }
+
+    @Test
+    fun `issue 238 - coerceIn over a literal RANGE clamps to both bounds`() {
+        // The `coerceIn(range)` overload was unlowered: the RANGE landed in the LOW-BOUND slot
+        // (`ktox_math.clamp(x, ktox_range(1, 9))`), which raises "expected number bounds" in lua and
+        // answered NaN in JS. Core unpacks the literal range — it holds the PSI — and both bounds
+        // arrive as numbers.
+        val lua =
+            transpileSource(
+                """
+                fun closed(x: Int): Int = x.coerceIn(1..9)
+
+                fun halfOpen(x: Int): Int = x.coerceIn(0 until 10)
+
+                fun safely(x: Int?): Int? = x?.coerceIn(1..9)
+                """,
+            )
+        assertLoads(lua, "#238")
+        assertContains(lua, "ktox_math.clamp(x, 1, 9)", message = "#238: both bounds are numbers:$NL$lua")
+        assertEquals("9", evalWith(lua, "closed(99)"), "#238: clamped to the high bound")
+        assertEquals("1", evalWith(lua, "closed(-5)"), "#238: clamped to the low bound")
+        assertEquals("9", evalWith(lua, "halfOpen(99)"), "#238: an exclusive high bound is one less")
+        assertEquals("5", evalWith(lua, "halfOpen(5)"), "#238: an in-range value passes through")
+        // The unpacking happens in the LOWERING, so the safe path renders the same two bounds.
+        assertEquals("9", evalWith(lua, "safely(99)"), "#238: the safe path clamps to the range too")
+        assertEquals("nil", evalWith(lua, "safely(nil)"), "#238: and still answers nil for nil")
+    }
+
+    @Test
+    fun `issue 238 - a user's OWN coerce and step are not hijacked by the range lowerings`() {
+        // The control for both vetoes. `coerceAtLeast` and `step` are ordinary names a user may
+        // declare, and a declaration that claims one for its own receiver must keep its own call —
+        // neither routed to a math op nor refused as a stepped range.
+        val lua =
+            transpileSource(
+                """
+                class Grid(val w: Int)
+
+                fun Grid.coerceAtLeast(other: String): String = other + w
+
+                infix fun Grid.step(n: Int): Int = w * n
+
+                fun label(g: Grid): String = g.coerceAtLeast("x")
+
+                fun scaled(g: Grid): Int = g step 2
+                """,
+            )
+        assertLoads(lua, "#238")
+        assertFalse(lua.contains("ktox_math"), "#238: a user's coerceAtLeast is not the math op:$NL$lua")
+        assertEquals("x3", evalWith(lua, "label(Grid:new(3))"), "#238: the user's own function runs")
+        assertEquals("6", evalWith(lua, "scaled(Grid:new(3))"), "#238: the user's own infix runs")
+    }
+
+    @Test
+    fun `issue 238 - a NON-NUMERIC Comparable coerce is rejected, not routed to a math op`() {
+        // `s.coerceAtLeast("b")` is legal Kotlin on any Comparable, and both backends routed it to
+        // their MATH max: lua raised "expected number, got string" and JS answered NaN — a silent
+        // wrong value. No target has a generic comparison clamp, so the shape is refused by name.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource("""fun pick(s: String): String = s.coerceAtLeast("b")""")
+            }
+        assertContains(failure.message ?: "", "coerceAtLeast", false, "#238: the message names the call")
+        assertContains(failure.message ?: "", "Test.kt", false, "#238: the message names the file")
+    }
+
+    @Test
+    fun `issue 238 - coerceIn over a NON-LITERAL range is rejected`() {
+        // Only a range the lowering can SEE can be unpacked. A range VALUE would have to be indexed
+        // at runtime; the unlowered emission passed it as the low bound instead.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource("fun clampTo(x: Int, r: IntRange): Int = x.coerceIn(r)")
+            }
+        assertContains(failure.message ?: "", "coerceIn", false, "#238: the message names the call")
+    }
+
+    @Test
+    fun `issue 238 - the CALL spelling of until, downTo and rangeTo is the infix spelling`() {
+        // `0.until(n)` is the same function as `0 until n`, and only the infix form was lowered: the
+        // call form emitted `0:until(n)` — and `until` is a lua KEYWORD, so the emitted FILE did not
+        // even parse. Core normalizes the spelling, so both faces reach one lowering.
+        val lua =
+            transpileSource(
+                """
+                fun sumUntil(n: Int): Int {
+                    var t = 0
+                    for (i in 0.until(n)) t += i
+                    return t
+                }
+
+                fun sumDown(n: Int): Int {
+                    var t = 0
+                    for (i in n.downTo(1)) t += i
+                    return t
+                }
+
+                fun sumTo(n: Int): Int {
+                    var t = 0
+                    for (i in 1.rangeTo(n)) t += i
+                    return t
+                }
+
+                fun untilValue(n: Int): IntRange = 0.until(n)
+                """,
+            )
+        assertLoads(lua, "#238")
+        assertFalse(lua.contains(":until("), "#238: `until` is a lua keyword, never a method:$NL$lua")
+        assertFalse(lua.contains(":downTo("), "#238: no colon dispatch on a number:$NL$lua")
+        assertContains(lua, "for i = 0, n - 1 do", message = "#238: the call form is the same loop:$NL$lua")
+        assertContains(lua, "for i = n, 1, -1 do", message = "#238: downTo counts down:$NL$lua")
+        assertContains(lua, "for i = 1, n do", message = "#238: rangeTo is inclusive:$NL$lua")
+        assertEquals("6", evalWith(lua, "sumUntil(4)"), "#238: 0+1+2+3")
+        assertEquals("6", evalWith(lua, "sumDown(3)"), "#238: 3+2+1")
+        assertEquals("6", evalWith(lua, "sumTo(3)"), "#238: 1+2+3")
+        assertEquals("3", evalWith(lua, "#untilValue(3)"), "#238: the value form is a 3-element range")
+    }
+
+    @Test
+    fun `issue 238 - a stepped numeric for-loop decomposes, in every range spelling`() {
+        // Lua had the (start, end, step, direction) decomposition and JS did not, which is exactly why
+        // JS emitted `for (const i of ktox_rangeUntil(0, n) step 2)` — a file that will not parse. The
+        // decomposition is core's now; this pins that lua's own shape is unchanged by the move, and
+        // that `..<` (which fell through to a materialized range) joins it.
+        val lua =
+            transpileSource(
+                """
+                fun evens(n: Int): Int {
+                    var t = 0
+                    for (i in 0 until n step 2) t += i
+                    return t
+                }
+
+                fun odds(n: Int): Int {
+                    var t = 0
+                    for (i in n downTo 1 step 2) t += i
+                    return t
+                }
+
+                fun exclusive(n: Int): Int {
+                    var t = 0
+                    for (i in 0..<n) t += i
+                    return t
+                }
+                """,
+            )
+        assertLoads(lua, "#238")
+        assertContains(lua, "for i = 0, n - 1, 2 do", message = "#238: the stepped loop is numeric:$NL$lua")
+        assertContains(lua, "for i = n, 1, -2 do", message = "#238: a stepped downTo steps down:$NL$lua")
+        assertContains(lua, "for i = 0, n - 1 do", message = "#238: `..<` is the exclusive loop:$NL$lua")
+        assertEquals("6", evalWith(lua, "evens(6)"), "#238: 0+2+4")
+        assertEquals("9", evalWith(lua, "odds(5)"), "#238: 5+3+1")
+        assertEquals("6", evalWith(lua, "exclusive(4)"), "#238: 0+1+2+3")
+    }
+
+    @Test
+    fun `issue 238 - a stepped range VALUE is rejected in both spellings`() {
+        // Outside a loop there is no stepped range in either runtime: lua's infix arm rendered
+        // `ktox_rangeUntil(0, n), 2` — a multiple-value expression that keeps the range and DROPS the
+        // step, silently — and the call form was a nil method. A dropped step is a wrong answer, so
+        // the value form is refused and the author writes the stepped loop instead.
+        for (source in listOf(
+            "fun r(n: Int) = 0 until n step 2",
+            "fun r(n: Int) = (0 until n).step(2)",
+            "fun r(n: Int): Int { var t = 0; val p = 0 until n step 2; for (i in p) t += i; return t }",
+        )) {
+            val failure = assertFailsWith<KtoxUnsupportedException>("#238: `$source` must be refused") {
+                transpileSource(source)
+            }
+            assertContains(failure.message ?: "", "step", false, "#238: the message names the construct")
+        }
     }
 
     /** The extern shape #237 was filed against: pocket2's PocketUnit.kt, trimmed to the ability side. */

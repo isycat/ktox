@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtElementTranspiler
@@ -1004,12 +1005,14 @@ class LuaFileTranspiler(
         if (usesSequence) libs.add("ktox_sequence")
         // Scalar minOf/maxOf(a, b, …) → ktox_math.min/max and the coerce* receiver extensions →
         // ktox_math.min/max/clamp. Both are auto-imported (no import to key off), so detect their call
-        // form by walking the PSI, like sequences above.
+        // form by walking the PSI, like sequences above. The coercion side asks for core's STAMP, not
+        // the name: the name alone also matches a user's own `fun Grid.coerceAtLeast(…)`, which
+        // requires nothing from the math lib.
         val usesMathHelper =
             PsiTreeUtil.collectElementsOfType(file, KtCallExpression::class.java).any { call ->
                 val n = (call.calleeExpression as? KtNameReferenceExpression)?.getReferencedName()
                 (n in KotlinMetadata.SCALAR_MINMAX_FUNCTIONS && call.lambdaArguments.isEmpty()) ||
-                    n in KotlinMetadata.COERCE_FUNCTIONS
+                    call.getUserData(KtoxLoweringPass.COERCE_LOWERING) != null
             }
         if (usesMathHelper) libs.add("ktox_math")
         return libs

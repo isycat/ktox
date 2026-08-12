@@ -128,6 +128,15 @@ object KotlinMetadata {
         mapOf("coerceAtMost" to "min", "coerceAtLeast" to "max", "coerceIn" to "clamp")
 
     /**
+     * The scalar type bases a MATH op can take. What decides whether a [COERCE_FUNCTIONS] call is the
+     * NUMERIC overload or the `Comparable` one — `s.coerceAtLeast("b")` is legal Kotlin on any
+     * Comparable, and routing it to the math max raised "expected number, got string" in lua and
+     * answered NaN in JS (#238).
+     */
+    val NUMERIC_TYPE_BASES: Set<String> =
+        setOf("Int", "Long", "Short", "Byte", "Float", "Double", "UInt", "ULong", "UShort", "UByte")
+
+    /**
      * Maps Kotlin unary operator tokens to their method names.
      */
     val UNARY_OPERATOR_MAP: Map<String, String> =
