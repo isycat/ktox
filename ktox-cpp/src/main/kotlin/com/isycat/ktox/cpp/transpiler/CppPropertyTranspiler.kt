@@ -6,7 +6,6 @@ import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
@@ -99,14 +98,13 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         val getter = element.getter
         if (getter?.bodyExpression != null) {
             val getterBody = getter.bodyExpression!!
-            val backingName = "__${name}_field"
             if (getterBody is KtBlockExpression) {
                 writer.beginBlock("$type get${name.replaceFirstChar { it.uppercaseChar() }}()")
-                transpileBlockWithField(getterBody, name, backingName, expr, context)
+                expr.transpileBlock(getterBody, context)
                 writer.endBlock()
             } else {
                 writer.beginBlock("$type get${name.replaceFirstChar { it.uppercaseChar() }}()")
-                writer.line("return ${transpileExprWithField(getterBody, name, backingName, expr, context)};")
+                writer.line("return ${expr.asExpression(getterBody, context)};")
                 writer.endBlock()
             }
             writer.line()
@@ -119,13 +117,13 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                     writer.beginBlock(
                         "void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)",
                     )
-                    transpileBlockWithField(setterBody, name, backingName, expr, context)
+                    expr.transpileBlock(setterBody, context)
                     writer.endBlock()
                 } else {
                     writer.beginBlock(
                         "void set${name.replaceFirstChar { it.uppercaseChar() }}($type $paramName)",
                     )
-                    writer.line("${transpileExprWithField(setterBody, name, backingName, expr, context)};")
+                    writer.line("${expr.asExpression(setterBody, context)};")
                     writer.endBlock()
                 }
                 writer.line()
@@ -181,39 +179,4 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         writer.line()
         return true
     }
-
-    /**
-     * Transpile [block] replacing bare `field` references with [backingName].
-     *
-     * Note: replacement is done via word-boundary regex on the generated code.
-     * In the rare case where a getter/setter body contains the literal string "field",
-     * it would also be replaced. This is an accepted limitation.
-     */
-    private fun transpileBlockWithField(
-        block: KtBlockExpression,
-        propName: String,
-        backingName: String,
-        expr: CppExpressionTranspiler,
-        context: TranspilerContext,
-    ) {
-        val outerWriter =
-            context.writer as? CppWriter ?: run {
-                expr.transpileBlock(block, context)
-                return
-            }
-        val innerWriter = outerWriter.createInnerWriter()
-        val innerExpr = expr.makeInner(innerWriter)
-        val innerCtx = context.makeInner(innerWriter, innerExpr)
-        innerExpr.transpileBlock(block, innerCtx)
-        val code = innerWriter.toString().replace(Regex("\\bfield\\b"), backingName)
-        outerWriter.raw(code)
-    }
-
-    private fun transpileExprWithField(
-        e: KtExpression,
-        propName: String,
-        backingName: String,
-        expr: CppExpressionTranspiler,
-        context: TranspilerContext,
-    ): String = expr.asExpression(e, context).replace(Regex("\\bfield\\b"), backingName)
 }

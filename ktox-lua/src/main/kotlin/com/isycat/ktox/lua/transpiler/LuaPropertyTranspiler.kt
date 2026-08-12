@@ -64,27 +64,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is KtBlockExpression) {
                                 writer.beginBlock("function $luaName(self)")
-                                transpileBodyWithField(
-                                    body,
-                                    kotlinName,
-                                    "self.$kotlinName",
-                                    expressionTranspiler,
-                                    context,
-                                )
+                                expressionTranspiler.transpileBlock(body, context)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock("function $luaName(self)")
-                                writer.line(
-                                    "return ${
-                                        asExpressionWithField(
-                                            body,
-                                            kotlinName,
-                                            "self.$kotlinName",
-                                            expressionTranspiler,
-                                            context,
-                                        )
-                                    }",
-                                )
+                                writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                                 writer.endBlock()
                             }
                         }
@@ -123,27 +107,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                             val body = getter.bodyExpression!!
                             if (body is KtBlockExpression) {
                                 writer.beginBlock(header)
-                                transpileBodyWithField(
-                                    body,
-                                    kotlinName,
-                                    "self.$kotlinName",
-                                    expressionTranspiler,
-                                    context,
-                                )
+                                expressionTranspiler.transpileBlock(body, context)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock(header)
-                                writer.line(
-                                    "return ${
-                                        asExpressionWithField(
-                                            body,
-                                            kotlinName,
-                                            "self.$kotlinName",
-                                            expressionTranspiler,
-                                            context,
-                                        )
-                                    }",
-                                )
+                                writer.line("return ${expressionTranspiler.asExpression(body, context)}")
                                 writer.endBlock()
                             }
                         }
@@ -201,13 +169,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             val body = getter.bodyExpression!!
             if (body is KtBlockExpression) {
                 writer.beginBlock("function $className$separator$name()")
-                transpileBodyWithField(body, kotlinName, backingFieldRef, expr, context)
+                expr.transpileBlock(body, context)
                 writer.endBlock()
             } else {
                 writer.beginBlock("function $className$separator$name()")
-                writer.line(
-                    "return ${asExpressionWithField(body, kotlinName, backingFieldRef, expr, context)}",
-                )
+                writer.line("return ${expr.asExpression(body, context)}")
                 writer.endBlock()
             }
         } else {
@@ -248,13 +214,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             val body = setter.bodyExpression!!
             if (body is KtBlockExpression) {
                 writer.beginBlock("function $className$separator$name($paramName)")
-                transpileBodyWithField(body, kotlinName, backingFieldRef, expr, context)
+                expr.transpileBlock(body, context)
                 writer.endBlock()
             } else {
                 writer.beginBlock("function $className$separator$name($paramName)")
-                writer.line(
-                    "${asExpressionWithField(body, kotlinName, backingFieldRef, expr, context)} = $paramName",
-                )
+                writer.line("${expr.asExpression(body, context)} = $paramName")
                 writer.endBlock()
             }
         } else {
@@ -363,21 +327,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     val body = getter.bodyExpression!!
                     if (body is KtBlockExpression) {
                         writer.beginBlock("function $className$separator$getterName()")
-                        transpileBodyWithField(body, kotlinName, backingFieldRef, expressionTranspiler, ctx)
+                        expressionTranspiler.transpileBlock(body, ctx)
                         writer.endBlock()
                     } else {
                         writer.beginBlock("function $className$separator$getterName()")
-                        writer.line(
-                            "return ${
-                                asExpressionWithField(
-                                    body,
-                                    kotlinName,
-                                    backingFieldRef,
-                                    expressionTranspiler,
-                                    ctx,
-                                )
-                            }",
-                        )
+                        writer.line("return ${expressionTranspiler.asExpression(body, ctx)}")
                         writer.endBlock()
                     }
                     writer.line()
@@ -417,27 +371,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         val body = setter.bodyExpression!!
                         if (body is KtBlockExpression) {
                             writer.beginBlock("function $className$separator$setterName($paramName)")
-                            transpileBodyWithField(
-                                body,
-                                kotlinName,
-                                backingFieldRef,
-                                expressionTranspiler,
-                                ctx,
-                            )
+                            expressionTranspiler.transpileBlock(body, ctx)
                             writer.endBlock()
                         } else {
                             writer.beginBlock("function $className$separator$setterName($paramName)")
-                            writer.line(
-                                "${
-                                    asExpressionWithField(
-                                        body,
-                                        kotlinName,
-                                        backingFieldRef,
-                                        expressionTranspiler,
-                                        ctx,
-                                    )
-                                } = $paramName",
-                            )
+                            writer.line("${expressionTranspiler.asExpression(body, ctx)} = $paramName")
                             writer.endBlock()
                         }
                         writer.line()
@@ -455,40 +393,4 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             }
         }
     }
-
-    /**
-     * Transpile [body] into [ctx]'s writer, replacing any bare `field` references
-     * with [backingFieldRef] (e.g. `self.propName`).
-     *
-     * Note: replacement is done via word-boundary regex on the generated code.
-     * In the rare case where a getter/setter body contains the literal string "field"
-     * (e.g. `val x = "field"`), it would also be replaced. This is an accepted limitation.
-     */
-    private fun transpileBodyWithField(
-        body: KtBlockExpression,
-        propName: String,
-        backingFieldRef: String,
-        expressionTranspiler: LuaExpressionTranspiler,
-        ctx: TranspilerContext,
-    ) {
-        val outerWriter = ctx.writer as? LuaWriter ?: return
-        val innerWriter = outerWriter.createInnerWriter()
-        val innerExpr = expressionTranspiler.makeInner(innerWriter)
-        val innerCtx = ctx.makeInner(innerWriter, innerExpr)
-        innerExpr.transpileBlock(body, innerCtx)
-        val code = innerWriter.toString().replace(Regex("\\bfield\\b"), backingFieldRef)
-        outerWriter.raw(code)
-    }
-
-    /**
-     * Transpile expression [body] as a string, replacing bare `field` references
-     * with [backingFieldRef].
-     */
-    private fun asExpressionWithField(
-        body: org.jetbrains.kotlin.psi.KtExpression,
-        propName: String,
-        backingFieldRef: String,
-        expressionTranspiler: LuaExpressionTranspiler,
-        ctx: TranspilerContext,
-    ): String = expressionTranspiler.asExpression(body, ctx).replace(Regex("\\bfield\\b"), backingFieldRef)
 }

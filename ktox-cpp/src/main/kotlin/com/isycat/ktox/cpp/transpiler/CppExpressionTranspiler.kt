@@ -1953,6 +1953,17 @@ class CppExpressionTranspiler(
         }
     }
 
+    /**
+     * C++ cannot carry the backing field under the property's own name — the name is taken by
+     * `getQuantity()` — so the storage is a slot of its own, declared beside the accessors by
+     * [CppClassTranspiler]. WHICH property the access belongs to is core's stamp; the slot NAME is
+     * this language's own bookkeeping and the two must agree, so both compose it the same way.
+     */
+    override fun transpileBackingFieldAccess(
+        receiver: String,
+        storage: String,
+    ): String = "__${storage}_field"
+
     override fun resolveQualifiedPropertyAccess(
         qualified: KtQualifiedExpression,
         isSetter: Boolean,
@@ -1963,6 +1974,9 @@ class CppExpressionTranspiler(
         // setXxx() — bookkeeping about C++'s own emitted setters, not a competing resolution.
         val access = super.resolveQualifiedPropertyAccess(qualified, isSetter, context)
         if (access != null && access.isFunctionCall) return access
+        // A BACKING-FIELD access reads as a plain field here, which is exactly what the rule below
+        // would route through setXxx() — and inside setXxx() that is the setter calling itself.
+        if (qualified.getUserData(KtoxLoweringPass.BACKING_FIELD_REF) != null) return access
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return access
         val propName = selector.getReferencedName()
         if (isSetter && propName in fileTranspiler.settablePropertyNames) {

@@ -129,4 +129,36 @@ class CppIrShapeParityTest {
         assertFalse(cpp.contains("return it.mana_field"), "assignment binary must not be return-wrapped:\n$cpp")
         assertTrue(cpp.contains("it.mana_field = 9"), "the field write must still emit:\n$cpp")
     }
+
+    @Test
+    fun `only a real backing-field user gets a backing slot, and a method named field stays a call`() {
+        // This emitter asked "does the accessor use `field`?" with a Regex over the accessor's Kotlin
+        // SOURCE, and rendered the answer with a Regex over its own emitted text — so a `"field"`
+        // string literal and a call to a METHOD named `field` each bought a backing slot for a
+        // property that has none, and the call itself came out as `__computed_field(3)`
+        // (pocket2 KTOX-ISSUES #244, #251). Core decides now; C++ only names its own slot.
+        val cpp =
+            transpile(
+                """
+                class Box {
+                    fun field(n: Int): Int = n * 2
+
+                    val computed: Int
+                        get() = field(3)
+
+                    val labelled: String
+                        get() = "field"
+
+                    var real: Int = 1
+                        get() = field + 1
+                }
+                """.trimIndent(),
+            )
+        assertTrue(cpp.contains("int32_t __real_field;"), "the real user keeps its slot:\n$cpp")
+        assertFalse(cpp.contains("__computed_field"), "a call to a method named field is not a slot:\n$cpp")
+        assertFalse(cpp.contains("__labelled_field"), "a string literal is not a slot:\n$cpp")
+        assertTrue(cpp.contains("return field(3);"), "the method call keeps its name:\n$cpp")
+        assertTrue(cpp.contains("""return "field";"""), "the string literal survives:\n$cpp")
+        assertTrue(cpp.contains("return __real_field + 1;"), "the backing read renders as the slot:\n$cpp")
+    }
 }

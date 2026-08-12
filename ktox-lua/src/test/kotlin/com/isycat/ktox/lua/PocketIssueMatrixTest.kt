@@ -6043,4 +6043,129 @@ class PocketIssueMatrixTest {
         assertFalse(lua.contains("__ktox_r"), "#253: nothing else grows a synthesized receiver:$NL$lua")
         assertLoads(lua, "#253")
     }
+
+    // ── #244/#251: Kotlin's `field` keyword ──────────────────────────────────────────────────
+
+    @Test
+    fun `issue 251 - a METHOD named field called from an accessor stays a method call`() {
+        // The `field`-keyword lowering was a `Regex("\\bfield\\b")` over the ALREADY-EMITTED accessor
+        // body, so it rewrote a method NAME: `self:field(3)` became `self:self.strength(3)`, which is
+        // not even parseable — the whole vscript failed to LOAD with "function arguments expected".
+        val lua =
+            transpileSource(
+                """
+                class Weather {
+                    fun field(layer: Int): Int {
+                        return layer * 2
+                    }
+
+                    var strength: Int = 1
+                        get() {
+                            return field(3) + field
+                        }
+                }
+                """,
+            )
+        assertContains(lua, "return self:field(3) + self.strength", message = "#251: the call keeps its name:$NL$lua")
+        assertFalse(lua.contains("self:self."), "#251: the callee must not be rewritten:$NL$lua")
+        assertLoads(lua, "#251")
+    }
+
+    @Test
+    fun `issue 244 - a field string LITERAL inside an accessor survives`() {
+        // The textual pass rewrote the CONTENTS of a string: `local prefix = "field"` became
+        // `local prefix = "self.label"`. It loaded fine and produced the wrong string — the worst
+        // shape there is.
+        val lua =
+            transpileSource(
+                """
+                class Box {
+                    var label: String = ""
+                        get() {
+                            val prefix = "field"
+                            return prefix + field
+                        }
+                }
+                """,
+            )
+        assertContains(lua, """local prefix = "field"""", message = "#244: a string literal is not code:$NL$lua")
+        assertContains(lua, "return prefix .. self.label", message = "#244: the real read still lowers:$NL$lua")
+        assertLoads(lua, "#244")
+    }
+
+    @Test
+    fun `issue 244 - a lambda PARAMETER named field inside an accessor stays a parameter`() {
+        // `function(self.count)` is not a parameter list: the emitted file failed to load on
+        // "')' expected". A parameter is a DECLARATION, never a backing-field read, and its uses
+        // inside the lambda are shadowed by it.
+        val lua =
+            transpileSource(
+                """
+                class Box {
+                    var count: Int = 0
+                        get() {
+                            val doubled = listOf(1, 2, 3).map { field -> field * 2 }
+                            return field + doubled.size
+                        }
+                }
+                """,
+            )
+        assertContains(lua, "function(field)", message = "#244: the parameter keeps its name:$NL$lua")
+        assertContains(lua, "return field * 2", message = "#244: and its uses read the parameter:$NL$lua")
+        assertContains(lua, "return self.count + #(doubled)", message = "#244: the real read still lowers:$NL$lua")
+        assertLoads(lua, "#244")
+    }
+
+    @Test
+    fun `issue 244 - field inside an accessor does not lower into an accessor SELF-CALL`() {
+        // The regression pin for the lowering's own hazard: `field` cannot simply become
+        // `this.<prop>` and be left to the ordinary member machinery, because the accessor rewrite
+        // would then make the accessor call ITSELF — `function Box:getQuantity() return
+        // self:getQuantity() end`, unbounded recursion in place of a field read.
+        val lua =
+            transpileSource(
+                """
+                class Box {
+                    var quantity: Int = 1
+                        get() {
+                            return field + 1
+                        }
+                        set(value) {
+                            field = value * 2
+                            field += 1
+                            field++
+                        }
+                }
+                """,
+            )
+        assertContains(lua, "return self.quantity + 1", message = "#244: the getter reads the field:$NL$lua")
+        assertContains(lua, "self.quantity = value * 2", message = "#244: the setter writes the field:$NL$lua")
+        // The compound and the increment write STORAGE too — every write shape, not just plain `=`.
+        assertContains(lua, "self.quantity = self.quantity + 1", message = "#244: compound writes storage:$NL$lua")
+        assertFalse(lua.contains("self:getQuantity()"), "#244: the getter must not call itself:$NL$lua")
+        assertFalse(lua.contains("self:setQuantity("), "#244: the setter must not call itself:$NL$lua")
+        assertLoads(lua, "#244")
+    }
+
+    @Test
+    fun `issue 244 - field in an accessor of a property with NO backing field is REJECTED`() {
+        // An EXTENSION property has no storage at all, so `field` inside its accessor named a
+        // backing field that does not exist. The textual pass emitted `self.name` — a read of a
+        // field nobody ever writes, nil forever.
+        val error =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    class Slot(val id: Int)
+
+                    val Slot.label: String
+                        get() {
+                            return field
+                        }
+                    """,
+                )
+            }
+        assertContains(error.message ?: "", "label", message = "#244: the rejection names the property")
+        assertContains(error.message ?: "", "Test.kt", message = "#244: the rejection names the file")
+    }
 }

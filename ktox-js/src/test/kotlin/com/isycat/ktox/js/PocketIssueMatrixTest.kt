@@ -1905,4 +1905,134 @@ class PocketIssueMatrixTest {
             assertContains(thrown.message.orEmpty(), "ktox:", message = "#235: the message must be actionable")
         }
     }
+
+    // ── #244/#251: Kotlin's `field` keyword ──────────────────────────────────────────────────
+
+    @Test
+    fun `issue 244 - the field keyword reads and writes the backing field`() {
+        // This emitter had NO `field` lowering at all: both accessors emitted a bare `field`. An ES
+        // class body is always strict, so that is not the "undeclared global" the issue assumed —
+        // it is a hard `ReferenceError: field is not defined` that abandons the rest of the script.
+        val js =
+            transpileSource(
+                """
+                class Box {
+                    var quantity: Int = 1
+                        get() {
+                            return field + 1
+                        }
+                        set(value) {
+                            field = value * 2
+                        }
+                }
+                """,
+            )
+        assertContains(js, "return this.quantity + 1;", message = "#244: the getter reads the field: $js")
+        assertContains(js, "this.quantity = value * 2;", message = "#244: the setter writes the field: $js")
+        assertFalse(js.contains("field"), "#244: no bare `field` may survive: $js")
+        assertFalse(js.contains("this.getQuantity()"), "#244: the getter must not call itself: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                class Box {
+                    var quantity: Int = 1
+                        get() {
+                            return field + 1
+                        }
+                        set(value) {
+                            field = value * 2
+                        }
+
+                    var tally: Int = 0
+                        get() {
+                            return field
+                        }
+                        set(value) {
+                            field = value
+                            field += 1
+                            field++
+                        }
+                }
+
+                fun read(b: Box): Int = b.quantity
+
+                fun write(b: Box, v: Int) {
+                    b.quantity = v
+                }
+
+                fun readTally(b: Box): Int = b.tally
+
+                fun writeTally(b: Box, v: Int) {
+                    b.tally = v
+                }
+                """,
+            )
+        // The string match alone would not have caught this: the CURRENT output throws on both legs,
+        // so `quantity` never moved at all. `tally` is the write MATRIX — a compound and an increment
+        // on the backing field, each of which would recurse into the setter if it routed through it.
+        runNode(
+            runnable,
+            """
+            const b = new Box();
+            assert.strictEqual(read(b), 2, "the getter adds one to the stored 1");
+            write(b, 7);
+            assert.strictEqual(read(b), 15, "the setter stored 14, the getter adds one");
+            writeTally(b, 5);
+            assert.strictEqual(readTally(b), 7, "= then += then ++ all wrote the field");
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `issue 251 - a METHOD named field called from an accessor stays a method call`() {
+        // The JS emitter got this shape right by ACCIDENT (no lowering to misfire), and the backing
+        // read next to it was broken — the same missing decision seen from the other side.
+        val js =
+            transpileSource(
+                """
+                class Weather {
+                    fun field(layer: Int): Int {
+                        return layer * 2
+                    }
+
+                    var strength: Int = 1
+                        get() {
+                            return field(3) + field
+                        }
+                }
+                """,
+            )
+        assertContains(js, "return this.field(3) + this.strength;", message = "#251: call, then field: $js")
+    }
+
+    @Test
+    fun `issue 244 - a field string LITERAL and a lambda PARAMETER named field are not backing reads`() {
+        // The two shapes the textual passes corrupted in the other backends. Pinned here too, because
+        // the decision is now core's and one lowering answers for every target.
+        val js =
+            transpileSource(
+                """
+                class Box {
+                    var label: String = ""
+                        get() {
+                            val prefix = "field"
+                            return prefix + field
+                        }
+
+                    var count: Int = 0
+                        get() {
+                            val doubled = listOf(1, 2, 3).map { field -> field * 2 }
+                            return field + doubled.size
+                        }
+                }
+                """,
+            )
+        assertContains(js, """const prefix = "field";""", message = "#244: a string literal is not code: $js")
+        assertContains(js, "return prefix + this.label;", message = "#244: the real read still lowers: $js")
+        assertContains(js, "[1, 2, 3].map((field) => {", message = "#244: the parameter keeps its name: $js")
+        assertContains(js, "return field * 2;", message = "#244: and its uses read the parameter: $js")
+        assertContains(js, "return this.count + doubled.length;", message = "#244: the real read still lowers: $js")
+    }
 }

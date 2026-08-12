@@ -1220,6 +1220,22 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String = "$receiver.$propName = $rhs"
 
     /**
+     * Renders an access to a property's BACKING FIELD — Kotlin's `field`, which the lowering rewrote to
+     * `this.<storage>` and stamped [KtoxLoweringPass.BACKING_FIELD_REF] with the storage name. Used for
+     * the read and, through it, for the write: the assignment path renders its LHS with this and never
+     * resolves a setter, because a backing-field write routed through the property's own setter is the
+     * accessor calling itself.
+     *
+     * The default is the dynamic targets' answer — the field lives on the instance, so `self.quantity` /
+     * `this.quantity`. C++ overrides it: there the storage is a slot of its own beside the accessor
+     * methods, because the property NAME is taken by the getter.
+     */
+    fun transpileBackingFieldAccess(
+        receiver: String,
+        storage: String,
+    ): String = "$receiver.$storage"
+
+    /**
      * Transpiles a `this` expression.
      * Example: `this`
      */
@@ -1264,6 +1280,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String? {
         // CLASSIFICATION tags stamped by the lowering pass — resolution already happened, once.
+        e.getUserData(KtoxLoweringPass.BACKING_FIELD_REF)?.let { storage ->
+            return transpileBackingFieldAccess(asExpression(e.receiverExpression, context), storage)
+        }
         e.getUserData(KtoxLoweringPass.ENUM_ENTRY)?.let { (classNative, entryNative) ->
             return transpileEnumEntryReference(classNative, entryNative)
         }
@@ -1738,6 +1757,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         isSetter: Boolean,
         context: TranspilerContext,
     ): PropertyAccessInfo? {
+        // A BACKING-FIELD access (Kotlin's `field`, lowered to a stamped `this.<storage>`) IS the
+        // storage: it has no accessor of its own to route through, and routing it through the
+        // property's would be the accessor calling itself. Answered here rather than at each caller
+        // because every write shape asks this ONE question — plain `=`, compound `+=`, `++`/`--` and
+        // the safe-write guard — and `field++` was the shape that proved a per-caller gate misses one.
+        qualified.getUserData(KtoxLoweringPass.BACKING_FIELD_REF)?.let { storage ->
+            return PropertyAccessInfo(storage, isFunctionCall = false)
+        }
         val selector = qualified.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         // An enum-constant access is a target-language constant, not a property.

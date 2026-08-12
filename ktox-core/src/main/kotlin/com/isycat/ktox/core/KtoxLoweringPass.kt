@@ -354,6 +354,39 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.declaredMemberCall")
 
         /**
+         * The property's emitted STORAGE name, stamped on the `this.<name>` node the lowering
+         * synthesizes for Kotlin's `field` keyword ([rewriteBackingFieldReference]).
+         *
+         * Whether an identifier IS `field` is a question only core can answer — it is a soft keyword,
+         * so a string LITERAL, a lambda PARAMETER and a METHOD of that name all read the same to a
+         * text pass, and all three used to be rewritten by one (pocket2 KTOX-ISSUES #244, #251).
+         * The stamp is the other half: the synthesized node LOOKS like an ordinary member read, so
+         * every pass that would route a property access through its own accessor is fenced off it —
+         * the lowering's read/write/inc-dec rewrites skip a stamped node, and
+         * [KtExpressionTranspiler.resolveQualifiedPropertyAccess] answers STORAGE for one, which is
+         * where every emission-side write shape asks. Without that fence a getter reading `field`
+         * becomes `self:getStrength()` inside `Weather:getStrength` — unbounded recursion where a
+         * field read was written.
+         *
+         * The NAME is the storage each backend already used: the dynamic targets carry it on the
+         * instance (`self.quantity`), C++ in a slot of its own beside the accessors
+         * (`__quantity_field`), rendered through [KtExpressionTranspiler.transpileBackingFieldAccess].
+         */
+        val BACKING_FIELD_REF: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.backingFieldRef")
+
+        /**
+         * Stamped on a [org.jetbrains.kotlin.psi.KtPropertyAccessor] whose body reads or writes the
+         * backing field (see [BACKING_FIELD_REF]) — the answer to "does this property need storage
+         * behind its accessors?", which C++ asks to decide whether to declare one.
+         *
+         * It used to ask a `Regex("\\bfield\\b")` over the accessor's SOURCE text, so `get() = "field"`
+         * and `get() = field(3)` both allocated a slot for a property that has none.
+         */
+        val ACCESSOR_USES_BACKING_FIELD: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.accessorUsesBackingField")
+
+        /**
          * CLASSIFICATION tag: a constructor call of a CLASSPATH Kotlin data class with no declaration
          * in this source set (a typed value shape from a types jar, e.g. an engine-event payload).
          * [ExternalDataLiteral.keys] holds the literal key per argument, in argument order (named
@@ -804,6 +837,8 @@ class KtoxLoweringPass(
             }
         }
         if (node is KtNameReferenceExpression) {
+            KtoxTiming.count("lower.rewriteBackingFieldReference") { rewriteBackingFieldReference(node) }
+                ?.let { return it }
             KtoxTiming.count("lower.rewriteEnumEntries") { rewriteBareEnumEntries(node, owner) }?.let { return it }
             KtoxTiming.count("lower.rewriteBareAccessorRead") { rewriteBareAccessorRead(node, owner) }
                 ?.let { effective = it }
@@ -1226,6 +1261,7 @@ class KtoxLoweringPass(
         val compoundOp = COMPOUND_OPS[bin.operationToken]
         if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.EQ && compoundOp == null) return null
         val lhs = (bin.left as? KtQualifiedExpression) ?: qualifyBareMemberWrite(bin, owner) ?: return null
+        if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val safe = lhs is KtSafeQualifiedExpression
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
@@ -1336,6 +1372,7 @@ class KtoxLoweringPass(
                 else -> return null
             }
         val lhs = unary.baseExpression as? KtDotQualifiedExpression ?: return null
+        if (lhs.getUserData(BACKING_FIELD_REF) != null) return null
         val selector = lhs.selectorExpression as? KtNameReferenceExpression ?: return null
         val receiverExpr = lhs.receiverExpression
         if (receiverExpr is KtSuperExpression) return null
@@ -2205,6 +2242,58 @@ class KtoxLoweringPass(
         (declarations + companionObjects.flatMap { it.declarations })
             .any { it is KtNamedDeclaration && it !is KtClassOrObject && it.name == ENUM_ENTRIES }
 
+    /**
+     * Rewrites Kotlin's `field` keyword — a read or write of the enclosing accessor's backing field —
+     * into `this.<storage>`, stamped [BACKING_FIELD_REF].
+     *
+     * The three backends each answered this for themselves with a `Regex("\\bfield\\b")`, two over the
+     * ALREADY-EMITTED accessor body and one over the accessor's Kotlin SOURCE, and the JS backend not at
+     * all. `field` is a soft keyword, so a text pass cannot tell it from the three other things that
+     * spell it — and rewrote all of them: a `"field"` string LITERAL became a silent backing read
+     * (`local prefix = "self.label"`, wrong value, loads fine), a lambda PARAMETER became
+     * `function(self.count)` and a METHOD named `field` became `self:self.strength(3)`, neither of which
+     * even parses (pocket2 KTOX-ISSUES #244, #251).
+     *
+     * [isBackingFieldKeyword] is the shared predicate that answers all four at once, asked of the TREE:
+     * a literal is not a name reference, a parameter is a declaration and not a reference, a callee and
+     * a qualified selector are excluded by position, and a binding declared inside the accessor shadows
+     * the keyword.
+     */
+    private fun rewriteBackingFieldReference(ref: KtNameReferenceExpression): PsiElement? {
+        if (!ref.isBackingFieldKeyword()) return null
+        val accessor = ref.enclosingPropertyAccessor() ?: return null
+        val property = accessor.property
+        val propName = property.name ?: return null
+        noBackingFieldReason(property)?.let { reason ->
+            throw KtoxUnsupportedException(
+                "`field` in the accessor of '$propName' " +
+                    "(${ref.containingKtFile.name} line ${ref.kotlinLine()}) — $reason, so `field` names " +
+                    "storage that does not exist. Declare a private backing property and read that instead.",
+            )
+        }
+        val storage = property.declaredNativeName() ?: propName
+        val replacement = ref.replace(factory.createExpression("this.$storage")) as KtDotQualifiedExpression
+        replacement.putUserData(BACKING_FIELD_REF, storage)
+        accessor.putUserData(ACCESSOR_USES_BACKING_FIELD, true)
+        return replacement
+    }
+
+    /**
+     * Why [property] can hold no backing field — the shapes for which Kotlin itself rejects `field` —
+     * or null when it can. Emitting a reference to storage that does not exist reads nil forever, which
+     * is what the textual passes did for an extension property's accessor.
+     */
+    private fun noBackingFieldReason(property: KtProperty): String? =
+        when {
+            property.receiverTypeReference != null -> "an extension property has no storage of its own"
+            property.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.ABSTRACT_KEYWORD) ->
+                "an abstract property has no storage"
+            property.delegate != null -> "a delegated property's storage belongs to the delegate"
+            (property.containingClassOrObject as? KtClass)?.isInterface() == true ->
+                "an interface property has no storage"
+            else -> null
+        }
+
     private fun rewriteBareAccessorRead(
         ref: KtNameReferenceExpression,
         owner: KtClassOrObject?,
@@ -2415,6 +2504,7 @@ class KtoxLoweringPass(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
     ): PsiElement? {
+        if (e.getUserData(BACKING_FIELD_REF) != null) return null
         val selector = e.selectorExpression as? KtNameReferenceExpression ?: return null
         val propName = selector.getReferencedName()
         val receiverExpr = e.receiverExpression

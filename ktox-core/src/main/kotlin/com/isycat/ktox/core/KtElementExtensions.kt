@@ -406,7 +406,9 @@ private val LOCAL_VAR_TYPE_MEMO:
  * leaves the emitted output depending on unrelated imports (#180).
  *
  * Deliberately name-only — the type is irrelevant here — and the walk stops at the enclosing class
- * (members and top-level declarations are not local bindings).
+ * (members and top-level declarations are not local bindings). That stop is also what bounds
+ * [isBackingFieldKeyword]'s shadow question: Kotlin's `field` is the innermost binding inside an
+ * accessor, and a class-level name can never take it.
  */
 fun KtExpression.bindsToLocalDeclaration(varName: String): Boolean {
     fun binds(declaration: KtNamedDeclaration?): Boolean = declaration?.name == varName
@@ -449,6 +451,51 @@ fun KtExpression.bindsToLocalDeclaration(varName: String): Boolean {
     }
     return false
 }
+
+/**
+ * Whether this reference IS Kotlin's `field` keyword — the backing field of the property accessor it
+ * sits in — rather than one of the three other things that spell the same soft keyword: a member of
+ * something else (`x.field`), a CALL of something merely NAMED `field`, or a use of a binding
+ * declared inside the accessor that shadows the keyword.
+ *
+ * The ONE definition of the question, and the reason it has to be a question about the TREE: the
+ * three backends each answered it with a `Regex("\\bfield\\b")` and each rewrote all four shapes
+ * alike, which is pocket2 KTOX-ISSUES #244 and #251. The lowering rewrites what this accepts; C++
+ * asks it of a whole accessor through [usesBackingField].
+ */
+fun KtNameReferenceExpression.isBackingFieldKeyword(): Boolean {
+    if (getReferencedName() != BACKING_FIELD_KEYWORD) return false
+    val parent = parent
+    if (parent is KtQualifiedExpression && parent.selectorExpression === this) return false
+    if (parent is KtCallExpression && parent.calleeExpression === this) return false
+    if (parent is org.jetbrains.kotlin.psi.KtValueArgumentName) return false
+    if (enclosingPropertyAccessor() == null) return false
+    return !bindsToLocalDeclaration(BACKING_FIELD_KEYWORD)
+}
+
+/**
+ * Whether this accessor reads or writes its property's backing field — Kotlin's `field`, which the
+ * lowering both rewrites and stamps ([KtoxLoweringPass.ACCESSOR_USES_BACKING_FIELD]).
+ *
+ * The stamp is the answer on a LOWERED tree, where the references themselves no longer exist. An
+ * unlowered tree is asked directly, through the same predicate the lowering gates on.
+ */
+fun KtPropertyAccessor?.usesBackingField(): Boolean {
+    if (this == null) return false
+    if (containingKtFile.getUserData(KtoxLoweringPass.LOWERED) == true) {
+        return getUserData(KtoxLoweringPass.ACCESSOR_USES_BACKING_FIELD) == true
+    }
+    return PsiTreeUtil
+        .findChildrenOfType(this, KtNameReferenceExpression::class.java)
+        .any { it.isBackingFieldKeyword() }
+}
+
+/** The [KtPropertyAccessor] this element sits inside, or null when it sits in none. */
+fun org.jetbrains.kotlin.com.intellij.psi.PsiElement.enclosingPropertyAccessor(): KtPropertyAccessor? =
+    PsiTreeUtil.getParentOfType(this, KtPropertyAccessor::class.java, true)
+
+/** Kotlin's soft keyword for a property's backing field, inside an accessor body. */
+private const val BACKING_FIELD_KEYWORD = "field"
 
 /**
  * Attempt to resolve the declared type of variable [varName] visible

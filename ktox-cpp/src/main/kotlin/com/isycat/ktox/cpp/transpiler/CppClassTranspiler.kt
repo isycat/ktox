@@ -6,6 +6,7 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.resolveNativeName
+import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -130,17 +131,11 @@ object CppClassTranspiler : KtClassTranspiler {
                                 ?.calleeExpression
                                 ?.text == "lazy"
                         } == true
-                    val getterUsesField =
-                        hasExplicitGetter &&
-                            decl.getter
-                                ?.bodyExpression
-                                ?.text
-                                ?.contains(Regex("\\bfield\\b")) == true
-                    val setterUsesField =
-                        decl.setter
-                            ?.bodyExpression
-                            ?.text
-                            ?.contains(Regex("\\bfield\\b")) == true
+                    // CORE settled which accessors actually touch the backing field. The regex over
+                    // accessor SOURCE text this replaces read `get() = "field"` and `get() = field(3)`
+                    // as backing-field users and allocated a slot for a property that has none.
+                    val getterUsesField = hasExplicitGetter && decl.getter.usesBackingField()
+                    val setterUsesField = decl.setter.usesBackingField()
 
                     when {
                         isLazyDelegate -> {
@@ -269,7 +264,6 @@ object CppClassTranspiler : KtClassTranspiler {
                                     ?.calleeExpression
                                     ?.text == "lazy"
                             } == true
-                        val backingFieldName = "__${pName}_field"
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
@@ -277,19 +271,13 @@ object CppClassTranspiler : KtClassTranspiler {
                                 writer.beginBlock(
                                     "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
                                 )
-                                transpileBodyWithField(body2, backingFieldName, expr, context, writer)
+                                expr.transpileBlock(body2, context)
                                 writer.endBlock()
                             } else {
                                 writer.beginBlock(
                                     "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
                                 )
-                                val code =
-                                    expr
-                                        .asExpression(
-                                            body2,
-                                            context,
-                                        ).replace(Regex("\\bfield\\b"), backingFieldName)
-                                writer.line("return $code;")
+                                writer.line("return ${expr.asExpression(body2, context)};")
                                 writer.endBlock()
                             }
                             writer.line()
@@ -336,21 +324,15 @@ object CppClassTranspiler : KtClassTranspiler {
                                         it.uppercaseChar()
                                     }}($pType $paramName)",
                                 )
-                                transpileBodyWithField(setterBody, backingFieldName, expr, context, writer)
+                                expr.transpileBlock(setterBody, context)
                                 writer.endBlock()
                             } else {
-                                val code =
-                                    expr
-                                        .asExpression(
-                                            setterBody,
-                                            context,
-                                        ).replace(Regex("\\bfield\\b"), backingFieldName)
                                 writer.beginBlock(
                                     "void set${pName.replaceFirstChar {
                                         it.uppercaseChar()
                                     }}($pType $paramName)",
                                 )
-                                writer.line("$code;")
+                                writer.line("${expr.asExpression(setterBody, context)};")
                                 writer.endBlock()
                             }
                             writer.line()
@@ -500,29 +482,6 @@ object CppClassTranspiler : KtClassTranspiler {
                 }
             }
         }
-    }
-
-    /**
-     * Transpile [body] block into [writer], replacing bare `field` references with [backingFieldName].
-     *
-     * Note: replacement is done via word-boundary regex on the generated code.
-     * In the rare case where a getter/setter body contains the literal string "field",
-     * it would also be replaced. This is an accepted limitation.
-     */
-    private fun transpileBodyWithField(
-        body: org.jetbrains.kotlin.psi.KtBlockExpression,
-        backingFieldName: String,
-        expr: CppExpressionTranspiler?,
-        context: TranspilerContext,
-        writer: CppWriter,
-    ) {
-        if (expr == null) return
-        val innerWriter = writer.createInnerWriter()
-        val innerExpr = expr.makeInner(innerWriter)
-        val innerCtx = context.makeInner(innerWriter, innerExpr)
-        innerExpr.transpileBlock(body, innerCtx)
-        val code = innerWriter.toString().replace(Regex("\\bfield\\b"), backingFieldName)
-        writer.raw(code)
     }
 
     override fun transpileInterfaceDeclaration(
