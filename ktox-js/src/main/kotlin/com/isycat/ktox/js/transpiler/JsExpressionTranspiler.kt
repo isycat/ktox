@@ -2549,7 +2549,16 @@ class JsExpressionTranspiler(
                 // second parameter is a search POSITION: the flag was ignored and the search skipped a
                 // character. Lowercasing both sides is the substring test the flag asks for.
                 if (ignoresCase(call)) {
-                    val other = call.stdlibArgument("other")?.let { asExpression(it, context) } ?: "\"\""
+                    // `char` for the same reason startsWith needs it: `contains(char: Char, ignoreCase)`
+                    // names its parameter `char`, and an empty-string default is `includes("")` — true
+                    // for every input.
+                    val other =
+                        (call.stdlibArgument("other") ?: call.stdlibArgument("char"))
+                            ?.let { asExpression(it, context) }
+                            ?: throw KtoxUnsupportedException(
+                                "ktox: `contains` has no resolvable other/char argument in " +
+                                    "`${call.text}` — an overload the String surface does not know.",
+                            )
                     "$receiver.toLowerCase().includes(${other.lowered()})"
                 } else {
                     "$receiver.$method($args)"
@@ -3088,8 +3097,21 @@ class JsExpressionTranspiler(
             // both ignored AND corrupted the search. Core resolved which parameter each argument
             // fills, so each one is rendered into its own slot here and never by position.
             "startsWith", "endsWith" -> {
-                val affix = call.stdlibArgument("prefix") ?: call.stdlibArgument("suffix")
-                val affixJs = affix?.let { asExpression(it, context) } ?: "\"\""
+                // `char` is the third name, and the CHAR OVERLOAD is why: Kotlin calls that parameter
+                // `char` where the String overload calls it `prefix`/`suffix`. Reading only the latter
+                // two left `s.startsWith('.')` with no argument at all, and an empty-string default
+                // below turned it into `s.startsWith("")` — true for every input, silently. A consumer's
+                // selector parser then matched every element it was asked to filter.
+                val affix =
+                    call.stdlibArgument("prefix")
+                        ?: call.stdlibArgument("suffix")
+                        ?: call.stdlibArgument("char")
+                        ?: throw KtoxUnsupportedException(
+                            "ktox: `$funcName` has no resolvable prefix/suffix/char argument in " +
+                                "`${call.text}` — an overload the String surface does not know. " +
+                                "A defaulted affix is a plausible-looking wrong answer, so this rejects.",
+                        )
+                val affixJs = asExpression(affix, context)
                 val fromIndex = call.stdlibArgument("startIndex")?.let { asExpression(it, context) }
                 val op = if (funcName == "startsWith") "startsWith" else "endsWith"
                 when {

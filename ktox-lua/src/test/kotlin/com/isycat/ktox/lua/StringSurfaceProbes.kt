@@ -161,4 +161,37 @@ internal val STRING_SURFACE_PROBES: List<Pair<String, Any?>> =
         """'A'.lowercaseChar().toString()""" to 'A'.lowercaseChar().toString(),
         """7.digitToChar().toString()""" to 7.digitToChar().toString(),
         """'a'.isLetterOrDigit()""" to 'a'.isLetterOrDigit(),
+
+        // ── (6) a Char ARGUMENT on a String receiver — its own overload, its own parameter NAME ──
+        // Section (5) above is Char RECEIVERS, and that is why it missed these: Kotlin names the
+        // parameter `char` where the String overload names it `prefix`/`suffix`/`other`, so an emitter
+        // reading only the String names finds no argument at all. `"x".startsWith('.')` emitted
+        // `startsWith("")` — true for EVERY input, from a transpile with nothing to report — and it
+        // reached pocket2 as a panorama selector whose class filter matched every panel.
+        // The FALSE cases are the ones that discriminate, and they are the reason this section is not
+        // just the true cases: an empty affix makes `startsWith`/`endsWith`/`includes` answer TRUE, so
+        // every affirmative probe passes against the bug and only a NEGATIVE one can see it.
+        """"abc".startsWith('a')""" to "abc".startsWith('a'),
+        """"abc".startsWith('b')""" to "abc".startsWith('b'),
+        """"abc".endsWith('c')""" to "abc".endsWith('c'),
+        """"abc".endsWith('b')""" to "abc".endsWith('b'),
+        """"abc".contains('b')""" to "abc".contains('b'),
+        """"abc".contains('z')""" to "abc".contains('z'),
+        """"abc".startsWith('A', ignoreCase = true)""" to "abc".startsWith('A', ignoreCase = true),
+        """"abc".startsWith('Z', ignoreCase = true)""" to "abc".startsWith('Z', ignoreCase = true),
+        """"abc".endsWith('C', ignoreCase = true)""" to "abc".endsWith('C', ignoreCase = true),
+        """"abc".endsWith('Z', ignoreCase = true)""" to "abc".endsWith('Z', ignoreCase = true),
+        """"abc".contains('B', ignoreCase = true)""" to "abc".contains('B', ignoreCase = true),
+        """"abc".contains('Z', ignoreCase = true)""" to "abc".contains('Z', ignoreCase = true),
+        """"abc".indexOf('b')""" to "abc".indexOf('b'),
+        """"abcb".lastIndexOf('b')""" to "abcb".lastIndexOf('b'),
+        """"abc".indexOf('b', 2)""" to "abc".indexOf('b', 2),
+        """"aXbXc".indexOf('x', ignoreCase = true)""" to "aXbXc".indexOf('x', ignoreCase = true),
+        """"aXbX".replace('X', '-')""" to "aXbX".replace('X', '-'),
+        """"a.b".split('.').joinToString("|")""" to "a.b".split('.').joinToString("|"),
+        """"a1b2c".split('1', '2').joinToString("|")""" to "a1b2c".split('1', '2').joinToString("|"),
+        """"a_b".substringBefore('_')""" to "a_b".substringBefore('_'),
+        """"a_b".substringAfter('_')""" to "a_b".substringAfter('_'),
+        """"a_b_c".substringBeforeLast('_')""" to "a_b_c".substringBeforeLast('_'),
+        """"a_b_c".substringAfterLast('_')""" to "a_b_c".substringAfterLast('_'),
     )

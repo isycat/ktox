@@ -467,9 +467,13 @@ class LuaExpressionTranspiler(
         mapOf(
             "indexOf" to listOf("string|char", "startIndex", "ignoreCase"),
             "lastIndexOf" to listOf("string|char", "startIndex", "ignoreCase"),
-            "startsWith" to listOf("prefix", "startIndex", "ignoreCase"),
-            "endsWith" to listOf("suffix", "ignoreCase"),
-            "contains" to listOf("other", "ignoreCase"),
+            // Every `x|char` alternative below is a CHAR OVERLOAD whose parameter Kotlin names `char`
+            // where the String overload names it `prefix`/`suffix`/`other`. A spec listing only the
+            // String name leaves the char argument in no slot at all, so `s.startsWith('.')` slotted
+            // `nil` and the helper answered on an absent affix.
+            "startsWith" to listOf("prefix|char", "startIndex", "ignoreCase"),
+            "endsWith" to listOf("suffix|char", "ignoreCase"),
+            "contains" to listOf("other|char", "ignoreCase"),
             "replace" to listOf("oldValue|oldChar", "newValue|newChar", "ignoreCase"),
             "replaceFirst" to listOf("oldValue", "newValue", "ignoreCase"),
             "split" to listOf("*delimiters", "ignoreCase", "limit"),
