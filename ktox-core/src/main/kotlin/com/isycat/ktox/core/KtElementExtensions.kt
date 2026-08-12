@@ -2158,6 +2158,48 @@ fun KtBinaryExpression.resolveStructuralEqualityClassName(resolution: KtoxResolu
 }
 
 /**
+ * Whether this `==`/`!=` compares operands that may be NULL — the fact a language whose "absent"
+ * and "null" are two different values needs in order to render Kotlin's equality faithfully.
+ *
+ * Kotlin's `==` is `a?.equals(b) ?: (b === null)`: both-null is TRUE, one-null is FALSE, otherwise
+ * structural. JS has no such operator. A strict `===` gets the one-null and the present cases right
+ * and the BOTH-null case wrong, because under the world-view #51 settled `undefined` IS Kotlin null
+ * — so an explicitly-null field and a field the wire never sent compared UNEQUAL, and a constructed
+ * record was unequal to the wire form of itself. A loose `==` is not the answer either: it coerces
+ * across types (`0 == ""` is true in JS, false in Kotlin).
+ *
+ * The decision is CORE's for the same reason [structuralEqualityClassName] is — it is a question
+ * about the operands' declared TYPES, and it must be taken in the pre-pass, before the lowerings
+ * rewrite an operand into a synthesized local the binding context cannot type.
+ *
+ * EITHER operand nullable is enough: when one side cannot be null the both-null case can never
+ * fire, so the extra leg is dead weight rather than a wrong answer, and the mixed `String?`/`String`
+ * shape is covered without a second rule. A LITERAL `null` operand is excluded — that is a null
+ * CHECK, and #51 already established the loose form for it.
+ *
+ * Conservative: false when a type is unknown, which keeps the historic strict rendering rather than
+ * inventing one.
+ */
+fun KtBinaryExpression.comparesNullableOperands(): Boolean {
+    // The PRE-PASS answer wins, for the reason spelled out in [structuralEqualityClassName].
+    getUserData(KtoxLoweringPass.NULLABLE_EQUALITY)?.let { return it }
+    return resolveComparesNullableOperands()
+}
+
+/**
+ * [comparesNullableOperands] without the stamp — the resolution ITSELF, run by the pre-pass that
+ * takes the stamp and by the emitters for anything the pre-pass never saw.
+ */
+fun KtBinaryExpression.resolveComparesNullableOperands(): Boolean {
+    if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return false
+    if (left?.text == "null" || right?.text == "null") return false
+    // A `?` only counts as the OUTER type's — `List<String?>` is a non-null list.
+    fun nullable(expr: KtExpression?): Boolean =
+        expr?.let { KtoxAnalysis.typeFqnOf(it) }?.endsWith("?") == true
+    return nullable(left) || nullable(right)
+}
+
+/**
  * Whether a synthesized `equals` must compare this constructor-parameter field through the
  * structural comparer rather than the target's primitive `==`.
  *

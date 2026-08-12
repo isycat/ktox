@@ -111,6 +111,14 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.structuralEqualityClass")
 
         /**
+         * Whether an `==`/`!=` compares operands that may be NULL, stamped in the same pre-pass as
+         * [STRUCTURAL_EQUALITY_CLASS] and for the same reason — see [comparesNullableOperands] for the
+         * rule and for what a language without a Kotlin-shaped `==` has to render instead.
+         */
+        val NULLABLE_EQUALITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullableEquality")
+
+        /**
          * Whether a `::` reference's left side is a TYPE (`Npc::poke`) rather than an EXPRESSION
          * (`npc::poke`) — the frontend's answer, stamped in the same pre-pass as [RESOLVED_CALLEE].
          *
@@ -618,6 +626,7 @@ class KtoxLoweringPass(
                 binary.resolveStructuralEqualityClassName(resolution)?.let {
                     binary.putUserData(STRUCTURAL_EQUALITY_CLASS, it)
                 }
+                if (binary.resolveComparesNullableOperands()) binary.putUserData(NULLABLE_EQUALITY, true)
             }
         }
         KtoxTiming.count("lower.stampResolvedReferences") {

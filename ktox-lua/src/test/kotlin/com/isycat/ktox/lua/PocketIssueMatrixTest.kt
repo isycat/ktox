@@ -6168,4 +6168,52 @@ class PocketIssueMatrixTest {
         assertContains(error.message ?: "", "label", message = "#244: the rejection names the property")
         assertContains(error.message ?: "", "Test.kt", message = "#244: the rejection names the file")
     }
+
+
+    @Test
+    fun `issue 252 - a NULLABLE == is null-tolerant here by construction`() {
+        // The JS half of #252 needed a lowering: `==` between two nullable operands emitted `===`, so
+        // an explicit null and a field the wire dropped compared UNEQUAL. lua needs none — a missing
+        // key IS nil, so the raw operator already answers Kotlin's question. Pinned rather than
+        // assumed, so the core stamp the JS side now reads can never quietly change this rendering.
+        val lua =
+            transpileSource(
+                """
+                class Offer(val id: String, val tag: String?) {
+                    override fun equals(other: Any?): Boolean {
+                        val o = (other as Offer?) ?: return false
+                        return id == o.id && tag == o.tag
+                    }
+                    override fun hashCode(): Int = id.length
+                }
+
+                fun sameTag(a: String?, b: String?): Boolean = a == b
+                fun differentTag(a: String?, b: String?): Boolean = a != b
+                fun sameOffer(a: Offer, b: Offer): Boolean = a == b
+                fun nullCheck(a: String?): Boolean = a == null
+                """,
+            )
+        val sameTagBody = lua.substringAfter("function sameTag(a, b)").substringBefore("end")
+        assertContains(sameTagBody, "return a == b", false, "#252: the raw operator is the answer:$NL$lua")
+        val differentTagBody = lua.substringAfter("function differentTag(a, b)").substringBefore("end")
+        assertContains(differentTagBody, "return a ~= b", false, "#252: and `!=` is `~=`:$NL$lua")
+        assertLoads(lua, "#252")
+
+        assertEquals("true", evalWith(lua, "sameTag(nil, nil)"), "#252: two nils are equal")
+        assertEquals("false", evalWith(lua, "differentTag(nil, nil)"), "#252: `!=` on two nils is false")
+        assertEquals("false", evalWith(lua, """sameTag("", nil)"""), "#252: a present empty string is not nil")
+        assertEquals("true", evalWith(lua, "nullCheck(nil)"), "#252: the null check still answers")
+        // The field shape, through the comparer and the declared equality it calls: a constructed
+        // offer whose tag is nil against the wire form of itself, which has no `tag` key at all.
+        assertEquals(
+            "true",
+            evalWith(lua, """sameOffer(Offer:new("x", nil), {id = "x"})"""),
+            "#252: an explicit nil field equals an absent key",
+        )
+        assertEquals(
+            "false",
+            evalWith(lua, """sameOffer(Offer:new("x", "a"), {id = "x"})"""),
+            "#252: and a PRESENT tag still differs from an absent one",
+        )
+    }
 }

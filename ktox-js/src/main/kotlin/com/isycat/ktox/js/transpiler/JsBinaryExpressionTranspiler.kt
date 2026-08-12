@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
+import com.isycat.ktox.core.comparesNullableOperands
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
@@ -75,6 +76,23 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // case — `a.equals` is not a function on exactly the values that matter.
         e.structuralEqualityClassName(expr.resolution())?.let { comparer ->
             val test = "$comparer.__ktox_eq($left, $right)"
+            return if (op == "!=") "!$test" else test
+        }
+
+        // A NULLABLE `==` (the tail of #252). The comparer above keeps precedence — it is already
+        // null-tolerant — so what reaches here is every operand pair that names no comparer at all: a
+        // scalar, an enum, `Any?`, a classpath type.
+        // Kotlin calls two nulls equal, and under #51 `undefined` IS null here, so `===` said
+        // UNEQUAL for an explicit null against a field the wire never sent. The declared `equals` of
+        // pocket2's offer is where that bit: the comparer calls straight into it, so the strict compare
+        // inside it made a constructed offer unequal to the wire form of itself.
+        //
+        // NOT a bare loose `==`, which would be the short rendering: JS coerces across types
+        // (`0 == ""` is true) and Kotlin never does. An arrow IIFE because each operand may be a call
+        // and must evaluate ONCE, and because this backend has no runtime lib to hang a helper off
+        // (see JsClassTranspiler.emitStructuralComparer). CORE decides; this only renders it.
+        if (e.comparesNullableOperands()) {
+            val test = "((__a, __b) => __a === __b || (__a == null && __b == null))($left, $right)"
             return if (op == "!=") "!$test" else test
         }
 

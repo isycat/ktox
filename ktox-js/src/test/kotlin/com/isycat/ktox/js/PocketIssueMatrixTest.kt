@@ -2035,4 +2035,97 @@ class PocketIssueMatrixTest {
         assertContains(js, "return field * 2;", message = "#244: and its uses read the parameter: $js")
         assertContains(js, "return this.count + doubled.length;", message = "#244: the real read still lowers: $js")
     }
+
+    @Test
+    fun `issue 252 - a NULLABLE == is null-tolerant, at the operator and through the comparer`() {
+        // The open tail of #252. `==` between two NULLABLE operands emitted `===`, so an explicitly
+        // null field and a field the wire dropped compared UNEQUAL — and the hole leaks THROUGH the
+        // structural comparer, whose null-tolerant legs are never reached because it prefers the
+        // class's DECLARED equality, and that `equals` is the code carrying the strict `===`.
+        //
+        // lua is naturally right (a missing key IS nil), which is why this is JS-only.
+        val js =
+            transpileSource(
+                """
+                class Offer(val id: String, val tag: String?, val bonus: Int?) {
+                    override fun equals(other: Any?): Boolean {
+                        val o = (other as Offer?) ?: return false
+                        return id == o.id && tag == o.tag && bonus == o.bonus
+                    }
+                    override fun hashCode(): Int = id.length
+                }
+
+                fun sameTag(a: String?, b: String?): Boolean = a == b
+                fun differentTag(a: String?, b: String?): Boolean = a != b
+                fun mixed(a: String?, b: String): Boolean = a == b
+                fun ids(a: String, b: String): Boolean = a == b
+                fun referential(a: String?, b: String?): Boolean = a === b
+                fun anyEqual(a: Any?, b: Any?): Boolean = a == b
+                fun nullCheck(a: String?): Boolean = a == null
+                """,
+            )
+        val tolerant = "((__a, __b) => __a === __b || (__a == null && __b == null))"
+        assertContains(js, "return $tolerant(a, b);", message = "#252: two nullable operands: $js")
+        assertContains(js, "return !$tolerant(a, b);", message = "#252: `!=` negates it: $js")
+        // The declared equality is where the hole actually bit — the comparer calls straight into it.
+        assertContains(js, "$tolerant(this.tag, o.tag)", message = "#252: a nullable FIELD too: $js")
+        assertContains(js, "$tolerant(this.bonus, o.bonus)", message = "#252: and a nullable Int: $js")
+        // Either operand nullable is the gate, not both: when one side cannot be null the extra leg
+        // can never fire, so covering the mixed shape costs nothing and keeps the rule honest.
+        val mixedBody = js.substringAfter("function mixed(a, b)").substringBefore("\n}")
+        assertContains(mixedBody, tolerant, false, "#252: String? vs String is covered: $js")
+        // Two NON-nullable operands keep the strict form, and `===` stays Kotlin's referential
+        // identity even on nullable operands — tolerating null there would answer a different question.
+        val idsBody = js.substringAfter("function ids(a, b)").substringBefore("\n}")
+        assertContains(idsBody, "return a === b;", false, "#252: a non-nullable pair stays strict: $js")
+        val referentialBody = js.substringAfter("function referential(a, b)").substringBefore("\n}")
+        assertContains(referentialBody, "return a === b;", false, "#252: `===` stays referential: $js")
+        // And a LITERAL null operand keeps #51's loose null check rather than growing an IIFE.
+        assertContains(js, "return a == null;", message = "#252: `== null` is still a null check: $js")
+
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val runnable =
+            transpileForNode(
+                """
+                class Offer(val id: String, val tag: String?, val bonus: Int?) {
+                    override fun equals(other: Any?): Boolean {
+                        val o = (other as Offer?) ?: return false
+                        return id == o.id && tag == o.tag && bonus == o.bonus
+                    }
+                    override fun hashCode(): Int = id.length
+                }
+
+                fun sameOffer(a: Offer, b: Offer): Boolean = a == b
+                fun sameTag(a: String?, b: String?): Boolean = a == b
+                fun differentTag(a: String?, b: String?): Boolean = a != b
+                fun anyEqual(a: Any?, b: Any?): Boolean = a == b
+                fun nullCheck(a: String?): Boolean = a == null
+                """,
+            )
+        runNode(
+            runnable,
+            """
+            const constructed = new Offer("x", null, null);
+            // The wire form of the SAME offer: the fields it has no value for are simply absent.
+            const wire = { id: "x" };
+            assert.strictEqual(
+              Offer.prototype.equals.call(constructed, wire),
+              true,
+              "the declared equals: an explicit null equals an absent field",
+            );
+            assert.strictEqual(sameOffer(constructed, wire), true, "and the comparer, which calls into it");
+            assert.strictEqual(sameTag(null, undefined), true, "null and undefined are one value here (#51)");
+            assert.strictEqual(differentTag(null, undefined), false, "`!=` agrees");
+            assert.strictEqual(sameTag("a", "a"), true, "two present values still compare by value");
+            assert.strictEqual(sameTag("a", "b"), false, "and unequal ones are unequal");
+            assert.strictEqual(sameTag("", null), false, "a present empty string is not absent");
+            assert.strictEqual(nullCheck(undefined), true, "#51's null check is untouched");
+            // A bare loose `==` would have been the short rendering and it is WRONG: JS coerces across
+            // types, Kotlin never does. This assertion is what forbids it.
+            assert.strictEqual(anyEqual(0, ""), false, "Kotlin does not coerce 0 to an empty string");
+            assert.strictEqual(anyEqual(0, false), false, "nor 0 to false");
+            assert.strictEqual(anyEqual(null, undefined), true, "but both-absent is equal");
+            """.trimIndent(),
+        )
+    }
 }
