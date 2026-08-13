@@ -928,6 +928,19 @@ class JsExpressionTranspiler(
         return ""
     }
 
+    // Through the PROTOTYPE with an explicit this, not the `super` keyword: an emitted class is a
+    // plain constructor function whose methods hang off its prototype, and a self-call would find the
+    // override again and recurse. Same shape the derived-view init chain already uses.
+    override fun transpileSuperCall(
+        superClass: String,
+        member: String,
+        args: String,
+        context: TranspilerContext,
+    ): String {
+        val thisRef = receiverAlias ?: "this"
+        return "$superClass.prototype.$member.call($thisRef${if (args.isEmpty()) "" else ", $args"})"
+    }
+
     override fun transpileBoundCallableReference(
         e: KtCallableReferenceExpression,
         name: String,

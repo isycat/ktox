@@ -42,6 +42,9 @@ import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtSuperExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
+import org.jetbrains.kotlin.psi.KtSuperTypeListEntry
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
 import org.jetbrains.kotlin.psi.KtTryExpression
@@ -1263,9 +1266,84 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
+        superMemberOf(e)?.let { return transpileSuperMember(e, it, context) }
         transpileResolvedMemberRead(e, context)?.let { return it }
         return transpileDotFallback(e, context)
     }
+
+    /**
+     * The SUPERCLASS a `super.member` access reaches through, or null when this is not one.
+     *
+     * The name is the one the class emission gives that type — a class is a table in lua and a
+     * constructor function in JS, both keyed by the declared simple name — so a super call can be
+     * rendered as an explicit dispatch through it.
+     */
+    private fun superMemberOf(e: KtDotQualifiedExpression): String? {
+        val superExpression = e.receiverExpression as? KtSuperExpression ?: return null
+        // `super<Base>.member` names its own target; unqualified `super` means the SUPERCLASS, so the
+        // entry carrying the constructor call wins over any interface listed beside it.
+        superExpression.superTypeQualifier?.let { return simpleSuperTypeName(it.text) }
+        val entries = getOwnerClass()?.superTypeListEntries ?: return null
+        val named = { entry: KtSuperTypeListEntry -> entry.typeReference?.text?.let(::simpleSuperTypeName) }
+        return entries.filterIsInstance<KtSuperTypeCallEntry>().firstNotNullOfOrNull(named)
+            ?: entries.firstNotNullOfOrNull(named)
+    }
+
+    private fun simpleSuperTypeName(text: String): String = text.substringBefore("(").substringBefore("<").trim()
+
+    /**
+     * Renders `super.member(...)` / `super.member` by dispatching explicitly through [superClass].
+     *
+     * Core resolves WHICH class and WHICH member — including its `@NativeName` — and the language
+     * renders the dispatch, because how you reach a base implementation is exactly a language
+     * question: lua calls the base table's function with an explicit self, JS goes through the
+     * prototype.
+     *
+     * Rejected outright before this existed, which forced every override that extends a base hook to
+     * be written as a pair of methods with the shared half in a protected helper.
+     */
+    private fun transpileSuperMember(
+        e: KtDotQualifiedExpression,
+        superClass: String,
+        context: TranspilerContext,
+    ): String {
+        val selector = e.selectorExpression
+        val call = selector as? KtCallExpression
+        val name =
+            (call?.calleeExpression as? KtNameReferenceExpression ?: selector as? KtNameReferenceExpression)
+                ?.getReferencedName()
+                ?: throw KtoxUnsupportedException.forElement(e)
+        // The name AS IT STANDS: call-site renaming is the lowering's monopoly, so a `@NativeName`
+        // member has already been rewritten in the tree by the time this runs.
+        if (call == null) return transpileSuperPropertyRead(superClass, name, context)
+        val args =
+            call.valueArguments
+                .mapNotNull { it.getArgumentExpression() }
+                .joinToString(", ") { asExpression(it, context) }
+        return transpileSuperCall(superClass, name, args, context)
+    }
+
+    /**
+     * Renders a call to [superClass]'s [member]. The default REJECTS: a language that cannot reach a
+     * base implementation must say so rather than emit a plain self-call, which would recurse forever.
+     */
+    open fun transpileSuperCall(
+        superClass: String,
+        member: String,
+        args: String,
+        context: TranspilerContext,
+    ): String = throw KtoxUnsupportedException("ktox: `super.$member(...)` has no rendering in this target")
+
+    /**
+     * Renders a read of [superClass]'s [member]. Rejects by default: a base property is only reachable
+     * where the target scopes storage by class, and both lua and JS keep fields on the instance, where
+     * the base name holds nothing.
+     */
+    open fun transpileSuperPropertyRead(
+        superClass: String,
+        member: String,
+        context: TranspilerContext,
+    ): String = throw KtoxUnsupportedException("ktox: `super.$member` reads a base property, which has no rendering in this target")
 
     /**
      * CORE-owned resolution of a member READ `receiver.prop` / `receiver?.prop`. Core resolves the

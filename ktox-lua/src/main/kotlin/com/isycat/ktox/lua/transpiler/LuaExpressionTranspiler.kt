@@ -1504,6 +1504,16 @@ class LuaExpressionTranspiler(
         return "error(\"ktox: unsupported expression (${e::class.simpleName}): $snippet\")"
     }
 
+    // A class is a TABLE and a method is a field on it, so reaching the base implementation is a call
+    // on the base table with an explicit self — the `:` sugar would dispatch through __index and find
+    // the override again, which is an infinite recursion.
+    override fun transpileSuperCall(
+        superClass: String,
+        member: String,
+        args: String,
+        context: TranspilerContext,
+    ): String = "$superClass.$member(self${if (args.isEmpty()) "" else ", $args"})"
+
     override fun transpileBoundCallableReference(
         e: KtCallableReferenceExpression,
         name: String,

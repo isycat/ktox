@@ -820,34 +820,31 @@ class CppExpressionTranspiler(
         return "$array[$indices]"
     }
 
+    override fun transpileSuperCall(
+        superClass: String,
+        member: String,
+        args: String,
+        context: TranspilerContext,
+    ): String = if (args.isEmpty()) "$superClass::$member()" else "$superClass::$member($args)"
+
+    override fun transpileSuperPropertyRead(
+        superClass: String,
+        member: String,
+        context: TranspilerContext,
+    ): String = "$superClass::$member"
+
     override fun transpileDotFallback(
         e: KtDotQualifiedExpression,
         context: TranspilerContext,
     ): String {
         val receiverExpr = e.receiverExpression
-        val isSuper = receiverExpr is KtSuperExpression
         val receiver = asExpression(receiverExpr, context)
         val selector = e.selectorExpression
         // In C++, `this` is a pointer → use `->` for member access.
-        // For `super`, use `::` scope resolution (Base::method()).
-        val sep =
-            when {
-                isSuper -> "::"
-                receiver == "this" -> "->"
-                else -> "."
-            }
+        val sep = if (receiver == "this") "->" else "."
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
-                // super.method(args) → Base::method(args)
-                if (isSuper) {
-                    val cppArgs = buildCallArgList(selector, context)
-                    return if (cppArgs.isEmpty()) {
-                        "$receiver::$funcName()"
-                    } else {
-                        "$receiver::$funcName($cppArgs)"
-                    }
-                }
                 // CORE already decided this one: an extension-PROPERTY read the lowering rewrote to
                 // `recv.<Prefix>_<name>()`, whose emitted implementation takes the receiver as its
                 // ARGUMENT. The tree looks like a method call; rendering it as one names a member
@@ -882,11 +879,6 @@ class CppExpressionTranspiler(
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
                 when {
-                    // super.prop → Base::prop
-                    isSuper -> {
-                        "$receiver::$propName"
-                    }
-
                     // Enum class access: Color.RED → Color::RED
                     receiver in fileTranspiler.enumClassNames -> {
                         "$receiver::$propName"

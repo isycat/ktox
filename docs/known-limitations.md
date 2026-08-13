@@ -121,3 +121,7 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   `@get:NativeName` one, is fine — it renders as the bare parameter.)
 - **C++ call site that skips a parameter whose default references another parameter** — the default
   cannot be reproduced in the caller's scope, so the argument must be passed explicitly.
+
+- **`super.property` read in lua / JS** — those targets keep fields on the INSTANCE, so the base name
+  holds no storage to read. `super.method(...)` is supported on every target; C++ scopes members by
+  class and accepts both. Override the property's getter, or read the field directly.
