@@ -1845,7 +1845,12 @@ class JsExpressionTranspiler(
             implicitReturn: Boolean = false,
             jsParamsOverride: String? = null,
         ): String {
-            if (trailingLambda == null) return ""
+            // A caller that may be handed a function VALUE instead of a literal goes through
+            // [funcExpr]; reaching here without a lambda emitted `()`, a SyntaxError that took the
+            // whole script down with it.
+            if (trailingLambda == null) {
+                throw KtoxUnsupportedException("ktox: `$funcName` has no lambda to render here")
+            }
             val params = trailingLambda.valueParameters
             val jsParams =
                 jsParamsOverride ?: when {
@@ -1897,6 +1902,19 @@ class JsExpressionTranspiler(
             val elementName = params.getOrNull(1)?.let { jsParamName(it.name, 1) } ?: "__e"
             return "$elementName, $indexName"
         }
+
+        /**
+         * The *Indexed callback for an Array method, whose callback order is `(element, index)` where
+         * Kotlin's is `(index, element)`. A lambda LITERAL gets its parameters listed in JS order by
+         * [indexedJsParams]; a function VALUE has no parameters to relist, so it is wrapped in an
+         * adapter that swaps them.
+         */
+        fun indexedFuncExpr(implicitReturn: Boolean): String =
+            if (trailingLambda != null) {
+                lambdaStr(implicitReturn = implicitReturn, jsParamsOverride = indexedJsParams())
+            } else {
+                "(__e, __i) => ($args)(__i, __e)"
+            }
 
         // The plain method call — the `else` of the stdlib `when`, and the ONLY path when core
         // classified this call as NOT stdlib-eligible (a user symbol claims the name).
@@ -2063,19 +2081,19 @@ class JsExpressionTranspiler(
         return when (funcName) {
             // Scope functions
             "let" -> {
-                val lambda = lambdaStr("it", implicitReturn = true)
+                val lambda = funcExpr("it")
                 "($lambda)($receiver)"
             }
 
             "also" -> {
                 val params = trailingLambda?.valueParameters ?: emptyList()
                 val paramName = params.firstOrNull()?.name ?: "it"
-                val lambda = lambdaStr(paramName)
+                val lambda = funcExpr(paramName, implicitReturn = false)
                 "(() => { const $paramName = $receiver; ($lambda)($paramName); return $paramName; })()"
             }
 
             "apply" -> {
-                val lambda = lambdaStr("self")
+                val lambda = funcExpr("self", implicitReturn = false)
                 "(() => { const self = $receiver; ($lambda)(self); return self; })()"
             }
 
@@ -2085,7 +2103,7 @@ class JsExpressionTranspiler(
             // carrying a rebound `this`, which arrows never do. The BARE `run { … }` is a different
             // form and is handled in transpileFunctionCall.
             "run" -> {
-                val lambda = lambdaStr("self", implicitReturn = true)
+                val lambda = funcExpr("self")
                 "($lambda)($receiver)"
             }
 
@@ -2096,12 +2114,12 @@ class JsExpressionTranspiler(
             // straight into it: `pred(b) ? b : null != null ? … : null` collapsed to `pred(b) ? b :
             // null`, answering the RECEIVER where Kotlin answers the member.
             "takeIf" -> {
-                val lambda = lambdaStr("it", implicitReturn = true)
+                val lambda = funcExpr("it")
                 "((__v) => ($lambda)(__v) ? __v : null)($receiver)"
             }
 
             "takeUnless" -> {
-                val lambda = lambdaStr("it", implicitReturn = true)
+                val lambda = funcExpr("it")
                 "((__v) => !($lambda)(__v) ? __v : null)($receiver)"
             }
 
@@ -2123,21 +2141,18 @@ class JsExpressionTranspiler(
                 // Set.forEach passes (value, value, set) — the index slot carries the VALUE —
                 // so the *Indexed family always iterates the Array snapshot.
                 if (receiverIsSequence) {
-                    "$receiver.forEachIndexed(${lambdaStr(implicitReturn = false)})"
+                    "$receiver.forEachIndexed(${funcExpr(implicitReturn = false)})"
                 } else {
-                    "$listReceiver.forEach(${lambdaStr(implicitReturn = false, jsParamsOverride = indexedJsParams())})"
+                    "$listReceiver.forEach(${indexedFuncExpr(implicitReturn = false)})"
                 }
             }
 
             "onEachIndexed" -> {
                 // forEach + return the receiver, so the chain continues (Kotlin onEachIndexed).
                 if (receiverIsSequence) {
-                    "$receiver.onEachIndexed(${lambdaStr(implicitReturn = false)})"
+                    "$receiver.onEachIndexed(${funcExpr(implicitReturn = false)})"
                 } else {
-                    "((__arr) => { __arr.forEach(${lambdaStr(
-                        implicitReturn = false,
-                        jsParamsOverride = indexedJsParams(),
-                    )}); return __arr; })($listReceiver)"
+                    "((__arr) => { __arr.forEach(${indexedFuncExpr(implicitReturn = false)}); return __arr; })($listReceiver)"
                 }
             }
 
@@ -2156,9 +2171,9 @@ class JsExpressionTranspiler(
 
             "mapIndexed" -> {
                 if (receiverIsSequence) {
-                    "$receiver.mapIndexed(${lambdaStr(implicitReturn = true)})"
+                    "$receiver.mapIndexed(${funcExpr()})"
                 } else {
-                    "$listReceiver.map(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                    "$listReceiver.map(${indexedFuncExpr(implicitReturn = true)})"
                 }
             }
 
@@ -2185,9 +2200,9 @@ class JsExpressionTranspiler(
 
             "filterIndexed" -> {
                 if (receiverIsSequence) {
-                    "$receiver.filterIndexed(${lambdaStr(implicitReturn = true)})"
+                    "$receiver.filterIndexed(${funcExpr()})"
                 } else {
-                    "$listReceiver.filter(${lambdaStr(implicitReturn = true, jsParamsOverride = indexedJsParams())})"
+                    "$listReceiver.filter(${indexedFuncExpr(implicitReturn = true)})"
                 }
             }
 
