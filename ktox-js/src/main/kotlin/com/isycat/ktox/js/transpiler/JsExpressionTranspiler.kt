@@ -2390,6 +2390,24 @@ class JsExpressionTranspiler(
                     "return Math.max(...__arr.map(__sel)); })($listReceiver, ${funcExpr("it")})"
             }
 
+            // The SELECTOR-LESS family, which reached the VM as nonexistent Array methods: `min`/`max`
+            // (back in the stdlib since 1.7, throwing on empty) and their OrNull pair.
+            //
+            // A `>` REDUCE rather than Math.min/max, because a string receiver arrives here EXPLODED
+            // into its characters — `Math.max` over them is NaN, where `>` is the lexicographic
+            // comparison Kotlin's Comparable overload makes, and it stays correct for numbers.
+            "minOrNull", "maxOrNull", "min", "max" -> {
+                val keep = if (funcName.startsWith("min")) "<" else ">"
+                val empty =
+                    if (funcName.endsWith("OrNull")) {
+                        "return null;"
+                    } else {
+                        "throw new Error(\"$funcName on an empty collection\");"
+                    }
+                "((__a) => { if (__a.length === 0) $empty " +
+                    "return __a.reduce((__x, __y) => (__y $keep __x ? __y : __x)); })($listReceiver)"
+            }
+
             "sortedByDescending" -> {
                 val key = funcExpr("it")
                 if (receiverIsSequence) {
@@ -2824,6 +2842,19 @@ class JsExpressionTranspiler(
                         "\" must be greater than zero.\"); const __r = []; " +
                         "for (let __i = 0; __i < __a.length; __i += __n) { const __c = __a.slice(__i, __i + __n); " +
                         "__r.push(__f ? __f(__c) : __c); } return __r; })($listReceiver, $size, $transform)"
+                }
+            }
+
+            // Kotlin's zipWithNext: adjacent PAIRS, or the transform of each adjacent pair. A Pair is
+            // a two-element array here, which is what the destructuring lowering reads.
+            "zipWithNext" -> {
+                val transform = if (trailingLambda != null) lambdaStr("a, b", implicitReturn = true) else "null"
+                if (receiverIsSequence) {
+                    "$receiver.zipWithNext($transform)"
+                } else {
+                    "((__a, __f) => { const __r = []; for (let __i = 0; __i + 1 < __a.length; __i++) { " +
+                        "__r.push(__f ? __f(__a[__i], __a[__i + 1]) : [__a[__i], __a[__i + 1]]); } return __r; })" +
+                        "($listReceiver, $transform)"
                 }
             }
 

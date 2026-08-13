@@ -334,6 +334,20 @@ class JsListRuntimeTest {
                     "listOf(3, 1, 2).windowed(2)" to xs.windowed(2),
                     "listOf(3, 1, 2).windowed(size = 2, partialWindows = true)" to
                         xs.windowed(size = 2, partialWindows = true),
+                    // zipWithNext had NO js lowering while lua had both the emission and the runtime
+                    // helper — ktox rejected it loudly rather than emitting a nil call. The PAIRS are
+                    // read by destructuring rather than printed: a ktox tuple is a JS array, so
+                    // `Pair.toString()` is not "(3, 1)" here and no probe should imply it is.
+                    // The SELECTOR-LESS min/max family: nonexistent Array methods before this.
+                    "listOf(3, 1, 2).min()" to xs.min(),
+                    "listOf(3, 1, 2).max()" to xs.max(),
+                    "listOf(3, 1, 2).minOrNull()" to xs.minOrNull(),
+                    "listOf(3, 1, 2).maxOrNull()" to xs.maxOrNull(),
+                    "listOf(3, 1, 2).zipWithNext().size" to xs.zipWithNext().size,
+                    "listOf(3, 1, 2).zipWithNext().joinToString(\"|\") { (a, b) -> \"\" + a + b }" to
+                        xs.zipWithNext().joinToString("|") { (a, b) -> "" + a + b },
+                    "listOf(3, 1, 2).zipWithNext { a, b -> b - a }.joinToString(\"|\")" to
+                        xs.zipWithNext { a, b -> b - a }.joinToString("|"),
                 ),
         )
     }
