@@ -669,7 +669,9 @@ class JsExpressionTranspiler(
             is KtIfExpression -> transpileIf(e, context, inline = inline)
             is KtWhenExpression -> transpileWhen(e, context, inline = inline)
             is KtLambdaExpression -> transpileLambda(e, context)
-            is KtNamedFunction -> transpileAnonymousFunction(e, context)
+            // A LOCAL function has a name and callers that use it; only an anonymous one is a value.
+            is KtNamedFunction ->
+                if (e.name == null) transpileAnonymousFunction(e, context) else transpileLocalNamedFunction(e, context)
             is KtCallableReferenceExpression -> transpileCallableReference(e, context)
             // Core's shared lowering: `Foo::class` IS the class reference (no runtime KClass).
             is KtClassLiteralExpression -> transpileClassLiteral(e, context)
@@ -1374,6 +1376,22 @@ class JsExpressionTranspiler(
      * function does NOT implicitly return its last statement: a block body relies on explicit `return`s,
      * while an expression body (`= expr`) returns its value.
      */
+    /**
+     * A local `fun name(...)` inside a body — bound to a `const`, because it is CALLED by name.
+     *
+     * It used to render as the anonymous form, which threw the name away: the arrow was emitted as a
+     * bare expression statement and every call to it was a ReferenceError at the first execution, from
+     * a transpile with nothing to report.
+     */
+    private fun transpileLocalNamedFunction(
+        e: KtNamedFunction,
+        context: TranspilerContext,
+    ): String {
+        val name = e.name ?: return transpileAnonymousFunction(e, context)
+        writer.line("const $name = ${transpileAnonymousFunction(e, context)};")
+        return ""
+    }
+
     override fun transpileAnonymousFunction(
         e: KtNamedFunction,
         context: TranspilerContext,
