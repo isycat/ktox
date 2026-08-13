@@ -562,7 +562,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     // sees file/class declarations, so without this hop an untyped local's initializer
                     // was never inspected at all (pocket2 KTOX-ISSUES #199).
                     (e.resolveLocalPropertyDeclaration(name) ?: resolveSourceSymbol(name) as? KtProperty)
-                        ?.let { integerProperty(it) } == true
+                        ?.let { integerProperty(it) } == true ||
+                    // A lambda parameter over an INTEGER RANGE is an Int, and nothing above can see
+                    // that: `(0..n).map { step -> step / 8 }` is integer division in Kotlin, and the
+                    // float divide emitted instead indexed a list at 0.125 — undefined, then NaN,
+                    // and a graph that drew segments of width NaNpx.
+                    lambdaParameterOverIntegerRange(e, name)
             }
             // Qualified property/const (e.g. `GameConfig.BOSS_WAVE_INTERVAL`) or a call result.
             // A `.toInt()`/`.toLong()`/… conversion is integral whatever the receiver's type resolves to.
@@ -597,6 +602,50 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         (type?.removeSuffix("?")?.substringAfterLast('.')?.trim() ?: return false) in INTEGER_TYPE_NAMES
 
     /** A property is integer-typed via its explicit type, or (no explicit type) its initializer's type. */
+    /**
+     * Whether [name] is the parameter of a lambda applied to an INTEGER RANGE — `(0..n).map { step ->
+     * … }`, `(0 until n).forEach { i -> … }`.
+     *
+     * Kotlin types that parameter Int, and nothing else here can see it: it has no declaration to
+     * read a type off. Division by it is integer division, and a target whose `/` is always float
+     * answers a fraction — which then indexes, rounds or measures wrongly, silently.
+     */
+    private fun lambdaParameterOverIntegerRange(
+        ref: KtNameReferenceExpression,
+        name: String,
+    ): Boolean {
+        var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = ref.parent
+        while (cur != null && cur !is KtNamedFunction) {
+            if (cur is org.jetbrains.kotlin.psi.KtFunctionLiteral) {
+                val binds =
+                    cur.valueParameters.any { it.name == name } ||
+                        (name == "it" && cur.valueParameters.isEmpty())
+                if (binds) {
+                    val lambda = cur.parent as? KtLambdaExpression
+                    val call =
+                        when (val holder = lambda?.parent) {
+                            is org.jetbrains.kotlin.psi.KtLambdaArgument -> holder.parent as? KtCallExpression
+                            is org.jetbrains.kotlin.psi.KtValueArgument -> holder.parent?.parent as? KtCallExpression
+                            else -> null
+                        }
+                    val receiver = (call?.parent as? KtQualifiedExpression)?.receiverExpression
+                    return producesIntegerRange(receiver)
+                }
+            }
+            cur = cur.parent
+        }
+        return false
+    }
+
+    /** Whether [expr] is a range of integers — `a..b`, `a until b`, `a..<b`, `a downTo b`. */
+    private fun producesIntegerRange(expr: KtExpression?): Boolean {
+        val e = (expr as? KtParenthesizedExpression)?.expression ?: expr ?: return false
+        if (e !is KtBinaryExpression) return false
+        val op = e.operationReference.text
+        if (op != ".." && op != "..<" && op != "until" && op != "downTo") return false
+        return producesInteger(e.left) && producesInteger(e.right)
+    }
+
     private fun integerProperty(prop: KtProperty): Boolean {
         prop.typeReference
             ?.typeElement

@@ -130,7 +130,21 @@ function ktoxGraftClass(clazz, panel) {
         for (var i = 0; i < names.length; i++) {
             var name = names[i];
             if (name === "constructor") continue;
-            if (Object.prototype.hasOwnProperty.call(panel, name)) continue;
+            // The panel already OWNS this name, so the view's member does not reach it: every call
+            // to it lands on panorama's own, or on nothing. Silent, and indistinguishable from a
+            // method that simply does not work — so name the collision.
+            //
+            // A RE-BOOTSTRAP of the same class is not a collision: the name it finds is the member
+            // it grafted last time, and saying so once per panel per load is noise that buries the
+            // real ones.
+            if (Object.prototype.hasOwnProperty.call(panel, name)) {
+                if (panel[name] === p[name]) continue;
+                $.Msg(
+                    "[ktox] " + (clazz.name || "view") + "." + name +
+                        " collides with a member the panel already owns; the view's own is unreachable — rename it",
+                );
+                continue;
+            }
             Object.defineProperty(panel, name, Object.getOwnPropertyDescriptor(p, name));
         }
         p = Object.getPrototypeOf(p);
