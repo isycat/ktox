@@ -87,6 +87,15 @@ class LuaExpressionTranspiler(
      */
     private val staticReceivers: Set<String> = emptySet(),
     /**
+     * The subset of [staticReceivers] that are OBJECT singletons, matched against a receiver's TYPE
+     * rather than its spelling.
+     *
+     * An extension on an object (`fun Timers.repeating(…)`) reaches its members through `self`, whose
+     * NAME is in no set: the call emitted colon and shifted every argument by one, silently, because
+     * the object's members are dot functions with no self parameter.
+     */
+    private val staticObjectTypes: Set<String> = emptySet(),
+    /**
      * Maps Kotlin extension property name → Lua getter-function name for
      * **primitive-receiver** extension properties only
      * (e.g. `"wordCount"` → `"string_wordCount"`).
@@ -2715,12 +2724,16 @@ class LuaExpressionTranspiler(
                 // ktox_random, ktox_time.Duration) — detected by a ktox_ prefix
                 // or by the raw receiver name being in stdlibReceiverMappings.
                 val isStdlibReceiver = isStdlibModuleReceiver(rawReceiver, receiver)
+                // A receiver whose TYPE is an object singleton dispatches dot however it is spelled —
+                // `self` inside an extension on that object included, which is where the colon form
+                // handed the object itself to the member's first parameter.
+                val receiverIsStaticObject = receiverTypeIsStaticObject(e.receiverExpression)
                 if (e.getUserData(KtoxLoweringPass.FREE_FUNCTION_CALL) == true) {
                     // A FREE getter (extension property on a native-class receiver, #86): the
                     // receiver is the ARGUMENT — the class table the colon form would dispatch
                     // through may never exist as a global in the running VM.
                     if (args.isEmpty()) "$nativeName($receiver)" else "$nativeName($receiver, $args)"
-                } else if (receiver in staticReceivers || isStdlibReceiver) {
+                } else if (receiver in staticReceivers || receiverIsStaticObject || isStdlibReceiver) {
                     "$receiver.$nativeName($args)"
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_PROPERTY_CALL) == true) {
                     // A function-typed PROPERTY invocation: the colon form would inject the
@@ -4223,6 +4236,26 @@ class LuaExpressionTranspiler(
      * Create a new [LuaExpressionTranspiler] for a nested body (lambda / `with` block / etc.)
      * that writes to [writer] but inherits all other configuration from this instance.
      */
+    /**
+     * Whether [receiver]'s TYPE is an object singleton — the dot-dispatch test asked of the type
+     * rather than the spelling.
+     *
+     * `this` inside `fun Timers.repeating(…)` renders as `self`, a name in no set, so a member call
+     * on it took the colon form and handed the object itself to the member's first parameter.
+     */
+    private fun receiverTypeIsStaticObject(receiver: KtExpression?): Boolean {
+        val declared =
+            if (receiver is KtThisExpression) {
+                PsiTreeUtil
+                    .getParentOfType(receiver, KtNamedFunction::class.java, true)
+                    ?.receiverTypeReference
+                    ?.text
+            } else {
+                getReceiverFqn(receiver)
+            }
+        return declared?.trimEnd('?')?.substringBefore('<')?.substringAfterLast('.')?.trim() in staticObjectTypes
+    }
+
     override fun makeInner(writer: BaseTranspilerWriter): LuaExpressionTranspiler =
         LuaExpressionTranspiler(
             writer,
@@ -4230,6 +4263,7 @@ class LuaExpressionTranspiler(
             replacements,
             primitiveExtensionFunctions,
             staticReceivers,
+            staticObjectTypes,
             extensionProperties,
             classExtensionProperties,
             stdlibCallMappings,

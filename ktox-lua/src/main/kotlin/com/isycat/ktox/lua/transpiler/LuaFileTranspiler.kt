@@ -86,6 +86,7 @@ class LuaFileTranspiler(
     private val extensionProperties by lazy { collectExtensionProperties() }
     private val classExtensionProperties by lazy { collectClassExtensionProperties() }
     private val staticReceivers by lazy { collectStaticReceivers() }
+    private val staticObjectTypes by lazy { collectObjectSingletonNames(includeInstanceLike = false) }
     // Visibility-WIDE (#129): an operator class is usable from any file.
     override val operatorOverloadClasses by lazy { visibleOperatorOverloadClasses() }
 
@@ -631,6 +632,7 @@ class LuaFileTranspiler(
             replacements,
             extensionFunctions,
             staticReceivers,
+            staticObjectTypes,
             extensionProperties,
             classExtensionProperties,
             stdlibMappings.callMappings,

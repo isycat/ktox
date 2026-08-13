@@ -116,4 +116,25 @@ class LuaObjectSupertypeTest {
 
         assertEquals("REFLECT", probe(lua), "the base's method did not reach the object:\n$lua")
     }
+
+    @Test
+    fun `an extension on an object reaches its members without shifting their arguments`() {
+        val lua =
+            transpile(
+                """
+                object Clock {
+                    fun at(
+                        hour: Int,
+                        minute: Int,
+                    ): String = "${'$'}hour:${'$'}minute"
+                }
+
+                fun Clock.noon(): String = at(12, 0)
+
+                fun probe(): String = Clock.noon()
+                """,
+            )
+
+        assertEquals("12:0", probe(lua), "the object's member was called through a shifted self:\n$lua")
+    }
 }
