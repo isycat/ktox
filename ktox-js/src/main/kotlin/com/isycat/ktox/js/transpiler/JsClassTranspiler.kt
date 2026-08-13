@@ -43,6 +43,24 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
  * missing half of that parity (pocket2 KTOX-ISSUES #248).
  */
 object JsClassTranspiler : KtClassTranspiler {
+    /** `new Base(<args>)` for [decl]'s super-constructor call, or null when it has none. */
+    fun superConstructorCall(
+        decl: org.jetbrains.kotlin.psi.KtClassOrObject,
+        context: TranspilerContext,
+    ): String? {
+        val entry = decl.superTypeListEntries.filterIsInstance<KtSuperTypeCallEntry>().firstOrNull() ?: return null
+        val base = entry.typeReference?.text?.substringBefore("(")?.trim() ?: return null
+        val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return null
+        val args =
+            entry.valueArgumentList
+                ?.arguments
+                ?.joinToString(", ") { arg ->
+                    arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
+                }
+                .orEmpty()
+        return "new $base($args)"
+    }
+
     override fun transpileClassDeclaration(
         cls: KtClass,
         name: String,

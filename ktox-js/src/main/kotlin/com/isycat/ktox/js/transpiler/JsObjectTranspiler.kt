@@ -36,7 +36,12 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // Freeze for immutability — UNLESS the object holds mutable state (a `var` property). Freezing a
         // var makes it read-only, so `Obj.theVar = x` throws "Cannot assign to read only property".
         val hasMutableState = element.declarations.filterIsInstance<KtProperty>().any { it.isVar }
-        writer.line(if (hasMutableState) "const $name = {" else "const $name = Object.freeze({")
+        // An object that extends a class IS an instance of it: the base constructor builds it and the
+        // object's own members are laid over the result. A bare literal answered `instanceof` false
+        // and read every inherited property as undefined, with nothing raised.
+        val base = JsClassTranspiler.superConstructorCall(element, context)
+        val opening = if (base != null) "Object.assign($base, {" else "{"
+        writer.line(if (hasMutableState) "const $name = $opening" else "const $name = Object.freeze($opening")
         writer.indent()
         // NOT transpileObjectMembers: init { … } blocks are not members — dispatching them
         // emitted their statements INLINE inside the literal (invalid JS). They collect into
@@ -58,7 +63,10 @@ object JsObjectTranspiler : KtObjectTranspiler {
             writer.endBlock(",")
         }
         writer.dedent()
-        writer.line(if (hasMutableState) "};" else "});")
+        // One closing paren per wrapper opened above: Object.assign for a base, Object.freeze unless
+        // the object holds a var.
+        val wrappers = (if (base != null) 1 else 0) + (if (hasMutableState) 0 else 1)
+        writer.line("}" + ")".repeat(wrappers) + ";")
         if (initializers.isNotEmpty()) {
             writer.line("$name.__ktoxInit__();")
         }

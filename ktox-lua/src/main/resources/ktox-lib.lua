@@ -403,6 +403,18 @@ end
 --                       getmetatable → {__index = …} or nil (no further parent)
 function ktox_isinstance(obj, cls)
     if obj == nil or cls == nil then return false end
+    -- An OBJECT declaration is the instance and the declaration at once, so the interfaces it
+    -- satisfies are recorded on the singleton itself; the class chain above it never carries them,
+    -- and an interface-only object has no metatable to walk at all.
+    local want = rawget(cls, "__ktox_class_name")
+    if want ~= nil and type(obj) == "table" then
+        local own = rawget(obj, "__ktox_interfaces")
+        if own ~= nil then
+            for i = 1, #own do
+                if own[i] == want then return true end
+            end
+        end
+    end
     local mt = getmetatable(obj)
     if mt == nil then return false end
     -- Two instance shapes exist:
@@ -421,7 +433,7 @@ function ktox_isinstance(obj, cls)
     -- marker-interface check was unconditionally false (pocket2 #175: Mold Breaker and
     -- Neutralizing Gas never suppressed anything). Implementors record the interfaces they
     -- satisfy BY NAME in __ktox_interfaces; the interface table carries its own name.
-    local wantInterface = rawget(cls, "__ktox_class_name")
+    local wantInterface = want
     local seen = {}
     while type(c) == "table" and not seen[c] do
         if c == cls then return true end

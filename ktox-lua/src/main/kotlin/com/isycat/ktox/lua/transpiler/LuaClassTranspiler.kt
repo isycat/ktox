@@ -61,6 +61,38 @@ object LuaClassTranspiler : KtClassTranspiler {
             KotlinInfix.TO_STRING to "__tostring",
         )
 
+    /**
+     * `Base:new(<args>)` for [decl]'s super-constructor call, or null when it has none.
+     *
+     * Named and partial arguments land in the BASE's declared slots: source order is not the base's
+     * parameter order, and joining by it binds the wrong values (KTOX-ISSUES #14).
+     */
+    fun superConstructorCall(
+        decl: KtClassOrObject,
+        context: TranspilerContext,
+    ): String? {
+        val entry = decl.superTypeListEntries.filterIsInstance<KtSuperTypeCallEntry>().firstOrNull() ?: return null
+        val base = entry.typeReference?.text?.substringBefore("(")?.trim() ?: return null
+        val rawArgs = entry.valueArgumentList?.arguments.orEmpty()
+        val superParamNames =
+            (context.expressionTranspiler.resolveSourceSymbol(base) as? KtClass)
+                ?.primaryConstructor
+                ?.valueParameters
+                ?.map { it.name }
+                .orEmpty()
+        val ordered =
+            if (superParamNames.isNotEmpty() && rawArgs.isNotEmpty()) {
+                KtArgumentReorderer.reorderValueArguments(rawArgs, superParamNames)
+            } else {
+                rawArgs.map { it.getArgumentExpression() }
+            }
+        val args =
+            ordered
+                .dropLastWhile { it == null }
+                .joinToString(", ") { expr -> expr?.let { context.expression(it) } ?: "nil" }
+        return "$base:new($args)"
+    }
+
     override fun transpileClassDeclaration(
         cls: KtClass,
         name: String,

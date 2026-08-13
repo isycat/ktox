@@ -454,11 +454,14 @@ class JsExpressionTranspiler(
                 found = true
                 break
             }
+            // KtClassOrObject, not KtClass: an `object X : Base(...)` inherits Base's properties the
+            // same way, and narrowing to KtClass stopped the walk at the object — the read of an
+            // inherited property emitted a bare identifier.
             cls =
-                (cls as? KtClass)
-                    ?.superTypeListEntries
-                    ?.filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
-                    ?.firstOrNull()
+                cls
+                    .superTypeListEntries
+                    .filterIsInstance<org.jetbrains.kotlin.psi.KtSuperTypeCallEntry>()
+                    .firstOrNull()
                     ?.typeReference
                     ?.text
                     ?.substringBefore("(")

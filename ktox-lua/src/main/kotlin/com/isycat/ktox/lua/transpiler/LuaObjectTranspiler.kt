@@ -21,8 +21,12 @@ object LuaObjectTranspiler : KtObjectTranspiler {
         // Companion handling (which may be anonymous) is dealt with in the core transpile().
         val name = element.name ?: return
 
-        // Object declarations are global singletons so they can be accessed from other files.
-        writer.line("$name = {}")
+        // Object declarations are global singletons so they can be accessed from other files. One
+        // that extends a class IS an instance of it: built by the base constructor, so it carries the
+        // properties that constructor sets and answers an is-check for the whole chain. Emitting a
+        // bare table instead left every inherited property nil and every `as?` null, silently
+        // (pocket2: eleven side conditions that reported an empty field).
+        writer.line("$name = ${LuaClassTranspiler.superConstructorCall(element, context) ?: "{}"}")
         emitInterfaceMembership(element, name, context)
         writer.line()
 
