@@ -639,4 +639,14 @@ class JsListRuntimeTest {
             ),
         )
     }
+    @Test
+    fun `an *Indexed lambda destructures its ELEMENT`() {
+        val pairs = listOf(3 to 1, 5 to 2)
+        assertKotlinParity(
+            listOf(
+                """listOf(3 to 1, 5 to 2).mapIndexed { i, (a, b) -> "${'$'}i:${'$'}{a + b}" }""" to
+                    pairs.mapIndexed { i, (a, b) -> "$i:${a + b}" },
+            ),
+        )
+    }
 }

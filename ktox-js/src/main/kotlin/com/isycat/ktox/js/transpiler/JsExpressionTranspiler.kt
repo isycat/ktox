@@ -1944,8 +1944,11 @@ class JsExpressionTranspiler(
         // that actually carries its value.
         fun indexedJsParams(): String {
             val params = trailingLambda?.valueParameters ?: emptyList()
-            val indexName = params.getOrNull(0)?.let { jsParamName(it.name, 0) } ?: "__i"
-            val elementName = params.getOrNull(1)?.let { jsParamName(it.name, 1) } ?: "__e"
+            // [jsLambdaParam], not a bare name: the ELEMENT of an *Indexed lambda destructures as often
+            // as any other (`forEachIndexed { i, (a, b) -> … }` over pairs), and naming it dropped the
+            // pattern — the components read as free identifiers and threw on first use.
+            val indexName = params.getOrNull(0)?.let { jsLambdaParam(it, 0) } ?: "__i"
+            val elementName = params.getOrNull(1)?.let { jsLambdaParam(it, 1) } ?: "__e"
             return "$elementName, $indexName"
         }
 
