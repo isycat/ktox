@@ -1313,14 +1313,59 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             (call?.calleeExpression as? KtNameReferenceExpression ?: selector as? KtNameReferenceExpression)
                 ?.getReferencedName()
                 ?: throw KtoxUnsupportedException.forElement(e)
-        // The name AS IT STANDS: call-site renaming is the lowering's monopoly, so a `@NativeName`
-        // member has already been rewritten in the tree by the time this runs.
-        if (call == null) return transpileSuperPropertyRead(superClass, name, context)
+        val emitted = superMemberEmittedName(name)
+        if (call == null) return transpileSuperPropertyRead(superClass, emitted, context)
         val args =
             call.valueArguments
                 .mapNotNull { it.getArgumentExpression() }
                 .joinToString(", ") { asExpression(it, context) }
-        return transpileSuperCall(superClass, name, args, context)
+        return transpileSuperCall(superClass, emitted, args, context)
+    }
+
+    /**
+     * The name the base member was EMITTED under — an engine hook reached through `super` is
+     * `OnSpellStart`, not `onSpellStart`.
+     *
+     * The rename lowering keys on the receiver's resolvable type and `super` has none, so it leaves the
+     * callee alone; this applies the DECLARATION emitter's own rule instead, to whichever declaration in
+     * scope names the member. An override in this class answers for it (the override and the base share
+     * one emitted name by definition), and where there is none the inherited-member resolution does.
+     */
+    private fun superMemberEmittedName(member: String): String {
+        val owner = getOwnerClass() ?: return member
+        val own =
+            owner.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.firstOrNull { it.name == member }
+        own?.declaredNativeName()?.let { return it }
+        own?.resolveInheritedNativeName { fqn -> resolveSourceSymbol(fqn) as? KtClassOrObject }?.let { return it }
+        sourceSupertypeNativeName(owner, member, depth = 0)?.let { return it }
+        return ownerInheritedFunctionNativeName(member) ?: member
+    }
+
+    /**
+     * The `@NativeName` a SOURCE supertype puts on its declaration of [member]. An override that carries
+     * none is a relay, so the walk continues past it rather than answering with the Kotlin name.
+     */
+    private fun sourceSupertypeNativeName(
+        owner: KtClassOrObject,
+        member: String,
+        depth: Int,
+    ): String? {
+        if (depth > 8) return null
+        for (entry in owner.superTypeListEntries) {
+            val typeName = entry.typeReference?.typeElement?.text?.substringBefore('<')?.trim() ?: continue
+            val declaration = resolveSourceSymbol(typeName) as? KtClassOrObject ?: continue
+            declaration.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.firstOrNull { it.name == member }
+                ?.declaredNativeName()
+                ?.let { return it }
+            sourceSupertypeNativeName(declaration, member, depth + 1)?.let { return it }
+        }
+        return null
     }
 
     /**

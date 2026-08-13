@@ -174,6 +174,26 @@ class LuaSuperMemberDispatchTest {
         assertFalse(lua.contains("Marker.label(self)"), "an interface was mistaken for the base:\n$lua")
     }
 
+    /** The shape every pocket2 ability has: a classpath hook the engine calls by its native name. */
+    @Test
+    fun `a super call to a @NativeName hook uses the NATIVE name the override was emitted under`() {
+        val lua =
+            transpile(
+                """
+                open class Base : AbilityFixture {
+                    override fun getSpecialValueFor(name: String): Float = 1f
+                }
+
+                class Sub : Base() {
+                    override fun getSpecialValueFor(name: String): Float = super.getSpecialValueFor(name) + 1f
+                }
+                """,
+            )
+        assertContains(lua, "function Base:GetSpecialValueFor(name)")
+        assertContains(lua, "Base.GetSpecialValueFor(self, name)")
+        assertFalse(lua.contains("getSpecialValueFor"), "the Kotlin name reached the output:\n$lua")
+    }
+
     @Test
     fun `a base PROPERTY read through super is rejected, not answered with a wrong storage`() {
         val failure =

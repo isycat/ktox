@@ -163,6 +163,25 @@ class JsSuperMemberDispatchTest {
         assertFalse(js.contains("Marker.prototype.label.call(this)"), "an interface was mistaken for the base:\n$js")
     }
 
+    /** The panorama shape: a classpath base whose members the engine knows by their native names. */
+    @Test
+    fun `a super call to a @NativeName member uses the NATIVE name the engine knows`() {
+        val js =
+            transpile(
+                """
+                import js.ExternPanel
+
+                class Card : ExternPanel() {
+                    fun tag() {
+                        super.addClass("Badge")
+                    }
+                }
+                """,
+            )
+        assertContains(js, """ExternPanel.prototype.AddClass.call(this, "Badge")""")
+        assertFalse(js.contains("addClass"), "the Kotlin name reached the output:\n$js")
+    }
+
     @Test
     fun `a base PROPERTY read through super is rejected, not answered with a wrong storage`() {
         val failure =
