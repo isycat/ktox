@@ -3065,3 +3065,23 @@ fun KtFile.filePrivateScopeToken(): String {
     val digest = (pkg.hashCode() and 0xFFFF).toString(16).padStart(4, '0')
     return "${sanitized}_$digest"
 }
+
+/**
+ * Whether this property is `by lazy { … }` — the one delegate every backend renders, as a cached
+ * accessor named `get<Name>`.
+ *
+ * Asked wherever a property's READ has to become a call: a lazy property has no getter node, so the
+ * accessor-body test misses it and the read answers the untouched backing field instead.
+ */
+fun KtProperty.isLazyDelegate(): Boolean =
+    (delegate?.expression as? KtCallExpression)?.calleeExpression?.text == "lazy"
+
+/** The `by lazy { … }` body, or null when this property is not lazy (or was written without one). */
+fun KtProperty.lazyDelegateBody(): KtExpression? {
+    val call = delegate?.expression as? KtCallExpression ?: return null
+    if (call.calleeExpression?.text != "lazy") return null
+    val lambda =
+        call.lambdaArguments.firstOrNull()?.getLambdaExpression()
+            ?: call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
+    return lambda?.bodyExpression
+}

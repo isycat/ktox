@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -35,7 +36,10 @@ object JsObjectTranspiler : KtObjectTranspiler {
 
         // Freeze for immutability — UNLESS the object holds mutable state (a `var` property). Freezing a
         // var makes it read-only, so `Obj.theVar = x` throws "Cannot assign to read only property".
-        val hasMutableState = element.declarations.filterIsInstance<KtProperty>().any { it.isVar }
+        // A `by lazy` member writes its memo on FIRST READ, so a frozen object literal would throw
+        // "object is not extensible" the moment anything read it.
+        val hasMutableState =
+            element.declarations.filterIsInstance<KtProperty>().any { it.isVar || it.isLazyDelegate() }
         // An object that extends a class IS an instance of it: the base constructor builds it and the
         // object's own members are laid over the result. A bare literal answered `instanceof` false
         // and read every inherited property as undefined, with nothing raised.

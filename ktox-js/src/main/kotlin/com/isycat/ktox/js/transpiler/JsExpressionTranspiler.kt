@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.isDiscardedStatement
+import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.isMapViewRead
 import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.rejectMapViewMutation
@@ -492,7 +493,13 @@ class JsExpressionTranspiler(
                 is org.jetbrains.kotlin.psi.KtAnonymousInitializer -> return true
                 is org.jetbrains.kotlin.psi.KtPrimaryConstructor -> return true
                 is org.jetbrains.kotlin.psi.KtPropertyAccessor -> return false
-                is KtProperty -> if (!current.isLocal && current.parent === owner.body) return true
+                // A `by lazy` body runs from the ACCESSOR, not the constructor: the ctor parameter is
+                // long gone by then and the binding in scope is the member. Counting it as an
+                // initializer emitted the bare parameter name, a ReferenceError on first read.
+                is KtProperty ->
+                    if (!current.isLocal && current.parent === owner.body) {
+                        return !current.isLazyDelegate()
+                    }
                 is org.jetbrains.kotlin.psi.KtNamedFunction -> return false
             }
             current = current.parent

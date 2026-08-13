@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.lazyDelegateBody
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -133,6 +134,29 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                 return
             }
 
+            // A top-level `by lazy` is the same cached accessor a member's is, over a file-local
+            // memo. Without it the property emitted as a bare `name = nil` — the body never ran and
+            // every read answered nil, which is what a lazily-built config table looks like when it
+            // is empty forever.
+            val topLevelLazyBody = element.lazyDelegateBody() as? KtBlockExpression
+            if (topLevelLazyBody != null) {
+                val memo = "__${kotlinName}_lazy"
+                val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                writer.line("local $memo = nil")
+                writer.beginBlock("function $getterName()")
+                writer.beginBlock("if $memo == nil then")
+                val stmts = topLevelLazyBody.statements
+                for (stmt in stmts.dropLast(1)) expressionTranspiler.transpile(stmt, context)
+                stmts.lastOrNull()?.let { last ->
+                    writer.line("$memo = ${expressionTranspiler.asExpression(last, context)}")
+                }
+                writer.endBlock()
+                writer.line("return $memo")
+                writer.endBlock()
+                writer.line()
+                return
+            }
+
             val init = element.initializer
             val value = if (init != null) expressionTranspiler.asExpression(init, context) else "nil"
             writer.line("$kotlinName = $value")
@@ -257,22 +281,27 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             }
 
         if (lazyLambda != null) {
-            // `by lazy { ... }` → cached getter using a hidden backing field __propName_lazy
+            // `by lazy { ... }` → cached getter over a hidden backing field __propName_lazy.
+            //
+            // An OBJECT's accessor is a dot function with no `self`, so its store is the object's own
+            // table; an instance's is `self`. A body of several statements ASSIGNS its last
+            // expression — emitting the block verbatim left the value as a bare expression statement,
+            // which stores nothing and is not even valid lua.
             val lazyBody = lazyLambda.bodyExpression
-            val backingField = "__${kotlinName}_lazy"
+            val store = if (isStatic) className else "self"
+            val backingField = "$store.__${kotlinName}_lazy"
             val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
             writer.beginBlock("function $className$separator$getterName()")
-            writer.beginBlock("if self.$backingField == nil then")
+            writer.beginBlock("if $backingField == nil then")
             if (lazyBody != null) {
                 val stmts = lazyBody.statements
-                if (stmts.size == 1) {
-                    writer.line("self.$backingField = ${expressionTranspiler.asExpression(stmts[0], ctx)}")
-                } else {
-                    expressionTranspiler.transpileBlock(lazyBody, ctx)
+                for (stmt in stmts.dropLast(1)) expressionTranspiler.transpile(stmt, ctx)
+                stmts.lastOrNull()?.let { last ->
+                    writer.line("$backingField = ${expressionTranspiler.asExpression(last, ctx)}")
                 }
             }
             writer.endBlock()
-            writer.line("return self.$backingField")
+            writer.line("return $backingField")
             writer.endBlock()
             writer.line()
             return

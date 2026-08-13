@@ -461,6 +461,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         ) {
             val access = resolvePropertyAccess(resolved, name, null, isSetter = false, getSourceFile())
             if (access.isFunctionCall) {
+                // A TOP-LEVEL property's accessor is a free function: there is no implicit receiver
+                // to call it on, and asking for one emitted `self:getSeed()` inside a top-level
+                // function, where `self` is nil.
+                if (resolved.parent is KtFile) {
+                    return "${access.name}()"
+                }
                 return transpileBarePropertyFunctionRead(expression, access, context)
             }
             // For non-function-call case the access name may still differ (simple @NativeName

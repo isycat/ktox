@@ -2645,7 +2645,10 @@ fun resolvePropertyAccess(
             when (resolved) {
                 is org.jetbrains.kotlin.psi.KtProperty ->
                     resolved.getter == null && resolved.setter == null &&
-                        resolved.receiverTypeReference == null
+                        resolved.receiverTypeReference == null &&
+                        // A `by lazy` property has no accessor NODE and is still not a field: the
+                        // value only exists once the emitted accessor has run.
+                        !resolved.isLazyDelegate()
                 is org.jetbrains.kotlin.psi.KtParameter -> resolved.hasValOrVar()
                 else -> false
             }
@@ -2704,7 +2707,11 @@ fun resolvePropertyAccess(
             if (isSetter) {
                 resolved.setter?.bodyExpression != null
             } else {
-                resolved.getter?.bodyExpression != null
+                // A `by lazy` property has no getter NODE, and every backend emits it as the same
+                // cached accessor. A read that did not CALL that accessor answered the untouched
+                // backing field — undefined in JS, nil in lua — for the life of the value, with the
+                // lazy body never running and nothing raised.
+                resolved.getter?.bodyExpression != null || resolved.isLazyDelegate()
             }
         if (hasAccessorBody) {
             val prefix = if (isSetter) "set" else "get"
