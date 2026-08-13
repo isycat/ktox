@@ -2445,6 +2445,8 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * Resolves the [CallableReferenceKind] for a bare `::name` callable reference.
      *
      * Resolution order:
+     * 0. **The enclosing declaration's own member** ([ownerCallableReference]): an unqualified
+     *    `::name` binds where it is WRITTEN, and only a scope search answers that.
      * 1. **PSI (source files)**: [resolveSourceSymbol] finds the declaration.
      *    - `parent is KtFile`  → [CallableReferenceKind.TopLevel]
      *    - `parent.parent is KtObjectDeclaration`  → [CallableReferenceKind.ObjectMember]
@@ -2460,6 +2462,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      *    - otherwise  → [CallableReferenceKind.InstanceMethod] (safest fallback)
      */
     fun resolveCallableReferenceKind(name: String): CallableReferenceKind {
+        // ── 0. The declaration the reference is WRITTEN IN ───────────────────
+        ownerCallableReference(name)?.let { return it }
+
         // ── 1. PSI-based (source files) ──────────────────────────────────────
         val resolved = resolveSourceSymbol(name)
         if (resolved != null) {
@@ -2518,6 +2523,34 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             "ktox: `::$name` names nothing in scope this target can reference — " +
                 "write the lambda (`{ $name(it) }`) if it is a stdlib function",
         )
+    }
+
+    /**
+     * The reference to [name] on the class or object the `::name` is written inside, or null when
+     * that declaration has no such member.
+     *
+     * Kotlin binds an unqualified reference in its own scope before anything else, and the source-set
+     * index does not know where the reference was written: it answers with whichever declaration in
+     * the whole source set happens to carry the name. `::onStateChange` inside `object GameMode`
+     * resolved to a DIFFERENT object's `onStateChange`, and the listener that registered at boot was
+     * a stranger's function — it took the event, returned, and the game never changed state.
+     */
+    private fun ownerCallableReference(name: String): CallableReferenceKind? {
+        val owner = getOwnerClass() ?: return null
+        val declares =
+            owner.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == name } == true
+        if (!declares) return null
+        if (owner is KtObjectDeclaration) {
+            val ownerName =
+                if (owner.isCompanion()) (owner.parent?.parent as? KtClassOrObject)?.name else owner.name
+            if (ownerName != null) {
+                return CallableReferenceKind.ObjectMember(ownerName, name, owner.isCompanion())
+            }
+        }
+        return CallableReferenceKind.InstanceMethod(name)
     }
 
     /** Whether a SOURCE supertype of [owner] declares a member function named [member]. */
