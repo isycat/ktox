@@ -227,6 +227,26 @@ private const val JS_THREE_WAY: String =
  * own (`ktox_sequence.js` aside), and the panorama-only `ktox_*` helpers are a ReferenceError under a
  * plain js target — see the notes on `ktox_removeFirst` / `ktox_rangeTo`.
  */
+/**
+ * A plain name or field path — text a null guard may name TWICE for free. Anything else (a call, an
+ * index, a nested guard) is a receiver that DOES something, and doing it twice is a defect: see
+ * [guardedReceiver].
+ */
+private val REPEATABLE_RECEIVER = Regex("""^[A-Za-z_$][A-Za-z0-9_$]*(\.[A-Za-z_$][A-Za-z0-9_$]*)*$""")
+
+/**
+ * Renders a null-guarded expression with its RECEIVER EVALUATED ONCE.
+ *
+ * JS has no `and-then` idiom, so a safe call becomes a ternary that names the receiver twice — and a
+ * receiver that does something did it twice: `next()?.let { … }` advanced twice, `createPanel()?.also
+ * { … }` built two panels and dropped one. [render] is handed the name to use; a receiver cheap enough
+ * to repeat is passed through unwrapped so ordinary output stays readable.
+ */
+private fun guardedReceiver(
+    receiver: String,
+    render: (String) -> String,
+): String = if (REPEATABLE_RECEIVER.matches(receiver)) render(receiver) else "((__r) => ${render("__r")})($receiver)"
+
 private fun jsComparator(body: String): String =
     "(function __mk(__c) { const __t = $JS_THREE_WAY; " +
         "__c.thenBy = (__s) => __mk((a, b) => __c(a, b) || __t(__s(a), __s(b))); " +
@@ -1399,10 +1419,12 @@ class JsExpressionTranspiler(
                 val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
                 // For nullable receiver types, use null-safe or ternary access based on the flag.
                 return if (receiverType.endsWith("?")) {
-                    if (fileTranspiler.useOptionalChaining) {
-                        "$array?.$nativeName($args)"
-                    } else {
-                        "($array != null ? $array.$nativeName($args) : null)"
+                    guardedReceiver(array) {
+                        if (fileTranspiler.useOptionalChaining) {
+                            "$it?.$nativeName($args)"
+                        } else {
+                            "($it != null ? $it.$nativeName($args) : null)"
+                        }
                     }
                 } else {
                     "$array.$nativeName($args)"
@@ -1552,7 +1574,15 @@ class JsExpressionTranspiler(
         e: KtSafeQualifiedExpression,
         context: TranspilerContext,
     ): String {
-        val receiver = asExpression(e.receiverExpression, context)
+        val receiverText = asExpression(e.receiverExpression, context)
+        return guardedReceiver(receiverText) { renderSafeDot(e, it, context) }
+    }
+
+    private fun renderSafeDot(
+        e: KtSafeQualifiedExpression,
+        receiver: String,
+        context: TranspilerContext,
+    ): String {
         val selector = e.selectorExpression
         return when (selector) {
             is KtCallExpression -> {
@@ -1634,17 +1664,15 @@ class JsExpressionTranspiler(
         // such method, so the member form is a TypeError.
         if (access.isFreeFunction) {
             return if (qualified is KtSafeQualifiedExpression) {
-                "($receiver != null ? ${access.name}($receiver) : null)"
+                guardedReceiver(receiver) { "($it != null ? ${access.name}($it) : null)" }
             } else {
                 "${access.name}($receiver)"
             }
         }
         val member = "${access.name}()"
         return if (qualified is KtSafeQualifiedExpression) {
-            if (fileTranspiler.useOptionalChaining) {
-                "$receiver?.$member"
-            } else {
-                "($receiver != null ? $receiver.$member : null)"
+            guardedReceiver(receiver) {
+                if (fileTranspiler.useOptionalChaining) "$it?.$member" else "($it != null ? $it.$member : null)"
             }
         } else {
             "$receiver.$member"
@@ -4124,10 +4152,8 @@ class JsExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         return if (qualified is KtSafeQualifiedExpression) {
-            if (fileTranspiler.useOptionalChaining) {
-                "$receiver?.$name"
-            } else {
-                "($receiver != null ? $receiver.$name : null)"
+            guardedReceiver(receiver) {
+                if (fileTranspiler.useOptionalChaining) "$it?.$name" else "($it != null ? $it.$name : null)"
             }
         } else {
             "$receiver.$name"

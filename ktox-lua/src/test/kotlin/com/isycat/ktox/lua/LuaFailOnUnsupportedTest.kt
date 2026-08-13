@@ -128,4 +128,18 @@ class LuaFailOnUnsupportedTest {
             )
         assertFalse(lua.contains("ktox: unsupported"), "No unsupported output should appear for normal code")
     }
+    @Test
+    fun `a bare reference to a name nothing declares is REJECTED, not read off self`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    fun shout(glow: String?) {
+                        glow?.let(::println)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        assertContains(failure.message ?: "", "::println")
+    }
 }

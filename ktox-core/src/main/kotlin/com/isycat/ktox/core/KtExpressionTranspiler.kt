@@ -2504,8 +2504,38 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             }
         }
 
-        // ── 3. Fallback: treat as instance method of the implicit receiver ────
-        return CallableReferenceKind.InstanceMethod(name)
+        // ── 3. A member of the implicit receiver, or nothing anyone can name ──
+        // The old fallback called every unresolved name an instance method and emitted a read of it on
+        // `this`: from a top-level function that is a TypeError, and from a class body it is a method
+        // the object does not have. `::println` is the shape — a stdlib function whose rendering lives
+        // in the CALL path, so the reference form has to be rejected rather than guessed at.
+        if (ownerDeclaresMemberFunction(name) ||
+            getOwnerClass()?.let { sourceSupertypeDeclaresFunction(it, name, depth = 0) } == true
+        ) {
+            return CallableReferenceKind.InstanceMethod(name)
+        }
+        throw KtoxUnsupportedException(
+            "ktox: `::$name` names nothing in scope this target can reference — " +
+                "write the lambda (`{ $name(it) }`) if it is a stdlib function",
+        )
+    }
+
+    /** Whether a SOURCE supertype of [owner] declares a member function named [member]. */
+    private fun sourceSupertypeDeclaresFunction(
+        owner: KtClassOrObject,
+        member: String,
+        depth: Int,
+    ): Boolean {
+        if (depth > 8) return false
+        return owner.superTypeListEntries.any { entry ->
+            val typeName = entry.typeReference?.typeElement?.text?.substringBefore('<')?.trim()
+            val declaration = typeName?.let { resolveSourceSymbol(it) as? KtClassOrObject } ?: return@any false
+            declaration.body
+                ?.declarations
+                ?.filterIsInstance<KtNamedFunction>()
+                ?.any { it.name == member } == true ||
+                sourceSupertypeDeclaresFunction(declaration, member, depth + 1)
+        }
     }
 
     /**

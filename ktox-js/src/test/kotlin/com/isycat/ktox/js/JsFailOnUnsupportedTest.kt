@@ -135,4 +135,18 @@ class JsFailOnUnsupportedTest {
             )
         assertFalse(js.contains("unsupported"), "No unsupported output should appear for normal code")
     }
+    @Test
+    fun `a bare reference to a name nothing declares is REJECTED, not read off this`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    fun shout(glow: String?) {
+                        glow?.let(::println)
+                    }
+                    """.trimIndent(),
+                )
+            }
+        assertContains(failure.message ?: "", "::println")
+    }
 }
