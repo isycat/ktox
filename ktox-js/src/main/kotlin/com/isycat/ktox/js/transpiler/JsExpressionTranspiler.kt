@@ -2000,6 +2000,10 @@ class JsExpressionTranspiler(
                 }
             return if (callArgs.isEmpty()) "$receiver.$nativeName()" else "$receiver.$nativeName($callArgs)"
         }
+        // A FUNCTION VALUE's explicit `.invoke(...)` is a CALL — core classified it as one, and a JS
+        // function has no `.invoke` member, so the method form was a TypeError. Before the stdlib gate:
+        // the receiver is a user's own property, so nothing below this claims the name.
+        if (call.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) return "$receiver($args)"
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
         // Core resolved the OVERLOAD and found no rendering for it. This has to fire BEFORE the

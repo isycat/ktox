@@ -2683,6 +2683,13 @@ class KtoxLoweringPass(
         // claimed by the ENCLOSING class's member rewrite (`this.AddClass` stamped tooltip
         // type-icon classes onto the player-frame ROOT) — pocket2 KTOX-ISSUES #139.
         if (!localCallableShadows(call, source)) {
+            // A bare call to a function-typed PROPERTY of the enclosing class calls THROUGH the stored
+            // value, and unqualified it emitted a receiverless global — nil in lua, undefined in JS,
+            // and nothing in either language declares it. `this.` puts it back on the instance, where
+            // the function-property classification renders it as a plain call rather than a method.
+            if (owner != null && ownerDeclaresFunctionTypedProperty(owner, source)) {
+                return qualifyBareScopeMemberCall(call)
+            }
             val scopeReceiverFqn = resolution.scopeFunctionReceiverFqnAt(call, owner)
             if (scopeReceiverFqn != null && resolution.receiverTypeDeclaresFunction(scopeReceiverFqn, source)) {
                 return qualifyBareScopeMemberCall(call)
@@ -2754,6 +2761,32 @@ class KtoxLoweringPass(
             }
         calleeRef.replace(factory.createSimpleName(identifier))
         return null
+    }
+
+    /**
+     * Whether [owner] declares a PROPERTY of function type named [name] — a body `val cb: (Int) -> Int`,
+     * a nullable one, or a `val` constructor parameter. A call on such a name is a call through the
+     * VALUE, which is a different emission from a method of the same name.
+     */
+    private fun ownerDeclaresFunctionTypedProperty(
+        owner: KtClassOrObject,
+        name: String,
+    ): Boolean {
+        fun isFunctionType(typeRef: org.jetbrains.kotlin.psi.KtTypeReference?): Boolean {
+            var element = typeRef?.typeElement
+            if (element is org.jetbrains.kotlin.psi.KtNullableType) element = element.innerType
+            return element is org.jetbrains.kotlin.psi.KtFunctionType
+        }
+        owner.body
+            ?.declarations
+            ?.filterIsInstance<KtProperty>()
+            ?.firstOrNull { it.name == name }
+            ?.let { return isFunctionType(it.typeReference) || it.initializer is org.jetbrains.kotlin.psi.KtLambdaExpression }
+        return (owner as? KtClass)
+            ?.primaryConstructor
+            ?.valueParameters
+            ?.firstOrNull { it.hasValOrVar() && it.name == name }
+            ?.let { isFunctionType(it.typeReference) } == true
     }
 
     /**
