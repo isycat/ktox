@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.asMemberPropertyAssignment
@@ -66,6 +67,17 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
+
+        // CHAR arithmetic, from core's classification of the operand types. A Kotlin Char is a
+        // one-character string here, so `'z' - 'a'` answered NaN and `'a' + 1` answered the string
+        // "a1" — that one silently, and it looks like a character right up until it is compared.
+        e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC)?.let { kind ->
+            return when (kind) {
+                "charDiff" -> "($left.charCodeAt(0) - $right.charCodeAt(0))"
+                "charPlus" -> "String.fromCharCode($left.charCodeAt(0) + $right)"
+                else -> "String.fromCharCode($left.charCodeAt(0) - $right)"
+            }
+        }
 
         // Kotlin's `==` is `a?.equals(b)`, so for a data class or a class overriding `equals` it is
         // STRUCTURAL — and `===` is reference identity, which is false for two distinct values Kotlin

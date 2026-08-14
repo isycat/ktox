@@ -544,7 +544,7 @@ class LuaExpressionTranspiler(
     }
 
     /** Char members whose helper is not simply `ktox_<name>`. */
-    private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode", "toChar" to "charFromCode")
+    private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode")
 
     /** Names whose STRING-receiver meaning is a different helper from the collection one. */
     private val STRING_RECEIVER_HELPERS =

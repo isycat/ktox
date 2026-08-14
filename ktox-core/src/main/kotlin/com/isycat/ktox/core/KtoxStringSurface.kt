@@ -210,7 +210,7 @@ object KtoxStringSurface {
         val receiverType = receiverExpr?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?')?.substringBefore('<')
         argumentSlots(call)?.let { call.putUserData(ARGUMENT_SLOTS, it) }
         if (receiverType == "kotlin.Char" || (receiverType.isIntegral() && name in INT_CHAR_MEMBERS)) {
-            classifyCharMember(call, name)
+            classifyCharMember(call, name, receiverIsIntegral = receiverType.isIntegral())
             return
         }
         if (receiverType == "kotlin.text.Regex") {
@@ -307,8 +307,16 @@ object KtoxStringSurface {
     private fun classifyCharMember(
         call: KtCallExpression,
         name: String,
+        receiverIsIntegral: Boolean = false,
     ) {
         if (name !in KotlinMetadata.CHAR_FUNCTIONS) return
+        // `Int.toChar()` and `Char.toChar()` share a name and are not the same call: one BUILDS a
+        // character from a code, the other is identity. Told apart here, where the receiver type is
+        // still in hand, so neither emitter has to re-derive it.
+        if (receiverIsIntegral && name == "toChar") {
+            call.putUserData(CHAR_MEMBER, "charFromCode")
+            return
+        }
         if (name in CHAR_UNRENDERABLE) {
             call.putUserData(
                 SURFACE_REJECTION,

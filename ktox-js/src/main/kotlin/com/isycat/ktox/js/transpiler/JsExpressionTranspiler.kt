@@ -1848,6 +1848,10 @@ class JsExpressionTranspiler(
                     "throw new Error(\"ktox: \" + __n + \" is not a digit in radix \" + __r); " +
                     "return __n.toString(__r).toUpperCase(); })($receiver, ${args.ifEmpty { "10" }})"
             "toChar" -> receiver
+            // An INTEGRAL receiver, told apart by core: `97.toChar()` builds the character, and
+            // emitting the receiver alone answered the number 97. The source spelling `97.toChar()`
+            // was a JS syntax error besides, which took the whole file with it.
+            "charFromCode" -> "String.fromCharCode($receiver)"
             else -> error("ktox: no JS rendering for the Char member '$member' — core stamped it CHAR_MEMBER")
         }
 
