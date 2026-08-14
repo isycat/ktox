@@ -2261,7 +2261,17 @@ class LuaExpressionTranspiler(
                     innerWriter.indent()
                     val innerTranspiler = makeInner(innerWriter)
                     // #142: context-routed statements must follow the body into the inner writer.
-                    decl.bodyExpression?.let { innerTranspiler.transpile(it, context.makeInner(innerWriter, innerTranspiler)) }
+                    val innerContext = context.makeInner(innerWriter, innerTranspiler)
+                    when (val body = decl.bodyExpression) {
+                        null -> Unit
+                        // An EXPRESSION body IS the return value. Transpiled as a statement it
+                        // emitted a bare `"x"` between `function(self)` and `end`, which lua does
+                        // not parse — so an object expression with one `= …` override took the
+                        // whole file down with it.
+                        !is KtBlockExpression ->
+                            innerWriter.line("return ${innerTranspiler.asExpression(body, innerContext)}")
+                        else -> innerTranspiler.transpile(body, innerContext)
+                    }
                     innerWriter.dedent()
                     val body = innerWriter.toString().trimEnd()
                     parts.add("$innerIndent$name = function($allParams)\n$body\n$innerIndent end")
