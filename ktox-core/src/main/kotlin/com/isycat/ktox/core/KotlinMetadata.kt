@@ -237,6 +237,16 @@ object KotlinMetadata {
             "flatten",
             "fold",
             "foldIndexed",
+            // The RIGHT folds, which are not the left ones with a reversed receiver: Kotlin puts the
+            // element ahead of the accumulator in them. Unclaimed, lua emitted a nil method call and
+            // JS reached Array.prototype.reduceRight, whose lambda takes (acc, element).
+            "foldRight",
+            "foldRightIndexed",
+            "reduceRight",
+            "reduceRightOrNull",
+            "reduceRightIndexed",
+            "random",
+            "randomOrNull",
             "reduce",
             "reduceOrNull",
             "reduceIndexed",

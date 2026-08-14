@@ -297,7 +297,10 @@ object KtoxStringSurface {
         org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.string.regexReceiver")
 
     /** `Int.digitToChar()` lives on the Char surface even though its receiver is a number. */
-    private val INT_CHAR_MEMBERS = setOf("digitToChar")
+    // Char members reachable on an INTEGRAL receiver. `toChar` belongs here for the same reason
+    // `digitToChar` does: the receiver is a number, so nothing else routes it, and an unrouted
+    // `97.toChar()` emitted a member call on a lua number and a JS syntax error on `97.`.
+    private val INT_CHAR_MEMBERS = setOf("digitToChar", "toChar")
 
     private fun String?.isIntegral(): Boolean = this in setOf("kotlin.Int", "kotlin.Long", "kotlin.Short", "kotlin.Byte")
 
@@ -374,11 +377,17 @@ object KtoxStringSurface {
     ): ElementOp? {
         if (name !in KotlinMetadata.ITERABLE_FUNCTIONS && name !in ELEMENT_ACCESS_FUNCTIONS) return null
         if (name in STRING_OWN_LOWERINGS) return null
+        // The PARAMETER has to be a char sequence too, not just the argument. `fold("")` passes a
+        // String into a slot declared `R`, and exploding it turned the fold's SEED into a table of
+        // characters that the accumulator could not concatenate. Both, because the parameter alone
+        // would explode a `CharSequence`-declared slot handed something that is not one.
+        val parameterTypes = KtoxAnalysis.parameterTypeFqns(call)
         val charSequenceArguments =
             call.valueArguments.withIndex()
-                .filter { (_, argument) ->
+                .filter { (index, argument) ->
                     argument.getArgumentExpression()
-                        ?.let { KtoxAnalysis.typeFqnOf(it)?.trimEnd('?') } in CHAR_SEQUENCE_TYPES
+                        ?.let { KtoxAnalysis.typeFqnOf(it)?.trimEnd('?') } in CHAR_SEQUENCE_TYPES &&
+                        parameterTypes.getOrNull(index)?.trimEnd('?') in CHAR_SEQUENCE_TYPES
                 }
                 .map { (index, _) -> index }
         return ElementOp(name, resultShapeOf(call, name), charSequenceArguments)

@@ -547,7 +547,8 @@ class LuaExpressionTranspiler(
     private val CHAR_MEMBER_HELPERS = mapOf("code" to "charCode", "toChar" to "charFromCode")
 
     /** Names whose STRING-receiver meaning is a different helper from the collection one. */
-    private val STRING_RECEIVER_HELPERS = mapOf("plus" to "stringPlus", "get" to "charAt")
+    private val STRING_RECEIVER_HELPERS =
+        mapOf("plus" to "stringPlus", "get" to "charAt", "orEmpty" to "orEmptyString")
 
     /** The PATTERN-based helper for each String member that takes a Regex. */
     private val REGEX_HELPERS =

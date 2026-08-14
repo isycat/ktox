@@ -435,6 +435,32 @@ object KtoxAnalysis {
         }
 
     /**
+     * The DECLARED type of the parameter each of [call]'s arguments fills, by argument index, as an
+     * FQN — null for a slot the frontend cannot name.
+     *
+     * Distinct from asking the ARGUMENT's own type, which answers what was passed rather than what
+     * the callee expects. `"abc".fold("") { … }` passes a String into a slot declared `R`: reading
+     * the argument said "a char sequence" and the String-surface lowering exploded the fold's SEED
+     * into a table of characters, which the accumulator then tried to concatenate.
+     *
+     * The DECLARATION's type, not the resolved call's: a substituted `R` reads back as the String
+     * that was inferred for it, which is the same wrong answer one step further along.
+     */
+    fun parameterTypeFqns(call: KtCallExpression): List<String?> =
+        KtoxTiming.count("KtoxAnalysis.parameterTypeFqns") {
+            val context = contextOf(call) ?: return@count emptyList()
+            val resolved = call.getResolvedCall(context) ?: return@count emptyList()
+            val byIndex = HashMap<Int, String?>()
+            for ((parameter, argument) in resolved.valueArguments) {
+                for (value in argument.arguments) {
+                    val index = call.valueArguments.indexOf(value)
+                    if (index >= 0) byIndex[index] = fqnOf(parameter.original.type)
+                }
+            }
+            List(call.valueArguments.size) { byIndex[it] }
+        }
+
+    /**
      * Every member a `class W(d: I) : I by d` clause has to FORWARD — the input to the lowering that
      * writes those forwarders into the class body (see [KtoxLoweringPass.lowerSupertypeDelegation]).
      *
