@@ -3144,7 +3144,12 @@ fun KtProperty.isAbstractMember(): Boolean {
     ) {
         return false
     }
-    return owner.isInterface() || hasModifier(KtTokens.ABSTRACT_KEYWORD)
+    if (!owner.isInterface() && !hasModifier(KtTokens.ABSTRACT_KEYWORD)) return false
+    // Only when something in the program actually EXTENDS the owner. An interface nobody implements
+    // is a typed SHAPE over foreign data (`GameUI.CustomUIConfig() as PocketUIConfigShape`) — the
+    // values are engine objects with plain fields, and no accessor for them exists to be called.
+    // Unknown (no index pinned) reads as a plain field, which is what it was before this rule.
+    return KtoxSymbolIndex.current()?.hasSourceImplementor(owner.name) == true
 }
 
 /**

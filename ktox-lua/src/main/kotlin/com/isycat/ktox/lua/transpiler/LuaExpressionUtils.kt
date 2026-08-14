@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.implementedSourceInterfaceNames
 import org.jetbrains.kotlin.psi.*
 
@@ -21,6 +22,37 @@ fun emitInterfaceMembership(
     val interfaces = cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
     if (interfaces.isEmpty()) return
     context.writer.line("$name.__ktox_interfaces = {${interfaces.joinToString(", ") { "\"$it\"" }}}")
+}
+
+/**
+ * Emits the accessor a supertype-typed read goes through for every ABSTRACT property [cls] backs
+ * with a plain FIELD — `function Card:getName() return self.name end`.
+ *
+ * The reading half of [com.isycat.ktox.core.isAbstractMember]: a call site typed as the interface
+ * cannot know whether the implementor in hand stores the value or computes it, so it always calls,
+ * and the stored ones have to answer that call. Without this the routing would be the mirror image
+ * of the bug it fixes — every FIELD-backed implementor nil at the same use sites.
+ *
+ * Shared rather than owned by [LuaClassTranspiler] because a class emitted by ANOTHER transpiler is
+ * the same class: a host-framework class backing an abstract property with a field went on answering
+ * nil after the read became a call, and the rule it guarded with it.
+ */
+fun emitAbstractPropertyAccessors(
+    cls: KtClassOrObject,
+    name: String,
+    context: TranspilerContext,
+) {
+    val resolveClass = { simple: String ->
+        context.expressionTranspiler.resolveSourceSymbol(simple) as? KtClassOrObject
+    }
+    for (backing in cls.fieldBackedAbstractProperties(resolveClass)) {
+        val suffix = backing.sourceName.replaceFirstChar { it.uppercaseChar() }
+        context.writer.line("function $name:get$suffix() return self.${backing.fieldName} end")
+        if (backing.isMutable) {
+            context.writer.line("function $name:set$suffix(value) self.${backing.fieldName} = value end")
+        }
+        context.writer.line()
+    }
 }
 
 /**

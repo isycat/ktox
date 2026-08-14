@@ -23,7 +23,19 @@ class KtoxSymbolIndex private constructor(
     private val byShortName: Map<String, List<KtNamedDeclaration>>,
     private val byShortNameDeep: Map<String, KtNamedDeclaration>,
     private val byFqn: Map<String, KtNamedDeclaration>,
+    private val supertypeNames: Set<String>,
 ) {
+    /**
+     * Whether any class or object in the program NAMES [name] as a supertype.
+     *
+     * Asked before an abstract member is routed through an accessor ([isAbstractMember]). An
+     * interface nothing implements is not a contract with implementors — it is a typed SHAPE over
+     * foreign data (`GameUI.CustomUIConfig() as PocketUIConfigShape`), whose values are engine
+     * objects carrying plain fields and no accessor anyone could have emitted. Reading one through
+     * a `getX()` is a guaranteed nil; reading it as a field is what the idiom means.
+     */
+    fun hasSourceImplementor(name: String?): Boolean = name != null && name in supertypeNames
+
     /**
      * Members the LOWERING wrote into a class after this index was built — see [register].
      *
@@ -110,6 +122,7 @@ class KtoxSymbolIndex private constructor(
             val short = HashMap<String, MutableList<KtNamedDeclaration>>()
             val deep = HashMap<String, KtNamedDeclaration>()
             val fqn = HashMap<String, KtNamedDeclaration>()
+            val supertypes = HashSet<String>()
 
             fun addShort(decl: KtNamedDeclaration) {
                 val name = decl.name ?: return
@@ -138,6 +151,15 @@ class KtoxSymbolIndex private constructor(
                     val declFqn = declName?.let { if (pkg.isEmpty()) it else "$pkg.$it" }
                     declFqn?.let { addFqn(it, named) }
                     if (decl is KtClassOrObject) {
+                        for (entry in decl.superTypeListEntries) {
+                            entry.typeReference
+                                ?.text
+                                ?.substringBefore('<')
+                                ?.substringBefore('(')
+                                ?.trim()
+                                ?.substringAfterLast('.')
+                                ?.let { supertypes.add(it) }
+                        }
                         for (member in decl.declarations) {
                             if (member is KtNamedDeclaration) {
                                 addShort(member)
@@ -160,7 +182,7 @@ class KtoxSymbolIndex private constructor(
                     }
                 }
             }
-            return KtoxSymbolIndex(short, deep, fqn)
+            return KtoxSymbolIndex(short, deep, fqn, supertypes)
         }
     }
 }
