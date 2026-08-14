@@ -295,23 +295,56 @@ object LuaClassTranspiler : KtClassTranspiler {
         // Non-data classes: ensure __tostring is always set so Lua's tostring() dispatches
         // correctly (including for inherited toString via the __index chain).
         // Classes with `override fun toString()` already get __tostring from emitOperatorMetamethods.
-        val hasToStringOverride =
-            cls.body
+        fun declaresToString(node: KtClassOrObject): Boolean =
+            node.body
                 ?.declarations
                 ?.filterIsInstance<KtNamedFunction>()
                 ?.any { it.hasModifier(KtTokens.OVERRIDE_KEYWORD) && it.name == KotlinInfix.TO_STRING }
                 ?: false
-        if (!cls.isData() && !hasToStringOverride) {
-            // Every regular class (root or child) emits its own toString() returning the fully
-            // qualified Kotlin class name (approximating JVM's default ClassName@hash, without hash).
-            // Use the original Kotlin class name (cls.name) for the FQN, not the transpiled name
-            // which may differ due to @NativeName.
-            val pkg = cls.containingKtFile.packageFqName.asString()
-            val kotlinName = cls.name ?: name
-            val fqName = if (pkg.isNotEmpty()) "$pkg.$kotlinName" else kotlinName
-            writer.beginBlock("function $name:toString()")
-            writer.line("return \"$fqName\"")
-            writer.endBlock()
+        // The SUPERCLASS chain counts, not just this class's body. A subclass of a class that
+        // overrides toString got the fqn fallback written onto it, and a lua method shadows the
+        // base's through the __index chain — so `Derived()` printed "Derived" where Kotlin prints
+        // whatever Base said, and the override the author wrote was unreachable from every subclass.
+        var superClassDeclaresToString = false
+        run {
+            var current: KtClassOrObject? = cls
+            val walked = mutableSetOf<String>()
+            while (current != null) {
+                val superName =
+                    current.superTypeListEntries
+                        .filterIsInstance<KtSuperTypeCallEntry>()
+                        .firstOrNull()
+                        ?.typeReference
+                        ?.text
+                        ?.substringBefore('(')
+                        ?.substringBefore('<')
+                        ?.trim()
+                current =
+                    superName
+                        ?.takeIf { walked.add(it) }
+                        ?.let { context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject }
+                if (current != null && declaresToString(current)) {
+                    superClassDeclaresToString = true
+                    break
+                }
+            }
+        }
+        if (!cls.isData() && !declaresToString(cls)) {
+            if (!superClassDeclaresToString) {
+                // Every regular class (root or child) emits its own toString() returning the fully
+                // qualified Kotlin class name (approximating JVM's default ClassName@hash, without hash).
+                // Use the original Kotlin class name (cls.name) for the FQN, not the transpiled name
+                // which may differ due to @NativeName.
+                val pkg = cls.containingKtFile.packageFqName.asString()
+                val kotlinName = cls.name ?: name
+                val fqName = if (pkg.isNotEmpty()) "$pkg.$kotlinName" else kotlinName
+                writer.beginBlock("function $name:toString()")
+                writer.line("return \"$fqName\"")
+                writer.endBlock()
+            }
+            // The BINDING is emitted either way, inherited body or not: lua looks `__tostring` up
+            // with a RAW get on the instance's metatable, so a subclass that leaves it to the base
+            // has no metamethod at all and prints its address.
             writer.line("$name.__tostring = function(a) return a:toString() end")
         }
 
