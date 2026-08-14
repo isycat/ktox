@@ -124,12 +124,23 @@ function ktoxFindChildren(parent, tag, id, cls) {
  * @param {Panel}    panel  The panel to graft onto.
  */
 function ktoxGraftClass(clazz, panel) {
+    // The names the panel owned BEFORE the graft. Only these can be a real collision: anything the
+    // walk itself puts there is the view's own.
+    var owned = {};
+    var pre = Object.getOwnPropertyNames(panel);
+    for (var j = 0; j < pre.length; j++) owned[pre[j]] = true;
+
+    var taken = {};
     var p = clazz.prototype;
     while (p && p !== Object.prototype) {
         var names = Object.getOwnPropertyNames(p);
         for (var i = 0; i < names.length; i++) {
             var name = names[i];
             if (name === "constructor") continue;
+            // Already answered by a MORE DERIVED prototype in this same chain: that is an override,
+            // which is what overriding means, not a clash.
+            if (taken[name]) continue;
+            taken[name] = true;
             // The panel already OWNS this name, so the view's member does not reach it: every call
             // to it lands on panorama's own, or on nothing. Silent, and indistinguishable from a
             // method that simply does not work — so name the collision.
@@ -137,8 +148,8 @@ function ktoxGraftClass(clazz, panel) {
             // A RE-BOOTSTRAP of the same class is not a collision: the name it finds is the member
             // it grafted last time, and saying so once per panel per load is noise that buries the
             // real ones.
-            if (Object.prototype.hasOwnProperty.call(panel, name)) {
-                if (panel[name] === p[name]) continue;
+            if (owned[name]) {
+                if (ktoxSameMember(panel, p, name)) continue;
                 $.Msg(
                     "[ktox] " + (clazz.name || "view") + "." + name +
                         " collides with a member the panel already owns; the view's own is unreachable — rename it",
@@ -149,6 +160,23 @@ function ktoxGraftClass(clazz, panel) {
         }
         p = Object.getPrototypeOf(p);
     }
+}
+
+/**
+ * Whether the panel's `name` IS the prototype's — compared as descriptors, because reading an
+ * accessor to compare it would run the view's getter against the wrong `this`.
+ *
+ * @param {Panel}  panel  The grafted-onto panel.
+ * @param {Object} p      The prototype being grafted.
+ * @param {string} name   The member name.
+ * @returns {boolean}
+ */
+function ktoxSameMember(panel, p, name) {
+    var a = Object.getOwnPropertyDescriptor(panel, name);
+    var b = Object.getOwnPropertyDescriptor(p, name);
+    if (!a || !b) return false;
+    if (a.get || a.set || b.get || b.set) return a.get === b.get && a.set === b.set;
+    return a.value === b.value;
 }
 
 // ─── Kotlin range constructors ─────────────────────────────────────────────────────────────
