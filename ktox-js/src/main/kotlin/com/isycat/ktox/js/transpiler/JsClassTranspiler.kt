@@ -135,7 +135,10 @@ object JsClassTranspiler : KtClassTranspiler {
                 }
             writer.beginBlock("constructor($paramList)")
 
-            if (superCtorArgs.isNotEmpty()) {
+            // Keyed on HAVING a superclass, not on the call having arguments: JS forbids touching
+            // `this` in a derived constructor before `super()` runs, so a no-argument
+            // `class Sub : Base()` threw at construction — every instance of it, unconditionally.
+            if (superClass != null) {
                 writer.line("super($superCtorArgs);")
             }
 
