@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -87,6 +88,13 @@ object JsObjectTranspiler : KtObjectTranspiler {
         writer.line("}" + ")".repeat(if (base != null) 1 else 0) + ";")
         if (initializers.isNotEmpty() || deferred.isNotEmpty()) {
             writer.line("$name.__ktoxInit__();")
+        }
+        // Its own list, not a static beside it: an object literal's constructor is the plain Object
+        // every other literal shares, so a static there would answer for all of them (#176).
+        val interfaces =
+            element.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
+        if (interfaces.isNotEmpty()) {
+            writer.line("$name.__ktox_interfaces = [${interfaces.joinToString(", ") { "\"$it\"" }}];")
         }
         // Frozen AFTER init, not around the literal: everything __ktoxInit__ does is a write to the
         // object, and a frozen one refuses every one of them.

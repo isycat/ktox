@@ -10,6 +10,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.fieldComparesStructurally
+import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -264,6 +265,7 @@ object JsClassTranspiler : KtClassTranspiler {
         if (context.expressionTranspiler.resolution()?.declaresStructuralEquality(cls) == true) {
             emitStructuralComparer(name, writer)
         }
+        emitInterfaceMembership(cls, name, context)
         writer.line()
     }
 
@@ -291,6 +293,27 @@ object JsClassTranspiler : KtClassTranspiler {
                 writer.line("set$suffix(value) { this.${backing.fieldName} = value; }")
             }
         }
+    }
+
+    /**
+     * Records the SOURCE interfaces [cls] implements, as a static list beside the emitted class.
+     *
+     * An interface is not a JS value, so `x is Marker` cannot be an `instanceof` — the name was
+     * never declared and the check threw a ReferenceError that took the whole script with it (#176).
+     * The list is the full closure, superclasses' interfaces included, so a membership test reads
+     * one property and no chain. (The same rule, and the same list, as ktox-lua's
+     * `__ktox_interfaces`.)
+     */
+    private fun emitInterfaceMembership(
+        cls: org.jetbrains.kotlin.psi.KtClassOrObject,
+        name: String,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer as? JsWriter ?: return
+        val interfaces =
+            cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
+        if (interfaces.isEmpty()) return
+        writer.line("$name.__ktox_interfaces = [${interfaces.joinToString(", ") { "\"$it\"" }}];")
     }
 
     /**

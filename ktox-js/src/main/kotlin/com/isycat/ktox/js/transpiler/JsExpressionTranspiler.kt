@@ -1203,14 +1203,16 @@ class JsExpressionTranspiler(
         val left = asExpression(e.left, context)
         // CORE classified the cast: `as?` has RUNTIME semantics (null on mismatch,
         // KTOX-ISSUES #10) — a primitive kind renders a typeof guard, a source class an
-        // instanceof guard. Erased targets (and every plain `as`) keep the type-only cast.
-        // SAFE_CAST_INTERFACE is deliberately NOT consumed (#176): a js class records no
-        // interface membership, so `instanceof` an interface would be false for every value.
+        // instanceof guard, an interface a membership test (see [jsInterfaceMembership]).
+        // Erased targets (and every plain `as`) keep the type-only cast.
         e.getUserData(KtoxLoweringPass.SAFE_CAST_PRIMITIVE)?.let { kind ->
             return "((__v) => typeof __v === \"$kind\" ? __v : null)($left)"
         }
         e.getUserData(KtoxLoweringPass.SAFE_CAST_CLASS)?.let { cls ->
             return "((__v) => __v instanceof $cls ? __v : null)($left)"
+        }
+        e.getUserData(KtoxLoweringPass.SAFE_CAST_INTERFACE)?.let { iface ->
+            return "((__v) => ${jsInterfaceMembership("__v", iface)} ? __v : null)($left)"
         }
         return left
     }
@@ -1247,8 +1249,36 @@ class JsExpressionTranspiler(
         if (type == "List" || type == "MutableList" || type == "Array") {
             return "Array.isArray($operand)"
         }
+        // An interface is not a JS value, so `instanceof` it is a ReferenceError on the name that
+        // was never declared — an ordinary `x is Marker` took the whole script down (#176).
+        if (isSourceInterface(type)) return "((__v) => ${jsInterfaceMembership("__v", type)})($operand)"
         return "($operand instanceof $type)"
     }
+
+    /** Whether [typeName] resolves to a source INTERFACE, which has no JS runtime value. */
+    private fun isSourceInterface(typeName: String): Boolean =
+        fileTranspiler
+            .resolveSymbols(typeName)
+            .filterIsInstance<org.jetbrains.kotlin.psi.KtClass>()
+            .firstOrNull()
+            ?.isInterface() == true
+
+    /**
+     * Whether [operand] is an instance of the interface [name], read off the membership list its
+     * class carries (see [JsClassTranspiler]'s `__ktox_interfaces`).
+     *
+     * Written inline rather than as a helper call: the plain JS target ships no runtime library, so
+     * a helper would be a ReferenceError everywhere outside panorama. The list is the full closure
+     * per declaration, so no chain walking is needed. Read off the value ITSELF first — an `object`
+     * carries its own list, since its constructor is a plain Object shared with every literal.
+     */
+    private fun jsInterfaceMembership(
+        operand: String,
+        name: String,
+    ): String =
+        "$operand != null && (($operand.__ktox_interfaces || " +
+            "($operand.constructor || {}).__ktox_interfaces || []).indexOf(\"$name\") >= 0)"
+
 
     /**
      * The JS typeof of a SOURCE value class's single underlying property, or null when
