@@ -27,6 +27,9 @@ import java.util.WeakHashMap
  * node identities.
  */
 object KtoxAnalysis {
+    /** The members every type has and no `by` clause forwards — see [delegatedMembersOf]. */
+    private val ANY_MEMBERS = setOf("equals", "hashCode", "toString")
+
     // WEAK on both sides: the map key is the parser's Project, and a strongly-held provider
     // lambda captures the parser → environment → THAT SAME PROJECT, which would pin every
     // entry (and its recorded analysis) forever. The owning [KotlinParser] keeps the only
@@ -431,6 +434,85 @@ object KtoxAnalysis {
             fqnOf(reified)
         }
 
+    /**
+     * Every member a `class W(d: I) : I by d` clause has to FORWARD — the input to the lowering that
+     * writes those forwarders into the class body (see [KtoxLoweringPass.lowerSupertypeDelegation]).
+     *
+     * Read off the supertype's MEMBER SCOPE, not off the interface's declarations, because that is
+     * the only place the inherited half lives: `interface Loud : Greeter` contributes `greet` to a
+     * `by` on `Loud` while declaring nothing, and a PSI walk over the interface body sees an empty
+     * class. The scope answers for classpath interfaces too, which have no PSI at all here.
+     *
+     * `equals`/`hashCode`/`toString` are excluded: they are Any's, and Kotlin delegates no member of
+     * Any — a delegating wrapper prints as itself, not as what it wraps.
+     *
+     * Null (not empty) when analysis cannot answer, which is the caller's cue to reject loudly
+     * rather than emit a class whose delegated half silently does not exist.
+     */
+    fun delegatedMembersOf(entry: org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry): List<DelegatedMember>? =
+        KtoxTiming.count("KtoxAnalysis.delegatedMembersOf") {
+            val typeReference = entry.typeReference ?: return@count null
+            val context = contextOf(entry.delegateExpression ?: return@count null) ?: return@count null
+            val type = context[BindingContext.TYPE, typeReference] ?: return@count null
+            if (org.jetbrains.kotlin.types.error.ErrorUtils.containsErrorType(type)) return@count null
+            type.memberScope
+                .getContributedDescriptors(
+                    org.jetbrains.kotlin.resolve.scopes.DescriptorKindFilter.CALLABLES,
+                ).asSequence()
+                .filterIsInstance<org.jetbrains.kotlin.descriptors.CallableMemberDescriptor>()
+                .filter { it.visibility.isPublicAPI }
+                .filterNot { it.name.asString() in ANY_MEMBERS }
+                .mapNotNull { descriptorAsDelegatedMember(it) }
+                .distinctBy { it.name + it.parameters.size }
+                .toList()
+        }
+
+    private fun descriptorAsDelegatedMember(
+        descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
+    ): DelegatedMember? {
+        val returnType = descriptor.returnType ?: return null
+        return DelegatedMember(
+            name = descriptor.name.asString(),
+            isProperty = descriptor is org.jetbrains.kotlin.descriptors.PropertyDescriptor,
+            isMutable = (descriptor as? org.jetbrains.kotlin.descriptors.PropertyDescriptor)?.isVar == true,
+            // A member with a receiver of its own (`fun Move.cost()` declared IN the interface)
+            // forwards as `with(delegate) { … }`, not as a call on it — reported, not dropped, so
+            // the lowering can reject it loudly.
+            hasExtensionReceiver = descriptor.extensionReceiverParameter != null,
+            typeText = renderType(returnType),
+            parameters =
+                descriptor.valueParameters.map { parameter ->
+                    DelegatedParameter(
+                        name = parameter.name.asString(),
+                        typeText = renderType(parameter.type),
+                        isVararg = parameter.varargElementType != null,
+                    )
+                },
+            typeParameterNames = descriptor.typeParameters.map { it.name.asString() },
+        )
+    }
+
+    /**
+     * A type as the SIMPLE-named source text a forwarder declares it with — `List<Move>?`, `T`.
+     *
+     * Simple, not qualified, for the reason [ReferenceTarget] gives: a synthesized subtree is not
+     * analyzable, so its declared types are what every downstream consumer reads, and every one of
+     * them normalizes a declared type to its simple name. Type ARGUMENTS are kept because the
+     * collection routing tells `List<String>` from `List<Char>` by nothing else.
+     */
+    private fun renderType(type: KotlinType): String {
+        val name = type.constructor.declarationDescriptor?.name?.takeUnless { it.isSpecial }?.asString() ?: "Any"
+        val arguments =
+            if (type.arguments.isEmpty()) {
+                ""
+            } else {
+                type.arguments.joinToString(", ", "<", ">") {
+                    if (it.isStarProjection) "*" else renderType(it.type)
+                }
+            }
+        return name + arguments + if (type.isMarkedNullable) "?" else ""
+    }
+
     private fun fqnOf(type: KotlinType): String? {
         val descriptor = type.constructor.declarationDescriptor ?: return null
         if (descriptor.name.isSpecial) return null
@@ -460,4 +542,26 @@ data class ReferenceTarget(
     /** The element type of a TRAILING vararg parameter — the type of every slot past the declared ones. */
     val varargElementTypeFqn: String?,
     val callee: ResolvedCallee,
+)
+
+/**
+ * One member a `by` clause has to forward, as the frontend sees it on the delegated supertype —
+ * see [KtoxAnalysis.delegatedMembersOf].
+ */
+data class DelegatedMember(
+    val name: String,
+    val isProperty: Boolean,
+    /** A `var` property: the forwarder needs a setter as well as a getter. */
+    val isMutable: Boolean,
+    val hasExtensionReceiver: Boolean,
+    val typeText: String,
+    val parameters: List<DelegatedParameter>,
+    val typeParameterNames: List<String>,
+)
+
+/** A forwarded member's parameter, named and typed as the forwarder redeclares it. */
+data class DelegatedParameter(
+    val name: String,
+    val typeText: String,
+    val isVararg: Boolean,
 )

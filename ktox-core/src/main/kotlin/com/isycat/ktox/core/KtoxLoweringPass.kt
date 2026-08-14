@@ -607,6 +607,9 @@ class KtoxLoweringPass(
         // the synthesized lambda's arity and receiver type, and it can only be asked about the
         // pristine reference node.
         rewriteUnboundMemberReferences(file)
+        // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
+        // rename included, has to see the forwarders as the hand-written overrides they stand in for.
+        lowerSupertypeDelegation(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
@@ -760,6 +763,156 @@ class KtoxLoweringPass(
         // to synthesize, and the emitters have their own routing for it (#152/#165).
         if (sourceSymbol is KtObjectDeclaration) return false
         return ref.getUserData(REFERENCE_LHS_IS_TYPE) ?: (sourceSymbol != null)
+    }
+
+    /**
+     * Replaces every `class W(d: I) : I by d` with the members Kotlin DEFINES it as: one private
+     * property holding the delegate, and one forwarder per member of `I` the class does not override
+     * itself. The `by` is then dropped, so the supertype list reads `: I` and no language module can
+     * meet a delegation at all.
+     *
+     * Nothing renders a `by` clause today and none should have to. Left alone, the delegate is not
+     * even STORED — `class Wrapper(g: Greeter) : Greeter by g` emitted a constructor that discards
+     * `g` and a table with no `greet`, so the interface the class publicly implements was answered by
+     * a nil index at the first call. A rendering-level wrapper cannot fix it either: the member list
+     * lives on the SUPERTYPE (inherited members included, classpath interfaces included), which is a
+     * resolution question, and resolution is core's.
+     *
+     * Faithful in the two places it is easy not to be:
+     *  - the delegate expression is evaluated ONCE, into the property, before any body initializer
+     *    (`Greeter by makeGreeter()` calls its factory a single time, as Kotlin does);
+     *  - a forwarded property reads THROUGH the delegate on every access rather than snapshotting it
+     *    into a field, so a `var` behind the interface is seen changing.
+     */
+    private fun lowerSupertypeDelegation(file: KtFile) {
+        KtoxTiming.count("lower.lowerSupertypeDelegation") {
+            for (klass in file.collectDescendantsOfType<KtClassOrObject>()) {
+                klass.superTypeListEntries
+                    .filterIsInstance<org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry>()
+                    .forEachIndexed { index, entry -> lowerDelegation(klass, entry, index) }
+            }
+        }
+    }
+
+    private fun lowerDelegation(
+        klass: KtClassOrObject,
+        entry: org.jetbrains.kotlin.psi.KtDelegatedSuperTypeEntry,
+        index: Int,
+    ) {
+        val supertype = entry.typeReference?.text ?: return
+        val delegateExpression = entry.delegateExpression ?: return
+        val members =
+            KtoxAnalysis.delegatedMembersOf(entry)
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — the " +
+                        "frontend could not name the members to forward, and a delegating class whose forwarders " +
+                        "are missing answers every delegated call with a nil (line ${entry.kotlinLine()}).",
+                )
+        val provided = declaredMemberKeys(klass)
+        val forwarded = members.filterNot { memberKey(it.name, it.isProperty, it.parameters.size) in provided }
+        forwarded.firstOrNull { it.hasExtensionReceiver }?.let { member ->
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `$supertype by …` on '${klass.name}' (${klass.containingKtFile.name}) — " +
+                    "'${member.name}' is declared with a receiver of its own, which forwards as a scoped call, " +
+                    "not as a call on the delegate. Override it explicitly (line ${entry.kotlinLine()}).",
+            )
+        }
+
+        val field = "__ktox_by$index"
+        val delegateNode = delegateExpression.node
+        entry.node.removeChild(delegateNode)
+        entry.parent.node.replaceChild(entry.node, factory.createSuperTypeEntry(supertype).node)
+
+        val storage = factory.createProperty("private val $field: $supertype = __ktox_e")
+        storage.initializer?.let { it.parent.node.replaceChild(it.node, delegateNode) }
+        val body = klass.body ?: klass.add(factory.createEmptyClassBody()) as org.jetbrains.kotlin.psi.KtClassBody
+        val lBrace = body.lBrace ?: return
+        val ownerFqn = klass.fqName?.asString()
+        // The delegate is stored FIRST: Kotlin evaluates it before any body initializer, and a body
+        // initializer is free to call a member the forwarders answer.
+        registerSynthesized(ownerFqn, body.addAfter(storage, lBrace))
+        body.addAfter(factory.createNewLine(), lBrace)
+        for (member in forwarded) {
+            val declaration =
+                if (member.isProperty) {
+                    factory.createProperty(propertyForwarderText(member, field))
+                } else {
+                    factory.createFunction(functionForwarderText(member, field))
+                }
+            body.rBrace?.let { rBrace ->
+                body.addBefore(factory.createNewLine(), rBrace)
+                registerSynthesized(ownerFqn, body.addBefore(declaration, rBrace))
+                body.addBefore(factory.createNewLine(), rBrace)
+            }
+        }
+    }
+
+    /**
+     * Publishes a just-inserted member to the run's symbol index — see [KtoxSymbolIndex.register]
+     * for why an unregistered one is a wrong answer rather than a slow one.
+     *
+     * Takes the element the insertion RETURNED, never the one passed in: `addBefore`/`addAfter` copy
+     * into the tree, leaving the argument a detached node that resolves to nothing.
+     */
+    private fun registerSynthesized(
+        ownerFqn: String?,
+        inserted: PsiElement?,
+    ) {
+        (inserted as? KtNamedDeclaration)?.let { KtoxSymbolIndex.current()?.register(ownerFqn, it) }
+    }
+
+    /**
+     * Everything [klass] declares ITSELF, keyed as [memberKey] — an explicit override, which Kotlin
+     * generates no forwarder for, and which includes a constructor `override val`.
+     */
+    private fun declaredMemberKeys(klass: KtClassOrObject): Set<String> {
+        val body =
+            klass.body?.declarations.orEmpty().mapNotNull { declaration ->
+                when (declaration) {
+                    is KtNamedFunction ->
+                        declaration.name?.let { memberKey(it, isProperty = false, arity = declaration.valueParameters.size) }
+                    is KtProperty -> declaration.name?.let { memberKey(it, isProperty = true, arity = 0) }
+                    else -> null
+                }
+            }
+        val constructorProperties =
+            klass.primaryConstructorParameters
+                .filter { it.hasValOrVar() }
+                .mapNotNull { it.name?.let { name -> memberKey(name, isProperty = true, arity = 0) } }
+        return (body + constructorProperties).toSet()
+    }
+
+    private fun memberKey(
+        name: String,
+        isProperty: Boolean,
+        arity: Int,
+    ): String = if (isProperty) "val $name" else "fun $name/$arity"
+
+    private fun propertyForwarderText(
+        member: DelegatedMember,
+        field: String,
+    ): String {
+        val keyword = if (member.isMutable) "var" else "val"
+        val setter = if (member.isMutable) "\n    set(value) { $field.${member.name} = value }" else ""
+        return "override $keyword ${member.name}: ${member.typeText}\n    get() = $field.${member.name}$setter"
+    }
+
+    private fun functionForwarderText(
+        member: DelegatedMember,
+        field: String,
+    ): String {
+        val typeParameters =
+            if (member.typeParameterNames.isEmpty()) "" else member.typeParameterNames.joinToString(", ", "<", "> ")
+        val parameters =
+            member.parameters.joinToString(", ") {
+                (if (it.isVararg) "vararg " else "") + "${it.name}: ${it.typeText}"
+            }
+        // A spread, because a vararg parameter arrives as the array the callee must receive back as
+        // separate arguments — forwarding it whole would pass ONE argument that happens to be a list.
+        val arguments = member.parameters.joinToString(", ") { (if (it.isVararg) "*" else "") + it.name }
+        val call = "$field.${member.name}($arguments)"
+        val body = if (member.typeText == "Unit") "{\n    $call\n}" else "{\n    return $call\n}"
+        return "override ${typeParameters}fun ${member.name}($parameters): ${member.typeText} $body"
     }
 
     /**

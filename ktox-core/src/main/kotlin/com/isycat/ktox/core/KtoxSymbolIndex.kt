@@ -24,14 +24,50 @@ class KtoxSymbolIndex private constructor(
     private val byShortNameDeep: Map<String, KtNamedDeclaration>,
     private val byFqn: Map<String, KtNamedDeclaration>,
 ) {
+    /**
+     * Members the LOWERING wrote into a class after this index was built — see [register].
+     *
+     * An overlay rather than a rebuild, and consulted only AFTER the built maps, so a synthesized
+     * member can add a symbol that was missing but never displace one that was already there:
+     * first-match semantics for everything the source itself declares stay exactly as built.
+     */
+    private val synthesizedByShortName =
+        java.util.concurrent.ConcurrentHashMap<String, MutableList<KtNamedDeclaration>>()
+    private val synthesizedByFqn = java.util.concurrent.ConcurrentHashMap<String, KtNamedDeclaration>()
+
     /** Every declaration with this simple name — the plural-scan set, in original traversal order. */
-    fun declarationsNamed(name: String): List<KtNamedDeclaration> = byShortName[name] ?: emptyList()
+    fun declarationsNamed(name: String): List<KtNamedDeclaration> {
+        val declared = byShortName[name] ?: emptyList()
+        val synthesized = synthesizedByShortName[name] ?: return declared
+        return declared + synthesized
+    }
 
     /** The FIRST declaration the singular scan (which also sees companion members) would return. */
-    fun firstNamedDeep(name: String): KtNamedDeclaration? = byShortNameDeep[name]
+    fun firstNamedDeep(name: String): KtNamedDeclaration? =
+        byShortNameDeep[name] ?: synthesizedByShortName[name]?.firstOrNull()
 
     /** The first declaration whose fully-qualified name equals [name]. */
-    fun firstByFqn(name: String): KtNamedDeclaration? = byFqn[name]
+    fun firstByFqn(name: String): KtNamedDeclaration? = byFqn[name] ?: synthesizedByFqn[name]
+
+    /**
+     * Records a member the lowering has just written into [ownerFqn]'s body, so the rest of the run
+     * resolves it exactly as it resolves a hand-written one.
+     *
+     * The index is built from the PRISTINE trees, before any lowering runs — that traversal is the
+     * transpiler's hottest path and is paid once. A member synthesized afterwards is therefore
+     * invisible to every resolution question asked about it, which is not a missed optimisation but
+     * a WRONG ANSWER: a delegation forwarder that resolves to nothing reads as a plain FIELD, so
+     * `w.name` emitted a nil field access sitting next to the `getName()` the same pass had just
+     * written for it.
+     */
+    fun register(
+        ownerFqn: String?,
+        member: KtNamedDeclaration,
+    ) {
+        val name = member.name ?: return
+        synthesizedByShortName.computeIfAbsent(name) { java.util.concurrent.CopyOnWriteArrayList() }.add(member)
+        ownerFqn?.let { synthesizedByFqn.putIfAbsent("$it.$name", member) }
+    }
 
     companion object {
         /**
