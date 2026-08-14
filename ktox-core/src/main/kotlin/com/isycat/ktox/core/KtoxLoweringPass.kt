@@ -226,6 +226,18 @@ class KtoxLoweringPass(
          * lua and undefined in js). An operator-invoke class stays untagged and keeps
          * its method dispatch.
          */
+        /**
+         * The callee of a bare `d(3)` is a VALUE whose class declares `operator fun invoke` — an
+         * implicit invoke, not a function.
+         *
+         * Distinct from [FUNCTION_VALUE_INVOKE], whose callee IS callable: here the value is an
+         * object, and a target that renders the call as-is says "d is not a function". lua answers
+         * it with a `__call` metamethod and needs nothing; a language without one has to become the
+         * method call at the site, which is what Kotlin defines the shape to be.
+         */
+        val OPERATOR_INVOKE_CALL: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.operatorInvokeCall")
+
         val FUNCTION_VALUE_INVOKE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.functionValueInvoke")
 
@@ -645,6 +657,7 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
+                if (KtoxAnalysis.callsOperatorInvoke(call)) call.putUserData(OPERATOR_INVOKE_CALL, true)
             }
         }
         KtoxTiming.count("lower.stampStructuralEquality") {

@@ -461,6 +461,38 @@ object KtoxAnalysis {
         }
 
     /**
+     * Whether [call] is an IMPLICIT `operator fun invoke` — `d(3)` on a value whose class declares
+     * the operator, which Kotlin defines as `d.invoke(3)`.
+     *
+     * Asked of the frontend rather than of the callee's type, because the callee of `d(3)` is the
+     * VALUE and the call resolves to the operator on its class: reading the name reference's own
+     * type answers the function type Kotlin gives the call, not the class that carries it.
+     */
+    fun callsOperatorInvoke(call: KtCallExpression): Boolean =
+        KtoxTiming.count("KtoxAnalysis.callsOperatorInvoke") {
+            // An explicit `d.invoke(3)` is already a method call and needs no rewriting.
+            if ((call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
+                    ?.getReferencedName() == "invoke"
+            ) {
+                return@count false
+            }
+            val context = contextOf(call) ?: return@count false
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count false
+            if (descriptor.name.asString() != "invoke") return@count false
+            if ((descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.isOperator != true) {
+                return@count false
+            }
+            val owner =
+                descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor
+                    ?: return@count false
+            // A FUNCTION TYPE carries `invoke` too, and calling one is already a plain call in every
+            // target — rewriting it to `.invoke(…)` is a member read on something that has none.
+            !owner.fqNameSafe.asString().startsWith("kotlin.Function") &&
+                !owner.fqNameSafe.asString().startsWith("kotlin.jvm.functions.Function") &&
+                !owner.fqNameSafe.asString().startsWith("kotlin.reflect.KFunction")
+        }
+
+    /**
      * Every member a `class W(d: I) : I by d` clause has to FORWARD — the input to the lowering that
      * writes those forwarders into the class body (see [KtoxLoweringPass.lowerSupertypeDelegation]).
      *

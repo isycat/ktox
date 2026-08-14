@@ -3951,6 +3951,13 @@ class JsExpressionTranspiler(
         val callee = calleeName ?: asExpression(e.calleeExpression ?: return "", context)
         val args = buildCallArgList(e, context)
 
+        // An IMPLICIT `operator fun invoke`, classified by core: `d(3)` where `d` is an object is
+        // "d is not a function" in JS. lua answers the same shape with a `__call` metamethod and
+        // needs no rewrite, which is why this only ever bit here.
+        if (e.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+            return if (args.isEmpty()) "$callee.invoke()" else "$callee.invoke($args)"
+        }
+
         // A dotted @NativeName target (`A.b`) cannot live in the tree as a name reference — core
         // stamps it and the emitter renders the qualified call directly (KTOX-ISSUES #35).
         e.getUserData(KtoxLoweringPass.DOTTED_NATIVE_CALLEE)?.let { dotted ->

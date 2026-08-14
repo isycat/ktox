@@ -196,4 +196,32 @@ class JsUserOperatorTest {
             "b",
         )
     }
+    @Test
+    fun `an implicit invoke calls the member`() {
+        assertProbe(
+            """
+                class Doubler {
+                    operator fun invoke(n: Int): Int = n * 2
+                }
+
+                fun probe(): String {
+                    val d = Doubler()
+                    return "" + d(3) + d.invoke(4)
+                }
+            """,
+            "68",
+        )
+    }
+
+    @Test
+    fun `a plain function call is untouched`() {
+        assertProbe(
+            """
+                fun twice(n: Int): Int = n * 2
+
+                fun probe(): String = twice(3).toString()
+            """,
+            "6",
+        )
+    }
 }
