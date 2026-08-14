@@ -35,12 +35,7 @@ class JsCollectionEqualityTest {
             } finally {
                 transpiler.close()
             }
-        val lib =
-            KotlinToJsTranspiler::class.java.classLoader
-                .getResourceAsStream("ktox_panorama.js")
-                ?.readBytes()
-                ?.decodeToString()
-                ?: File("../ktox-panorama/src/main/resources/ktox_panorama.js").readText()
+        val lib = KtoxJsRuntime.all
         val script =
             "\"use strict\";\nvar $ = { Msg: function () {} };\n" + lib + "\n" + js + "\n" +
                 "const got = String(probe());\n" +

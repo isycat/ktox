@@ -14,23 +14,27 @@ class PanoramaCompanionLibTest {
     }
 
     @Test
-    fun `every ktox_ helper the JS backend emits is DEFINED in the runtime lib`() {
-        // The emit-without-definition class of bug: the transpiler lowers a construct to a
-        // `ktox_*` helper call, no resource defines the helper, and the FIRST use in a layout is a
-        // ReferenceError at runtime (pocket2 KTOX-ISSUES: `count in 6..7` → undefined
-        // ktox_rangeTo took down the whole inventory). This pins the contract: each name the
-        // backend can emit must have a function definition in ktox_panorama.js, which is included
-        // first in every layout. KtoxSequence/ktox_generateSequence live in ktox_sequence.js and
-        // are deployed on use, so they are exempt here.
+    fun `the panorama half defines the panel helpers and nothing generic`() {
+        // The generic half moved to ktox-js's ktox_lib.js, so a plain JS target has a runtime at
+        // all. What is left here is what needs a PANEL: anything in this file that does not touch
+        // one belongs in the other. The emitted-but-undefined invariant is checked across both
+        // libraries by ktox-js's JsRuntimeCompletenessTest, which scans the emitters for the names
+        // rather than listing them.
         val lib =
             KtoxPanoramaPlugin::class.java.classLoader
                 .getResourceAsStream("ktox_panorama.js")!!
                 .readBytes()
                 .decodeToString()
-        listOf("ktox_rangeTo", "ktox_rangeUntil", "ktox_rangeDownTo", "ktox_deepEquals").forEach { helper ->
+        listOf("ktoxFindChild", "ktoxFindChildren", "ktoxGraftClass", "ktoxViewObjectProxy").forEach { helper ->
             assertTrue(
                 lib.contains("function $helper("),
-                "$helper is emitted by the JS backend but not defined in ktox_panorama.js",
+                "$helper needs a panel and must stay in ktox_panorama.js",
+            )
+        }
+        listOf("ktox_rangeTo", "ktox_deepEquals", "ktox_getValue").forEach { helper ->
+            assertTrue(
+                !lib.contains("function $helper("),
+                "$helper is plain JS and belongs in ktox-js's ktox_lib.js, not here",
             )
         }
     }

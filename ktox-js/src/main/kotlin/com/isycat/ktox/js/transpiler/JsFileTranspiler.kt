@@ -252,6 +252,20 @@ open class JsFileTranspiler(
         }
         if (included.isNotEmpty()) writer.line()
 
+        // The runtime, for its side effect: ktox_lib.js publishes its helpers on globalThis, and a
+        // call site renders a BARE `ktox_deepEquals(…)` that a named import could not satisfy
+        // without knowing, per file, which helpers the emitters happened to render. Panorama needs
+        // no line at all — it has no module system, and a declaration there is already a global.
+        if (moduleSystem != JsModuleSystem.None) {
+            when (moduleSystem) {
+                JsModuleSystem.ESModules -> writer.line("import \"./ktox_lib.js\";")
+                JsModuleSystem.CommonJS -> writer.line("require(\"./ktox_lib.js\");")
+                JsModuleSystem.AMD -> writer.line("// AMD: require ktox_lib.js before use")
+                JsModuleSystem.None -> Unit
+            }
+            writer.line()
+        }
+
         // The sequence library import. Kotlin sequences have no import directive to key off, so the
         // roots are found by a PSI walk over the call expressions — the same predicate LuaFileTranspiler
         // uses.

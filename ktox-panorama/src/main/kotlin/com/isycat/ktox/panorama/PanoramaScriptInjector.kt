@@ -62,7 +62,8 @@ object PanoramaScriptInjector {
                 .toList()
         if (rel.isEmpty()) return ""
 
-        val priority = listOf("ktox_panorama.js", "PanoramaPanel.js")
+        // ktox_lib.js first: it is the runtime ktox_panorama.js and every emitted file call into.
+        val priority = listOf("ktox_lib.js", "ktox_panorama.js", "PanoramaPanel.js")
         val seedOrder =
             rel.sortedWith(
                 compareBy(

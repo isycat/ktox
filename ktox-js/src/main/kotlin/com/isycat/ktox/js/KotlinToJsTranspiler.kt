@@ -138,6 +138,9 @@ class KotlinToJsTranspiler(
         }
 
     companion object {
+        /** The ktox-js runtime, shipped beside the emitted output for every target. */
+        const val RUNTIME_LIB = "ktox_lib"
+
         /**
          * Scans [parsedFiles] and returns the set of JS companion library names needed at
          * runtime by the transpiled code.  Does not require a transpiler instance.
@@ -149,7 +152,11 @@ class KotlinToJsTranspiler(
          * never added unconditionally here.
          */
         fun detectStdlibLibs(parsedFiles: Collection<KtFile>): Set<String> {
-            val libs = mutableSetOf<String>()
+            // The runtime itself, unconditionally — the emitters render a `ktox_*` helper from
+            // dozens of paths and no source-text predicate can keep up with them, which is the
+            // drift `usesSequenceRuntime` exists to avoid one library over. ktox-lua ships its
+            // lib the same way, with an unconditional require in every emitted file.
+            val libs = mutableSetOf(RUNTIME_LIB)
             for (ktFile in parsedFiles) {
                 val text = ktFile.text
                 if (text.contains(".asSequence()") ||

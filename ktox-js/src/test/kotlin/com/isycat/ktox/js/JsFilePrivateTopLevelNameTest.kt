@@ -41,9 +41,16 @@ class JsFilePrivateTopLevelNameTest {
         chunks: List<String>,
         checks: String,
     ) {
+        // ONE scope, as panorama loads: the runtime file first, then every chunk, with the module
+        // target's own `import "./ktox_lib.js"` lines dropped — a module directive inside a
+        // concatenated script makes node read the whole file as ESM, where `require` does not exist.
+        val body =
+            chunks.joinToString("\n\n") { chunk ->
+                chunk.lineSequence().filterNot { it.trim() == "import \"./ktox_lib.js\";" }.joinToString("\n")
+            }
         val script =
             "\"use strict\";\nconst assert = require(\"node:assert/strict\");\n\n" +
-                chunks.joinToString("\n\n") + "\n\n" + checks + "\n"
+                KtoxJsRuntime.lib + "\n\n" + body + "\n\n" + checks + "\n"
         val scriptFile = File(tempDir, "runtime-check.js").apply { writeText(script) }
         val process = ProcessBuilder("node", scriptFile.absolutePath).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().readText()

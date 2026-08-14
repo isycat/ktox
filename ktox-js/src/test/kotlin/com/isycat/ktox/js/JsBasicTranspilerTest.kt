@@ -402,6 +402,8 @@ class JsBasicTranspilerTest {
             """
             // package: com.example
 
+            import "./ktox_lib.js";
+
             function foo() {
             }
             """.trimIndent(),

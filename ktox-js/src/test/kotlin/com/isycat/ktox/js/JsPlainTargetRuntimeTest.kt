@@ -1,0 +1,110 @@
+package com.isycat.ktox.js
+
+import org.junit.Assume.assumeTrue
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * A plain (non-panorama) JS target has a runtime, and the helpers it emits actually run.
+ *
+ * EXECUTED as a real module: the emitted file is written to disk with nothing beside it but the
+ * runtime the transpile task ships, and node loads it the way a consumer would. Nothing here is
+ * concatenated or pre-seeded, because that is exactly what hid the hole — every `ktox_*` helper
+ * lived in ktox_panorama.js, so outside panorama each one was a ReferenceError on first use and
+ * the emitters had been working around it one call site at a time.
+ */
+class JsPlainTargetRuntimeTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-js-plain-runtime").toFile()
+
+    private val nodeOnPath: Boolean by lazy {
+        runCatching {
+            ProcessBuilder("node", "--version").redirectErrorStream(true).start().waitFor() == 0
+        }.getOrDefault(false)
+    }
+
+    private fun assertProbe(
+        source: String,
+        expected: String,
+    ) {
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val transpiler = KotlinToJsTranspiler()
+        val js =
+            try {
+                val file = File(tempDir, "Test.kt").apply { writeText(source.trimIndent()) }
+                transpiler.transpile(file, allSourceFiles = listOf(file))
+            } finally {
+                transpiler.close()
+            }
+        // Exactly what the transpile task lays down: the emitted module, and the runtime it names.
+        KtoxJsRuntime.installBeside(tempDir)
+        File(tempDir, "emitted.mjs").writeText(js + "\nglobalThis.__probe = probe;\n")
+        val runner =
+            File(tempDir, "run.mjs").apply {
+                writeText(
+                    "import \"./emitted.mjs\";\n" +
+                        "const got = String(globalThis.__probe());\n" +
+                        "if (got !== \"$expected\") { console.log(\"probe() answered \" + got); process.exit(1); }\n",
+                )
+            }
+        val process = ProcessBuilder("node", runner.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "expected $expected:\n$output\n\n$js")
+    }
+
+    @Test
+    fun `a range membership test runs`() {
+        assertProbe("fun probe(): String = (7 in 6..8).toString()", "true")
+    }
+
+    @Test
+    fun `a downward range runs`() {
+        assertProbe(
+            """
+            fun probe(): String {
+                var n = 0
+                for (i in 3 downTo 1) n += i
+                return n.toString()
+            }
+            """,
+            "6",
+        )
+    }
+
+    @Test
+    fun `collection equality compares contents`() {
+        assertProbe("fun probe(): String = (listOf(1, 2) == listOf(1, 2)).toString()", "true")
+    }
+
+    @Test
+    fun `a keyed lookup raises for a missing key, as Kotlin does`() {
+        assertProbe(
+            """
+            fun probe(): String {
+                try {
+                    return mapOf("a" to 1).getValue("b").toString()
+                } catch (e: Exception) {
+                    return "threw"
+                }
+            }
+            """,
+            "threw",
+        )
+    }
+
+    @Test
+    fun `a mutable list drops its first and last`() {
+        assertProbe(
+            """
+            fun probe(): String {
+                val xs = mutableListOf(1, 2, 3)
+                xs.removeFirst()
+                xs.removeLast()
+                return xs.joinToString(",")
+            }
+            """,
+            "2",
+        )
+    }
+}
