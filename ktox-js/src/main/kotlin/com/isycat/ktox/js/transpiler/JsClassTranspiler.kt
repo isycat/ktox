@@ -204,7 +204,11 @@ object JsClassTranspiler : KtClassTranspiler {
                                 }?.bodyExpression
                         if (lazyBody != null) {
                             writer.beginBlock("get$capName()")
-                            writer.beginBlock("if (this.__${pName}_lazy === undefined)")
+                            // A separate DONE flag, not `=== undefined`: a lazy whose value IS
+                            // undefined (or null, or false) is computed and cached in Kotlin, and
+                            // re-running the body on every read is a different program — one whose
+                            // side effects happen over and over.
+                            writer.beginBlock("if (this.__${pName}_lazy_done !== true)")
                             val stmts = lazyBody.statements
                             val valueExpr =
                                 if (stmts.size == 1) {
@@ -213,6 +217,7 @@ object JsClassTranspiler : KtClassTranspiler {
                                     expr.asExpression(lazyBody, context)
                                 }
                             writer.line("this.__${pName}_lazy = $valueExpr;")
+                            writer.line("this.__${pName}_lazy_done = true;")
                             writer.endBlock()
                             writer.line("return this.__${pName}_lazy;")
                             writer.endBlock()

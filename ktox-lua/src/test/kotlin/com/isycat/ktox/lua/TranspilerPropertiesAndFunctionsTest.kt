@@ -127,12 +127,14 @@ class TranspilerPropertiesAndFunctionsTest {
             function Foo:new()
                 local self = setmetatable({}, Foo)
                 self.__expensive_lazy = nil
+                self.__expensive_lazy_done = false
                 return self
             end
 
             function Foo:getExpensive()
-                if self.__expensive_lazy == nil then
+                if not self.__expensive_lazy_done then
                     self.__expensive_lazy = computeIt()
+                    self.__expensive_lazy_done = true
                 end
                 return self.__expensive_lazy
             end
@@ -155,6 +157,7 @@ class TranspilerPropertiesAndFunctionsTest {
             function Foo:new()
                 local self = setmetatable({}, Foo)
                 self.__expensive_lazy = nil
+                self.__expensive_lazy_done = false
                 return self
             end
             """.trimIndent(),

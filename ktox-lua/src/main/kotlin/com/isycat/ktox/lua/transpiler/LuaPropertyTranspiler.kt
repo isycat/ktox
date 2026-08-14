@@ -141,15 +141,21 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             val topLevelLazyBody = element.lazyDelegateBody() as? KtBlockExpression
             if (topLevelLazyBody != null) {
                 val memo = "__${kotlinName}_lazy"
+                // A separate DONE flag, not `memo == nil`: a lazy whose value IS nil (or false) is
+                // computed and cached in Kotlin, and re-running the body on every read is a
+                // different program — one whose side effects happen over and over.
+                val computed = "__${kotlinName}_lazy_done"
                 val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
                 writer.line("local $memo = nil")
+                writer.line("local $computed = false")
                 writer.beginBlock("function $getterName()")
-                writer.beginBlock("if $memo == nil then")
+                writer.beginBlock("if not $computed then")
                 val stmts = topLevelLazyBody.statements
                 for (stmt in stmts.dropLast(1)) expressionTranspiler.transpile(stmt, context)
                 stmts.lastOrNull()?.let { last ->
                     writer.line("$memo = ${expressionTranspiler.asExpression(last, context)}")
                 }
+                writer.line("$computed = true")
                 writer.endBlock()
                 writer.line("return $memo")
                 writer.endBlock()
@@ -290,9 +296,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             val lazyBody = lazyLambda.bodyExpression
             val store = if (isStatic) className else "self"
             val backingField = "$store.__${kotlinName}_lazy"
+            // See the top-level twin above: a nil or false value is a COMPUTED one.
+            val computedField = "$store.__${kotlinName}_lazy_done"
             val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
             writer.beginBlock("function $className$separator$getterName()")
-            writer.beginBlock("if $backingField == nil then")
+            writer.beginBlock("if not $computedField then")
             if (lazyBody != null) {
                 val stmts = lazyBody.statements
                 for (stmt in stmts.dropLast(1)) expressionTranspiler.transpile(stmt, ctx)
@@ -300,6 +308,7 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                     writer.line("$backingField = ${expressionTranspiler.asExpression(last, ctx)}")
                 }
             }
+            writer.line("$computedField = true")
             writer.endBlock()
             writer.line("return $backingField")
             writer.endBlock()

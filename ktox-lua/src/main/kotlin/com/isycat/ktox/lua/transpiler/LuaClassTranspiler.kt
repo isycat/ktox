@@ -254,6 +254,7 @@ object LuaClassTranspiler : KtClassTranspiler {
                     if (isLazyDelegate) {
                         // `by lazy` → emit hidden backing field for lazy caching
                         writer.line("self.__${decl.name}_lazy = nil")
+                        writer.line("self.__${decl.name}_lazy_done = false")
                     } else if (!decl.isLocal && decl.getter?.bodyExpression != null) {
                         // Property with explicit getter body has no backing field in the instance table.
                         // Note: @get:NativeName alone does NOT eliminate the backing field — the native

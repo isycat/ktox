@@ -84,13 +84,17 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                     }?.bodyExpression
             if (memberLazyBody != null) {
                 writer.beginBlock("get$capName()")
-                writer.beginBlock("if (this.__${pName}_lazy === undefined)")
+                // A separate DONE flag, not `=== undefined`: a lazy whose value IS undefined (or
+                // null, or false) is computed and cached in Kotlin, and re-running the body on
+                // every read is a different program — one whose side effects happen over and over.
+                writer.beginBlock("if (this.__${pName}_lazy_done !== true)")
                 val stmts = memberLazyBody.statements
                 if (stmts.size == 1) {
                     writer.line("this.__${pName}_lazy = ${expr.asExpression(stmts[0], context)};")
                 } else {
                     writer.line("this.__${pName}_lazy = ${expr.asExpression(memberLazyBody, context)};")
                 }
+                writer.line("this.__${pName}_lazy_done = true;")
                 writer.endBlock()
                 writer.line("return this.__${pName}_lazy;")
                 writer.endBlock(if (isInObject) "," else "")
@@ -156,16 +160,22 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                         as? KtLambdaExpression
             val lazyBody = lazyLambda?.bodyExpression
             writer.line("let __${name}_lazy = null;")
+            // See the member twin above: a null or false value is a COMPUTED one.
+            writer.line("let __${name}_lazy_done = false;")
             writer.beginBlock("function get${name.replaceFirstChar { it.uppercaseChar() }}()")
-            writer.beginBlock("if (__${name}_lazy === null)")
+            writer.beginBlock("if (!__${name}_lazy_done)")
             if (lazyBody != null) {
+                // A body of several statements ASSIGNS its last expression, exactly as ktox-lua's
+                // twin does. Emitting the block verbatim ran every statement and stored NOTHING —
+                // the memo kept its initial null, so a multi-statement lazy answered null forever
+                // while its body dutifully computed the value and dropped it.
                 val stmts = lazyBody.statements
-                if (stmts.size == 1) {
-                    writer.line("__${name}_lazy = ${expr.asExpression(stmts[0], context)};")
-                } else {
-                    expr.transpileBlock(lazyBody, context)
+                for (stmt in stmts.dropLast(1)) expr.transpile(stmt, context)
+                stmts.lastOrNull()?.let { last ->
+                    writer.line("__${name}_lazy = ${expr.asExpression(last, context)};")
                 }
             }
+            writer.line("__${name}_lazy_done = true;")
             writer.endBlock()
             writer.line("return __${name}_lazy;")
             writer.endBlock()
