@@ -294,4 +294,62 @@ fun KtClass.checkEnumMembersLowerable() {
                     "or make it a companion function.",
             )
         }
+    // A MEMBER function has an entry as its receiver, and an entry is a bare value: there is no
+    // table to dispatch on. It was emitted nowhere and `E.B.double()` called a nil.
+    body
+        ?.declarations
+        ?.filterIsInstance<KtNamedFunction>()
+        ?.firstOrNull()
+        ?.let { function ->
+            throw KtoxUnsupportedException(
+                "enum '${name}' declares member function '${function.name}()' (${containingKtFile.name}) — an " +
+                    "entry is a bare wire value at runtime, so there is no receiver to dispatch a member on. " +
+                    "Make it a companion function taking the entry, or an extension function.",
+            )
+        }
+    // A per-entry BODY is the same problem one level down: the override has nowhere to live, and
+    // `Op.ADD.apply(…)` called a nil.
+    enumEntries()
+        .firstOrNull { it.body != null }
+        ?.let { entry ->
+            throw KtoxUnsupportedException(
+                "enum '${name}' entry '${entry.name}' declares a BODY (${containingKtFile.name}) — an entry is a " +
+                    "bare wire value at runtime and carries no per-entry members. Give the enum a constructor " +
+                    "property holding what differs, or dispatch in a `when`.",
+            )
+        }
+    checkEnumEntriesDistinguishable()
 }
+
+/**
+ * Rejects two entries whose FIRST constructor argument is written the same.
+ *
+ * An entry with constructor properties IS its first one at runtime — that value is what crosses the
+ * wire and what every sidecar table is keyed by — so two entries sharing it are one value. Both
+ * collapsed onto the last: `A(1, "a")` and `B(1, "b")` answered "b" for A.label, 1 for both
+ * ordinals and "B" for both names, with nothing raised anywhere.
+ *
+ * Compared as written, never evaluated: two spellings of one constant read as distinct here and
+ * collapse at runtime, which is the direction that keeps this check from inventing errors.
+ */
+private fun KtClass.checkEnumEntriesDistinguishable() {
+    if (primaryConstructorParameters.isEmpty()) return
+    val firstParameter = primaryConstructorParameters.first()
+    val seen = mutableMapOf<String, String>()
+    for (entry in enumEntries()) {
+        val argument = enumEntryArgument(entry, firstParameter, 0)?.text?.trim() ?: continue
+        val previous = seen.put(argument, entry.name ?: "?")
+        if (previous != null) {
+            throw KtoxUnsupportedException(
+                "enum '${name}' entries '$previous' and '${entry.name}' both pass $argument as " +
+                    "'${firstParameter.name}' (${containingKtFile.name}) — an entry IS its first constructor " +
+                    "value at runtime, so the two are one value and every read of either answers the last. " +
+                    "Give them distinct values, or move the shared one out of the first slot.",
+            )
+        }
+    }
+}
+
+/** This enum's entries, in declaration order. */
+private fun KtClass.enumEntries(): List<KtEnumEntry> =
+    body?.declarations?.filterIsInstance<KtEnumEntry>().orEmpty()
