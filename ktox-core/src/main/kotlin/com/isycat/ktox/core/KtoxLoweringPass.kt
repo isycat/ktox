@@ -115,6 +115,18 @@ class KtoxLoweringPass(
          * [STRUCTURAL_EQUALITY_CLASS] and for the same reason — see [comparesNullableOperands] for the
          * rule and for what a language without a Kotlin-shaped `==` has to render instead.
          */
+        /**
+         * CHAR ARITHMETIC, classified from the operand types: "charPlus" (`Char + Int` → Char),
+         * "charMinus" (`Char - Int` → Char) or "charDiff" (`Char - Char` → Int).
+         *
+         * A Char is a one-character string in both targets, so the operator itself cannot run on it:
+         * lua raised "attempt to perform arithmetic on string", and JS answered NaN for a difference
+         * and "a1" for a sum — the second silently. Which of the three it is depends on both operand
+         * types, which is a resolution question; how each target spells the answer is not.
+         */
+        val CHAR_ARITHMETIC: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.charArithmetic")
+
         val NULLABLE_EQUALITY: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.resolved.nullableEquality")
 
@@ -641,6 +653,7 @@ class KtoxLoweringPass(
                     binary.putUserData(STRUCTURAL_EQUALITY_CLASS, it)
                 }
                 if (binary.resolveComparesNullableOperands()) binary.putUserData(NULLABLE_EQUALITY, true)
+                binary.resolveCharArithmetic()?.let { binary.putUserData(CHAR_ARITHMETIC, it) }
             }
         }
         KtoxTiming.count("lower.stampResolvedReferences") {

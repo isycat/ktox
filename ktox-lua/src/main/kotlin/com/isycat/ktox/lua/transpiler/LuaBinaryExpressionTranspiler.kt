@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
@@ -108,6 +109,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         val op =
             when (e.operationToken) {
                 KtTokens.PLUS -> {
+                    charArithmetic(e, context)?.let { return it }
                     // Kotlin uses `+` for both numeric addition and string concatenation, but
                     // Lua uses `..` for concatenation.  An operand is a string concatenation when
                     // it *produces* a String — not only a literal/template, but also a nested
@@ -170,6 +172,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
 
                 KtTokens.MINUS -> {
+                    charArithmetic(e, context)?.let { return it }
                     // `map - Iterable<K>` needs the keyed-drop helper: ktox_minus's map branch
                     // compares `k ~= elem` with elem a TABLE, so nothing ever matched and the whole
                     // map came back as a "filtered" copy. The scalar `map - key` form stays.
@@ -780,4 +783,19 @@ private fun KtExpression?.isRightOperandPairCollection(): Boolean {
     if (this is KtBinaryExpression && operationReference.text == KotlinInfix.TO) return false
     if (isMapConstructor || resolvesToMapType()) return false
     return isListConstructor || resolvesToListType() || resolvesToSetType()
+}
+
+/**
+ * A Char `+`/`-` rendered as the byte arithmetic it is, from core's own classification — see
+ * [KtoxLoweringPass.CHAR_ARITHMETIC]. Null when this is not one.
+ */
+private fun charArithmetic(
+    e: KtBinaryExpression,
+    context: TranspilerContext,
+): String? {
+    val kind = e.getUserData(KtoxLoweringPass.CHAR_ARITHMETIC) ?: return null
+    val transpiler = context.expressionTranspiler
+    val left = e.left?.let { transpiler.asExpression(it, context) } ?: return null
+    val right = e.right?.let { transpiler.asExpression(it, context) } ?: return null
+    return "ktox_$kind($left, $right)"
 }

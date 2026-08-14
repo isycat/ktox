@@ -3135,6 +3135,28 @@ fun KtFile.filePrivateScopeToken(): String {
 }
 
 /**
+ * Which CHAR arithmetic this `+`/`-` is, or null when neither operand is a Char — see
+ * [KtoxLoweringPass.CHAR_ARITHMETIC].
+ *
+ * Kotlin gives Char exactly three arithmetic forms and each answers a different TYPE: `Char + Int`
+ * and `Char - Int` are Chars, `Char - Char` is the Int distance between them. Asked of the frontend
+ * because a one-character string is indistinguishable from any other at emission.
+ */
+fun KtBinaryExpression.resolveCharArithmetic(): String? {
+    val operation = operationToken
+    if (operation != KtTokens.PLUS && operation != KtTokens.MINUS) return null
+    val leftType = left?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
+    if (leftType != "kotlin.Char") return null
+    val rightType = right?.let { KtoxAnalysis.typeFqnOf(it) }?.trimEnd('?') ?: return null
+    return when {
+        rightType == "kotlin.Char" && operation == KtTokens.MINUS -> "charDiff"
+        rightType != "kotlin.Char" && operation == KtTokens.PLUS -> "charPlus"
+        rightType != "kotlin.Char" -> "charMinus"
+        else -> null
+    }
+}
+
+/**
  * Whether this property is ABSTRACT — declared in an interface, or `abstract` in a class, with no
  * backing of its own.
  *
