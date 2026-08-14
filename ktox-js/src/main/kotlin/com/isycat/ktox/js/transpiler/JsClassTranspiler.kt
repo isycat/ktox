@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
@@ -253,6 +254,8 @@ object JsClassTranspiler : KtClassTranspiler {
             emitDataClassMembers(cls, name, ctorParams, context)
         }
 
+        emitAbstractPropertyAccessors(cls, context)
+
         writer.endBlock()
 
         // The free structural comparer `==` lowers to — for a data class AND for any class that
@@ -262,6 +265,32 @@ object JsClassTranspiler : KtClassTranspiler {
             emitStructuralComparer(name, writer)
         }
         writer.line()
+    }
+
+    /**
+     * Emits the accessor a supertype-typed read goes through for every ABSTRACT property this class
+     * backs with a plain FIELD — `getName() { return this.name; }`.
+     *
+     * The reading half of [com.isycat.ktox.core.isAbstractMember]: a call site typed as the interface
+     * cannot know whether the implementor in hand stores the value or computes it, so it always
+     * calls, and the stored ones have to answer that call. (The same rule, and the same comment, as
+     * ktox-lua: one behaviour, two renderings.)
+     */
+    private fun emitAbstractPropertyAccessors(
+        cls: KtClass,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer as? JsWriter ?: return
+        val resolveClass = { simple: String ->
+            context.expressionTranspiler.resolveSourceSymbol(simple) as? org.jetbrains.kotlin.psi.KtClassOrObject
+        }
+        for (backing in cls.fieldBackedAbstractProperties(resolveClass)) {
+            val suffix = backing.sourceName.replaceFirstChar { it.uppercaseChar() }
+            writer.line("get$suffix() { return this.${backing.fieldName}; }")
+            if (backing.isMutable) {
+                writer.line("set$suffix(value) { this.${backing.fieldName} = value; }")
+            }
+        }
     }
 
     /**

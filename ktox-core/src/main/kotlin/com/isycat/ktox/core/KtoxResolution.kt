@@ -643,7 +643,14 @@ class KtoxResolution(
         owner: KtClassOrObject?,
     ): KtNamedDeclaration? {
         if (owner != null) {
-            resolveSymbols(name).firstOrNull { decl ->
+            val candidates = resolveSymbols(name)
+            // The owner's OWN declaration ahead of the rest of its chain: an override SHADOWS what
+            // it overrides, and a chain-wide first match is index order, not distance. A class
+            // overriding an abstract member picked the SUPERTYPE's declaration whenever that came
+            // first, and the two do not answer alike — the abstract one is read through an
+            // accessor, so a plain field write emitted `self:getResolved() = true` (#155).
+            candidates.firstOrNull { it.containingClassOrObject === owner }?.let { return it }
+            candidates.firstOrNull { decl ->
                 decl.containingClassOrObject?.name?.let { ownerChainContains(owner, it) } == true
             }?.let { return it }
         }

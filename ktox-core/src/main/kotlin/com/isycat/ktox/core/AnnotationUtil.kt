@@ -2648,7 +2648,10 @@ fun resolvePropertyAccess(
                         resolved.receiverTypeReference == null &&
                         // A `by lazy` property has no accessor NODE and is still not a field: the
                         // value only exists once the emitted accessor has run.
-                        !resolved.isLazyDelegate()
+                        !resolved.isLazyDelegate() &&
+                        // An ABSTRACT property is not a field either — it is whatever each
+                        // implementor backs it with, and only its accessor reads all of them.
+                        !resolved.isAbstractMember()
                 is org.jetbrains.kotlin.psi.KtParameter -> resolved.hasValOrVar()
                 else -> false
             }
@@ -2711,7 +2714,10 @@ fun resolvePropertyAccess(
                 // cached accessor. A read that did not CALL that accessor answered the untouched
                 // backing field — undefined in JS, nil in lua — for the life of the value, with the
                 // lazy body never running and nothing raised.
-                resolved.getter?.bodyExpression != null || resolved.isLazyDelegate()
+                resolved.getter?.bodyExpression != null || resolved.isLazyDelegate() ||
+                    // An ABSTRACT property has no backing HERE; the implementor chooses one, and
+                    // only the accessor reads a computed and a stored implementor alike.
+                    resolved.isAbstractMember()
             }
         if (hasAccessorBody) {
             val prefix = if (isSetter) "set" else "get"

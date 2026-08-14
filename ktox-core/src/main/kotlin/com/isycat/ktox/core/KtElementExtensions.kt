@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import java.lang.reflect.Method
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -3121,6 +3122,93 @@ fun KtFile.filePrivateScopeToken(): String {
     val digest = (pkg.hashCode() and 0xFFFF).toString(16).padStart(4, '0')
     return "${sanitized}_$digest"
 }
+
+/**
+ * Whether this property is ABSTRACT — declared in an interface, or `abstract` in a class, with no
+ * backing of its own.
+ *
+ * Asked wherever a property's READ has to become a call, because such a property has no ONE reading:
+ * each implementor decides whether to store a field or compute a getter, and a call site typed as
+ * the supertype cannot see which. An accessor call reads both, so the read is a call and every
+ * implementor carries an accessor — the field-backed ones included.
+ *
+ * Read as a field, as it was, every getter-backed implementor answered nil at every supertype-typed
+ * use site. Silently: an absent field is indistinguishable from a null value.
+ */
+fun KtProperty.isAbstractMember(): Boolean {
+    val owner = getStrictParentOfType<KtClassOrObject>() as? KtClass ?: return false
+    if (initializer != null ||
+        delegate != null ||
+        getter?.bodyExpression != null ||
+        setter?.bodyExpression != null
+    ) {
+        return false
+    }
+    return owner.isInterface() || hasModifier(KtTokens.ABSTRACT_KEYWORD)
+}
+
+/**
+ * Every ABSTRACT property in this class's supertype closure that the class itself backs with a plain
+ * FIELD, paired with the field it is stored under.
+ *
+ * The list of accessors a language module has to emit alongside those fields — the writing half of
+ * [isAbstractMember], whose KDoc has the why. Computed here, once, because "which supertype declares
+ * what, and how does this class provide it" is a resolution question; how a `get<Name>` is spelled is
+ * the module's.
+ *
+ * [resolveClass] resolves a supertype's SIMPLE name to its source declaration (a module's own symbol
+ * lookup); an unresolvable supertype is external and contributes nothing.
+ */
+fun KtClassOrObject.fieldBackedAbstractProperties(
+    resolveClass: (String) -> KtClassOrObject?,
+): List<AbstractPropertyBacking> {
+    val abstract = mutableMapOf<String, Boolean>()
+    val seen = mutableSetOf<String>()
+    fun walk(node: KtClassOrObject) {
+        node.body
+            ?.declarations
+            ?.filterIsInstance<KtProperty>()
+            ?.filter { it.isAbstractMember() }
+            ?.forEach { abstract[it.name ?: return@forEach] = it.isVar }
+        for (entry in node.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() ?: continue
+            if (!seen.add(superName)) continue
+            resolveClass(superName)?.let { walk(it) }
+        }
+    }
+    walk(this)
+    if (abstract.isEmpty()) return emptyList()
+    val ownFields =
+        buildList<KtNamedDeclaration> {
+            primaryConstructor?.valueParameters?.filter { it.hasValOrVar() }?.let { addAll(it) }
+            body
+                ?.declarations
+                ?.filterIsInstance<KtProperty>()
+                ?.filter { it.getter?.bodyExpression == null && !it.isLazyDelegate() && !it.isAbstractMember() }
+                ?.let { addAll(it) }
+        }
+    return ownFields.mapNotNull { declaration ->
+        val sourceName = declaration.name ?: return@mapNotNull null
+        val isMutable = abstract[sourceName] ?: return@mapNotNull null
+        AbstractPropertyBacking(
+            sourceName = sourceName,
+            fieldName = resolveNativeName(declaration, sourceName) ?: sourceName,
+            isMutable = isMutable,
+        )
+    }
+}
+
+/** An abstract property, and the field the implementing class stores it in. */
+data class AbstractPropertyBacking(
+    val sourceName: String,
+    val fieldName: String,
+    val isMutable: Boolean,
+)
 
 /**
  * Whether this property is `by lazy { … }` — the one delegate every backend renders, as a cached

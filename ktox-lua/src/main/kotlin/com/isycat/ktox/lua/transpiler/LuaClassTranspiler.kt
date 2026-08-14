@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.isLazyDelegate
+import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
@@ -432,6 +434,33 @@ object LuaClassTranspiler : KtClassTranspiler {
                 writer.endBlock()
                 writer.line()
             }
+        }
+        emitAbstractPropertyAccessors(cls, className, ::resolveClass, context)
+    }
+
+    /**
+     * Emits the accessor a supertype-typed read goes through for every ABSTRACT property this class
+     * backs with a plain FIELD — `function Card:getName() return self.name end`.
+     *
+     * The reading half of [KtElementExtensions.isAbstractMember]: a call site typed as the interface
+     * cannot know whether the implementor in hand stores the value or computes it, so it always
+     * calls, and the stored ones have to answer that call. Without this the routing would be the
+     * mirror image of the bug it fixes — every FIELD-backed implementor nil at the same use sites.
+     */
+    private fun emitAbstractPropertyAccessors(
+        cls: KtClassOrObject,
+        className: String,
+        resolveClass: (String) -> KtClassOrObject?,
+        context: TranspilerContext,
+    ) {
+        val writer = context.writer
+        for (backing in cls.fieldBackedAbstractProperties(resolveClass)) {
+            val suffix = backing.sourceName.replaceFirstChar { it.uppercaseChar() }
+            writer.line("function $className:get$suffix() return self.${backing.fieldName} end")
+            if (backing.isMutable) {
+                writer.line("function $className:set$suffix(value) self.${backing.fieldName} = value end")
+            }
+            writer.line()
         }
     }
 
