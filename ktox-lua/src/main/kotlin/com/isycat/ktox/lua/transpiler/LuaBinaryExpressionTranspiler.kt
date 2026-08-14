@@ -231,6 +231,17 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     return comparison(left, "==", right)
                 }
 
+                // Kotlin's `===` is REFERENCE identity, and lua has a word for exactly that.
+                // Unhandled, the operator fell through and emitted `===(a, b)` — not a wrong
+                // answer but an unparseable chunk, so the whole module failed to load.
+                KtTokens.EQEQEQ -> {
+                    return "rawequal($left, $right)"
+                }
+
+                KtTokens.EXCLEQEQEQ -> {
+                    return "not rawequal($left, $right)"
+                }
+
                 KtTokens.EXCLEQ -> {
                     structuralEqualityComparer(e, expressionTranspiler)?.let {
                         return "not $it($left, $right)"
