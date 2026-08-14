@@ -48,6 +48,7 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
                 throw KtoxUnsupportedException.forCollidingClassNames(element, name, other)
             }
         element.checkNoSecondaryConstructors()
+        element.checkNotInner()
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> {
@@ -260,6 +261,27 @@ fun enumEntryArgument(
         ?.getArgumentExpression()
         ?.let { return it }
     return param.defaultValue
+}
+
+/**
+ * Rejects an `inner` class, whose outer receiver no target captures.
+ *
+ * Nothing in the suite reads `INNER_KEYWORD`: an inner class emits as a flat sibling like any
+ * nested one, so the outer instance is never captured, never passed, and never reachable. A read of
+ * an outer member from inside it emits as a BARE name — which then resolves to whatever global
+ * happens to share it. `val n = 99; class Outer(val n: Int) { inner class In { fun get() = n } }`
+ * answered 99 where Kotlin answers 7, with nothing raised.
+ *
+ * Loud until the outer receiver is threaded through construction. A constructor parameter holding
+ * the outer instance is the shape that already works.
+ */
+fun KtClass.checkNotInner() {
+    if (!hasModifier(org.jetbrains.kotlin.lexer.KtTokens.INNER_KEYWORD)) return
+    throw KtoxUnsupportedException(
+        "class '${name}' is INNER (${containingKtFile.name}) — no target captures an outer receiver, " +
+            "so a read of an outer member from inside it emits as a bare name and resolves to " +
+            "whatever global shares it. Take the outer instance as a constructor parameter instead.",
+    )
 }
 
 /**

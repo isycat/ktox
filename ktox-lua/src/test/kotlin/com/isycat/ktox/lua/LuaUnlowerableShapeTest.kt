@@ -108,4 +108,31 @@ class LuaUnlowerableShapeTest {
             }
         assertContains(failure.message ?: "", "SECONDARY")
     }
+    @Test
+    fun `an inner class is rejected`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    class Outer(val n: Int) {
+                        inner class In {
+                            fun get(): Int = n
+                        }
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "INNER")
+    }
+
+    @Test
+    fun `a plain nested class is accepted`() {
+        transpile(
+            """
+            class Outer {
+                class Nested(val v: Int)
+            }
+            """,
+        )
+    }
 }
