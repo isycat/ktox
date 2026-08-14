@@ -2414,6 +2414,17 @@ private fun collectionConstructorType(name: String): String? =
         "mapOf", "emptyMap" -> "Map"
         "mutableMapOf" -> "MutableMap"
         "arrayOf", "emptyArray" -> "Array"
+        // The PRIMITIVE array factories. Absent, an untyped `val xs = intArrayOf(7, 8)` resolved to
+        // no type at all, so its reads skipped the 0-based conversion every DECLARED IntArray gets:
+        // `xs[0]` read nothing and `xs[1]` read the first element.
+        "intArrayOf" -> "IntArray"
+        "longArrayOf" -> "LongArray"
+        "floatArrayOf" -> "FloatArray"
+        "doubleArrayOf" -> "DoubleArray"
+        "byteArrayOf" -> "ByteArray"
+        "shortArrayOf" -> "ShortArray"
+        "booleanArrayOf" -> "BooleanArray"
+        "charArrayOf" -> "CharArray"
         else -> null
     }
 
