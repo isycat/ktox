@@ -146,4 +146,54 @@ class JsUserOperatorTest {
             "ab",
         )
     }
+    @Test
+    fun `the get operator answers through the member`() {
+        assertProbe(
+            """
+                class V3(val x: Int, val y: Int) {
+                    operator fun get(i: Int): Int = if (i == 0) x else y
+                }
+
+                fun probe(): String {
+                    val a = V3(7, 8)
+                    return "" + a[0] + a[1]
+                }
+            """,
+            "78",
+        )
+    }
+
+    @Test
+    fun `the set operator answers through the member`() {
+        assertProbe(
+            """
+                class Slots {
+                    var first: Int = 0
+                    var second: Int = 0
+
+                    operator fun set(i: Int, v: Int) {
+                        if (i == 0) first = v else second = v
+                    }
+                }
+
+                fun probe(): String {
+                    val s = Slots()
+                    s[0] = 4
+                    s[1] = 5
+                    return "" + s.first + s.second
+                }
+            """,
+            "45",
+        )
+    }
+
+    @Test
+    fun `plain list indexing is untouched`() {
+        assertProbe(
+            """
+                fun probe(): String = listOf("a", "b")[1]
+            """,
+            "b",
+        )
+    }
 }

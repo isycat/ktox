@@ -1525,6 +1525,13 @@ class JsExpressionTranspiler(
                 return "$jsName($array, $args)"
             }
         }
+        // A MEMBER `operator fun get`. The extension face above was routed and this one never
+        // was, so `v3[0]` emitted a bracket read on an object — a property named "0" that is not
+        // there, answering undefined with nothing raised.
+        if (declaredOperators(e.arrayExpression)?.contains("get") == true) {
+            val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            return "$array.get($args)"
+        }
         // Kotlin Map read `m[k]`: the runtime container is a real JS `Map` — bracket access is
         // a PROPERTY read (silently undefined), so the Map API must be emitted instead. Stores
         // (`m[k] = v`) are rewritten by transpileIndexedAssignment.
@@ -1541,6 +1548,12 @@ class JsExpressionTranspiler(
         rhs: KtExpression,
         context: TranspilerContext,
     ): String? {
+        // The write face of the member `operator get` above: `v3[0] = x` is `v3.set(0, x)`.
+        if (declaredOperators(lhs.arrayExpression)?.contains("set") == true) {
+            val args = lhs.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            val array = asExpression(lhs.arrayExpression, context)
+            return "$array.set($args, ${asExpression(rhs, context)})"
+        }
         // A bracket write on a real JS `Map` is a property write — the entry is silently lost.
         if (!receiverIsMapOrSet(lhs.arrayExpression)) return null
         val receiver = asExpression(lhs.arrayExpression, context)
