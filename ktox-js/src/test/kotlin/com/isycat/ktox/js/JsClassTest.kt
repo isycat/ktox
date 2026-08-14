@@ -264,9 +264,11 @@ class JsClassTest {
             }
             """.trimIndent(),
         )
-        assertContains(js, "const Registry = Object.freeze({")
-        assertFalse(js.contains("const Registry = Object.freeze( {"), "must not emit space before brace")
-        assertFalse(js.contains("Object.freeze({\n    {"), "must not emit double-nested blocks")
+        // Frozen AFTER the literal binds, not around it: __ktoxInit__ and every deferred property
+        // initializer WRITE to the object, and a freeze around the literal refuses those writes.
+        assertContains(js, "const Registry = {")
+        assertContains(js, "Object.freeze(Registry);")
+        assertFalse(js.contains("const Registry = { {"), "must not emit double-nested blocks")
     }
 
     @Test
@@ -280,10 +282,11 @@ class JsClassTest {
             """.trimIndent(),
         )
         val expected = """
-            const AddonInfo = Object.freeze({
+            const AddonInfo = {
                 NAME: "ktoxtest",
                 VERSION: "1.0.0",
-            });
+            };
+            Object.freeze(AddonInfo);
         """.trimIndent().trim()
         assertContains(js.trimIndent().trim(), expected)
         assertFalse(js.contains("static NAME"), "object properties must not use static keyword")
@@ -299,11 +302,12 @@ class JsClassTest {
             """.trimIndent(),
         )
         val expected = """
-            const Greeter = Object.freeze({
+            const Greeter = {
                 greet() {
                     return "hello";
                 },
-            });
+            };
+            Object.freeze(Greeter);
         """.trimIndent().trim()
         assertContains(js.trimIndent().trim(), expected)
         assertFalse(js.contains("function greet"), "object methods must not use function keyword")
@@ -321,13 +325,14 @@ class JsClassTest {
             """.trimIndent(),
         )
         val expected = """
-            const AddonInfo = Object.freeze({
+            const AddonInfo = {
                 NAME: "ktoxtest",
                 VERSION: "1.0.0",
                 getWelcomeMessage() {
                     return `Hello from ${'$'}{this.NAME} v${'$'}{this.VERSION}!`;
                 },
-            });
+            };
+            Object.freeze(AddonInfo);
         """.trimIndent().trim()
         assertContains(js.trimIndent().trim(), expected)
     }

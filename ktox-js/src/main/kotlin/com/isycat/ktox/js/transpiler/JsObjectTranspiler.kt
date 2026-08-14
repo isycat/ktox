@@ -4,8 +4,11 @@ import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtSimpleNameExpression
+import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 
 /**
  * Transpiles Kotlin `object` declarations to JavaScript frozen singleton literals.
@@ -45,19 +48,32 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // and read every inherited property as undefined, with nothing raised.
         val base = JsClassTranspiler.superConstructorCall(element, context)
         val opening = if (base != null) "Object.assign($base, {" else "{"
-        writer.line(if (hasMutableState) "const $name = $opening" else "const $name = Object.freeze($opening")
+        writer.line("const $name = $opening")
         writer.indent()
+        // A property whose initializer READS ANOTHER MEMBER cannot be written inline: inside an
+        // object literal `this` is the ENCLOSING scope's, so `maxLevel: this.rows.length` threw at
+        // script load and took every export in the file with it. Those go into the literal as null
+        // and are assigned in __ktoxInit__, where `this` is the object.
+        val members = memberNames(element)
+        val deferred =
+            element.declarations
+                .filterIsInstance<KtProperty>()
+                .filter { it.initializer != null && readsOwnMember(it, members) }
+        deferred.forEach { writer.line("${it.name}: null,") }
         // NOT transpileObjectMembers: init { … } blocks are not members — dispatching them
         // emitted their statements INLINE inside the literal (invalid JS). They collect into
         // the generated __ktoxInit__() below instead. Other declaration kinds dispatch as usual.
         element.body
             ?.declarations
-            ?.filterNot { it is org.jetbrains.kotlin.psi.KtAnonymousInitializer }
+            ?.filterNot { it is org.jetbrains.kotlin.psi.KtAnonymousInitializer || it in deferred }
             ?.forEach { context.transpileDefault(it) }
         val initializers = element.body?.anonymousInitializers.orEmpty()
-        if (initializers.isNotEmpty()) {
-            val expr = context.expressionTranspiler as? JsExpressionTranspiler
+        val expr = context.expressionTranspiler as? JsExpressionTranspiler
+        if (initializers.isNotEmpty() || deferred.isNotEmpty()) {
             writer.beginBlock("__ktoxInit__()")
+            for (property in deferred) {
+                writer.line("this.${property.name} = ${expr?.asExpression(property.initializer!!, context)};")
+            }
             for (initializer in initializers) {
                 val body = initializer.body
                 if (body is KtBlockExpression && expr != null) {
@@ -67,13 +83,44 @@ object JsObjectTranspiler : KtObjectTranspiler {
             writer.endBlock(",")
         }
         writer.dedent()
-        // One closing paren per wrapper opened above: Object.assign for a base, Object.freeze unless
-        // the object holds a var.
-        val wrappers = (if (base != null) 1 else 0) + (if (hasMutableState) 0 else 1)
-        writer.line("}" + ")".repeat(wrappers) + ";")
-        if (initializers.isNotEmpty()) {
+        // One closing paren per wrapper opened above: Object.assign for a base.
+        writer.line("}" + ")".repeat(if (base != null) 1 else 0) + ";")
+        if (initializers.isNotEmpty() || deferred.isNotEmpty()) {
             writer.line("$name.__ktoxInit__();")
         }
+        // Frozen AFTER init, not around the literal: everything __ktoxInit__ does is a write to the
+        // object, and a frozen one refuses every one of them.
+        if (!hasMutableState) {
+            writer.line("Object.freeze($name);")
+        }
         writer.line()
+    }
+
+    /** Every member name the object declares — what one of its property initializers can reach. */
+    private fun memberNames(element: KtObjectDeclaration): Set<String> =
+        element.declarations.mapNotNull { (it as? KtNamedDeclaration)?.name }.toSet()
+
+    /**
+     * Whether [property]'s initializer reads another member of the same object.
+     *
+     * Conservative by design: a name that merely LOOKS like a member defers an initializer that did
+     * not have to be deferred, which costs nothing — it is assigned a line later, before anything
+     * can read it — while missing one emits a `this` that is not the object.
+     */
+    private fun readsOwnMember(
+        property: KtProperty,
+        members: Set<String>,
+    ): Boolean {
+        var found = false
+        property.initializer?.accept(
+            object : KtTreeVisitorVoid() {
+                override fun visitSimpleNameExpression(expression: KtSimpleNameExpression) {
+                    val referenced = expression.getReferencedName()
+                    if (referenced != property.name && referenced in members) found = true
+                    super.visitSimpleNameExpression(expression)
+                }
+            },
+        )
+        return found
     }
 }
