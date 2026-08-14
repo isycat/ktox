@@ -112,7 +112,7 @@ class ComplexFunctionRenamesTest {
             end
             
             function Potato:setY(value)
-                println("heyyy " .. tostring(value))
+                println("heyyy " .. ktox_tostring(value))
             end
 
             function Potato:toString()

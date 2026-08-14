@@ -184,9 +184,9 @@ class TranspilerNativeNameExternalTest {
                 }
                 """.trimIndent(),
             )
-        // `label` is a String member, so Lua `..` concatenates it directly — no tostring() wrapper.
+        // `label` is a String member, so Lua `..` concatenates it directly — no ktox_tostring() wrapper.
         assertContains(lua, "Game.label .. \" done\"")
-        assertFalse(lua.contains("tostring(Game.label)"), "String member must not be wrapped in tostring:\n$lua")
+        assertFalse(lua.contains("ktox_tostring(Game.label)"), "String member must not be wrapped in tostring:\n$lua")
     }
 
     @Test
@@ -426,11 +426,11 @@ class TranspilerNativeNameExternalTest {
                     Msg("First hero found: " .. hero:GetUnitName())
                     local hp = hero:GetHealth()
                     hero:SetHealth(hero:GetHealth() + 25)
-                    Msg("Hero health is now " .. tostring(hp))
+                    Msg("Hero health is now " .. ktox_tostring(hp))
                 end
                 ListenToGameEvent("player_chat", function(event)
                     local zxc = event
-                    println("Player " .. tostring(event.playerid) .. " said: " .. event.text)
+                    println("Player " .. ktox_tostring(event.playerid) .. " said: " .. event.text)
                     println("HELLO:) " .. #(getActivePlayers()))
                     return ktox_forEach(ktox_map(ktox_filter(ktox_map(ktox_map(ktox_filter((ktox_range(0, PlayerResource:GetPlayerCount())), function(it)
                         return PlayerResource:IsValidPlayer(it)
@@ -443,11 +443,11 @@ class TranspilerNativeNameExternalTest {
                     end), function(it)
                         return it
                     end), function(it)
-                        println("alive: " .. tostring(it:IsAlive()))
+                        println("alive: " .. ktox_tostring(it:IsAlive()))
                         println("hero: " .. it:GetAssignedHero():GetUnitName())
-                        println("heroAlive: " .. tostring(it:GetAssignedHero():IsAlive()))
-                        println("isPlayer: " .. tostring(it:IsPlayer()))
-                        return println("team: " .. tostring(it:GetTeam()))
+                        println("heroAlive: " .. ktox_tostring(it:GetAssignedHero():IsAlive()))
+                        println("isPlayer: " .. ktox_tostring(it:IsPlayer()))
+                        return println("team: " .. ktox_tostring(it:GetTeam()))
                     end)
                 end, nil)
             end

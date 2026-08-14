@@ -177,7 +177,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
             writer.indent()
             writer.line(
                 if (subject != null) {
-                    "error(\"NoWhenBranchMatched: \" .. tostring($subject))"
+                    "error(\"NoWhenBranchMatched: \" .. ktox_tostring($subject))"
                 } else {
                     "error(\"NoWhenBranchMatched\")"
                 },

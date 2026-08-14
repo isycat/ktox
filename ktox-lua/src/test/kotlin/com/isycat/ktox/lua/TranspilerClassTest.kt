@@ -395,7 +395,7 @@ class TranspilerClassTest {
             end
             Point.__eq = function(a, b) return a:equals(b) end
             function Point:toString()
-                return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+                return "Point(" .. "x=" .. ktox_tostring(self.x) .. ", " .. "y=" .. ktox_tostring(self.y) .. ")"
             end
             Point.__tostring = function(a) return a:toString() end
             function Point:copy(x, y)
@@ -443,7 +443,7 @@ class TranspilerClassTest {
             lua,
             """
             function Point:toString()
-                return "Point(" .. "x=" .. tostring(self.x) .. ", " .. "y=" .. tostring(self.y) .. ")"
+                return "Point(" .. "x=" .. ktox_tostring(self.x) .. ", " .. "y=" .. ktox_tostring(self.y) .. ")"
             end
             Point.__tostring = function(a) return a:toString() end
             """.trimIndent().trim(),

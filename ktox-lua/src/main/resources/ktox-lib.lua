@@ -3924,3 +3924,12 @@ function ktox_deepEqualsUnordered(a, b)
     end
     return true
 end
+
+--- Kotlin's `toString()`, which spells the absent value "null" — lua's spells it "nil".
+---
+--- A template is the one place the difference is VISIBLE rather than internal: `"v=$s"` with a null
+--- `s` reads "v=null" in Kotlin and read "v=nil" here.
+function ktox_tostring(v)
+    if v == nil then return "null" end
+    return tostring(v)
+end

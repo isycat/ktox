@@ -549,7 +549,7 @@ object LuaClassTranspiler : KtClassTranspiler {
             if (fields.isEmpty()) {
                 writer.line("return \"$name()\"")
             } else {
-                val parts = fields.joinToString(" .. \", \" .. ") { "\"$it=\" .. tostring(self.$it)" }
+                val parts = fields.joinToString(" .. \", \" .. ") { "\"$it=\" .. ktox_tostring(self.$it)" }
                 writer.line("return \"$name(\" .. $parts .. \")\"")
             }
             writer.endBlock()

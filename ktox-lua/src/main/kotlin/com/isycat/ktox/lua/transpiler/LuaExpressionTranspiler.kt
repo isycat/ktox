@@ -177,9 +177,18 @@ class LuaExpressionTranspiler(
             }
             is KtNameReferenceExpression -> {
                 val name = e.getReferencedName()
-                stringType(e.resolveLocalVariableType(name), nonNullOnly) ||
-                    (resolveSourceSymbol(name) as? KtProperty)?.let { stringProperty(it, nonNullOnly) } == true ||
-                    producesStringByType(e, nonNullOnly)
+                // The DECLARED-type paths cannot answer a nullability question: the type text they
+                // read has already been cleaned, and cleaning strips the `?`. So a `String?` local
+                // read as non-null, its `tostring` was dropped, and the template concatenated a
+                // runtime nil — an error, from ordinary Kotlin. Only the oracle knows, and where it
+                // cannot answer, keeping the `tostring` is the harmless way to be wrong.
+                if (nonNullOnly) {
+                    producesStringByType(e, true)
+                } else {
+                    stringType(e.resolveLocalVariableType(name), false) ||
+                        (resolveSourceSymbol(name) as? KtProperty)?.let { stringProperty(it, false) } == true ||
+                        producesStringByType(e, false)
+                }
             }
             // Every shape the syntactic cases cannot name: a String-returning member call, a
             // when/if whose branches are strings. Without this, `+` on two unambiguous Strings
@@ -2500,12 +2509,12 @@ class LuaExpressionTranspiler(
                         // A String operand needs no tostring — Lua `..` concatenates strings directly.
                         val expr = entry.expression
                         val inner = if (expr != null) transpileExpression(expr, context) else "nil"
-                        if (expr != null && producesString(expr, nonNullOnly = true)) inner else "tostring($inner)"
+                        if (expr != null && producesString(expr, nonNullOnly = true)) inner else "ktox_tostring($inner)"
                     }
 
                     is KtBlockStringTemplateEntry -> {
                         val inner = transpileExpression(entry.expression, context)
-                        if (producesString(entry.expression, nonNullOnly = true)) inner else "tostring($inner)"
+                        if (producesString(entry.expression, nonNullOnly = true)) inner else "ktox_tostring($inner)"
                     }
 
                     else -> {
@@ -2679,7 +2688,7 @@ class LuaExpressionTranspiler(
                 if (funcName == "toString" && selector.valueArguments.isEmpty() &&
                     selector.isStdlibEligibleCall()
                 ) {
-                    return "tostring($receiver)"
+                    return "ktox_tostring($receiver)"
                 }
                 // Tuple/Map.Entry `componentN()` → the same index read `first`/`second`/`third` get.
                 // Positional destructuring was already lowered; the EXPLICIT call form — what an
@@ -3820,16 +3829,6 @@ class LuaExpressionTranspiler(
      * Checks whether [operandExpr] resolves to a class in [operatorOverloadClasses] that
      * defines `operator fun [methodName]`.
      */
-    /**
-     * A lua index target that is a CONSTRUCTOR needs parentheses: `{1, 2}[1]` does not parse, and
-     * the file it is in fails to load entirely. `({1, 2})[1]` does.
-     *
-     * Reached by indexing a literal straight off — `listOf("a", "b")[1]`, `mapOf(k to v)[k]` — which
-     * is ordinary Kotlin.
-     */
-    private fun parenthesizeIndexTarget(target: String): String =
-        if (target.startsWith("{") && target.endsWith("}")) "($target)" else target
-
     private fun resolveUnaryOverload(
         methodName: String,
         operand: String,
@@ -3935,6 +3934,16 @@ class LuaExpressionTranspiler(
      * Transpiles an array access expression.
      * Example: ```arr[i]``` -> `arr[i]`
      */
+    /**
+     * A lua index target that is a CONSTRUCTOR needs parentheses: `{1, 2}[1]` does not parse, and
+     * the file it is in fails to load entirely. `({1, 2})[1]` does.
+     *
+     * Reached by indexing a literal straight off — `listOf("a", "b")[1]`, `mapOf(k to v)[k]` — which
+     * is ordinary Kotlin.
+     */
+    private fun parenthesizeIndexTarget(target: String): String =
+        if (target.startsWith("{") && target.endsWith("}")) "($target)" else target
+
     override fun transpileArrayAccess(
         e: KtArrayAccessExpression,
         context: TranspilerContext,

@@ -467,7 +467,7 @@ class TranspilerStringTest {
             lua,
             """
             function test(n)
-                return tostring(n)
+                return ktox_tostring(n)
             end
             """.trimIndent().trim()
         )
@@ -493,7 +493,7 @@ class TranspilerStringTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "tostring(event)")
+        assertContains(lua, "ktox_tostring(event)")
     }
 
     @Test
@@ -513,13 +513,13 @@ class TranspilerStringTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "tostring(event)")
+        assertContains(lua, "ktox_tostring(event)")
     }
 
     @Test
     fun `data class produces Kotlin-style Name(field=val) toString format in string template`() {
         // Kotlin: data class Potato(val name: String, val age: Int) → toString = "Potato(name=potato, age=1)"
-        // Lua: "$potato1" → "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ")"
+        // Lua: "$potato1" → "Potato(" .. "name=" .. ktox_tostring(self.name) .. ", " .. "age=" .. ktox_tostring(self.age) .. ")"
         val lua = transpileSource(
             """
             data class Potato(val name: String, val age: Int, val isAlive: Boolean)
@@ -529,14 +529,14 @@ class TranspilerStringTest {
             }
             """.trimIndent()
         )
-        // String template uses tostring() which dispatches via __tostring to :toString()
-        assertContains(lua, "tostring(potato1)")
+        // String template uses ktox_tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "ktox_tostring(potato1)")
         // The data class toString body produces Kotlin-compatible format
         assertContains(
             lua,
             """
             function Potato:toString()
-                return "Potato(" .. "name=" .. tostring(self.name) .. ", " .. "age=" .. tostring(self.age) .. ", " .. "isAlive=" .. tostring(self.isAlive) .. ")"
+                return "Potato(" .. "name=" .. ktox_tostring(self.name) .. ", " .. "age=" .. ktox_tostring(self.age) .. ", " .. "isAlive=" .. ktox_tostring(self.isAlive) .. ")"
             end
             Potato.__tostring = function(a) return a:toString() end
             """.trimIndent().trim()
@@ -556,8 +556,8 @@ class TranspilerStringTest {
             }
             """.trimIndent()
         )
-        // String template uses tostring() which dispatches via __tostring to :toString()
-        assertContains(lua, "tostring(potato2)")
+        // String template uses ktox_tostring() which dispatches via __tostring to :toString()
+        assertContains(lua, "ktox_tostring(potato2)")
         // Regular class gets toString returning the fully qualified Kotlin class name
         assertContains(
             lua,

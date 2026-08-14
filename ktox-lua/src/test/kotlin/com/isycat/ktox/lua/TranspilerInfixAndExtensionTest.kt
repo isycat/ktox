@@ -447,7 +447,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function string_repeat(self, n)
-                return self .. tostring(n)
+                return self .. ktox_tostring(n)
             end
             """.trimIndent(),
         )
