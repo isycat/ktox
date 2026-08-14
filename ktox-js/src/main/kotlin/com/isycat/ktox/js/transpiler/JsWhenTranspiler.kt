@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -79,7 +80,14 @@ object JsWhenTranspiler : KtWhenTranspiler {
                     when (cond) {
                         is KtWhenConditionWithExpression -> {
                             val condExpr = cond.expression?.let { expr.asExpression(it, context) } ?: ""
-                            if (subject != null) "$subject === $condExpr" else condExpr
+                            if (subject == null) {
+                                condExpr
+                            } else {
+                                // `when (x) { y -> }` IS `x == y`, structural like any other `==`.
+                                whenSubjectComparer(element.subjectExpression, expr.resolution())
+                                    ?.let { "$it($subject, $condExpr)" }
+                                    ?: "$subject === $condExpr"
+                            }
                         }
 
                         is KtWhenConditionInRange -> {

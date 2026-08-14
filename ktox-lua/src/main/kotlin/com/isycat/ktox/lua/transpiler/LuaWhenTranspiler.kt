@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import org.jetbrains.kotlin.psi.KtExpression
+import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KtWhenTranspiler
@@ -76,7 +78,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 } else {
                     val joinedConds =
                         conds.joinToString(" or ") {
-                            transpileWhenCondition(it, context, subject)
+                            transpileWhenCondition(it, context, subject, e.subjectExpression)
                         }
                     writer.beginBlock("if $joinedConds then")
                 }
@@ -87,7 +89,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 } else {
                     val joinedConds =
                         conds.joinToString(" or ") {
-                            transpileWhenCondition(it, context, subject)
+                            transpileWhenCondition(it, context, subject, e.subjectExpression)
                         }
                     writer.line("elseif $joinedConds then")
                 }
@@ -147,7 +149,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 } else {
                     val joinedConds =
                         conds.joinToString(" or ") {
-                            transpileWhenCondition(it, context, subject)
+                            transpileWhenCondition(it, context, subject, e.subjectExpression)
                         }
                     writer.beginBlock("if $joinedConds then")
                 }
@@ -158,7 +160,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                 } else {
                     val joinedConds =
                         conds.joinToString(" or ") {
-                            transpileWhenCondition(it, context, subject)
+                            transpileWhenCondition(it, context, subject, e.subjectExpression)
                         }
                     writer.line("elseif $joinedConds then")
                 }
@@ -188,6 +190,7 @@ object LuaWhenTranspiler : KtWhenTranspiler {
         cond: KtWhenCondition,
         context: TranspilerContext,
         subject: String?,
+        subjectExpr: KtExpression? = null,
     ): String {
         val expressionTranspiler = context.expressionTranspiler
         return when (cond) {
@@ -197,7 +200,12 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                     // that renders as an `and`/`or` chain (a safe call — `when (id) { a?.id -> }`)
                     // MUST be parenthesized or `==` steals its first operand and the branch is
                     // permanently false (#172). The subject is already guarded by transpile().
-                    "$subject == ${parenthesizeAndOrChain(expressionTranspiler.asExpression(cond.expression, context))}"
+                    val branch = parenthesizeAndOrChain(expressionTranspiler.asExpression(cond.expression, context))
+                    // `when (x) { y -> }` IS `x == y`, structural like any other `==`: a raw `==`
+                    // here matched a data class only against itself and a collection never at all.
+                    whenSubjectComparer(subjectExpr, expressionTranspiler.resolution())
+                        ?.let { "$it($subject, $branch)" }
+                        ?: "$subject == $branch"
                 } else {
                     expressionTranspiler.asExpression(cond.expression, context)
                 }

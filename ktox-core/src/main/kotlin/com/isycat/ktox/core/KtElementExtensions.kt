@@ -2205,8 +2205,27 @@ fun KtBinaryExpression.collectionEqualityHelper(): String =
         "ktox_deepEquals"
     }
 
+/**
+ * The comparer a `when` SUBJECT match renders to, or null when identity is the whole answer.
+ *
+ * `when (x) { y -> … }` is `x == y` in Kotlin, structural like any other `==`, and both backends
+ * emitted a raw `==`/`===` — so a data class subject matched only itself and a collection subject
+ * never matched at all. The same two answers a plain `==` gets, asked of the SUBJECT's type.
+ *
+ * Answers a callable: either a class's own generated comparer or the runtime's deep one.
+ */
+fun whenSubjectComparer(
+    subject: KtExpression?,
+    resolution: KtoxResolution?,
+): String? {
+    val e = subject ?: return null
+    resolution?.structuralEqualityClassName(KtoxAnalysis.typeFqnOf(e))?.let { return "$it.__ktox_eq" }
+    if (!e.isCollectionValued()) return null
+    return if (e.resolvesToSetType()) "ktox_deepEqualsUnordered" else "ktox_deepEquals"
+}
+
 /** Whether [this] is statically known to be a List, Set or Map. */
-private fun KtExpression.isCollectionValued(): Boolean =
+internal fun KtExpression.isCollectionValued(): Boolean =
     resolvesToListType() || resolvesToSetType() || resolvesToMapType()
 
 /**
