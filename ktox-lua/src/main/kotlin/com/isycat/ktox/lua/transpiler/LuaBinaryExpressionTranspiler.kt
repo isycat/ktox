@@ -178,6 +178,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     ) {
                         return "ktox_mapMinus($left, $right)"
                     }
+                    // `list - Iterable` is a different overload from `list - element`, told apart
+                    // the same way `+` tells its two apart and for the same reason: ktox_minus
+                    // compares each element against the TABLE, nothing ever matches, and the
+                    // receiver comes back whole as a "filtered" copy.
+                    if ((e.left.isListConstructor || e.left?.resolvesToListType() == true) &&
+                        (
+                            e.right.isListConstructor ||
+                                e.right?.resolvesToCollectionType() == true
+                        )
+                    ) {
+                        return "ktox_minusAll($left, $right)"
+                    }
                     if (e.left.isListConstructor || e.left.isMapConstructor ||
                         e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true
                     ) {

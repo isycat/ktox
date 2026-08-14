@@ -1011,10 +1011,17 @@ end
 
 -- distinct: returns a copy with duplicate values removed (first occurrence wins).
 function ktox_distinct(t)
-    local r, n, seen = {}, 0, {}
+    -- Scanned with `==`, not marked in a `seen` table: a table KEY is raw identity and never
+    -- consults `__eq`, so two equal data-class instances both survived here while `setOf` and
+    -- `contains` — which do use `==` — agreed they were one. Two spellings of one question
+    -- disagreeing inside a single runtime.
+    local r, n = {}, 0
     for i = 1, #t do
-        local v = t[i]
-        if not seen[v] then seen[v] = true; n = n + 1; r[n] = v end
+        local v, found = t[i], false
+        for j = 1, n do
+            if r[j] == v then found = true break end
+        end
+        if not found then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1319,6 +1326,25 @@ end
 -- • list   -= element → new list with all occurrences of element removed (rebinds)
 -- • map    -= key     → new map without the given key                    (rebinds)
 -- Intended usage: `left = ktox_minusAssign(left, right)`
+-- `list - Iterable` / `set - Iterable`: every element the right side holds, removed.
+--
+-- Split from ktox_minus at emit time, the way ktox_mapMinus is and for the same reason: the scalar
+-- helper compares each element against the whole right-hand TABLE, so nothing ever matched and the
+-- receiver came back unchanged. Equality is `==`, so a data class's own `__eq` decides.
+function ktox_minusAll(t, others)
+    local drop, n = {}, #others
+    for i = 1, n do drop[i] = others[i] end
+    local r, count = {}, 0
+    for i = 1, #t do
+        local v, found = t[i], false
+        for j = 1, n do
+            if drop[j] == v then found = true break end
+        end
+        if not found then count = count + 1; r[count] = v end
+    end
+    return r
+end
+
 function ktox_minusAssign(left, right)
     if type(left) ~= "table" then
         return left - right
