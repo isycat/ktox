@@ -27,7 +27,7 @@ class PanoramaCompanionLibTest {
                 .getResourceAsStream("ktox_panorama.js")!!
                 .readBytes()
                 .decodeToString()
-        listOf("ktox_rangeTo", "ktox_rangeUntil", "ktox_rangeDownTo").forEach { helper ->
+        listOf("ktox_rangeTo", "ktox_rangeUntil", "ktox_rangeDownTo", "ktox_deepEquals").forEach { helper ->
             assertTrue(
                 lib.contains("function $helper("),
                 "$helper is emitted by the JS backend but not defined in ktox_panorama.js",

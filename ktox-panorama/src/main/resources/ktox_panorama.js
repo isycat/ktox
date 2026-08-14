@@ -298,3 +298,76 @@ function ktox_getValue(m, key) {
 function ktox_wireBool(v) {
     return !(v == null || v == false || v == 0 || v == "");
 }
+
+/**
+ * Kotlin's `==` between two COLLECTIONS: their CONTENTS, not their identity.
+ *
+ * `===` on two arrays (or two Maps, or two Sets) is identity, so two separately-built collections
+ * holding the same values compared FALSE — silently, which is how pocket2's tier graph ended up
+ * repainting on every shop event: its "did the odds change" guard could never answer yes.
+ *
+ * Ordered where the values are ordered (a list's element order is part of its value) and by key
+ * where they are keyed. Recursive, because a list of lists is still a list.
+ *
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+function ktox_deepEquals(a, b) {
+    if (a === b) return true;
+    if (a == null || b == null) return a == null && b == null;
+    if (Array.isArray(a) || Array.isArray(b)) {
+        if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+        for (var i = 0; i < a.length; i++) {
+            if (!ktox_deepEquals(a[i], b[i])) return false;
+        }
+        return true;
+    }
+    if (a instanceof Map || b instanceof Map) {
+        if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+        for (var entry of a) {
+            if (!b.has(entry[0]) || !ktox_deepEquals(entry[1], b.get(entry[0]))) return false;
+        }
+        return true;
+    }
+    if (a instanceof Set || b instanceof Set) {
+        if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
+        for (var value of a) {
+            if (!b.has(value)) return false;
+        }
+        return true;
+    }
+    if (typeof a !== "object" || typeof b !== "object") return false;
+    // A networked collection arrives as a plain OBJECT keyed "1".."n", which is still the same
+    // question asked of the same values.
+    var aKeys = Object.keys(a);
+    if (aKeys.length !== Object.keys(b).length) return false;
+    for (var j = 0; j < aKeys.length; j++) {
+        if (!ktox_deepEquals(a[aKeys[j]], b[aKeys[j]])) return false;
+    }
+    return true;
+}
+
+/**
+ * Kotlin's `==` between two SETS: their MEMBERS, in any order.
+ *
+ * A `setOf(...)` lowers to an ARRAY here, so ktox_deepEquals compares it position by position and
+ * calls `setOf(1, 2)` different from `setOf(2, 1)`. Kotlin does not.
+ *
+ * @param {*} a
+ * @param {*} b
+ * @returns {boolean}
+ */
+function ktox_deepEqualsUnordered(a, b) {
+    if (a === b) return true;
+    if (a instanceof Set || b instanceof Set) return ktox_deepEquals(a, b);
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+        var found = false;
+        for (var j = 0; j < b.length; j++) {
+            if (ktox_deepEquals(a[i], b[j])) { found = true; break; }
+        }
+        if (!found) return false;
+    }
+    return true;
+}

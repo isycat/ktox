@@ -2173,6 +2173,43 @@ fun KtBinaryExpression.resolveStructuralEqualityClassName(resolution: KtoxResolu
 }
 
 /**
+ * Whether this `==`/`!=` compares two COLLECTIONS, whose equality Kotlin defines by CONTENTS.
+ *
+ * `listOf(1, 2) == listOf(1, 2)` is true in Kotlin and false in both targets left to themselves: a
+ * lua `==` on two tables and a JS `===` on two arrays are both identity, so every comparison of two
+ * separately-built collections answered false — silently, with no error anywhere. The graph in
+ * pocket2 repainted on every shop event because its "did the odds change" guard could never say yes.
+ *
+ * Asked of BOTH operands, and true only when both look like collections: a collection compared with
+ * something else is a type error in Kotlin, and one compared with null is the null question, which
+ * the caller has already answered.
+ */
+fun KtBinaryExpression.comparesCollections(): Boolean {
+    if (operationToken != KtTokens.EQEQ && operationToken != KtTokens.EXCLEQ) return false
+    val l = left ?: return false
+    val r = right ?: return false
+    if (l.text == "null" || r.text == "null") return false
+    return l.isCollectionValued() && r.isCollectionValued()
+}
+
+/**
+ * The runtime helper a collection `==` renders to: the UNORDERED one for two sets.
+ *
+ * A set's members have no order in Kotlin, and both backends store one as an array, so comparing it
+ * position by position calls `setOf(1, 2)` different from `setOf(2, 1)`.
+ */
+fun KtBinaryExpression.collectionEqualityHelper(): String =
+    if (left?.resolvesToSetType() == true && right?.resolvesToSetType() == true) {
+        "ktox_deepEqualsUnordered"
+    } else {
+        "ktox_deepEquals"
+    }
+
+/** Whether [this] is statically known to be a List, Set or Map. */
+private fun KtExpression.isCollectionValued(): Boolean =
+    resolvesToListType() || resolvesToSetType() || resolvesToMapType()
+
+/**
  * Whether this `==`/`!=` compares operands that may be NULL — the fact a language whose "absent"
  * and "null" are two different values needs in order to render Kotlin's equality faithfully.
  *

@@ -14,6 +14,8 @@ import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToMutableMapType
 import com.isycat.ktox.core.resolvesToMutableSetType
 import com.isycat.ktox.core.resolvesToSetType
+import com.isycat.ktox.core.collectionEqualityHelper
+import com.isycat.ktox.core.comparesCollections
 import com.isycat.ktox.core.structuralEqualityClassName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtBinaryExpression
@@ -76,6 +78,14 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // case — `a.equals` is not a function on exactly the values that matter.
         e.structuralEqualityClassName(expr.resolution())?.let { comparer ->
             val test = "$comparer.__ktox_eq($left, $right)"
+            return if (op == "!=") "!$test" else test
+        }
+
+        // A COLLECTION's equality is its CONTENTS in Kotlin, and `===` on two arrays (or two Maps,
+        // or two Sets) is identity — so every comparison of two separately-built collections
+        // answered false, silently.
+        if (e.comparesCollections()) {
+            val test = "${e.collectionEqualityHelper()}($left, $right)"
             return if (op == "!=") "!$test" else test
         }
 

@@ -3883,3 +3883,44 @@ function ktox_containsRegex(s, pattern)
 end
 
 
+
+--- Kotlin's `==` between two COLLECTIONS: their CONTENTS, not their identity.
+---
+--- A lua `==` on two tables is table identity, so two separately-built lists holding the same
+--- values compared FALSE — the emitter routes a collection `==` here instead.
+---
+--- Ordered where the values are ordered (a list's element order is part of its value) and by key
+--- where they are keyed (a map's is not). Recursive, because a list of lists is still a list.
+--- Cycles are not defended against: a cyclic collection has no Kotlin equality either.
+function ktox_deepEquals(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    local aCount = 0
+    for k, v in pairs(a) do
+        aCount = aCount + 1
+        local other = b[k]
+        if other == nil then return false end
+        if v ~= other and not ktox_deepEquals(v, other) then return false end
+    end
+    local bCount = 0
+    for _ in pairs(b) do bCount = bCount + 1 end
+    return aCount == bCount
+end
+
+--- Kotlin's `==` between two SETS: their MEMBERS, in any order.
+---
+--- A set is an ARRAY here (see ktox_setOf), so ktox_deepEquals would compare it position by
+--- position and call `setOf(1, 2)` different from `setOf(2, 1)`. Kotlin does not.
+function ktox_deepEqualsUnordered(a, b)
+    if a == b then return true end
+    if type(a) ~= "table" or type(b) ~= "table" then return false end
+    if #a ~= #b then return false end
+    for i = 1, #a do
+        local found = false
+        for j = 1, #b do
+            if a[i] == b[j] or ktox_deepEquals(a[i], b[j]) then found = true; break end
+        end
+        if not found then return false end
+    end
+    return true
+end

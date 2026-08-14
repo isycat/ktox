@@ -20,6 +20,8 @@ import com.isycat.ktox.core.resolveArrayReceiverType
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.operatorNativeName
 import com.isycat.ktox.core.sourceCalleeName
+import com.isycat.ktox.core.collectionEqualityHelper
+import com.isycat.ktox.core.comparesCollections
 import com.isycat.ktox.core.structuralEqualityClassName
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtArrayAccessExpression
@@ -222,6 +224,10 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     structuralEqualityComparer(e, expressionTranspiler)?.let {
                         return "$it($left, $right)"
                     }
+                    // A COLLECTION's equality is its CONTENTS in Kotlin, and a lua `==` on two
+                    // tables is identity — so every comparison of two separately-built lists, sets
+                    // or maps answered false, silently.
+                    if (e.comparesCollections()) return "${e.collectionEqualityHelper()}($left, $right)"
                     return comparison(left, "==", right)
                 }
 
@@ -229,6 +235,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     structuralEqualityComparer(e, expressionTranspiler)?.let {
                         return "not $it($left, $right)"
                     }
+                    if (e.comparesCollections()) return "not ${e.collectionEqualityHelper()}($left, $right)"
                     return comparison(left, "~=", right)
                 }
 
