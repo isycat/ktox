@@ -3820,6 +3820,16 @@ class LuaExpressionTranspiler(
      * Checks whether [operandExpr] resolves to a class in [operatorOverloadClasses] that
      * defines `operator fun [methodName]`.
      */
+    /**
+     * A lua index target that is a CONSTRUCTOR needs parentheses: `{1, 2}[1]` does not parse, and
+     * the file it is in fails to load entirely. `({1, 2})[1]` does.
+     *
+     * Reached by indexing a literal straight off — `listOf("a", "b")[1]`, `mapOf(k to v)[k]` — which
+     * is ordinary Kotlin.
+     */
+    private fun parenthesizeIndexTarget(target: String): String =
+        if (target.startsWith("{") && target.endsWith("}")) "($target)" else target
+
     private fun resolveUnaryOverload(
         methodName: String,
         operand: String,
@@ -3987,9 +3997,9 @@ class LuaExpressionTranspiler(
             return "ktox_charAt($arr, $indexText)"
         }
         if (simple in LIST_INDEX_TYPES && e.indexExpressions.size == 1) {
-            return "$arr[($indexText) + 1]"
+            return "${parenthesizeIndexTarget(arr)}[($indexText) + 1]"
         }
-        return "$arr[$indexText]"
+        return "${parenthesizeIndexTarget(arr)}[$indexText]"
     }
 
     /**
