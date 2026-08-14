@@ -1264,6 +1264,21 @@ class JsExpressionTranspiler(
     private fun elementComparer(receiver: KtExpression?): String? =
         receiver?.resolveElementComparerClass(fileTranspiler?.resolution)
 
+    /**
+     * The operator members the class of [expression] declares, or null when its type names no class
+     * that declares any — see [com.isycat.ktox.core.KtFileTranspiler.operatorOverloadClasses], which
+     * ktox-lua reads for the same question and JS had never asked.
+     */
+    fun declaredOperators(expression: KtExpression?): Set<String>? {
+        val type =
+            expression
+                ?.let { com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(it) }
+                ?.trimEnd('?')
+                ?.substringBefore('<')
+                ?.substringAfterLast('.') ?: return null
+        return fileTranspiler?.operatorOverloadClasses?.get(type)
+    }
+
     /** Whether [typeName] resolves to a source INTERFACE, which has no JS runtime value. */
     private fun isSourceInterface(typeName: String): Boolean =
         fileTranspiler

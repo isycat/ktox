@@ -80,6 +80,13 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
         }
 
+        // A USER-DEFINED operator. JS has none, so the operator itself is the wrong rendering in
+        // every case: `a + b` on a class coerced both with toString and CONCATENATED them, and
+        // `a > b` compared "(2,0)" against "(10,0)" as strings — answering, and answering wrongly.
+        // ktox-lua keeps the operator working by hanging a metamethod off the class; JS has to
+        // become the call at the site.
+        userOperatorCall(e, op, left, right, expr)?.let { return it }
+
         // Kotlin's `==` is `a?.equals(b)`, so for a data class or a class overriding `equals` it is
         // STRUCTURAL — and `===` is reference identity, which is false for two distinct values Kotlin
         // calls equal. BOTH halves were ignored here: a data class's synthesized equality (which this
@@ -378,4 +385,32 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         e: KtBinaryExpression,
         expr: JsExpressionTranspiler,
     ): Boolean = expr.producesInteger(e.left) || expr.producesInteger(e.right)
+}
+
+/** Kotlin's arithmetic operators, and the member each one calls. */
+private val ARITHMETIC_OPERATOR_METHODS =
+    mapOf("+" to "plus", "-" to "minus", "*" to "times", "/" to "div", "%" to "rem")
+
+/**
+ * A binary operator whose LEFT operand is a class that DECLARES it, rendered as the call Kotlin
+ * defines it to be — or null when this is an ordinary operator on ordinary values.
+ *
+ * The comparisons go through `compareTo`, which is what Kotlin compiles them to: one member answers
+ * all four, and the sign of its result is the whole ordering.
+ */
+private fun userOperatorCall(
+    e: KtBinaryExpression,
+    op: String,
+    left: String,
+    right: String,
+    expr: JsExpressionTranspiler,
+): String? {
+    val declared = expr.declaredOperators(e.left) ?: return null
+    ARITHMETIC_OPERATOR_METHODS[op]?.let { method ->
+        return if (method in declared) "$left.$method($right)" else null
+    }
+    if (op in setOf(">", "<", ">=", "<=") && "compareTo" in declared) {
+        return "($left.compareTo($right) $op 0)"
+    }
+    return null
 }
