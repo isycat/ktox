@@ -195,11 +195,13 @@ class TranspilerPropertiesAndFunctionsTest {
             }
             """.trimIndent(),
         )
+        // `value` is an Int and so is `width`, so Kotlin TRUNCATES here — this asserted the float
+        // divide, which is the defect the type-driven gate removed.
         assertContains(
             lua,
             """
             function Box:setWidth(value)
-                self.width = value / 2
+                self.width = ktox_idiv(value, 2)
             end
             """.trimIndent(),
         )

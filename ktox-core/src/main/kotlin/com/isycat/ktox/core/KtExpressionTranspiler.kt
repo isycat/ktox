@@ -546,8 +546,34 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * integer arithmetic of those. An unknown type returns false so the division stays a plain `/` and a
      * float is never wrongly truncated.
      */
-    fun producesInteger(expr: KtExpression?): Boolean =
-        when (val e = (expr as? KtParenthesizedExpression)?.expression ?: expr) {
+    fun producesInteger(expr: KtExpression?): Boolean {
+        val unwrapped = (expr as? KtParenthesizedExpression)?.expression ?: expr
+        // ASK THE COMPILER FIRST. Everything below is PSI pattern-matching grown one shape at a
+        // time — so a for-loop variable, an `it` over a List<Int>, a scope-function receiver, an
+        // indexed read, a `!!`, a `this` in a numeric extension, a destructured component and a
+        // lambda parameter typed by a declared function type ALL divided as floats, each one its
+        // own silent wrong answer. The oracle knows every one of their types.
+        //
+        // Trusted in BOTH directions where it answers. The patterns below remain for what it cannot
+        // see — a lowered tree, a synthesized node — which is where they were written for.
+        integerByType(unwrapped)?.let { return it }
+        return producesIntegerByShape(unwrapped)
+    }
+
+    /**
+     * Whether the ORACLE types [expr] as an integer — null when it cannot type it, which is the only
+     * case the shape patterns get a say in.
+     */
+    private fun integerByType(expr: KtExpression?): Boolean? {
+        val e = expr ?: return null
+        val fqn = KtoxAnalysis.typeFqnOf(e) ?: return null
+        val simple = fqn.removeSuffix("?").substringAfterLast('.').trim()
+        if (simple in INTEGER_TYPE_NAMES) return true
+        return if (simple == "Float" || simple == "Double") false else null
+    }
+
+    private fun producesIntegerByShape(expr: KtExpression?): Boolean =
+        when (val e = expr) {
             null -> false
             is KtConstantExpression -> e.node.elementType == KtNodeTypes.INTEGER_CONSTANT
             is KtPrefixExpression -> e.operationToken == KtTokens.MINUS && producesInteger(e.baseExpression)
