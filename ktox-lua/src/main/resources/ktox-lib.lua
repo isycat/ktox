@@ -682,7 +682,7 @@ end
 -- removeFirst/removeLast: Kotlin THROWS NoSuchElementException on an empty list;
 -- the OrNull variants answer nil.
 function ktox_removeFirst(t)
-    if #t == 0 then error("ktox_removeFirst: list is empty") end
+    if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
     return table.remove(t, 1)
 end
 
@@ -692,7 +692,7 @@ function ktox_removeFirstOrNull(t)
 end
 
 function ktox_removeLast(t)
-    if #t == 0 then error("ktox_removeLast: list is empty") end
+    if #t == 0 then ktox_throw("NoSuchElementException", "List is empty.") end
     return table.remove(t)
 end
 
@@ -816,6 +816,11 @@ end
 -- reduce: folds using the first element as the initial accumulator.
 -- fn receives (accumulator, value).
 function ktox_reduce(t, fn)
+    -- Kotlin raises on an empty collection; answering nil made "nothing to reduce" and "reduced to
+    -- null" the same value, and only one of them is a bug in the caller.
+    if #t == 0 then
+        ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
+    end
     local acc = t[1]
     for i = 2, #t do acc = fn(acc, t[i]) end
     return acc
@@ -1747,7 +1752,7 @@ function ktox_firstNotNullOf(t, fn)
         local v = fn(t[i])
         if v ~= nil then return v end
     end
-    error("ktox_firstNotNullOf: no element produced a non-null value", 2)
+    ktox_throw("NoSuchElementException", "No element of the collection was transformed to a non-null value.")
 end
 
 -- firstNotNullOfOrNull: like firstNotNullOf but returns nil instead of throwing.
@@ -1759,20 +1764,79 @@ function ktox_firstNotNullOfOrNull(t, fn)
     return nil
 end
 
+-- foldRight / reduceRight: right-to-left, and the lambda takes the ELEMENT first.
+--
+-- Kotlin's right folds put the element ahead of the accumulator, the mirror of the left ones. Absent
+-- from the routing surface, `list.foldRight(...)` emitted a colon call on a plain table and was a nil
+-- method; JS reached Array.prototype.reduceRight, which binds (acc, element) — every parameter to
+-- the wrong value, and the arithmetic ran clean on it.
+function ktox_foldRight(t, initial, fn)
+    local acc = initial
+    for i = #t, 1, -1 do acc = fn(t[i], acc) end
+    return acc
+end
+
+function ktox_foldRightIndexed(t, initial, fn)
+    local acc = initial
+    for i = #t, 1, -1 do acc = fn(i - 1, t[i], acc) end
+    return acc
+end
+
+function ktox_reduceRight(t, fn)
+    local n = #t
+    if n == 0 then
+        ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
+    end
+    local acc = t[n]
+    for i = n - 1, 1, -1 do acc = fn(t[i], acc) end
+    return acc
+end
+
+function ktox_reduceRightOrNull(t, fn)
+    if #t == 0 then return nil end
+    return ktox_reduceRight(t, fn)
+end
+
+function ktox_reduceRightIndexed(t, fn)
+    local n = #t
+    if n == 0 then
+        ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.")
+    end
+    local acc = t[n]
+    for i = n - 1, 1, -1 do acc = fn(i - 1, t[i], acc) end
+    return acc
+end
+
+-- random / randomOrNull: one element, uniformly. Kotlin throws on an empty collection.
+function ktox_random(t)
+    local n = #t
+    if n == 0 then
+        ktox_throw("NoSuchElementException", "Collection is empty.")
+    end
+    return t[math.random(n)]
+end
+
+function ktox_randomOrNull(t)
+    local n = #t
+    if n == 0 then return nil end
+    return t[math.random(n)]
+end
+
 -- single: returns the single element (or single element matching fn), throws if not exactly one.
 function ktox_single(t, fn)
     if fn then
         local found = nil
         for i = 1, #t do
             if fn(t[i]) then
-                if found ~= nil then error("ktox_single: more than one matching element", 2) end
+                if found ~= nil then ktox_throw("IllegalArgumentException", "Collection contains more than one matching element.") end
                 found = t[i]
             end
         end
-        if found == nil then error("ktox_single: no matching element", 2) end
+        if found == nil then ktox_throw("NoSuchElementException", "Collection contains no element matching the predicate.") end
         return found
     else
-        if #t ~= 1 then error("ktox_single: expected exactly one element, got " .. #t, 2) end
+        if #t ~= 1 then ktox_throw(#t == 0 and "NoSuchElementException" or "IllegalArgumentException",
+            #t == 0 and "Collection is empty." or "Collection has more than one element.") end
         return t[1]
     end
 end
@@ -1797,7 +1861,7 @@ end
 -- elementAt: returns the element at the given 0-based index (Kotlin-style).
 function ktox_elementAt(t, index)
     local v = t[index + 1]
-    if v == nil then error("ktox_elementAt: index out of bounds: " .. index, 2) end
+    if v == nil then ktox_throw("IndexOutOfBoundsException", "Index out of bounds: " .. tostring(index)) end
     return v
 end
 
@@ -2039,7 +2103,7 @@ end
 -- reduceIndexed: reduce with the KOTLIN 0-based index passed as first lambda argument (#93).
 function ktox_reduceIndexed(t, fn)
     local n = #t
-    if n == 0 then error("ktox_reduceIndexed: empty collection cannot be reduced", 2) end
+    if n == 0 then ktox_throw("UnsupportedOperationException", "Empty collection can't be reduced.") end
     local acc = t[1]
     for i = 2, n do acc = fn(i - 1, acc, t[i]) end
     return acc
@@ -2153,7 +2217,7 @@ end
 -- maxOf: returns the maximum value of fn(element), throws if empty.
 function ktox_maxOf(t, fn)
     local n = #t
-    if n == 0 then error("ktox_maxOf: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
     for i = 2, n do local v = fn(t[i]); if v > m then m = v end end
     return m
@@ -2171,7 +2235,7 @@ end
 -- minOf: returns the minimum value of fn(element), throws if empty.
 function ktox_minOf(t, fn)
     local n = #t
-    if n == 0 then error("ktox_minOf: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
     for i = 2, n do local v = fn(t[i]); if v < m then m = v end end
     return m
@@ -2190,7 +2254,7 @@ end
 -- cmp(a, b) returns negative when a < b, 0 when equal, positive when a > b.
 function ktox_maxWith(t, cmp)
     local n = #t
-    if n == 0 then error("ktox_maxWith: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = t[1]
     for i = 2, n do if cmp(m, t[i]) < 0 then m = t[i] end end
     return m
@@ -2208,7 +2272,7 @@ end
 -- minWith: returns the element with the smallest value according to comparator cmp, throws if empty.
 function ktox_minWith(t, cmp)
     local n = #t
-    if n == 0 then error("ktox_minWith: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = t[1]
     for i = 2, n do if cmp(m, t[i]) > 0 then m = t[i] end end
     return m
@@ -2226,7 +2290,7 @@ end
 -- maxOfWith: returns the maximum value of fn(element) using comparator cmp, throws if empty.
 function ktox_maxOfWith(t, cmp, fn)
     local n = #t
-    if n == 0 then error("ktox_maxOfWith: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
     for i = 2, n do local v = fn(t[i]); if cmp(m, v) < 0 then m = v end end
     return m
@@ -2244,7 +2308,7 @@ end
 -- minOfWith: returns the minimum value of fn(element) using comparator cmp, throws if empty.
 function ktox_minOfWith(t, cmp, fn)
     local n = #t
-    if n == 0 then error("ktox_minOfWith: empty collection", 2) end
+    if n == 0 then ktox_throw("NoSuchElementException", "Collection is empty.") end
     local m = fn(t[1])
     for i = 2, n do local v = fn(t[i]); if cmp(m, v) > 0 then m = v end end
     return m
@@ -2666,7 +2730,7 @@ end
 -- requireNoNulls: asserts that no element is nil and returns the collection unchanged.
 function ktox_requireNoNulls(t)
     for i = 1, #t do
-        if t[i] == nil then error("ktox_requireNoNulls: null element at index " .. i, 2) end
+        if t[i] == nil then ktox_throw("IllegalArgumentException", "null element found at index " .. tostring(i) .. ".") end
     end
     return t
 end
@@ -2730,7 +2794,7 @@ end
 function ktox_getValue(m, key)
     local v = m[key]
     if v == nil then
-        error("ktox_getValue: key '" .. tostring(key) .. "' is missing from the map")
+        ktox_throw("NoSuchElementException", "Key " .. tostring(key) .. " is missing in the map.")
     end
     return v
 end
@@ -3298,12 +3362,43 @@ end
 -- vararg's second delimiter was read as the next positional slot (`split("1","2")` → the "2" became a
 -- limit) and `limit` was ignored outright. Kotlin's limit is a MAXIMUM PART COUNT whose last part
 -- keeps everything left unsplit — not a truncation — and 0 means no limit.
+-- orEmpty on a STRING receiver: "" is its empty, not the empty TABLE ktox_orEmpty answers.
+--
+-- One name, two Kotlin functions (CharSequence?.orEmpty and Collection?.orEmpty), and the value is
+-- nil at exactly the moment the helper would have to tell them apart — so the receiver's TYPE picks
+-- the helper at emit time. Unpicked, `someString.orEmpty()` answered a table that every downstream
+-- concatenation then failed on.
+-- Char arithmetic. A Char is a one-character string here, so the operator cannot run on it: which
+-- of the three forms this is comes from core's classification of the OPERAND TYPES, since the
+-- runtime value cannot tell a Char from any other string.
+function ktox_charPlus(c, n)
+    return string.char(string.byte(c) + n)
+end
+
+function ktox_charMinus(c, n)
+    return string.char(string.byte(c) - n)
+end
+
+function ktox_charDiff(a, b)
+    return string.byte(a) - string.byte(b)
+end
+
+function ktox_orEmptyString(s)
+    if s == nil then return "" end
+    return s
+end
+
 function ktox_split(s, delimiters, ignoreCase, limit)
     local list = delimiters
     if list == nil then list = { " " } elseif type(list) == "string" then list = { list } end
     local r, n = {}, 0
     if #list == 1 and #list[1] == 0 then
+        -- An empty delimiter matches at every position INCLUDING both ends, so Kotlin's answer for
+        -- "abc" is ["", "a", "b", "c", ""] — five entries, not three. The bounding empties are what
+        -- a caller joining the result back together depends on.
+        n = 1; r[1] = ""
         for i = 1, #s do n = n + 1; r[n] = s:sub(i, i) end
+        n = n + 1; r[n] = ""
         return r
     end
     local max = (limit == nil or limit <= 0) and math.huge or limit
