@@ -107,4 +107,25 @@ class LuaStringCharSurfaceTest {
             ),
         )
     }
+    @Test
+    fun `a string iterates its characters`() {
+        probe(
+            listOf(
+                "run { var n = 0; for (ch in \"abc\") n += ch.code; n.toString() }" to "294",
+                "run { var out = \"\"; for (ch in \"abc\") out += ch; out }" to "abc",
+            ),
+        )
+    }
+
+    @Test
+    fun `a collection prints its contents`() {
+        probe(
+            listOf(
+                "listOf(1, 2).toString()" to "[1, 2]",
+                "\"v=${'$'}{listOf(1, 2)}\"" to "v=[1, 2]",
+                "emptyList<Int>().toString()" to "[]",
+                "mapOf(\"a\" to 1).toString()" to "{a=1}",
+            ),
+        )
+    }
 }

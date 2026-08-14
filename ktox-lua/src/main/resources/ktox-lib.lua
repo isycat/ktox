@@ -4052,5 +4052,29 @@ end
 --- `s` reads "v=null" in Kotlin and read "v=nil" here.
 function ktox_tostring(v)
     if v == nil then return "null" end
+    -- A collection prints its CONTENTS in Kotlin — "[1, 2]" for a list or set, "{a=1}" for a map.
+    -- lua's tostring answers the address instead, so every logged collection read as
+    -- "table: 0x1f2a3b" and every string template built from one carried it.
+    --
+    -- Only a table with no __tostring of its own: a transpiled class has one, and its own toString
+    -- is what Kotlin would print.
+    if type(v) == "table" then
+        local meta = getmetatable(v)
+        if meta == nil or meta.__tostring == nil then
+            local n = #v
+            if n > 0 then
+                local parts = {}
+                for i = 1, n do parts[i] = ktox_tostring(v[i]) end
+                return "[" .. table.concat(parts, ", ") .. "]"
+            end
+            local parts, count = {}, 0
+            for k, entry in pairs(v) do
+                count = count + 1
+                parts[count] = ktox_tostring(k) .. "=" .. ktox_tostring(entry)
+            end
+            if count == 0 then return "[]" end
+            return "{" .. table.concat(parts, ", ") .. "}"
+        end
+    end
     return tostring(v)
 end

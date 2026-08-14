@@ -1906,6 +1906,11 @@ class LuaExpressionTranspiler(
                     // ktox_iter dispatches on the metatable, so it also covers a receiver the type
                     // oracle cannot classify, and the range is rendered ONCE.
                     writer.beginBlock("for _, $param in ktox_iter($receiver) do")
+                } else if (range != null && producesString(range, nonNullOnly = true)) {
+                    // `for (ch in "abc")` iterates CHARACTERS. A lua string is not a table, so
+                    // ipairs over it raised "table expected" — the one shape in this ladder that
+                    // announced itself rather than looping zero times.
+                    writer.beginBlock("for _, $param in ipairs(ktox_toCharArray($receiver)) do")
                 } else {
                     writer.beginBlock("for _, $param in ipairs($receiver) do")
                 }
