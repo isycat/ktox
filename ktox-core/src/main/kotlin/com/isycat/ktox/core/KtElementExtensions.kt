@@ -3157,6 +3157,41 @@ fun KtBinaryExpression.resolveCharArithmetic(): String? {
 }
 
 /**
+ * The emitted class whose structural comparer decides ELEMENT equality for this LIST-typed
+ * expression, or null when identity already agrees with Kotlin.
+ *
+ * `listOf(P(1)).contains(P(1))` is true in Kotlin and false in JS: `includes`, `indexOf` and a `Set`
+ * all compare with SameValueZero, which is identity for anything that is not a primitive. The
+ * class's comparer was emitted beside it all along and no collection lowering ever named it.
+ *
+ * Deliberately narrow, because the wrong answer here would be the same silent one in the other
+ * direction. Only a LIST-shaped receiver (a JS array, where the members scan) and only an element
+ * type that resolves to a SOURCE class DECLARING structural equality — a data class or an explicit
+ * `equals`. A classpath type gets identity, which is what Kotlin gives it absent an `equals` this
+ * program can see, and what a plain-object wire payload needs.
+ */
+fun KtExpression.resolveElementComparerClass(resolution: KtoxResolution?): String? {
+    val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
+    if (receiverType !in LIST_SHAPED_RECEIVERS) return null
+    val elementFqn = KtoxAnalysis.typeArgumentFqns(this).firstOrNull()?.trimEnd('?') ?: return null
+    val element =
+        resolution?.resolveSymbol(elementFqn.substringAfterLast('.')) as? KtClass ?: return null
+    if (!resolution.declaresStructuralEquality(element)) return null
+    return element.nativeName() ?: element.name
+}
+
+/** The receivers whose JS form is an ARRAY, i.e. the ones whose members scan element by element. */
+private val LIST_SHAPED_RECEIVERS =
+    setOf(
+        "kotlin.collections.List",
+        "kotlin.collections.MutableList",
+        "kotlin.collections.Collection",
+        "kotlin.collections.MutableCollection",
+        "kotlin.collections.Iterable",
+        "kotlin.collections.ArrayList",
+    )
+
+/**
  * Whether this property is ABSTRACT — declared in an interface, or `abstract` in a class, with no
  * backing of its own.
  *

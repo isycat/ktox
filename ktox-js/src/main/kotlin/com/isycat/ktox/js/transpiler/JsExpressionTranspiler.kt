@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.isDiscardedStatement
 import com.isycat.ktox.core.isLazyDelegate
@@ -1254,6 +1255,14 @@ class JsExpressionTranspiler(
         if (isSourceInterface(type)) return "((__v) => ${jsInterfaceMembership("__v", type)})($operand)"
         return "($operand instanceof $type)"
     }
+
+    /**
+     * The class whose structural comparer decides ELEMENT equality for [receiver], or null when
+     * identity already agrees with Kotlin — see [com.isycat.ktox.core.resolveElementComparerClass],
+     * which is where the narrowness of that answer is argued.
+     */
+    private fun elementComparer(receiver: KtExpression?): String? =
+        receiver?.resolveElementComparerClass(fileTranspiler?.resolution)
 
     /** Whether [typeName] resolves to a source INTERFACE, which has no JS runtime value. */
     private fun isSourceInterface(typeName: String): Boolean =
@@ -2660,7 +2669,18 @@ class JsExpressionTranspiler(
             // where Kotlin dedupes by equals. That is the same limitation `toSet`/`contains`/`indexOf`
             // already have in this emitter (no structural equality anywhere in it) — reported, not
             // introduced here.
-            "distinct" -> if (receiverIsSequence) plainDotCall() else "Array.from(new Set($listReceiver))"
+            "distinct" ->
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    // A Set de-dupes by SameValueZero, which is identity for anything not a
+                    // primitive: two equal data-class instances both survived.
+                    elementComparer(receiverExpr) != null -> {
+                        val eq = elementComparer(receiverExpr)
+                        "((__xs) => __xs.filter((__e, __i) => " +
+                            "__xs.findIndex((__o) => $eq.__ktox_eq(__o, __e)) === __i))($listReceiver)"
+                    }
+                    else -> "Array.from(new Set($listReceiver))"
+                }
 
             "distinctBy" ->
                 if (receiverIsSequence) {
@@ -2682,6 +2702,17 @@ class JsExpressionTranspiler(
                 // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewRead`:
                 // `Array.from(m.keys()).has(k)` is a TypeError.
                 if (receiverIsSequence) return plainDotCall()
+                // `includes` is SameValueZero — identity for anything not a primitive — so a list of
+                // data-class instances answered false for a value equal to one it holds.
+                elementComparer(receiverExpr)?.let { eq ->
+                    if (!ignoresCase(call)) {
+                        val other = call.valueArguments.firstOrNull()?.getArgumentExpression()
+                        if (other != null) {
+                            return "((__xs, __v) => __xs.some((__e) => $eq.__ktox_eq(__e, __v)))" +
+                                "($listReceiver, ${asExpression(other, context)})"
+                        }
+                    }
+                }
                 val method =
                     when {
                         receiverIsMap -> "has"
@@ -2740,6 +2771,15 @@ class JsExpressionTranspiler(
             // on every character JS's toLowerCase touches one-to-one) while making the match
             // case-blind.
             "indexOf", "lastIndexOf" -> {
+                val elementEq = if (ignoresCase(call)) null else elementComparer(receiverExpr)
+                if (elementEq != null) {
+                    val other = call.valueArguments.firstOrNull()?.getArgumentExpression()
+                    val finder = if (funcName == "lastIndexOf") "findLastIndex" else "findIndex"
+                    if (other != null) {
+                        return "((__xs, __v) => __xs.$finder((__e) => $elementEq.__ktox_eq(__e, __v)))" +
+                            "($listReceiver, ${asExpression(other, context)})"
+                    }
+                }
                 if (!ignoresCase(call)) {
                     "$listReceiver.$funcName($args)"
                 } else {

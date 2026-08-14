@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -167,7 +168,22 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     e.right?.resolvesToSetType() == true && !e.right.isMapViewRead() -> "has"
                     else -> "includes"
                 }
-            val test = "$right.$method($left)"
+            // `includes` is SameValueZero, i.e. identity for anything not a primitive. The most
+            // idiomatic membership spelling in Kotlin must not be the one that keeps identity while
+            // `contains` compares by value — two spellings of one call disagreeing is the shape
+            // this file already carries two scars from.
+            val elementEq =
+                if (method == "includes") {
+                    e.right?.resolveElementComparerClass(expr.resolution())
+                } else {
+                    null
+                }
+            val test =
+                if (elementEq != null) {
+                    "((__xs, __v) => __xs.some((__e) => $elementEq.__ktox_eq(__e, __v)))($right, $left)"
+                } else {
+                    "$right.$method($left)"
+                }
             return if (op == "!in") "!$test" else test
         }
 
