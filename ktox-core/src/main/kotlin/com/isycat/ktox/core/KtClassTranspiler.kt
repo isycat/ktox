@@ -47,6 +47,7 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             ?.let { other ->
                 throw KtoxUnsupportedException.forCollidingClassNames(element, name, other)
             }
+        element.checkNoSecondaryConstructors()
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> {
@@ -259,6 +260,28 @@ fun enumEntryArgument(
         ?.getArgumentExpression()
         ?.let { return it }
     return param.defaultValue
+}
+
+/**
+ * Rejects a SECONDARY constructor, which no target emits.
+ *
+ * Every backend renders exactly one construction entry point — `X:new(...)` in lua, `constructor` in
+ * JS — and the call site names the class, not which constructor it resolved to. A secondary one was
+ * therefore emitted nowhere: `class P(val a: Int, val b: Int) { constructor(a: Int) : this(a, 99) }`
+ * built with `P(5)` gave a `b` of undefined in JS and nil in lua, both silently.
+ *
+ * Loud until construction carries the resolved constructor. A default argument is the shape that
+ * already works, and is what Kotlin recommends anyway.
+ */
+fun KtClass.checkNoSecondaryConstructors() {
+    secondaryConstructors.firstOrNull()?.let { constructor ->
+        throw KtoxUnsupportedException(
+            "class '${name}' declares a SECONDARY constructor (${containingKtFile.name}) — a call site names " +
+                "the CLASS, not the constructor it resolved to, and only the primary one is emitted, so " +
+                "building through this one leaves every parameter it fills unset. Give the primary " +
+                "constructor default arguments instead.",
+        )
+    }
 }
 
 /**

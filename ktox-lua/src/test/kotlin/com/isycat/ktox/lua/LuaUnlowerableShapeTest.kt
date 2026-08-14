@@ -8,14 +8,15 @@ import kotlin.test.assertContains
 import kotlin.test.assertFailsWith
 
 /**
- * The enum shapes an entry-as-bare-value runtime cannot carry are rejected, not dropped.
+ * The declaration shapes no target can lower are rejected, not dropped.
  *
- * An entry has no table to hang anything on: it IS its first constructor value at runtime, which is
- * what crosses the wire. Every shape below used to emit clean output that answered a nil, or — worse
- * — quietly answered ANOTHER entry's value.
+ * Every one below used to emit clean-looking output that answered a nil — or, worse, quietly
+ * answered another declaration's value. An enum entry has no table to hang anything on (it IS its
+ * first constructor value at runtime, which is what crosses the wire), and a construction site names
+ * the class rather than the constructor it resolved to.
  */
-class LuaEnumShapeRejectionTest {
-    private val tempDir: File = Files.createTempDirectory("ktox-lua-enum-shape").toFile()
+class LuaUnlowerableShapeTest {
+    private val tempDir: File = Files.createTempDirectory("ktox-lua-unlowerable").toFile()
 
     private fun transpile(source: String) {
         val transpiler = KotlinToLuaTranspiler()
@@ -91,5 +92,20 @@ class LuaEnumShapeRejectionTest {
                 )
             }
         assertContains(failure.message ?: "", "ADD")
+    }
+
+    @Test
+    fun `a secondary constructor is rejected`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    class Pair(val a: Int, val b: Int) {
+                        constructor(a: Int) : this(a, 99)
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "SECONDARY")
     }
 }
