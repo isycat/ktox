@@ -142,6 +142,28 @@ class LuaObjectSupertypeTest {
     }
 
     @Test
+    fun `a when branch that answers Unit emits a no-op, not a bare name`() {
+        val lua =
+            transpile(
+                """
+                fun label(x: Int?): String {
+                    var out = "none"
+                    when (x) {
+                        1 -> out = "one"
+                        null -> Unit
+                        else -> out = "many"
+                    }
+                    return out
+                }
+
+                fun probe(): String = label(1) + "/" + label(null) + "/" + label(5)
+                """,
+            )
+
+        assertEquals("one/none/many", probe(lua), "the Unit branch was emitted as a bare name:\n$lua")
+    }
+
+    @Test
     fun `an extension on an object reaches its members without shifting their arguments`() {
         val lua =
             transpile(

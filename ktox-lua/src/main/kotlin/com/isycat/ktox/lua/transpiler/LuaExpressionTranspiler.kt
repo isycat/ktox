@@ -1368,6 +1368,10 @@ class LuaExpressionTranspiler(
         element: KtExpression,
         context: TranspilerContext,
     ) {
+        // Kotlin's explicit no-op (`null -> Unit`, a body ending in `Unit`): there is nothing to
+        // emit, and a bare name is not a lua STATEMENT — it emitted as one and the module failed
+        // to load with a bare "syntax error" (pocket2 KTOX-ISSUES #261).
+        if ((element as? KtNameReferenceExpression)?.getReferencedName() == "Unit") return
         if (element is KtSafeQualifiedExpression && element.parent is KtBlockExpression) {
             getTranspilerWriter().sourceLineHint = element.kotlinLine()
             if (transpileSafeDotAsStatement(element, context)) return
