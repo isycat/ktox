@@ -3501,6 +3501,9 @@ class LuaExpressionTranspiler(
         resolvedCallee: String,
     ): String? {
         if (calleeRef == null || calleeName == null) return null
+        // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
+        // callee may already carry the final native name.
+        val sourceCallee = e.sourceCalleeName() ?: calleeName
         // Inside a singleton `object`: an unqualified call would hit a non-existent global.
         staticObjectMethodReceiver(calleeRef, calleeName)?.let { objName ->
             val instanceLike =
@@ -3508,12 +3511,17 @@ class LuaExpressionTranspiler(
                     ?.let { !it.isCompanion() && it.superTypeListEntries.isNotEmpty() } == true
             return "$objName${if (instanceLike) ":" else "."}$resolvedCallee"
         }
-        if (staticObjectName != null) return null
+        if (staticObjectName != null) {
+            // An object's bare call to an INHERITED member: the singleton IS the instance, so the
+            // receiver is its own global table. Bailing here emitted the call as a bare nil global
+            // (pocket2 KTOX-ISSUES #260: Sandstorm's residual called the WeatherEffect-inherited
+            // chip() and crashed the field tick). Colon always: an inherited member implies a
+            // supertype, whose members are defined colon-style.
+            ownerInheritedFunctionNativeName(sourceCallee)?.let { return "$staticObjectName:$it" }
+            return null
+        }
         // Inside a class, a bare call to a member function targets the implicit receiver and must be
         // `self:Method(...)`. `self` is the method's receiver param (an upvalue inside nested lambdas).
-        // Implicit-this member detection keys on the SOURCE name (the lowering stamp) — the tree
-        // callee may already carry the final native name.
-        val sourceCallee = e.sourceCalleeName() ?: calleeName
         // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor →
         // GetSpecialValueFor): the rename doesn't see inherited members, so it resolves here.
         ownerInheritedFunctionNativeName(sourceCallee)?.let {

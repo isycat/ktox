@@ -118,6 +118,30 @@ class LuaObjectSupertypeTest {
     }
 
     @Test
+    fun `an object's override calls an inherited method bare and it dispatches to itself`() {
+        val lua =
+            transpile(
+                """
+                abstract class Effect(val wire: String) {
+                    protected fun tag(): String = "[${'$'}wire]"
+
+                    open fun describe(): String = "?"
+                }
+
+                object Reflect : Effect("reflect") {
+                    // The bare call to the INHERITED tag(): it emitted as a nil global before
+                    // (pocket2 KTOX-ISSUES #260 — Sandstorm's residual calling chip()).
+                    override fun describe(): String = tag() + "up"
+                }
+
+                fun probe(): String = Reflect.describe()
+                """,
+            )
+
+        assertEquals("[reflect]up", probe(lua), "the inherited call did not bind to the singleton:\n$lua")
+    }
+
+    @Test
     fun `an extension on an object reaches its members without shifting their arguments`() {
         val lua =
             transpile(
