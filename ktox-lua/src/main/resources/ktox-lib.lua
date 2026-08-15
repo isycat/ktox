@@ -389,6 +389,30 @@ function ktox_elvis_lazy(a, fallback)
     if a ~= nil then return a else return fallback() end
 end
 
+-- The metatable for a class that EXTENDS another. Under tolerated require cycles (see
+-- ktox_require) the subclass declaration can run while the base module is HALF-LOADED — the
+-- base global still nil — and a plain {__index = base} would freeze that nil in forever:
+-- every inherited member then resolves to nil silently (pocket2 #259: side conditions lost
+-- FieldEffect's defaults and the field tick crashed on a nil method). When the base is not
+-- there yet, __index resolves it BY NAME on the first inherited lookup — the root require
+-- has finished by any call time — and rewires itself to the plain table, so the steady
+-- state pays nothing. A base that is STILL nil then is a genuine missing class: fail loud.
+function ktox_extends(base, baseName)
+    if base ~= nil then
+        return {__index = base, __ktox_base_name = baseName}
+    end
+    local mt = {__ktox_base_name = baseName}
+    mt.__index = function(_, k)
+        local resolved = _G[baseName]
+        if resolved == nil then
+            error("ktox: base class '" .. baseName .. "' is not loaded (unresolved require cycle)", 2)
+        end
+        mt.__index = resolved
+        return resolved[k]
+    end
+    return mt
+end
+
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).
@@ -448,11 +472,18 @@ function ktox_isinstance(obj, cls)
         end
         -- Parent link: host classes store __base__; ktox classes chain through the class
         -- table's metatable {__index = ParentClass} proxy (which ktox also sets on host
-        -- classes for source subclassing).
+        -- classes for source subclassing). A ktox_extends link that has not healed yet is a
+        -- FUNCTION — resolve the recorded base name the same way it would, and heal it here.
         local nxt = rawget(c, "__base__")
         if nxt == nil then
             local cmt = getmetatable(c)
-            if cmt ~= nil then nxt = cmt.__index end
+            if cmt ~= nil then
+                nxt = cmt.__index
+                if type(nxt) == "function" and cmt.__ktox_base_name ~= nil then
+                    nxt = _G[cmt.__ktox_base_name]
+                    if nxt ~= nil then cmt.__index = nxt end
+                end
+            end
         end
         if nxt == c then break end
         c = nxt

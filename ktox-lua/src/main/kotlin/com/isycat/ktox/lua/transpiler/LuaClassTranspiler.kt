@@ -154,11 +154,12 @@ object LuaClassTranspiler : KtClassTranspiler {
 
         // Class table setup — global (no local) so the class can be required from other files
         if (superClass != null) {
-            // __ktox_base_name lets the runtime SELF-HEAL a nil link: under tolerated require
-            // cycles this line can run while the base module is half-loaded (base global still
-            // nil), leaving __index = nil forever (pocket2 #108: BaseCondition was nil when the
-            // status classes wired on the CLIENT VM). ktox_flatten_class re-resolves by name.
-            writer.line("$name = setmetatable({}, {__index = $superClass, __ktox_base_name = \"$superClass\"})")
+            // ktox_extends SELF-HEALS a nil base link: under tolerated require cycles this line
+            // can run while the base module is half-loaded (base global still nil), and a plain
+            // {__index = base} would freeze that nil in forever — every inherited member then
+            // resolves to nil silently (pocket2 #108: BaseCondition was nil when the status
+            // classes wired on the CLIENT VM; #259: SideEffect lost FieldEffect's defaults).
+            writer.line("$name = setmetatable({}, ktox_extends($superClass, \"$superClass\"))")
         } else {
             writer.line("$name = {}")
         }
