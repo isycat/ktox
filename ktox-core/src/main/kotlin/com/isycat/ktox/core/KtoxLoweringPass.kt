@@ -2039,16 +2039,15 @@ class KtoxLoweringPass(
     private fun literalRangeBounds(e: KtExpression?): NumericRangeLoop? {
         val bare = unwrapParentheses(e) as? KtBinaryExpression ?: return null
         val opRef = bare.operationReference.text
-        val start = bare.left ?: return null
-        val end = bare.right ?: return null
+        if (bare.left == null || bare.right == null) return null
         return when {
             bare.operationToken == org.jetbrains.kotlin.lexer.KtTokens.RANGE || opRef == KotlinInfix.RANGE_TO ->
-                NumericRangeLoop(start, end, endExclusive = false, step = null, descending = false)
+                NumericRangeLoop(bare, endExclusive = false, descending = false)
             bare.operationToken == org.jetbrains.kotlin.lexer.KtTokens.RANGE_UNTIL ||
                 opRef == KotlinInfix.RANGE_UNTIL || opRef == KotlinInfix.UNTIL ->
-                NumericRangeLoop(start, end, endExclusive = true, step = null, descending = false)
+                NumericRangeLoop(bare, endExclusive = true, descending = false)
             opRef == KotlinInfix.DOWN_TO ->
-                NumericRangeLoop(start, end, endExclusive = false, step = null, descending = true)
+                NumericRangeLoop(bare, endExclusive = false, descending = true)
             else -> null
         }
     }
@@ -2092,7 +2091,7 @@ class KtoxLoweringPass(
             literalRangeBounds(range)?.let { loop.putUserData(NUMERIC_RANGE_LOOP, it) }
             return
         }
-        val (steppedCore, step) = stepped
+        val (steppedCore, _) = stepped
         val core = normalizeRangeSpelling(steppedCore, owner)
         val bounds =
             literalRangeBounds(core)
@@ -2103,7 +2102,9 @@ class KtoxLoweringPass(
                         "progression VALUE has none to read, and the emitted loop dropped the step " +
                         "silently. Write the bounds at the loop: `for (i in 0 until n step 2)`.",
                 )
-        loop.putUserData(NUMERIC_RANGE_LOOP, bounds.copy(step = step))
+        // `steppedRange` proved [range] is the `step` infix's own binary; the stride is read from
+        // its live right side at emission, like the bounds.
+        loop.putUserData(NUMERIC_RANGE_LOOP, bounds.withStep(range as KtBinaryExpression))
     }
 
     /**
@@ -3829,14 +3830,25 @@ data class ExternalDataLiteral(
 /**
  * Payload of [KtoxLoweringPass.NUMERIC_RANGE_LOOP]: everything a counted loop needs, decided ONCE.
  *
- * [start] and [end] are the range's own bound expressions (still in the tree, so a language renders
- * them exactly as it renders any expression). [endExclusive] is true for `until` / `..<`;
- * [descending] for `downTo`, whose [step] counts DOWN. A null [step] is Kotlin's implicit 1.
+ * [start], [end] and [step] are read from the LIVE tree at emission — the stamp holds the range
+ * BINARY (and the `step` binary when present), never the bound nodes themselves. The stamp is
+ * written BEFORE the walker lowers the loop's subtree (the stepped-range-value rejection keys on
+ * its presence), so a bound the lowering then rewrites (`slotCount` → `this.slotCount` inside an
+ * extension body) would leave a captured node DETACHED and render the un-lowered original (#262).
+ * [endExclusive] is true for `until` / `..<`; [descending] for `downTo`, whose [step] counts DOWN.
+ * A null [step] is Kotlin's implicit 1.
  */
-data class NumericRangeLoop(
-    val start: KtExpression,
-    val end: KtExpression,
+class NumericRangeLoop(
+    private val bounds: KtBinaryExpression,
+    private val stepBinary: KtBinaryExpression? = null,
     val endExclusive: Boolean,
-    val step: KtExpression?,
     val descending: Boolean,
-)
+) {
+    val start: KtExpression get() = requireNotNull(bounds.left) { "range binary lost its left bound" }
+    val end: KtExpression get() = requireNotNull(bounds.right) { "range binary lost its right bound" }
+    val step: KtExpression? get() = stepBinary?.right
+
+    /** This decomposition with [stepBinary]'s right side as its stride — the `step` infix's binary. */
+    fun withStep(stepBinary: KtBinaryExpression): NumericRangeLoop =
+        NumericRangeLoop(bounds, stepBinary, endExclusive, descending)
+}

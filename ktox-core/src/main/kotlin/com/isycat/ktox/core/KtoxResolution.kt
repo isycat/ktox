@@ -2004,13 +2004,19 @@ class KtoxResolution(
                     resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
                 }
         }
-        // COMPILED member property: a getter method or a plain field on the receiver type.
+        // COMPILED member property: a getter method or a plain field on the receiver type. The
+        // mangled probes matter: a property of VALUE-CLASS type compiles its getter with a hash
+        // suffix (`getIndex-xP-JPPE`), so the exact-name probes alone declared it ABSENT and a bare
+        // `index.value` inside the extension emitted a nil GLOBAL (#262).
         val cap = name.replaceFirstChar { it.uppercaseChar() }
 
         fun declares(type: Class<*>?): Boolean =
             type != null &&
                 (
-                    type.methods.any { it.name == "get$cap" || it.name == "is$cap" } ||
+                    type.methods.any {
+                        it.name == "get$cap" || it.name == "is$cap" ||
+                            it.name.startsWith("get$cap-") || it.name.startsWith("is$cap-")
+                    } ||
                         type.fields.any { it.name == name }
                 )
         if (declares(runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull())) {
