@@ -1304,15 +1304,17 @@ class TranspilerInfixAndExtensionTest {
                 fun test(t: List<Int>): Int? = t.secondOrNull
                 """.trimIndent(),
             )
-        // Getter function signature. The if-expression takes the closure form: `self[1]` can
-        // be nil, so the compact and/or ternary would be unsound (#80).
+        // Getter function signature. The if-expression takes the closure form: the read can be
+        // nil, so the compact and/or ternary would be unsound (#80). The index CONVERTS: Kotlin's
+        // `this[1]` is the SECOND element — the old golden pinned the unconverted `self[1]`, the
+        // very off-by-one that read players[0] in game (pocket2 -toasttest).
         assertContains(
             lua,
             """
             function list_secondOrNull(self)
                 return (function()
                     if #(self) >= 2 then
-                        return self[1]
+                        return self[(1) + 1]
                     else
                         return nil
                     end

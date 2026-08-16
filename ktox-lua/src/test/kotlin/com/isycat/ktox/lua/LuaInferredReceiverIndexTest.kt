@@ -89,4 +89,30 @@ class LuaInferredReceiverIndexTest {
             ),
         )
     }
+
+    @Test
+    fun `a list from a USER function call indexes from zero, modulo included`() {
+        // pocket2's -toasttest: `val players = activePlayers()` resolves through no declared type,
+        // and `players[(tier - 1) % players.size]` silently skipped the 0-based conversion —
+        // players[0] is nil in every lobby, whoever is seated. The frontend knows the type; the
+        // emission must ask it.
+        assertEquals(
+            "a,b,a",
+            probe(
+                """
+                fun roster(): List<String> = listOf("a", "b")
+
+                fun probe(): String {
+                    val players = roster()
+                    var out = ""
+                    for (tier in 1..3) {
+                        if (tier > 1) out += ","
+                        out += players[(tier - 1) % players.size]
+                    }
+                    return out
+                }
+                """,
+            ),
+        )
+    }
 }

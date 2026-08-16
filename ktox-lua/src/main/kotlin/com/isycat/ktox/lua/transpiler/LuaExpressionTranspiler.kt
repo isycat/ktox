@@ -3977,10 +3977,26 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val arrayExpr = e.arrayExpression
-        // resolveArrayReceiverType handles bare-name / this receivers; fall back to getReceiverFqn for
-        // a qualified receiver (e.g. `GameConfig.ELITE_NAMES[i]`) so its collection type — and thus the
-        // 0→1 index conversion below — is recognised.
-        val resolvedVarType = e.resolveArrayReceiverType(ownerClass) ?: getReceiverFqn(arrayExpr)
+        // resolveArrayReceiverType handles bare-name / this receivers; getReceiverFqn covers a
+        // qualified receiver (e.g. `GameConfig.ELITE_NAMES[i]`). Their answer only STANDS when it
+        // names an indexable type: for a bare name with an unknown type getReceiverFqn falls back
+        // to the VARIABLE NAME, and that non-null wrong answer is how a local initialized from a
+        // USER function call (`val players = activePlayers()`) silently skipped the 0→1 index
+        // conversion — `players[(tier - 1) % players.size]` read players[0], nil in every lobby
+        // (pocket2 -toasttest). Anything else asks the FRONTEND, generics stripped BEFORE the
+        // simple-name extraction below (which cuts at the last dot and would otherwise keep the
+        // type argument's tail).
+        val nameResolved = e.resolveArrayReceiverType(ownerClass) ?: getReceiverFqn(arrayExpr)
+        val nameSimple = nameResolved?.substringAfterLast('.')?.substringBefore('<')?.trimEnd('?')?.trim()
+        val resolvedVarType =
+            if (nameSimple in LIST_INDEX_TYPES || nameSimple == "String" || nameSimple == "CharSequence") {
+                nameResolved
+            } else {
+                arrayExpr
+                    ?.let { com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(it) }
+                    ?.substringBefore('<')
+                    ?: nameResolved
+            }
         val arr = transpileExpression(arrayExpr, context)
 
         // Check if we are on the left-hand side of an assignment.
