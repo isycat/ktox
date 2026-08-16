@@ -1911,11 +1911,22 @@ class KtoxResolution(
                     resolveSymbols(superName).filterIsInstance<KtClassOrObject>().firstOrNull()
                 }
         }
-        // COMPILED member with applicable arity (defaults compile to synthetic overloads,
-        // so argCount <= parameterCount suffices).
-        val compiled =
-            runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull()
-        if (compiled?.methods?.any { it.name == name && argCount <= it.parameterCount } == true) return true
+        // COMPILED member with applicable arity (defaults compile to synthetic overloads, so
+        // argCount <= parameterCount suffices; the mangled probe covers value-class signatures).
+        // Probed on the receiver itself AND its classpath supertype ROOT — a SOURCE interface
+        // extending a compiled one (`PocketUnit : BaseNPCCreature`) is not loadable itself, so the
+        // direct probe alone declared every engine member absent and `getItemInSlot(0)` emitted a
+        // nil global (#262's source-subtype leg).
+        fun declaresMethod(type: Class<*>?): Boolean =
+            type?.methods?.any {
+                (it.name == name || it.name.startsWith("$name-")) && argCount <= it.parameterCount
+            } == true
+        if (declaresMethod(runCatching { forNameOrPropertyType(receiverFqn.trimEnd('?').substringBefore('<')) }.getOrNull())) {
+            return true
+        }
+        classpathSupertypeRoot(receiverFqn)?.let { rootFqn ->
+            if (declaresMethod(runCatching { forNameOrPropertyType(rootFqn) }.getOrNull())) return true
+        }
         // Sibling source EXTENSION on a matching receiver with applicable arity.
         if (resolveSymbols(name)
                 .filterIsInstance<KtNamedFunction>()
@@ -2041,8 +2052,13 @@ class KtoxResolution(
         // source is not in this module's index, so only the compiled facade knows it — the same
         // hole [bareCallBindsExtensionReceiver] closes for calls. Resolved through the SAME
         // helper the explicit-receiver read uses, so the two forms cannot disagree about which
-        // declaration they found.
-        return resolveImportedExtensionPropertyGetterInfo(file, name, receiverFqn) != null
+        // declaration they found. A SOURCE receiver is not loadable, so the helper is asked
+        // again through the classpath supertype root — bare `modifiers` inside a `PocketUnit`
+        // extension bound nothing and emitted a nil global (#262's source-subtype leg).
+        if (resolveImportedExtensionPropertyGetterInfo(file, name, receiverFqn) != null) return true
+        return classpathSupertypeRoot(receiverFqn)?.let { rootFqn ->
+            resolveImportedExtensionPropertyGetterInfo(file, name, rootFqn) != null
+        } == true
     }
 
     /**

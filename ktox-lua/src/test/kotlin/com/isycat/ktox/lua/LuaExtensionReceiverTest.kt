@@ -139,6 +139,41 @@ class LuaExtensionReceiverTest {
     }
 
     @Test
+    fun `a bare member call on a SOURCE-SUBTYPE receiver reaches the compiled root through self`() {
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledCreature
+
+                interface ScriptedUnit : CompiledCreature
+
+                val ScriptedUnit.held: String?
+                    get() = gearAt(0)?.uppercase()
+                """,
+            )
+        assertTrue("self:GetGearAt(0)" in lua, "the compiled-root member call emitted a bare global:\n$lua")
+    }
+
+    @Test
+    fun `a bare COMPILED extension property on a SOURCE-SUBTYPE receiver reads through self`() {
+        val lua =
+            transpileSource(
+                """
+                import game.CompiledCreature
+                import game.tagLine
+
+                interface ScriptedUnit : CompiledCreature
+
+                fun ScriptedUnit.describe(): String = tagLine
+                """,
+            )
+        assertTrue(
+            "CompiledCreature_tagLine(self)" in lua,
+            "the compiled extension property read emitted a bare global:\n$lua",
+        )
+    }
+
+    @Test
     fun `an extension PROPERTY getter resolves bare receiver members the same way`() {
         val lua =
             transpileSource(
