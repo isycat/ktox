@@ -5,6 +5,7 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * A user-defined operator is the call Kotlin defines it to be.
@@ -211,6 +212,38 @@ class JsUserOperatorTest {
             """,
             "68",
         )
+    }
+
+    @Test
+    fun `an implicit invoke on a NATIVE callable stays a plain call`() {
+        assumeTrue("no node on PATH — skipping the JS runtime contract", nodeOnPath)
+        val transpiler = KotlinToJsTranspiler(useV8 = true)
+        val js =
+            try {
+                val file =
+                    File(tempDir, "Test.kt").apply {
+                        writeText(
+                            """
+                            import game.compiledDollar
+
+                            fun probe(): String = compiledDollar("#Root")
+                            """.trimIndent(),
+                        )
+                    }
+                transpiler.transpile(file, allSourceFiles = listOf(file))
+            } finally {
+                transpiler.close()
+            }
+        assertTrue(".invoke" !in js, "a native callable took the member form:\n$js")
+        val script =
+            "\"use strict\";\nvar probeDollar = function (s) { return \"found:\" + s; };\n" +
+                KtoxJsRuntime.all + "\n" + js + "\n" +
+                "const got = String(probe());\n" +
+                "if (got !== \"found:#Root\") { console.log(\"probe() answered \" + got); process.exit(1); }\n"
+        val file = File(tempDir, "native-invoke.js").apply { writeText(script) }
+        val process = ProcessBuilder("node", file.absolutePath).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        assertEquals(0, process.waitFor(), "expected found:#Root:\n$output")
     }
 
     @Test

@@ -657,7 +657,15 @@ class KtoxLoweringPass(
         KtoxTiming.count("lower.stampResolvedCallParams") {
             file.collectDescendantsOfType<KtCallExpression>().forEach { call ->
                 KtoxAnalysis.resolvedCallee(call)?.let { call.putUserData(RESOLVED_CALLEE, it) }
-                if (KtoxAnalysis.callsOperatorInvoke(call)) call.putUserData(OPERATOR_INVOKE_CALL, true)
+                // Only a SOURCE class's implicit invoke becomes a member call: its transpiled class
+                // really has the method. A CLASSPATH owner is the typings' shape (DollarStatic
+                // behind panorama's `$`) — the native it names IS callable, and the member form
+                // was `$.invoke is not a function` in game, from a clean transpile.
+                KtoxAnalysis.operatorInvokeOwner(call)?.let { ownerName ->
+                    val ownerInSource =
+                        resolution.resolveSymbols(ownerName).filterIsInstance<KtClassOrObject>().isNotEmpty()
+                    if (ownerInSource) call.putUserData(OPERATOR_INVOKE_CALL, true)
+                }
             }
         }
         KtoxTiming.count("lower.stampStructuralEquality") {

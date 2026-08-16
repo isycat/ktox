@@ -461,35 +461,46 @@ object KtoxAnalysis {
         }
 
     /**
-     * Whether [call] is an IMPLICIT `operator fun invoke` — `d(3)` on a value whose class declares
-     * the operator, which Kotlin defines as `d.invoke(3)`.
+     * The SIMPLE NAME of the class carrying the IMPLICIT `operator fun invoke` that [call]
+     * resolves to — `d(3)` on a value whose class declares the operator, which Kotlin defines as
+     * `d.invoke(3)` — or null when the call is not one.
      *
      * Asked of the frontend rather than of the callee's type, because the callee of `d(3)` is the
      * VALUE and the call resolves to the operator on its class: reading the name reference's own
      * type answers the function type Kotlin gives the call, not the class that carries it.
+     *
+     * The OWNER comes back (not a boolean) so the caller can ask WHOSE operator it is: only a
+     * SOURCE class's invoke becomes a member call in the emission — a typings interface's
+     * (`DollarStatic.invoke` behind panorama's `$`) names a native that IS callable, and the
+     * member form was `$.invoke is not a function` in game.
      */
-    fun callsOperatorInvoke(call: KtCallExpression): Boolean =
-        KtoxTiming.count("KtoxAnalysis.callsOperatorInvoke") {
+    fun operatorInvokeOwner(call: KtCallExpression): String? =
+        KtoxTiming.count("KtoxAnalysis.operatorInvokeOwner") {
             // An explicit `d.invoke(3)` is already a method call and needs no rewriting.
             if ((call.calleeExpression as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)
                     ?.getReferencedName() == "invoke"
             ) {
-                return@count false
+                return@count null
             }
-            val context = contextOf(call) ?: return@count false
-            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count false
-            if (descriptor.name.asString() != "invoke") return@count false
+            val context = contextOf(call) ?: return@count null
+            val descriptor = call.getResolvedCall(context)?.resultingDescriptor ?: return@count null
+            if (descriptor.name.asString() != "invoke") return@count null
             if ((descriptor as? org.jetbrains.kotlin.descriptors.FunctionDescriptor)?.isOperator != true) {
-                return@count false
+                return@count null
             }
             val owner =
                 descriptor.containingDeclaration as? org.jetbrains.kotlin.descriptors.ClassDescriptor
-                    ?: return@count false
+                    ?: return@count null
             // A FUNCTION TYPE carries `invoke` too, and calling one is already a plain call in every
             // target — rewriting it to `.invoke(…)` is a member read on something that has none.
-            !owner.fqNameSafe.asString().startsWith("kotlin.Function") &&
-                !owner.fqNameSafe.asString().startsWith("kotlin.jvm.functions.Function") &&
-                !owner.fqNameSafe.asString().startsWith("kotlin.reflect.KFunction")
+            val fqn = owner.fqNameSafe.asString()
+            if (fqn.startsWith("kotlin.Function") ||
+                fqn.startsWith("kotlin.jvm.functions.Function") ||
+                fqn.startsWith("kotlin.reflect.KFunction")
+            ) {
+                return@count null
+            }
+            owner.name.asString()
         }
 
     /**
