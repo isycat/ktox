@@ -3162,7 +3162,7 @@ fun KtBinaryExpression.resolveCharArithmetic(): String? {
 }
 
 /**
- * The emitted class whose structural comparer decides ELEMENT equality for this LIST-typed
+ * The emitted class whose structural comparer decides ELEMENT equality for this LIST- or SET-typed
  * expression, or null when identity already agrees with Kotlin.
  *
  * `listOf(P(1)).contains(P(1))` is true in Kotlin and false in JS: `includes`, `indexOf` and a `Set`
@@ -3170,18 +3170,51 @@ fun KtBinaryExpression.resolveCharArithmetic(): String? {
  * class's comparer was emitted beside it all along and no collection lowering ever named it.
  *
  * Deliberately narrow, because the wrong answer here would be the same silent one in the other
- * direction. Only a LIST-shaped receiver (a JS array, where the members scan) and only an element
+ * direction. Only a receiver whose static type is a known List/Set container and only an element
  * type that resolves to a SOURCE class DECLARING structural equality — a data class or an explicit
  * `equals`. A classpath type gets identity, which is what Kotlin gives it absent an `equals` this
  * program can see, and what a plain-object wire payload needs.
+ *
+ * Asked of a CONSTRUCTION call (`setOf(...)`, `xs.toSet()`), the call's own result type answers —
+ * the one place a builder names the type it dedupes.
  */
 fun KtExpression.resolveElementComparerClass(resolution: KtoxResolution?): String? {
     val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
-    if (receiverType !in LIST_SHAPED_RECEIVERS) return null
-    val elementFqn = KtoxAnalysis.typeArgumentFqns(this).firstOrNull()?.trimEnd('?') ?: return null
-    val element =
-        resolution?.resolveSymbol(elementFqn.substringAfterLast('.')) as? KtClass ?: return null
-    if (!resolution.declaresStructuralEquality(element)) return null
+    if (receiverType !in LIST_SHAPED_RECEIVERS && receiverType !in SET_SHAPED_RECEIVERS) return null
+    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull())
+}
+
+/**
+ * The emitted class whose structural comparer decides KEY equality for this MAP-typed expression,
+ * or null when identity already agrees with Kotlin — [resolveElementComparerClass] one container
+ * over, reading type argument 0 as the KEY type.
+ *
+ * A JS Map keys on SameValueZero, so `mapOf(P(1) to "x")[P(1)]` read `undefined` — the quietest
+ * failure in the cluster, because an absent entry is exactly what every Kotlin-shaped consumer
+ * expects `undefined` to mean.
+ */
+fun KtExpression.resolveKeyComparerClass(resolution: KtoxResolution?): String? {
+    val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
+    if (receiverType !in MAP_SHAPED_RECEIVERS) return null
+    return resolution.structuralElementClass(KtoxAnalysis.typeArgumentFqns(this).firstOrNull())
+}
+
+/**
+ * The emitted class whose structural comparer decides the SELECTOR KEY of this call (`distinctBy`),
+ * or null when identity agrees. The key type is nameable only from the selector's own RESULT — the
+ * call types as `List<T>` and the receiver as the element type, so neither can answer it.
+ */
+fun KtCallExpression.resolveSelectorComparerClass(resolution: KtoxResolution?): String? {
+    val body = lambdaArguments.firstOrNull()?.getLambdaExpression()?.bodyExpression ?: return null
+    val last = body.statements.lastOrNull() ?: return null
+    return resolution.structuralElementClass(KtoxAnalysis.typeFqnOf(last))
+}
+
+/** The shared predicate of the three comparer gates: a SOURCE class declaring structural equality. */
+private fun KtoxResolution?.structuralElementClass(elementFqn: String?): String? {
+    val fqn = elementFqn?.trimEnd('?') ?: return null
+    val element = this?.resolveSymbol(fqn.substringAfterLast('.')) as? KtClass ?: return null
+    if (!declaresStructuralEquality(element)) return null
     return element.nativeName() ?: element.name
 }
 
@@ -3194,6 +3227,28 @@ private val LIST_SHAPED_RECEIVERS =
         "kotlin.collections.MutableCollection",
         "kotlin.collections.Iterable",
         "kotlin.collections.ArrayList",
+    )
+
+/** The receivers whose JS form is a `Set` — `HashSet` under its `java.util` typealias expansion. */
+private val SET_SHAPED_RECEIVERS =
+    setOf(
+        "kotlin.collections.Set",
+        "kotlin.collections.MutableSet",
+        "kotlin.collections.HashSet",
+        "kotlin.collections.LinkedHashSet",
+        "java.util.HashSet",
+        "java.util.LinkedHashSet",
+    )
+
+/** The receivers whose JS form is a `Map`, keyed on type argument 0. */
+private val MAP_SHAPED_RECEIVERS =
+    setOf(
+        "kotlin.collections.Map",
+        "kotlin.collections.MutableMap",
+        "kotlin.collections.HashMap",
+        "kotlin.collections.LinkedHashMap",
+        "java.util.HashMap",
+        "java.util.LinkedHashMap",
     )
 
 /**
