@@ -87,15 +87,18 @@ function ktox_deepEquals(a, b) {
     }
     if (a instanceof Map || b instanceof Map) {
         if (!(a instanceof Map) || !(b instanceof Map) || a.size !== b.size) return false;
+        // ktox_entryBy rather than a native lookup: a RECORD key is found by value, the way
+        // Kotlin's Map equality finds it, and the native `has` stays the fast path inside.
         for (var entry of a) {
-            if (!b.has(entry[0]) || !ktox_deepEquals(entry[1], b.get(entry[0]))) return false;
+            var other = ktox_entryBy(b, entry[0], ktox_deepEquals);
+            if (other === undefined || !ktox_deepEquals(entry[1], other[1])) return false;
         }
         return true;
     }
     if (a instanceof Set || b instanceof Set) {
         if (!(a instanceof Set) || !(b instanceof Set) || a.size !== b.size) return false;
         for (var value of a) {
-            if (!b.has(value)) return false;
+            if (!ktox_hasBy(b, value, ktox_deepEquals)) return false;
         }
         return true;
     }
@@ -134,6 +137,82 @@ function ktox_deepEqualsUnordered(a, b) {
     return true;
 }
 
+/**
+ * Membership by COMPARER — Kotlin's `contains` for a container whose elements compare structurally.
+ *
+ * The native `has` stays the FAST PATH: an identity hit answers in O(1), and only a structural miss
+ * pays for the scan. `for..of` accepts an Array, a Set and a Map key iterator alike, so one shape
+ * serves every receiver.
+ *
+ * @param {*} c an iterable container
+ * @param {*} v the sought value
+ * @param {function(*, *): boolean} eq
+ * @returns {boolean}
+ */
+function ktox_hasBy(c, v, eq) {
+    if (typeof c.has === "function" && c.has(v)) return true;
+    for (var e of c) {
+        if (eq(e, v)) return true;
+    }
+    return false;
+}
+
+/**
+ * The `[key, value]` entry of `m` whose key compares equal to `k` under `eq`, or undefined.
+ *
+ * The one lookup shape behind every keyed member — get, put, remove, getOrPut and friends all need
+ * the EXISTING key (LinkedHashMap's contract: the first insertion keeps the slot), not merely the
+ * value. `m.has(k)` first, so an identity hit stays O(1).
+ *
+ * @param {Map} m
+ * @param {*} k
+ * @param {function(*, *): boolean} eq
+ * @returns {Array|undefined}
+ */
+function ktox_entryBy(m, k, eq) {
+    if (m.has(k)) return [k, m.get(k)];
+    for (var e of m) {
+        if (eq(e[0], k)) return e;
+    }
+    return undefined;
+}
+
+/**
+ * The elements of `iterable` with structural duplicates dropped — FIRST occurrence wins, which is
+ * Kotlin's contract for `distinct`, `toSet` and `setOf` alike. A JS `Set` cannot be made to
+ * collapse two structurally-equal members after construction, so the dedupe happens before it.
+ *
+ * @param {*} iterable
+ * @param {function(*, *): boolean} eq
+ * @returns {Array}
+ */
+function ktox_dedupeBy(iterable, eq) {
+    var r = [];
+    for (var v of iterable) {
+        if (!ktox_hasBy(r, v, eq)) r.push(v);
+    }
+    return r;
+}
+
+/**
+ * `[key, value]` entries with structurally-equal keys merged — the FIRST key keeps the slot, the
+ * LAST value wins it, which is LinkedHashMap's contract for `mapOf(k to "x", k to "y")`.
+ *
+ * @param {*} entries an iterable of `[key, value]` pairs
+ * @param {function(*, *): boolean} eq
+ * @returns {Array}
+ */
+function ktox_entriesDedupeBy(entries, eq) {
+    var r = [];
+    outer: for (var e of entries) {
+        for (var q of r) {
+            if (eq(q[0], e[0])) { q[1] = e[1]; continue outer; }
+        }
+        r.push([e[0], e[1]]);
+    }
+    return r;
+}
+
 // The globals the emitters render. Assigned rather than exported so the emitted call site needs no
 // import and no namespace — see the note at the top.
 if (typeof globalThis !== "undefined") {
@@ -147,4 +226,8 @@ if (typeof globalThis !== "undefined") {
     globalThis.ktox_getValue = ktox_getValue;
     globalThis.ktox_deepEquals = ktox_deepEquals;
     globalThis.ktox_deepEqualsUnordered = ktox_deepEqualsUnordered;
+    globalThis.ktox_hasBy = ktox_hasBy;
+    globalThis.ktox_entryBy = ktox_entryBy;
+    globalThis.ktox_dedupeBy = ktox_dedupeBy;
+    globalThis.ktox_entriesDedupeBy = ktox_entriesDedupeBy;
 }
