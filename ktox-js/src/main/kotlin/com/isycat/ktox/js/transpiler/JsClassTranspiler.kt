@@ -2,6 +2,7 @@ package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
+import com.isycat.ktox.core.KtArgumentReorderer
 import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.enumEntryArgument
@@ -45,21 +46,46 @@ import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
  * missing half of that parity (pocket2 KTOX-ISSUES #248).
  */
 object JsClassTranspiler : KtClassTranspiler {
-    /** `new Base(<args>)` for [decl]'s super-constructor call, or null when it has none. */
+    /**
+     * `new Base(<args>)` for [decl]'s super-constructor call, or null when it has none.
+     *
+     * Named and partial arguments land in the BASE's declared slots: source order is not the
+     * base's parameter order, and joining by it bound the wrong values with nothing raised — the
+     * JS face of the bug ktox-lua fixed in KTOX-ISSUES #14. Interior omitted defaults become
+     * `undefined` (which triggers the base's ES6 default), trailing ones trim. Generic arguments
+     * strip (`new Base<Int>(1)` is a SyntaxError), and a Kotlin stdlib exception base maps to the
+     * platform `Error`, exactly as [transpileClassDeclaration] maps an `extends`.
+     */
     fun superConstructorCall(
         decl: org.jetbrains.kotlin.psi.KtClassOrObject,
         context: TranspilerContext,
     ): String? {
         val entry = decl.superTypeListEntries.filterIsInstance<KtSuperTypeCallEntry>().firstOrNull() ?: return null
-        val base = entry.typeReference?.text?.substringBefore("(")?.trim() ?: return null
+        val sourceBase =
+            entry.typeReference
+                ?.text
+                ?.substringBefore("(")
+                ?.substringBefore("<")
+                ?.trim() ?: return null
+        val base = if (sourceBase in KotlinMetadata.EXCEPTION_SUPERTYPES) "Error" else sourceBase
         val expr = context.expressionTranspiler as? JsExpressionTranspiler ?: return null
-        val args =
-            entry.valueArgumentList
-                ?.arguments
-                ?.joinToString(", ") { arg ->
-                    arg.getArgumentExpression()?.let { expr.asExpression(it, context) } ?: arg.text
-                }
+        val rawArgs = entry.valueArgumentList?.arguments.orEmpty()
+        val superParamNames =
+            (context.expressionTranspiler.resolveSourceSymbol(sourceBase) as? KtClass)
+                ?.primaryConstructor
+                ?.valueParameters
+                ?.map { it.name }
                 .orEmpty()
+        val ordered =
+            if (superParamNames.isNotEmpty() && rawArgs.isNotEmpty()) {
+                KtArgumentReorderer.reorderValueArguments(rawArgs, superParamNames)
+            } else {
+                rawArgs.map { it.getArgumentExpression() }
+            }
+        val args =
+            ordered
+                .dropLastWhile { it == null }
+                .joinToString(", ") { arg -> arg?.let { expr.asExpression(it, context) } ?: "undefined" }
         return "new $base($args)"
     }
 

@@ -73,7 +73,9 @@ object LuaClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ): String? {
         val entry = decl.superTypeListEntries.filterIsInstance<KtSuperTypeCallEntry>().firstOrNull() ?: return null
-        val base = entry.typeReference?.text?.substringBefore("(")?.trim() ?: return null
+        // Generic arguments strip — `object X : Base<Int>(1)` otherwise emits `Base<Int>:new(1)`,
+        // which is not lua.
+        val base = entry.typeReference?.text?.substringBefore("(")?.substringBefore("<")?.trim() ?: return null
         val rawArgs = entry.valueArgumentList?.arguments.orEmpty()
         val superParamNames =
             (context.expressionTranspiler.resolveSourceSymbol(base) as? KtClass)
