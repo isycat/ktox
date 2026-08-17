@@ -163,6 +163,40 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                 return
             }
 
+            // A top-level accessor-bodied property is a getter/setter FUNCTION pair — the JS
+            // twin's shape. Core routes every read of it to `get<Name>()` (and a write to
+            // `set<Name>(v)`), so the `name = nil` fall-through below emitted a field nothing
+            // reads next to a call nothing defines: `val top: Int get() = …` was a hard nil-call
+            // error at the first read.
+            val getter = element.getter
+            if (getter?.bodyExpression != null) {
+                val getterName = "get${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                val body = getter.bodyExpression!!
+                writer.beginBlock("function $getterName()")
+                if (body is KtBlockExpression) {
+                    expressionTranspiler.transpileBlock(body, context)
+                } else {
+                    writer.line("return ${expressionTranspiler.asExpression(body, context)}")
+                }
+                writer.endBlock()
+                writer.line()
+                val setter = element.setter
+                if (element.isVar && setter?.bodyExpression != null) {
+                    val setterName = "set${kotlinName.replaceFirstChar { it.uppercaseChar() }}"
+                    val paramName = setter.parameter?.name ?: "value"
+                    val setterBody = setter.bodyExpression!!
+                    writer.beginBlock("function $setterName($paramName)")
+                    if (setterBody is KtBlockExpression) {
+                        expressionTranspiler.transpileBlock(setterBody, context)
+                    } else {
+                        writer.line("${expressionTranspiler.asExpression(setterBody, context)} = $paramName")
+                    }
+                    writer.endBlock()
+                    writer.line()
+                }
+                return
+            }
+
             val init = element.initializer
             val value = if (init != null) expressionTranspiler.asExpression(init, context) else "nil"
             writer.line("$kotlinName = $value")

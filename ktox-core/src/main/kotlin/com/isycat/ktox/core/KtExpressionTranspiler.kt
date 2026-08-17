@@ -1890,6 +1890,21 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                         resolvePropertyAccess(resolved, propName, null, isSetter = true, getSourceFile())
                     if (setter.isFunctionCall) {
                         val rhs = e.right ?: return ""
+                        // A TOP-LEVEL property's accessors are free functions — the twin of the
+                        // bare-read path above: there is no implicit receiver to call them on, and
+                        // asking the language module for one emitted `self:setTop(v)` / `this.setTop(v)`
+                        // inside a top-level function, where no receiver exists.
+                        if (resolved.parent is KtFile) {
+                            return if (token == KtTokens.EQ) {
+                                "${setter.name}(${asExpression(rhs, context)})"
+                            } else {
+                                val getter =
+                                    resolvePropertyAccess(resolved, propName, null, isSetter = false, getSourceFile())
+                                val newVal =
+                                    computeCompoundAssignNewValue("${getter.name}()", rhs, token, context)
+                                "${setter.name}($newVal)"
+                            }
+                        }
                         return if (token == KtTokens.EQ) {
                             transpileBareMemberPropertyFunctionAssignment(
                                 leftExpr,
