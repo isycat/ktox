@@ -10,6 +10,7 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.fieldComparesStructurally
+import com.isycat.ktox.core.nestedClassifiers
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -647,6 +648,12 @@ object LuaClassTranspiler : KtClassTranspiler {
                 writer.line("---@alias $name ${aliasValues.joinToString(" | ")}")
             }
         }
+
+        // The enum path deliberately skips transpileBodyDeclarations (entries are KtClass nodes
+        // and would emit as broken classes), which also dropped every non-entry classifier nested
+        // in an enum body. nestedClassifiers() is that exclusion, made explicit. Before the table,
+        // because a companion constant emitted below runs at load and may construct one.
+        enum.nestedClassifiers().forEach { context.transpileDefault(it) }
 
         // A GLOBAL, like classes/objects: the old `local` table made every cross-file
         // reference (which requires the file, then reads the global) silently nil

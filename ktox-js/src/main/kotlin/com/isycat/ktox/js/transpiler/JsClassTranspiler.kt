@@ -3,12 +3,14 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.enumEntryArgument
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.fieldComparesStructurally
+import com.isycat.ktox.core.nestedClassifiers
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -105,6 +107,29 @@ object JsClassTranspiler : KtClassTranspiler {
                 }
                 ?: ""
 
+        // A nested classifier is a flat SIBLING — core's rule, which the reference side already
+        // follows by flattening `Outer.Nested` to the bare name — and a JS class body is a BLOCK
+        // with no declaration form, so it has to leave the braces. AFTER the class by default: a
+        // nested class may `extends` the outer one, and an ES class binding is in its temporal
+        // dead zone until its own declaration evaluates. EXCEPT a sibling a companion constant
+        // constructs: that constant emits as a `static` field, which evaluates at class-definition
+        // time, so the sibling must already be bound — and a sibling that needs BOTH directions
+        // (extends the outer class AND is constructed by its static) is unsatisfiable, so it is
+        // rejected rather than emitted broken in one of the two orders.
+        val nestedSiblings = cls.nestedClassifiers()
+        val preSiblings = nestedSiblings.filter { referencedByCompanionConstant(cls, it) }
+        for (nested in preSiblings) {
+            if (extendsName(nested, cls.name)) {
+                throw KtoxUnsupportedException(
+                    "class '${nested.name}' nested in '${cls.name}' (${cls.containingKtFile.name}) both " +
+                        "extends its outer class and is constructed by a companion constant — the " +
+                        "sibling would have to be emitted both before and after the class. Move the " +
+                        "constant's initialization out of the companion, or break the extends link.",
+                )
+            }
+            context.transpileDefault(nested)
+        }
+
         val classHeader = if (superClass != null) "class $name extends $superClass" else "class $name"
         writer.beginBlock(classHeader)
 
@@ -176,7 +201,12 @@ object JsClassTranspiler : KtClassTranspiler {
                     }
 
                     is KtObjectDeclaration -> {
-                        context.transpileDefault(decl)
+                        // A nested non-companion object is a flat sibling (hoisted below) —
+                        // `const Registry = …` between two methods does not parse. What is left
+                        // here is the COMPANION, whose members core expands into this class's own
+                        // scope as statics (its classifiers are siblings too, and
+                        // [JsObjectTranspiler.transpileObjectMembers] keeps them out of the walk).
+                        if (decl !in nestedSiblings) context.transpileDefault(decl)
                     }
 
                     is KtProperty -> {
@@ -274,7 +304,48 @@ object JsClassTranspiler : KtClassTranspiler {
         }
         emitInterfaceMembership(cls, name, context)
         writer.line()
+        for (nested in nestedSiblings) {
+            if (nested !in preSiblings) context.transpileDefault(nested)
+        }
     }
+
+    /**
+     * Whether a companion `val`/`var` initializer of [cls] references [sibling] by name — the
+     * static-field evaluation that forces the sibling BEFORE the class (see the placement note in
+     * [transpileClassDeclaration]).
+     */
+    private fun referencedByCompanionConstant(
+        cls: KtClass,
+        sibling: org.jetbrains.kotlin.psi.KtClassOrObject,
+    ): Boolean {
+        val siblingName = sibling.name ?: return false
+        return cls.body
+            ?.declarations
+            ?.filterIsInstance<KtObjectDeclaration>()
+            ?.filter { it.isCompanion() }
+            ?.flatMap { it.declarations.filterIsInstance<KtProperty>() }
+            ?.mapNotNull { it.initializer }
+            ?.any { init ->
+                (init as? org.jetbrains.kotlin.psi.KtNameReferenceExpression)?.getReferencedName() == siblingName ||
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .findChildrenOfType(init, org.jetbrains.kotlin.psi.KtNameReferenceExpression::class.java)
+                        .any { it.getReferencedName() == siblingName }
+            } == true
+    }
+
+    /** Whether [decl]'s supertype list names [outerName]. */
+    private fun extendsName(
+        decl: org.jetbrains.kotlin.psi.KtClassOrObject,
+        outerName: String?,
+    ): Boolean =
+        outerName != null &&
+            decl.superTypeListEntries.any {
+                it.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() == outerName
+            }
 
     /**
      * Emits `equals`, `toString`, `copy` and `componentN` for a data class — everything Kotlin
@@ -464,6 +535,11 @@ object JsClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? JsWriter ?: return
 
         val entries = enum.body?.enumEntries ?: emptyList()
+
+        // Same placement rule as an object: the companion constants assigned below run at load
+        // and may construct one. nestedClassifiers() drops the ENTRIES, which are KtClass nodes
+        // in PSI and belong to this emitter.
+        for (nested in enum.nestedClassifiers()) context.transpileDefault(nested)
 
         // Built, THEN frozen — not `Object.freeze({…})` as one expression. A companion constant
         // routinely reads the enum it belongs to (`val MAX = values().size`), and inside the

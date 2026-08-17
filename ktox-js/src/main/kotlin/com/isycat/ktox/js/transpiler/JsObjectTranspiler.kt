@@ -3,6 +3,7 @@ package com.isycat.ktox.js.transpiler
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.nestedClassifiers
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
@@ -47,6 +48,13 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // object's own members are laid over the result. A bare literal answered `instanceof` false
         // and read every inherited property as undefined, with nothing raised.
         val base = JsClassTranspiler.superConstructorCall(element, context)
+        // Nested classifiers BEFORE the literal, unlike a class's (which go after): __ktoxInit__
+        // runs at LOAD, immediately after the literal binds, so a property initializer that
+        // constructs one of these has to find it already declared. They cannot live in the literal
+        // either — this emitter used to dispatch them straight into it, and `const Verdict = {…}`
+        // between two members does not parse.
+        val nestedSiblings = element.nestedClassifiers()
+        for (nested in nestedSiblings) context.transpileDefault(nested)
         val opening = if (base != null) "Object.assign($base, {" else "{"
         writer.line("const $name = $opening")
         writer.indent()
@@ -65,7 +73,11 @@ object JsObjectTranspiler : KtObjectTranspiler {
         // the generated __ktoxInit__() below instead. Other declaration kinds dispatch as usual.
         element.body
             ?.declarations
-            ?.filterNot { it is org.jetbrains.kotlin.psi.KtAnonymousInitializer || it in deferred }
+            ?.filterNot {
+                it is org.jetbrains.kotlin.psi.KtAnonymousInitializer ||
+                    it in deferred ||
+                    it in nestedSiblings
+            }
             ?.forEach { context.transpileDefault(it) }
         // An object inherits nothing at runtime either: `object X : SomeInterface` carrying only
         // defaults emitted an EMPTY literal and every call on it was a TypeError (the lua face of
@@ -103,6 +115,23 @@ object JsObjectTranspiler : KtObjectTranspiler {
             writer.line("Object.freeze($name);")
         }
         writer.line()
+    }
+
+    /**
+     * Companion expansion, minus the companion's CLASSIFIERS: those are flat siblings of the
+     * ENCLOSING class (core's [com.isycat.ktox.core.nestedClassifiers] claims them), and
+     * dispatching one here would drop `class Helper {…}` between the outer class's braces — a
+     * SyntaxError. Functions and properties expand into the enclosing scope as before.
+     */
+    override fun transpileObjectMembers(
+        element: KtObjectDeclaration,
+        context: TranspilerContext,
+    ) {
+        val hoisted = element.nestedClassifiers()
+        element.body
+            ?.declarations
+            ?.filterNot { it in hoisted }
+            ?.forEach { context.transpileDefault(it) }
     }
 
     /** Every member name the object declares — what one of its property initializers can reach. */

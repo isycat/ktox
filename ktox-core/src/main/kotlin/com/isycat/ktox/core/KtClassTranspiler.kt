@@ -49,6 +49,7 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             }
         element.checkNoSecondaryConstructors()
         element.checkNotInner()
+        element.checkNestedClassifiersLowerable()
         when {
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> {
@@ -264,6 +265,72 @@ fun enumEntryArgument(
         ?.getArgumentExpression()
         ?.let { return it }
     return param.defaultValue
+}
+
+/**
+ * The body declarations of this class/object that emit as FLAT SIBLINGS of it rather than as
+ * members of it.
+ *
+ * Nested scoping has no runtime in either dynamic target: a nested classifier emits under its bare
+ * name, which is exactly why the lowering rewrites `Outer.Nested` references to `Nested`
+ * ([KtoxLoweringPass.flattenNestedClassifierQualifier]). WHICH declarations those are is a Kotlin
+ * question, answered once here; WHERE the sibling goes is the target's own — a lua class is a
+ * sequence of assignments and takes one mid-body, while a JS class body is a BLOCK that holds no
+ * declaration form, so it has to leave the braces first.
+ *
+ * The exclusions mirror the lowering's, so core keeps ONE answer:
+ *  - an ENUM ENTRY is a [KtClass] in PSI and belongs to the enum emitter — dispatching one here
+ *    renders it as a broken class;
+ *  - a COMPANION is not itself a sibling (its functions and properties belong to the enclosing
+ *    scope), but its CLASSIFIERS are — they cannot live inside the enclosing construct any more
+ *    than a directly-nested one can, so they surface here as the outer declaration's own;
+ *  - a nested INTERFACE is not one: interfaces emit no referenceable binding in JS and the
+ *    lowering declines to flatten references to them.
+ *
+ * A nested ANNOTATION class is deliberately NOT excluded: a top-level one emits as a plain (empty)
+ * class on every target, and a nested one follows the same rule as a flat sibling.
+ */
+fun KtClassOrObject.nestedClassifiers(): List<KtClassOrObject> =
+    body
+        ?.declarations
+        .orEmpty()
+        .filterIsInstance<KtClassOrObject>()
+        .filterNot { it is KtEnumEntry }
+        .flatMap { decl ->
+            if ((decl as? KtObjectDeclaration)?.isCompanion() == true) {
+                decl.declarations
+                    .filterIsInstance<KtClassOrObject>()
+                    .filterNot { it is KtEnumEntry }
+            } else {
+                listOf(decl)
+            }
+        }.filterNot { (it as? KtClass)?.isInterface() == true }
+
+/**
+ * Rejects the nested-classifier shapes no target can place, BEFORE one is silently dropped.
+ *
+ * A classifier nested in an INTERFACE has no home: the interface itself emits a stub table (lua) or
+ * nothing (JS), and neither interface emitter walks the body for classifiers — the declaration
+ * vanished on every target, silently, until its first reference failed. A classifier nested in a
+ * VALUE class is the same hole one construct over: a value class is erased to its underlying value
+ * and both class emitters return before any body walk.
+ */
+fun KtClass.checkNestedClassifiersLowerable() {
+    val nested = nestedClassifiers().firstOrNull() ?: return
+    if (isInterface()) {
+        throw KtoxUnsupportedException(
+            "interface '${name}' declares nested classifier '${nested.name}' (${containingKtFile.name}) — " +
+                "an interface emits no body of its own, so the nested declaration is emitted NOWHERE " +
+                "and its first reference fails at runtime. Move it to the top level.",
+        )
+    }
+    if (hasModifier(org.jetbrains.kotlin.lexer.KtTokens.VALUE_KEYWORD)) {
+        throw KtoxUnsupportedException(
+            "value class '${name}' declares nested classifier '${nested.name}' (${containingKtFile.name}) — " +
+                "a value class is ERASED to its underlying value and emits no body, so the nested " +
+                "declaration is emitted nowhere. Move it to the top level.",
+        )
+    }
 }
 
 /**

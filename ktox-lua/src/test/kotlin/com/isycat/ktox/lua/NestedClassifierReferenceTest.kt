@@ -116,6 +116,33 @@ class NestedClassifierReferenceTest {
     }
 
     @Test
+    fun `a classifier nested in an enum body emits before the enum table`() {
+        // The enum path deliberately skips transpileBodyDeclarations (entries are KtClass nodes),
+        // which also dropped every non-entry classifier nested in an enum body — on both targets.
+        val (lua) =
+            transpileAll(
+                "Kind.kt" to
+                    """
+                    enum class Kind {
+                        A,
+                        B,
+                        ;
+
+                        class Tag(val label: String)
+                    }
+
+                    fun probe(): String = Kind.Tag("t").label
+                    """,
+            )
+        assertContains(lua, "function Tag:new", message = "the enum-nested class must emit:\n$lua")
+        assertContains(lua, "Tag:new(\"t\")", message = "the reference reaches the flat global:\n$lua")
+        assertTrue(
+            lua.indexOf("function Tag:new") < lua.indexOf("Kind = {}"),
+            "the sibling emits BEFORE the enum table (companion constants run at load):\n$lua",
+        )
+    }
+
+    @Test
     fun `a local shadowing the outer name keeps its member access`() {
         val (lua) =
             transpileAll(
