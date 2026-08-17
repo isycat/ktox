@@ -391,6 +391,13 @@ open class KotlinParser(
         val topLevel =
             topLevelDeclarationOf(element)
                 ?: return session.trace.bindingContext
+        // A declaration the LOWERING synthesized has no descriptor — analysis ran before the
+        // mutation — so analyzing it can only fail. The existing trace is the right answer: the
+        // synthesized subtree's own nodes answer null types, which is the oracle's contract for
+        // lowering-synthesized PSI.
+        if (topLevel.getUserData(KtoxLoweringPass.SYNTHESIZED_DECLARATION) == true) {
+            return session.trace.bindingContext
+        }
         // A BODY-EXCLUDED declaration (@file:KtoxDataFile) is never body-resolved: that resolution
         // is the whole cost (#45) and buys nothing for a data table. Its declaration SIGNATURES
         // still resolve — the file is in the module — so references from other files keep types.

@@ -536,6 +536,46 @@ object KtoxAnalysis {
                 .toList()
         }
 
+    /**
+     * WHICH `getValue`/`setValue` a delegated property actually calls, as the frontend bound it —
+     * the input to [KtoxLoweringPass.lowerPropertyDelegation].
+     *
+     * The frontend is the only sound source. `by provider()` is `lazy`, a map, a `Delegates`
+     * factory or a source class depending on nothing the delegate EXPRESSION's text can be asked
+     * about, and the kinds lower into different shapes. [delegateTypeFqn] classifies;
+     * [PropertyDelegateTarget.getValueIsSourceDeclared] separates a delegate this run can emit from
+     * a compiled one it can only reject.
+     *
+     * Null (not a guess) when analysis cannot answer, the caller's cue to reject loudly rather than
+     * emit a property whose delegate never runs.
+     */
+    fun propertyDelegateOf(property: org.jetbrains.kotlin.psi.KtProperty): PropertyDelegateTarget? =
+        KtoxTiming.count("KtoxAnalysis.propertyDelegateOf") {
+            val delegate = property.delegate?.expression ?: return@count null
+            val context = contextOf(delegate) ?: return@count null
+            val descriptor =
+                context[BindingContext.VARIABLE, property]
+                    as? org.jetbrains.kotlin.descriptors.VariableDescriptorWithAccessors
+                    ?: return@count null
+            val getter = descriptor.getter ?: return@count null
+            val getValue =
+                context[BindingContext.DELEGATED_PROPERTY_RESOLVED_CALL, getter]
+                    ?.resultingDescriptor ?: return@count null
+            val setValue =
+                descriptor.setter
+                    ?.let { context[BindingContext.DELEGATED_PROPERTY_RESOLVED_CALL, it] }
+                    ?.resultingDescriptor
+            PropertyDelegateTarget(
+                delegateTypeFqn = context.getType(delegate)?.let { fqnOf(it) },
+                getValueFqn = getValue.fqNameSafe.asString(),
+                setValueFqn = setValue?.fqNameSafe?.asString(),
+                getValueIsSourceDeclared =
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(getValue)
+                        is org.jetbrains.kotlin.psi.KtNamedFunction,
+                valueTypeText = renderType(descriptor.type),
+            )
+        }
+
     private fun descriptorAsDelegatedMember(
         descriptor: org.jetbrains.kotlin.descriptors.CallableMemberDescriptor,
     ): DelegatedMember? {
@@ -626,6 +666,24 @@ data class DelegatedMember(
     val typeText: String,
     val parameters: List<DelegatedParameter>,
     val typeParameterNames: List<String>,
+)
+
+/** See [KtoxAnalysis.propertyDelegateOf]. */
+data class PropertyDelegateTarget(
+    /** The delegate EXPRESSION's type — the classifier that picks the lowering arm. */
+    val delegateTypeFqn: String?,
+    val getValueFqn: String,
+    val setValueFqn: String?,
+    /** Whether the bound `getValue` is a declaration THIS source set emits — anything else is compiled code no target carries. */
+    val getValueIsSourceDeclared: Boolean,
+    /**
+     * The property's own type as the SIMPLE-named source text the synthesized members are DECLARED
+     * with — the [KtoxAnalysis.renderType] convention the delegation forwarders use, and
+     * load-bearing twice over: `val x by Const("a")` writes no type down at all (downstream
+     * consumers read the declared type), and the holder's declared type is the only thing keeping a
+     * custom delegate's `getValue` off the stdlib map routing.
+     */
+    val valueTypeText: String,
 )
 
 /** A forwarded member's parameter, named and typed as the forwarder redeclares it. */

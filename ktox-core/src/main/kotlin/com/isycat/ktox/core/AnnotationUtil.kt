@@ -2646,9 +2646,16 @@ fun resolvePropertyAccess(
                 is org.jetbrains.kotlin.psi.KtProperty ->
                     resolved.getter == null && resolved.setter == null &&
                         resolved.receiverTypeReference == null &&
-                        // A `by lazy` property has no accessor NODE and is still not a field: the
-                        // value only exists once the emitted accessor has run.
-                        !resolved.isLazyDelegate() &&
+                        // ANY `by` property has no accessor NODE and is still not a field: the
+                        // value only exists once the accessor the emission carries has called the
+                        // delegate. Only `lazy` was tested for, so every other delegate read a
+                        // field the delegate never fills — `Tagged().tag` emitted a nil index next
+                        // to a getTag() nobody called.
+                        //
+                        // Asked of the PRISTINE declaration on purpose: the symbol index holds the
+                        // un-lowered twin, so a CROSS-FILE read resolves to a property that still
+                        // carries its `by` clause after the transpiled copy grew real accessors.
+                        !resolved.hasDelegate() &&
                         // An ABSTRACT property is not a field either — it is whatever each
                         // implementor backs it with, and only its accessor reads all of them.
                         !resolved.isAbstractMember()
@@ -2708,13 +2715,16 @@ fun resolvePropertyAccess(
     if (resolved is KtProperty && resolved.receiverTypeReference == null) {
         val hasAccessorBody =
             if (isSetter) {
-                resolved.setter?.bodyExpression != null
+                // A delegated `var`'s WRITE is a setValue call, not a store: without this the
+                // write landed on a phantom field and the delegate's setValue never ran.
+                resolved.setter?.bodyExpression != null || resolved.hasDelegate()
             } else {
-                // A `by lazy` property has no getter NODE, and every backend emits it as the same
-                // cached accessor. A read that did not CALL that accessor answered the untouched
-                // backing field — undefined in JS, nil in lua — for the life of the value, with the
-                // lazy body never running and nothing raised.
-                resolved.getter?.bodyExpression != null || resolved.isLazyDelegate() ||
+                // A `by` property has no getter NODE, and every backend emits it as an accessor
+                // (`lazy` hand-rolled by the emitters, everything else synthesized by
+                // KtoxLoweringPass.lowerPropertyDelegation). A read that did not CALL that
+                // accessor answered the untouched backing field — undefined in JS, nil in lua —
+                // for the life of the value, with the delegate never running and nothing raised.
+                resolved.getter?.bodyExpression != null || resolved.hasDelegate() ||
                     // An ABSTRACT property has no backing HERE; the implementor chooses one, and
                     // only the accessor reads a computed and a stored implementor alike.
                     resolved.isAbstractMember()

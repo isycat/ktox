@@ -561,6 +561,34 @@ class KtoxLoweringPass(
                 org.jetbrains.kotlin.lexer.KtTokens.PERCEQ to "%",
             )
 
+        /**
+         * Stamped on every declaration the lowering SYNTHESIZES. No descriptor exists for one —
+         * K1 analyzed the file before the lowering mutated it — so the on-demand analysis path
+         * must answer from the existing trace instead of analyzing it (which fails the build:
+         * "Descriptor wasn't found for declaration").
+         */
+        val SYNTHESIZED_DECLARATION: org.jetbrains.kotlin.com.intellij.openapi.util.Key<Boolean> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.synthesized.declaration")
+
+        /** The operator names [lowerKPropertyParameters] scopes its retype to. */
+        private val DELEGATE_OPERATOR_NAMES = setOf("getValue", "setValue")
+
+        /** The KProperty family by simple name — the retype's fallback test when analysis is unavailable. */
+        private val KPROPERTY_SIMPLE_NAMES =
+            setOf(
+                "KProperty", "KProperty0", "KProperty1", "KProperty2",
+                "KMutableProperty", "KMutableProperty0", "KMutableProperty1", "KMutableProperty2",
+            )
+
+        /** Delegate types [lowerPropertyDelegation] lowers as MAP-backed (`get() = holder.getValue("x")`). */
+        private val MAP_DELEGATE_TYPES =
+            setOf(
+                "kotlin.collections.Map",
+                "kotlin.collections.MutableMap",
+                "java.util.HashMap",
+                "java.util.LinkedHashMap",
+            )
+
         /** Assignment/compound-assignment tokens — a qualified LHS keeps the emission write hooks. */
         private val ASSIGNMENT_TOKENS =
             org.jetbrains.kotlin.com.intellij.psi.tree.TokenSet.create(
@@ -634,6 +662,12 @@ class KtoxLoweringPass(
         // A PRE-pass because what it writes are ordinary members: every rewrite below, the `self`
         // rename included, has to see the forwarders as the hand-written overrides they stand in for.
         lowerSupertypeDelegation(file)
+        // BEFORE the delegate lowering that synthesizes the getValue/setValue CALLS: those call
+        // sites pass a plain string, so the operator bodies have to already read one.
+        lowerKPropertyParameters(file)
+        // A PRE-pass for lowerSupertypeDelegation's reason — what it writes are ordinary members,
+        // and every rewrite below (the `self` rename included) has to see them as hand-written.
+        lowerPropertyDelegation(file)
         // A Kotlin local/param literally named `self` shadows Lua's method receiver
         // (#106): pre-pass rename to `self_` before any other rewrite sees the tree.
         renameSelfCollisions(file)
@@ -892,7 +926,303 @@ class KtoxLoweringPass(
         ownerFqn: String?,
         inserted: PsiElement?,
     ) {
-        (inserted as? KtNamedDeclaration)?.let { KtoxSymbolIndex.current()?.register(ownerFqn, it) }
+        (inserted as? KtNamedDeclaration)?.let {
+            it.putUserData(SYNTHESIZED_DECLARATION, true)
+            KtoxSymbolIndex.current()?.register(ownerFqn, it)
+        }
+    }
+
+    /**
+     * Retypes the KProperty-typed parameter of every source-declared delegate OPERATOR
+     * (`operator fun getValue`/`setValue`) to `String`, and rewrites the `.name` reads in its body
+     * to the parameter itself.
+     *
+     * A delegate's `getValue(thisRef, property)` is the one place transpiled code meets
+     * reflection, and neither target has a KProperty — nor could one be synthesized: it is a
+     * handle on a declaration that stops existing at emission. What delegate bodies actually READ
+     * off it is `name` (map-backed delegation is nothing but `map[property.name]`), and a name is
+     * a String both targets already carry. So core lowers the TYPE away, and
+     * [lowerPropertyDelegation] passes the property's source name at every call site.
+     *
+     * SCOPED to the operator functions, never a file-wide parameter walk: a plain
+     * `fun log(p: KProperty<*>)` is left alone — retyping it would silently hand a string to a
+     * caller still passing a callable reference. The KProperty test asks
+     * [KtoxAnalysis.typeFqnOfTypeReference] (typealiases expanded, `KProperty0/1`/`KMutableProperty*`
+     * included), falling back to the simple names only when analysis is unavailable.
+     *
+     * Any OTHER member of the scoped parameter is rejected loudly — `returnType`, `getter`, `call`
+     * are reflection over a program that no longer exists, and a nil there is a delegate quietly
+     * answering the wrong value forever.
+     */
+    private fun lowerKPropertyParameters(file: KtFile) {
+        KtoxTiming.count("lower.lowerKPropertyParameters") {
+            for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
+                if (function.name !in DELEGATE_OPERATOR_NAMES) continue
+                if (!function.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD)) continue
+                for (parameter in function.valueParameters) {
+                    val declared = parameter.typeReference ?: continue
+                    val declaredFqn = KtoxAnalysis.typeFqnOfTypeReference(declared)?.removeSuffix("?")
+                    val isKProperty =
+                        if (declaredFqn != null) {
+                            declaredFqn.startsWith("kotlin.reflect.KProperty") ||
+                                declaredFqn.startsWith("kotlin.reflect.KMutableProperty")
+                        } else {
+                            declared.text.substringAfterLast('.').substringBefore('<').trim() in
+                                KPROPERTY_SIMPLE_NAMES
+                        }
+                    if (!isKProperty) continue
+                    val name = parameter.name ?: continue
+                    declared.parent.node.replaceChild(declared.node, factory.createType("String").node)
+                    for (reference in function.collectDescendantsOfType<KtNameReferenceExpression>()) {
+                        if (reference.getReferencedName() != name) continue
+                        val qualified = reference.parent as? KtQualifiedExpression ?: continue
+                        if (qualified.receiverExpression !== reference) continue
+                        val member =
+                            (qualified.selectorExpression as? KtNameReferenceExpression)
+                                ?.getReferencedName()
+                        if (member != "name") {
+                            throw KtoxUnsupportedException(
+                                "ktox: cannot lower '$name.${qualified.selectorExpression?.text}' in " +
+                                    "'${function.name}' (${file.name}) — a KProperty is a handle on a " +
+                                    "declaration that does not survive emission, and only its `name` has " +
+                                    "a value either target can carry (line ${qualified.kotlinLine()}).",
+                            )
+                        }
+                        qualified.parent.node.replaceChild(qualified.node, factory.createExpression(name).node)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Replaces every member/top-level `val x: T by <delegate>` with the members Kotlin DEFINES it
+     * as: a private property holding the delegate (evaluated ONCE, in declaration order), and an
+     * accessor pair that calls through it on every read/write. The `by` is then gone, so no
+     * language module can meet a non-lazy property delegation at all.
+     *
+     * Nothing renders a property `by` today and none should have to — left alone, the delegate was
+     * not even STORED: `class Tagged { val tag: String by Const("real") }` emitted a constructor
+     * that discards the delegate and a read of a nil field, and the JS top-level form emitted
+     * `const topTag;`, a SyntaxError that costs the whole module.
+     *
+     * `lazy` alone stays with the emitters: their hand-rolled done-flag branches are green in all
+     * five sites, and folding them in here would churn every lazy emission for zero behavior.
+     * FIXME(#delegation-phase-2): fold the six hand-rolled lazy branches (LuaPropertyTranspiler x2,
+     * LuaClassTranspiler, JsPropertyTranspiler x2, JsClassTranspiler) into this lowering so they
+     * cannot drift.
+     *
+     * Faithful in the places it is easy not to be:
+     *  - the delegate expression is evaluated once, into the holder, in declaration order;
+     *  - the holder is DECLARED with the delegate's type — what keeps a source delegate's
+     *    `getValue` off the stdlib map routing and puts a `by map` ON it;
+     *  - `thisRef` is `this` for an instance member and `null` where the emitted accessor has no
+     *    receiver (top level, companion, plain object — see [passesThisRef]).
+     *
+     * Everything it cannot do faithfully is rejected LOUDLY: delegated locals (no accessor to
+     * route through), `kotlin.properties.Delegates` (observable/vetoable/notNull — no inlining
+     * yet), any delegate whose `getValue` is compiled code no target emits, and any delegate
+     * analysis cannot type.
+     */
+    private fun lowerPropertyDelegation(file: KtFile) {
+        KtoxTiming.count("lower.lowerPropertyDelegation") {
+            for (property in file.collectDescendantsOfType<KtProperty>()) {
+                if (property.delegate == null) continue
+                lowerDelegatedProperty(property)
+            }
+        }
+    }
+
+    private fun lowerDelegatedProperty(property: KtProperty) {
+        if (property.isLazyDelegate()) return
+        val name = property.name ?: return
+        val where = "'$name' (${property.containingKtFile.name}, line ${property.kotlinLine()})"
+        if (property.isLocal) {
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower a delegated LOCAL $where — a local has no accessor to route its " +
+                    "reads through, so the delegate would be the value itself. Write the call out " +
+                    "(`val x = delegate.getValue(null, \"x\")`) or lift the property to a member.",
+            )
+        }
+        val target =
+            KtoxAnalysis.propertyDelegateOf(property)
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on $where — the frontend could not name the getValue it " +
+                        "calls, and a delegated property whose accessor is missing answers nil forever.",
+                )
+        when {
+            target.delegateTypeFqn?.removeSuffix("?") in MAP_DELEGATE_TYPES ->
+                lowerMapDelegatedProperty(property, target)
+            target.getValueFqn.startsWith("kotlin.properties.") ->
+                throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on $where — kotlin.properties.Delegates " +
+                        "(observable/vetoable/notNull) has no lowering yet, and a stub would read a " +
+                        "value the delegate never wrote. Use a `var` with an explicit setter body " +
+                        "that runs the callback instead.",
+                )
+            target.getValueIsSourceDeclared -> lowerCustomDelegatedProperty(property, target)
+            else ->
+                throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on $where — its getValue is '${target.getValueFqn}', " +
+                        "which is compiled code no target emits. A delegate has to be declared in " +
+                        "this source set, or be `lazy` or a Map.",
+                )
+        }
+    }
+
+    /**
+     * `val x: T by <d>` → a private holder plus `get()`/`set()` that call through it.
+     *
+     * The KProperty argument is the property's SOURCE name as a string — see
+     * [lowerKPropertyParameters] for why that is the only KProperty either target can carry.
+     */
+    private fun lowerCustomDelegatedProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+    ) {
+        val name = property.name ?: return
+        // The holder's declared TYPE is load-bearing, not decoration: `getValue` sits in
+        // KotlinMetadata.MAP_FUNCTIONS, and only the typed holder keeps the synthesized call off
+        // the map routing. An untypeable delegate is rejected rather than declared `Any`.
+        val holderType =
+            target.delegateTypeFqn?.removeSuffix("?")?.substringAfterLast('.')
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on '$name' (${property.containingKtFile.name}, line " +
+                        "${property.kotlinLine()}) — analysis could not type the delegate " +
+                        "expression, and an untyped holder would route the delegate's getValue " +
+                        "through the stdlib map helper.",
+                )
+        val holder = "__ktox_delegate_$name"
+        val thisRef = if (property.passesThisRef()) "this" else "null"
+        insertHolder(property, "private val $holder: $holderType = __ktox_e", property.takeDelegateNode())
+        ensureDeclaredType(property, target)
+        val accessors =
+            attachAccessors(
+                property,
+                "val $name: ${target.valueTypeText}\n" +
+                    "    get() = $holder.getValue($thisRef, \"$name\")" +
+                    if (property.isVar) {
+                        "\n    set(value) { $holder.setValue($thisRef, \"$name\", value) }"
+                    } else {
+                        ""
+                    },
+            )
+        // Settled member calls against the just-typed holder: without the stamp the name-keyed
+        // classifiers would reconsider them — and `getValue` is the one name the stdlib map pass
+        // claims (see DECLARED_MEMBER_CALL's KDoc for what an unstamped synthesized call costs).
+        for (accessor in accessors) {
+            accessor.collectDescendantsOfType<KtCallExpression>().forEach {
+                it.putUserData(DECLARED_MEMBER_CALL, true)
+            }
+        }
+    }
+
+    /**
+     * `val x: T by <map>` → `get() = <holder>.getValue("x")`, the ONE-argument stdlib call both
+     * runtimes carry as `ktox_getValue` — loud on a missing key, which is what Kotlin's map
+     * delegate does. A `var` writes through `put`, MutableMap's own member, for the same reason:
+     * both calls are STAMPED stdlib so the emitters route them to the helpers deterministically.
+     */
+    private fun lowerMapDelegatedProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+    ) {
+        val name = property.name ?: return
+        val holder = "__ktox_delegate_$name"
+        val holderType =
+            if (property.isVar) {
+                "MutableMap<String, ${target.valueTypeText}>"
+            } else {
+                "Map<String, ${target.valueTypeText}>"
+            }
+        insertHolder(property, "private val $holder: $holderType = __ktox_e", property.takeDelegateNode())
+        ensureDeclaredType(property, target)
+        val accessors =
+            attachAccessors(
+                property,
+                "val $name: ${target.valueTypeText}\n" +
+                    "    get() = $holder.getValue(\"$name\")" +
+                    if (property.isVar) "\n    set(value) { $holder.put(\"$name\", value) }" else "",
+            )
+        for (accessor in accessors) {
+            accessor.collectDescendantsOfType<KtCallExpression>().forEach {
+                it.putUserData(STDLIB_ELIGIBLE, true)
+            }
+        }
+    }
+
+    /**
+     * Writes [target]'s value type onto a `by` property declared without one (`val tag by
+     * Const("x")` is legal Kotlin) — the surviving property header is what every downstream
+     * consumer reads (collection routing, local-variable typing, cpp's verbatim rendering).
+     */
+    private fun ensureDeclaredType(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+    ) {
+        if (property.typeReference == null) {
+            property.setTypeReference(factory.createType(target.valueTypeText))
+        }
+    }
+
+    /**
+     * The `by <expr>` node, detached — spliced into the holder so the expression is MOVED, never
+     * re-parsed (lowerDelegation's discipline; re-parsing text loses string templates and lambdas).
+     */
+    private fun KtProperty.takeDelegateNode(): org.jetbrains.kotlin.com.intellij.lang.ASTNode {
+        val delegate = this.delegate!!
+        val expression = delegate.expression!!.node
+        delegate.node.removeChild(expression)
+        delegate.node.treeParent.removeChild(delegate.node)
+        return expression
+    }
+
+    /**
+     * Kotlin's `thisRef`. Null for a top-level property (there is no receiver) and wherever the
+     * emitted accessor is a DOT function with no `self`: a companion's, and a plain object's (the
+     * def-side #152 keying — instance-like objects keep the colon face, so their `this` is real).
+     */
+    private fun KtProperty.passesThisRef(): Boolean {
+        val owner = containingClassOrObject ?: return false
+        if (owner !is KtObjectDeclaration) return true
+        return !owner.isCompanion() && owner.superTypeListEntries.isNotEmpty()
+    }
+
+    /** Inserts [text] (whose `__ktox_e` initializer receives [initializer]) directly before [property]. */
+    private fun insertHolder(
+        property: KtProperty,
+        text: String,
+        initializer: org.jetbrains.kotlin.com.intellij.lang.ASTNode,
+    ) {
+        val holder = factory.createProperty(text)
+        holder.initializer?.let { it.parent.node.replaceChild(it.node, initializer) }
+        val parent = property.parent
+        registerSynthesized(
+            property.containingClassOrObject?.fqName?.asString(),
+            parent.addBefore(holder, property),
+        )
+        parent.addBefore(factory.createNewLine(), property)
+    }
+
+    /**
+     * Attaches the accessors [text] declares to [property] itself, rather than replacing it —
+     * the property keeps everything the emitters read off it (visibility, `override`, its position
+     * among the body's initializers). The returned accessors are the ADDED elements, taken back
+     * from `add`, never the template's (see [registerSynthesized] for why).
+     */
+    private fun attachAccessors(
+        property: KtProperty,
+        text: String,
+    ): List<org.jetbrains.kotlin.psi.KtPropertyAccessor> {
+        val template = factory.createProperty(text)
+        return buildList {
+            template.getter?.let {
+                add(property.add(it) as org.jetbrains.kotlin.psi.KtPropertyAccessor)
+            }
+            template.setter?.let {
+                add(property.add(it) as org.jetbrains.kotlin.psi.KtPropertyAccessor)
+            }
+        }
     }
 
     /**
