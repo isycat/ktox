@@ -1101,7 +1101,18 @@ class KtoxLoweringPass(
      *    on the local, whatever the name suggests.
      */
     private fun flattenNestedClassifierQualifier(dot: KtDotQualifiedExpression): KtExpression? {
-        val receiverRef = dot.receiverExpression as? KtNameReferenceExpression ?: return null
+        val receiverRef =
+            when (val receiver = dot.receiverExpression) {
+                is KtNameReferenceExpression -> receiver
+                // `A.B.C` — the receiver is itself a chain, and only its LAST segment names the
+                // owner. The walk dispatches a parent BEFORE its children (lowerChildren), so this
+                // node is seen while its receiver is still written `A.B`; without this arm the
+                // outer dot never flattens and the inner one leaves `B.C(…)`, a member read on a
+                // class that has no such member. Known-limited to two levels: the last segment must
+                // itself be in the symbol index's short-name map, which holds one nested level.
+                is KtDotQualifiedExpression -> receiver.selectorExpression as? KtNameReferenceExpression
+                else -> null
+            } ?: return null
         val receiverName = receiverRef.getReferencedName()
         if (receiverRef.isLocalVariableName(receiverName)) return null
         val selectorName =

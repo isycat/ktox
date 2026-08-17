@@ -206,6 +206,22 @@ class JsNestedClassifierEmissionTest {
     }
 
     @Test
+    fun `two levels of nesting construct through the innermost name`() {
+        assertProbe(
+            """
+                class A {
+                    class B {
+                        class C(val v: Int)
+                    }
+                }
+
+                fun probe(): String = "" + A.B.C(4).v
+            """,
+            "4",
+        )
+    }
+
+    @Test
     fun `an inner class is rejected loudly on the JS dispatch too`() {
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
