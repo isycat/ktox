@@ -28,8 +28,8 @@ import org.jetbrains.kotlin.psi.KtClassOrObject
  * beat an interface default, never the other way round.
  *
  * WHICH members are owed is core's ([unprovidedInterfaceDefaults]); this renders them. PUBLIC,
- * like ktox-lua's, because a class emitted by another transpiler (ktox-dota's
- * PanoramaViewTranspiler) is the same class and owes the same members.
+ * like ktox-lua's, because a class emitted by another transpiler (a host-framework view
+ * transpiler) is the same class and owes the same members.
  *
  * [objectLiteralStyle] adds the trailing comma an object literal's members need — the same fork
  * [JsFunctionTranspiler] makes for an object's own methods.
