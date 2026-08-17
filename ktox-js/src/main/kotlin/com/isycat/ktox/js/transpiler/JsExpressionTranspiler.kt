@@ -1,6 +1,8 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.resolveElementComparerClass
+import com.isycat.ktox.core.resolveKeyComparerClass
+import com.isycat.ktox.core.resolveSelectorComparerClass
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.isDiscardedStatement
 import com.isycat.ktox.core.isLazyDelegate
@@ -1348,6 +1350,23 @@ class JsExpressionTranspiler(
     private fun elementComparer(receiver: KtExpression?): String? =
         receiver?.resolveElementComparerClass(fileTranspiler?.resolution)
 
+    /** The KEY-equality half of [elementComparer], for a Map-typed [receiver]. */
+    private fun keyComparer(receiver: KtExpression?): String? =
+        receiver?.resolveKeyComparerClass(fileTranspiler?.resolution)
+
+    /**
+     * [elementComparer] asked of [call]'s own RESULT type — how a construction site (`toSet`,
+     * `union`) names the element it dedupes when its receiver may type as something else entirely.
+     */
+    private fun callResultElementComparer(call: KtCallExpression): String? = elementComparer(callResultNode(call))
+
+    /** [keyComparer] asked of [call]'s own RESULT type (`mapOf`, `groupBy`, `associateBy`, `toMap`). */
+    private fun callResultKeyComparer(call: KtCallExpression): String? = keyComparer(callResultNode(call))
+
+    /** The node whose type IS the call's result: the qualified parent for a selector, else the call. */
+    private fun callResultNode(call: KtCallExpression): KtExpression =
+        (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == call } ?: call
+
     /**
      * The operator members the class of [expression] declares, or null when its type names no class
      * that declares any — see [com.isycat.ktox.core.KtFileTranspiler.operatorOverloadClasses], which
@@ -1618,9 +1637,15 @@ class JsExpressionTranspiler(
         }
         // Kotlin Map read `m[k]`: the runtime container is a real JS `Map` — bracket access is
         // a PROPERTY read (silently undefined), so the Map API must be emitted instead. Stores
-        // (`m[k] = v`) are rewritten by transpileIndexedAssignment.
+        // (`m[k] = v`) are rewritten by transpileIndexedAssignment. A structural KEY goes through
+        // the entry scan — `Map.get` keys on SameValueZero, so `mapOf(P(1) to "x")[P(1)]` read
+        // `undefined`, indistinguishable from an absent entry.
         if (receiverIsMapOrSet(e.arrayExpression)) {
             val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            keyComparer(e.arrayExpression)?.let { eq ->
+                return "((__e) => __e === undefined ? undefined : __e[1])" +
+                    "(ktox_entryBy($array, $args, $eq.__ktox_eq))"
+            }
             return "$array.get($args)"
         }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
@@ -1642,6 +1667,13 @@ class JsExpressionTranspiler(
         if (!receiverIsMapOrSet(lhs.arrayExpression)) return null
         val receiver = asExpression(lhs.arrayExpression, context)
         val key = lhs.indexExpressions.joinToString(", ") { asExpression(it, context) }
+        // A structurally-equal key would otherwise become a SECOND entry, so `m[P(1)] = 2` after
+        // `m[P(1)] = 1` left a two-entry map where Kotlin has one. The EXISTING key keeps the slot.
+        keyComparer(lhs.arrayExpression)?.let { eq ->
+            return "((__m, __k, __v) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                "__m.set(__e === undefined ? __k : __e[0], __v); })" +
+                "($receiver, $key, ${asExpression(rhs, context)})"
+        }
         return "$receiver.set($key, ${asExpression(rhs, context)})"
     }
 
@@ -2708,26 +2740,43 @@ class JsExpressionTranspiler(
             // JS/panorama entirely. Kotlin's result is a Map, and a JS Map is what mapOf already
             // emits, so the shapes line up. Selectors are read BY NAME because `associateBy` and
             // `groupBy` both have a two-selector overload a positional read would misbind.
+            // Kotlin keeps ONE entry per equal key (last value wins), so with a structural key the
+            // entries dedupe before `new Map` — which keys on SameValueZero and would keep both.
             "associate" -> {
-                "new Map($listReceiver.map((__x) => { const __p = (${funcExpr("it")})(__x); " +
-                    "return [__p[0], __p[1]]; }))"
+                val entries =
+                    "$listReceiver.map((__x) => { const __p = (${funcExpr("it")})(__x); " +
+                        "return [__p[0], __p[1]]; })"
+                callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
+                    ?: "new Map($entries)"
             }
 
             "associateBy" -> {
                 val keySelector = paramArg("keySelector", 0) ?: funcExpr("it")
                 val valueTransform = paramArg("valueTransform", 1)
                 val value = if (valueTransform != null) "($valueTransform)(__x)" else "__x"
-                "new Map($listReceiver.map((__x) => [($keySelector)(__x), $value]))"
+                val entries = "$listReceiver.map((__x) => [($keySelector)(__x), $value])"
+                callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
+                    ?: "new Map($entries)"
             }
 
             "associateWith" -> {
-                "new Map($listReceiver.map((__x) => [__x, (${funcExpr("it")})(__x)]))"
+                val entries = "$listReceiver.map((__x) => [__x, (${funcExpr("it")})(__x)])"
+                callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
+                    ?: "new Map($entries)"
             }
 
             "groupBy" -> {
                 val keySelector = paramArg("keySelector", 0) ?: funcExpr("it")
                 val valueTransform = paramArg("valueTransform", 1)
                 val value = if (valueTransform != null) "($valueTransform)(__x)" else "__x"
+                // The bucket lookup IS the equality: `Map.get` keys on SameValueZero, so a record
+                // key opened a NEW bucket per element and every group had exactly one member.
+                callResultKeyComparer(call)?.let { eq ->
+                    return "((__a, __s) => { const __m = new Map(); for (const __x of __a) { " +
+                        "const __k = __s(__x); const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "let __g; if (__e === undefined) { __g = []; __m.set(__k, __g); } else { __g = __e[1]; } " +
+                        "__g.push($value); } return __m; })($listReceiver, $keySelector)"
+                }
                 "((__a, __s) => { const __m = new Map(); for (const __x of __a) { const __k = __s(__x); " +
                     "let __g = __m.get(__k); if (__g === undefined) { __g = []; __m.set(__k, __g); } " +
                     "__g.push($value); } return __m; })($listReceiver, $keySelector)"
@@ -2766,6 +2815,11 @@ class JsExpressionTranspiler(
             }
 
             "toSet", "toMutableSet" -> {
+                // A JS Set dedupes by SameValueZero and cannot be taught otherwise afterwards, so
+                // the dedupe happens BEFORE construction; the container stays a real Set.
+                callResultElementComparer(call)?.let { eq ->
+                    return "new Set(ktox_dedupeBy($receiver, $eq.__ktox_eq))"
+                }
                 "new Set($receiver)"
             }
 
@@ -2795,13 +2849,22 @@ class JsExpressionTranspiler(
                 }
 
             "distinctBy" ->
-                if (receiverIsSequence) {
-                    plainDotCall()
-                } else {
-                    "((__a, __k) => { const __seen = new Set(); const __r = []; " +
-                        "for (const __v of __a) { const __key = __k(__v); " +
-                        "if (!__seen.has(__key)) { __seen.add(__key); __r.push(__v); } } return __r; })" +
-                        "($listReceiver, ${funcExpr("it")})"
+                when {
+                    receiverIsSequence -> plainDotCall()
+                    else -> {
+                        // The seen-set is keyed on the SELECTOR's result, whose type only the
+                        // selector body names — a structural key never collapsed two equal records.
+                        call.resolveSelectorComparerClass(fileTranspiler?.resolution)?.let { eq ->
+                            return "((__a, __k) => { const __seen = []; const __r = []; " +
+                                "for (const __v of __a) { const __key = __k(__v); " +
+                                "if (!ktox_hasBy(__seen, __key, $eq.__ktox_eq)) { __seen.push(__key); __r.push(__v); } } " +
+                                "return __r; })($listReceiver, ${funcExpr("it")})"
+                        }
+                        "((__a, __k) => { const __seen = new Set(); const __r = []; " +
+                            "for (const __v of __a) { const __key = __k(__v); " +
+                            "if (!__seen.has(__key)) { __seen.add(__key); __r.push(__v); } } return __r; })" +
+                            "($listReceiver, ${funcExpr("it")})"
+                    }
                 }
 
             "contains" -> {
@@ -2814,14 +2877,19 @@ class JsExpressionTranspiler(
                 // `receiverIsMapOrSet`/`resolvesToSetType` are both filtered through `isMapViewRead`:
                 // `Array.from(m.keys()).has(k)` is a TypeError.
                 if (receiverIsSequence) return plainDotCall()
-                // `includes` is SameValueZero — identity for anything not a primitive — so a list of
-                // data-class instances answered false for a value equal to one it holds.
-                elementComparer(receiverExpr)?.let { eq ->
-                    if (!ignoresCase(call)) {
-                        val other = call.valueArguments.firstOrNull()?.getArgumentExpression()
-                        if (other != null) {
-                            return "((__xs, __v) => __xs.some((__e) => $eq.__ktox_eq(__e, __v)))" +
-                                "($listReceiver, ${asExpression(other, context)})"
+                // `includes`, `Set.has` and a Map key are all SameValueZero — identity for anything
+                // not a primitive — so a container of data-class instances answered false for a
+                // value equal to one it holds. ktox_hasBy iterates whatever shape the receiver
+                // renders as (Array, Set, keys view), with the native `has` kept as its fast path;
+                // a Map's `contains` IS `containsKey`, so it goes through the entry lookup instead.
+                if (!ignoresCase(call)) {
+                    if (receiverIsMap) {
+                        keyComparer(receiverExpr)?.let { eq ->
+                            return "(ktox_entryBy($receiver, $args, $eq.__ktox_eq) !== undefined)"
+                        }
+                    } else {
+                        elementComparer(receiverExpr)?.let { eq ->
+                            return "ktox_hasBy($receiver, $args, $eq.__ktox_eq)"
                         }
                     }
                 }
@@ -2855,6 +2923,14 @@ class JsExpressionTranspiler(
             // registry it escaped the unlowered-member guard AND had no lowering, so it emitted
             // verbatim onto a Set/Array that has no such method.
             "containsAll" -> {
+                // Both native legs compare by identity, so a record in the argument was "missing"
+                // from a receiver that holds its equal. One comparer-driven shape serves a Set and
+                // an Array receiver alike — ktox_hasBy iterates either.
+                elementComparer(receiverExpr)?.let { eq ->
+                    return "((__c, __xs) => { for (const __v of __xs) " +
+                        "if (!ktox_hasBy(__c, __v, $eq.__ktox_eq)) return false; return true; })" +
+                        "($receiver, $args)"
+                }
                 if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
                     "((__s, __xs) => { for (const __v of __xs) if (!__s.has(__v)) return false; return true; })" +
                         "($receiver, $args)"
@@ -2868,13 +2944,31 @@ class JsExpressionTranspiler(
             // Absent from every registry, `x union y` survived as RAW TEXT — `return x union y;`, a
             // SyntaxError that fails the whole file to parse — and `x.union(y)` as a missing method.
             // The argument is wrapped in `new Set(...)` so a List operand works and lookup is O(1).
-            "union" -> "new Set([...$listReceiver, ...${argAt(0, "[]")}])"
+            // All three ANSWER a Set, so with a structural element they must dedupe with the same
+            // comparer they filter with — the `new Set` operand wrap is exactly the identity lookup
+            // that made `intersect` on records answer empty, so the operand iterates as-is instead.
+            "union" ->
+                callResultElementComparer(call)?.let { eq ->
+                    "new Set(ktox_dedupeBy([...$listReceiver, ...${argAt(0, "[]")}], $eq.__ktox_eq))"
+                } ?: "new Set([...$listReceiver, ...${argAt(0, "[]")}])"
             "intersect" ->
-                "((__a, __b) => new Set([...__a].filter((__v) => __b.has(__v))))" +
-                    "($listReceiver, new Set(${argAt(0, "[]")}))"
+                callResultElementComparer(call)?.let { eq ->
+                    "((__a, __b) => new Set(ktox_dedupeBy(" +
+                        "[...__a].filter((__v) => ktox_hasBy(__b, __v, $eq.__ktox_eq)), $eq.__ktox_eq)))" +
+                        "($listReceiver, ${argAt(0, "[]")})"
+                } ?: (
+                    "((__a, __b) => new Set([...__a].filter((__v) => __b.has(__v))))" +
+                        "($listReceiver, new Set(${argAt(0, "[]")}))"
+                )
             "subtract" ->
-                "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
-                    "($listReceiver, new Set(${argAt(0, "[]")}))"
+                callResultElementComparer(call)?.let { eq ->
+                    "((__a, __b) => new Set(ktox_dedupeBy(" +
+                        "[...__a].filter((__v) => !ktox_hasBy(__b, __v, $eq.__ktox_eq)), $eq.__ktox_eq)))" +
+                        "($listReceiver, ${argAt(0, "[]")})"
+                } ?: (
+                    "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
+                        "($listReceiver, new Set(${argAt(0, "[]")}))"
+                )
 
             // `indexOf`/`lastIndexOf` share JS's spelling and its startIndex, but Kotlin's third
             // parameter is `ignoreCase` — rendered positionally it became the START POSITION, so
@@ -2928,11 +3022,22 @@ class JsExpressionTranspiler(
                 val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
                 val indexArg = paramArg("index", 0).takeIf { regularArgs.size >= 2 }
                 val elementArg = if (indexArg != null) paramArg("element", 1) ?: "undefined" else args
+                // A structural element defeats the size-delta trick: `Set.add` cannot see that the
+                // set already holds an EQUAL member, so it both double-inserted and answered true
+                // where Kotlin answers false. The membership test runs in BOTH positions — a
+                // discarded `s.add(P(1))` must not grow the set either.
+                val setEq = if (isSet) elementComparer(receiverExpr) else null
                 when {
                     indexArg != null && call.isDiscardedStatement() -> "$receiver.splice($indexArg, 0, $elementArg)"
                     indexArg != null ->
                         "((__a, __i, __v) => { __a.splice(__i, 0, __v); return true; })" +
                             "($receiver, $indexArg, $elementArg)"
+                    setEq != null && call.isDiscardedStatement() ->
+                        "((__s, __v) => { if (!ktox_hasBy(__s, __v, $setEq.__ktox_eq)) __s.add(__v); })" +
+                            "($receiver, $args)"
+                    setEq != null ->
+                        "((__s, __v) => { if (ktox_hasBy(__s, __v, $setEq.__ktox_eq)) return false; " +
+                            "__s.add(__v); return true; })($receiver, $args)"
                     call.isDiscardedStatement() && isSet -> "$receiver.add($args)"
                     call.isDiscardedStatement() -> "$receiver.push($args)"
                     isSet ->
@@ -2951,6 +3056,11 @@ class JsExpressionTranspiler(
                 } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
                     // `push` is not a Set method — this was a TypeError at first use, and a Set has
                     // no single-call bulk add, so the loop stands in both positions.
+                    elementComparer(receiverExpr)?.let { eq ->
+                        return "((__s, __xs) => { let __c = false; for (const __v of __xs) " +
+                            "if (!ktox_hasBy(__s, __v, $eq.__ktox_eq)) { __s.add(__v); __c = true; } " +
+                            "return __c; })($receiver, $collArg)"
+                    }
                     "((__s, __xs) => { const __n = __s.size; for (const __v of __xs) __s.add(__v); " +
                         "return __s.size !== __n; })($receiver, $collArg)"
                 } else if (call.isDiscardedStatement()) {
@@ -2987,6 +3097,9 @@ class JsExpressionTranspiler(
                 val hasPredicate = trailingLambda != null
                 val isSet = receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()
                 val predicate = if (hasPredicate) lambdaStr("it", implicitReturn = true) else args
+                // The collection overload compares ELEMENTS, so a structural type scans by
+                // comparer on both container shapes; the predicate overload compares nothing.
+                val collectionEq = if (hasPredicate) null else elementComparer(receiverExpr)
                 when {
                     isSet && hasPredicate -> {
                         val test = if (isRemove) "__p(__v)" else "!__p(__v)"
@@ -2994,13 +3107,25 @@ class JsExpressionTranspiler(
                             "if ($test) { __s.delete(__v); __c = true; } return __c; })($receiver, $predicate)"
                     }
                     isSet && isRemove ->
-                        "((__s, __xs) => { let __c = false; for (const __v of __xs) " +
-                            "__c = __s.delete(__v) || __c; return __c; })($receiver, $predicate)"
+                        collectionEq?.let { eq ->
+                            "((__s, __xs) => { let __c = false; for (const __v of __xs) " +
+                                "for (const __e of [...__s]) if ($eq.__ktox_eq(__e, __v)) " +
+                                "{ __s.delete(__e); __c = true; } return __c; })($receiver, $predicate)"
+                        } ?: (
+                            "((__s, __xs) => { let __c = false; for (const __v of __xs) " +
+                                "__c = __s.delete(__v) || __c; return __c; })($receiver, $predicate)"
+                        )
                     isSet ->
                         // retainAll(collection): keep only what the operand contains.
-                        "((__s, __xs) => { const __k = new Set(__xs); let __c = false; " +
-                            "for (const __v of [...__s]) if (!__k.has(__v)) { __s.delete(__v); __c = true; } " +
-                            "return __c; })($receiver, $predicate)"
+                        collectionEq?.let { eq ->
+                            "((__s, __xs) => { let __c = false; for (const __e of [...__s]) " +
+                                "if (!ktox_hasBy(__xs, __e, $eq.__ktox_eq)) { __s.delete(__e); __c = true; } " +
+                                "return __c; })($receiver, $predicate)"
+                        } ?: (
+                            "((__s, __xs) => { const __k = new Set(__xs); let __c = false; " +
+                                "for (const __v of [...__s]) if (!__k.has(__v)) { __s.delete(__v); __c = true; } " +
+                                "return __c; })($receiver, $predicate)"
+                        )
                     else -> {
                         // A list compacts in place — a filter-and-reassign cannot stand in, because
                         // the caller holds the same array. The write-index loop avoids
@@ -3009,6 +3134,8 @@ class JsExpressionTranspiler(
                             when {
                                 hasPredicate && isRemove -> "!__p(__a[__r])"
                                 hasPredicate -> "__p(__a[__r])"
+                                collectionEq != null && isRemove -> "!ktox_hasBy(__p, __a[__r], $collectionEq.__ktox_eq)"
+                                collectionEq != null -> "ktox_hasBy(__p, __a[__r], $collectionEq.__ktox_eq)"
                                 isRemove -> "!__p.includes(__a[__r])"
                                 else -> "__p.includes(__a[__r])"
                             }
@@ -3071,6 +3198,13 @@ class JsExpressionTranspiler(
             // getOrNull. Registered only for maps, a list receiver reached no lowering at all.
             "get" ->
                 if (receiverIsMap) {
+                    // `Map.get` keys on SameValueZero, so a structural key read `undefined` — an
+                    // answer indistinguishable from an absent entry. Only a structural MISS pays
+                    // for the scan; the native lookup stays the fast path inside ktox_entryBy.
+                    keyComparer(receiverExpr)?.let { eq ->
+                        return "((__e) => __e === undefined ? undefined : __e[1])" +
+                            "(ktox_entryBy($receiver, $args, $eq.__ktox_eq))"
+                    }
                     "$receiver.get($args)"
                 } else {
                     "((__a, __i) => { if (__i < 0 || __i >= __a.length) throw new Error(\"Index \" + __i + " +
@@ -3167,7 +3301,13 @@ class JsExpressionTranspiler(
                     // answers a Boolean, so a used result was `true` where Kotlin answers `1`. Read
                     // before writing, receiver and key bound once, and normalize `undefined` → null
                     // the way every other OrNull-shaped lowering here does — Kotlin's answer is `V?`.
-                    // In statement position the cheap delete stands.
+                    // In statement position the cheap delete stands. A structural key deletes the
+                    // EXISTING entry, which `delete(k)` could never find.
+                    keyComparer(receiverExpr)?.let { eq ->
+                        return "((__m, __k) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                            "if (__e === undefined) return null; __m.delete(__e[0]); return __e[1]; })" +
+                            "($receiver, $args)"
+                    }
                     if (call.isDiscardedStatement()) {
                         "$receiver.delete($args)"
                     } else {
@@ -3175,6 +3315,10 @@ class JsExpressionTranspiler(
                             "return __o === undefined ? null : __o; })($receiver, $args)"
                     }
                 } else if (receiverExpr?.resolvesToSetType() == true && !receiverExpr.isMapViewRead()) {
+                    elementComparer(receiverExpr)?.let { eq ->
+                        return "((__s, __v) => { for (const __e of __s) if ($eq.__ktox_eq(__e, __v)) " +
+                            "{ __s.delete(__e); return true; } return false; })($receiver, $args)"
+                    }
                     "$receiver.delete($args)"
                 } else if (call.isDiscardedStatement()) {
                     "((__a, __v) => { const __i = __a.indexOf(__v); if (__i >= 0) __a.splice(__i, 1); })" +
@@ -3219,6 +3363,9 @@ class JsExpressionTranspiler(
 
             // Map operations
             "containsKey" -> {
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "(ktox_entryBy($receiver, $args, $eq.__ktox_eq) !== undefined)"
+                }
                 "$receiver.has($args)"
             }
 
@@ -3231,13 +3378,24 @@ class JsExpressionTranspiler(
             // means. The arguments are also read BY NAME: a purely positional `argAt` swapped them
             // for `getOrDefault(defaultValue = 7, key = "a")`, the failure `paramArg` exists for.
             "getOrDefault" -> {
-                "((__m, __k, __d) => __m.has(__k) ? __m.get(__k) : __d)" +
-                    "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${paramArg("defaultValue", 1) ?: "null"})"
+                val key = paramArg("key", 0) ?: "undefined"
+                val default = paramArg("defaultValue", 1) ?: "null"
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "((__m, __k, __d) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "return __e === undefined ? __d : __e[1]; })($receiver, $key, $default)"
+                }
+                "((__m, __k, __d) => __m.has(__k) ? __m.get(__k) : __d)($receiver, $key, $default)"
             }
 
             // Kotlin Map.getValue THROWS on a missing key — the lib helper carries the throw
-            // (an inline `.get()` would silently read undefined, #144).
+            // (an inline `.get()` would silently read undefined, #144). The structural-key form
+            // keeps the helper's message so the failure stays recognizable.
             "getValue" -> {
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "((__m, __k) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "if (__e === undefined) throw new Error(\"ktox_getValue: key '\" + __k + " +
+                        "\"' is missing from the map\"); return __e[1]; })($receiver, $args)"
+                }
                 "ktox_getValue($receiver, $args)"
             }
 
@@ -3245,6 +3403,11 @@ class JsExpressionTranspiler(
             // stays LAZY — Kotlin evaluates it only on a miss.
             "getOrElse" -> {
                 if (receiverIsMap) {
+                    keyComparer(receiverExpr)?.let { eq ->
+                        return "((__m, __k, __f) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                            "return __e === undefined ? __f() : __e[1]; })" +
+                            "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
+                    }
                     "((__m, __k, __f) => __m.has(__k) ? __m.get(__k) : __f())" +
                         "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
                 } else {
@@ -3259,6 +3422,12 @@ class JsExpressionTranspiler(
 
             // getOrPut invokes its default ONLY on a miss and stores it; receiver and key bound once.
             "getOrPut" -> {
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "((__m, __k, __f) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "if (__e !== undefined) return __e[1]; const __v = __f(); " +
+                        "__m.set(__k, __v); return __v; })" +
+                        "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
+                }
                 "((__m, __k, __f) => { if (__m.has(__k)) return __m.get(__k); const __v = __f(); " +
                     "__m.set(__k, __v); return __v; })" +
                     "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${funcExpr(null)})"
@@ -3266,6 +3435,11 @@ class JsExpressionTranspiler(
 
             // Kotlin answers the PREVIOUS value, or null when the key was absent.
             "putIfAbsent" -> {
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "((__m, __k, __v) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "if (__e !== undefined) return __e[1]; __m.set(__k, __v); return null; })" +
+                        "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${paramArg("value", 1) ?: "undefined"})"
+                }
                 "((__m, __k, __v) => { if (__m.has(__k)) return __m.get(__k); __m.set(__k, __v); return null; })" +
                     "($receiver, ${paramArg("key", 0) ?: "undefined"}, ${paramArg("value", 1) ?: "undefined"})"
             }
@@ -3273,9 +3447,16 @@ class JsExpressionTranspiler(
             "put" -> {
                 // `Map.prototype.set` returns the MAP, and Kotlin's `put` returns the previous VALUE
                 // — a used result was `[object Map]` where Kotlin answers `1`. Read before writing.
-                // In statement position the cheap set stands.
+                // In statement position the cheap set stands. A structural key must land on the
+                // EXISTING entry in both positions — LinkedHashMap's contract: the first insertion
+                // keeps the slot, the last value wins it.
                 val key = paramArg("key", 0) ?: "undefined"
                 val value = paramArg("value", 1) ?: "undefined"
+                keyComparer(receiverExpr)?.let { eq ->
+                    return "((__m, __k, __v) => { const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                        "__m.set(__e === undefined ? __k : __e[0], __v); " +
+                        "return __e === undefined ? null : __e[1]; })($receiver, $key, $value)"
+                }
                 if (call.isDiscardedStatement()) {
                     "$receiver.set($key, $value)"
                 } else {
@@ -3292,6 +3473,11 @@ class JsExpressionTranspiler(
             // Pair renders — so ONE lowering serves both a Map receiver and a `List<Pair>` receiver.
             // `toMutableMap` is the same shallow copy, and the copy must be independent.
             "toMap", "toMutableMap" -> {
+                // A `List<Pair>` receiver may hold two structurally-equal keys; Kotlin's result
+                // keeps one entry, last value winning.
+                callResultKeyComparer(call)?.let { eq ->
+                    return "new Map(ktox_entriesDedupeBy($receiver, $eq.__ktox_eq))"
+                }
                 "new Map($receiver)"
             }
 
@@ -3302,7 +3488,11 @@ class JsExpressionTranspiler(
             }
 
             "mapKeys" -> {
-                "new Map($mapEntries.map((__e) => [(${funcExpr("it")})(__e), __e[1]]))"
+                // A key TRANSFORM is precisely where structurally-equal keys must collapse —
+                // Kotlin keeps the entry whose key was transformed LAST.
+                val entries = "$mapEntries.map((__e) => [(${funcExpr("it")})(__e), __e[1]])"
+                callResultKeyComparer(call)?.let { eq -> "new Map(ktox_entriesDedupeBy($entries, $eq.__ktox_eq))" }
+                    ?: "new Map($entries)"
             }
 
             // filterKeys/filterValues take the KEY / the VALUE, not the entry.
@@ -4078,6 +4268,13 @@ class JsExpressionTranspiler(
                     if (calleeName in KotlinMetadata.SORTED_SET_CONSTRUCTORS) {
                         return "new Set([$args].sort((a, b) => a < b ? -1 : a > b ? 1 : 0))"
                     }
+                    // The dedupe happens BEFORE construction: a JS Set cannot be made to collapse
+                    // two structurally-equal members afterwards, so `setOf(P(1), P(1)).size`
+                    // answered 2. The container stays a real Set — size, iteration and spread are
+                    // untouched.
+                    elementComparer(e)?.let { eq ->
+                        return "new Set(ktox_dedupeBy([$args], $eq.__ktox_eq))"
+                    }
                     return "new Set([$args])"
                 }
 
@@ -4130,7 +4327,13 @@ class JsExpressionTranspiler(
                                 argExpr?.let { asExpression(it, context) } ?: "undefined"
                             }
                         }
-                    return if (entries.isEmpty()) "new Map()" else "new Map([$entries])"
+                    if (entries.isEmpty()) return "new Map()"
+                    // Kotlin's mapOf keeps ONE entry per equal key, last value winning; `new Map`
+                    // keys on SameValueZero and would keep both.
+                    keyComparer(e)?.let { eq ->
+                        return "new Map(ktox_entriesDedupeBy([$entries], $eq.__ktox_eq))"
+                    }
+                    return "new Map([$entries])"
                 }
 
                 // sequenceOf → KtoxSequence.of([])
@@ -4323,8 +4526,22 @@ class JsExpressionTranspiler(
                     ?.takeIf { it !is org.jetbrains.kotlin.psi.KtConstantExpression }
                     ?.let { asExpression(it, context) }
             return when (collectionKind) {
-                "mutableSetOf" -> if (copyArg != null) "new Set($copyArg)" else "new Set()"
-                "mutableMapOf" -> if (copyArg != null) "new Map($copyArg)" else "new Map()"
+                // The copy constructors dedupe like their factory siblings: `HashSet(listOf(P(1),
+                // P(1)))` is a one-member set in Kotlin.
+                "mutableSetOf" ->
+                    when {
+                        copyArg == null -> "new Set()"
+                        else ->
+                            elementComparer(e)?.let { eq -> "new Set(ktox_dedupeBy($copyArg, $eq.__ktox_eq))" }
+                                ?: "new Set($copyArg)"
+                    }
+                "mutableMapOf" ->
+                    when {
+                        copyArg == null -> "new Map()"
+                        else ->
+                            keyComparer(e)?.let { eq -> "new Map(ktox_entriesDedupeBy($copyArg, $eq.__ktox_eq))" }
+                                ?: "new Map($copyArg)"
+                    }
                 else -> if (copyArg != null) "Array.from($copyArg)" else "[]"
             }
         }

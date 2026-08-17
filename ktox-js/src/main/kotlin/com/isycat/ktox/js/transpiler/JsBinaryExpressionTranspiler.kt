@@ -1,6 +1,7 @@
 package com.isycat.ktox.js.transpiler
 
 import com.isycat.ktox.core.resolveElementComparerClass
+import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -169,26 +170,30 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             //
             // A `.keys`/`.values`/`.entries` view types as a Set/Collection but RENDERS an Array, so
             // `has` there is a TypeError too — hence the isMapViewRead filter on the Set case.
-            val method =
-                when {
-                    e.right?.resolvesToMapType() == true && !e.right.isMapViewRead() -> "has"
-                    e.right?.resolvesToSetType() == true && !e.right.isMapViewRead() -> "has"
-                    else -> "includes"
-                }
-            // `includes` is SameValueZero, i.e. identity for anything not a primitive. The most
-            // idiomatic membership spelling in Kotlin must not be the one that keeps identity while
-            // `contains` compares by value — two spellings of one call disagreeing is the shape
-            // this file already carries two scars from.
-            val elementEq =
-                if (method == "includes") {
-                    e.right?.resolveElementComparerClass(expr.resolution())
+            //
+            // `includes`, `has` and a Map key are all SameValueZero — identity for anything not a
+            // primitive. The most idiomatic membership spelling in Kotlin must not be the one that
+            // keeps identity while `contains` compares by value, so a structural element routes
+            // through the same comparer-driven helpers the dot spelling uses.
+            val rightIsMapContainer = e.right?.resolvesToMapType() == true && !e.right.isMapViewRead()
+            val comparerTest =
+                if (rightIsMapContainer) {
+                    e.right?.resolveKeyComparerClass(expr.resolution())?.let { eq ->
+                        "(ktox_entryBy($right, $left, $eq.__ktox_eq) !== undefined)"
+                    }
                 } else {
-                    null
+                    e.right?.resolveElementComparerClass(expr.resolution())?.let { eq ->
+                        "ktox_hasBy($right, $left, $eq.__ktox_eq)"
+                    }
                 }
             val test =
-                if (elementEq != null) {
-                    "((__xs, __v) => __xs.some((__e) => $elementEq.__ktox_eq(__e, __v)))($right, $left)"
-                } else {
+                comparerTest ?: run {
+                    val method =
+                        when {
+                            rightIsMapContainer -> "has"
+                            e.right?.resolvesToSetType() == true && !e.right.isMapViewRead() -> "has"
+                            else -> "includes"
+                        }
                     "$right.$method($left)"
                 }
             return if (op == "!in") "!$test" else test
@@ -198,15 +203,27 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // stamped, so the keyword survived as RAW TEXT — `return x union y;`, a JS SyntaxError that
         // fails the whole emitted file to parse, taking every other function in it down. All three
         // answer a SET in Kotlin, so a concat is not an acceptable stand-in. The argument is wrapped
-        // in `new Set(...)` so a List operand works and membership is O(1).
-        when (op) {
-            "union" -> return "new Set([...$left, ...$right])"
-            "intersect" ->
-                return "((__a, __b) => new Set([...__a].filter((__v) => __b.has(__v))))" +
-                    "($left, new Set($right))"
-            "subtract" ->
-                return "((__a, __b) => new Set([...__a].filter((__v) => !__b.has(__v))))" +
-                    "($left, new Set($right))"
+        // in `new Set(...)` so a List operand works and membership is O(1) — unless the element is
+        // structural, where that wrap IS the identity lookup this cluster exists to stop: the
+        // operand then iterates as-is and both the filter and the result dedupe by comparer.
+        if (op == "union" || op == "intersect" || op == "subtract") {
+            val eq = e.resolveElementComparerClass(expr.resolution())
+            return when {
+                op == "union" && eq != null ->
+                    "new Set(ktox_dedupeBy([...$left, ...$right], $eq.__ktox_eq))"
+                op == "union" -> "new Set([...$left, ...$right])"
+                eq != null -> {
+                    val filter = if (op == "intersect") "" else "!"
+                    "((__a, __b) => new Set(ktox_dedupeBy(" +
+                        "[...__a].filter((__v) => ${filter}ktox_hasBy(__b, __v, $eq.__ktox_eq)), " +
+                        "$eq.__ktox_eq)))($left, $right)"
+                }
+                else -> {
+                    val filter = if (op == "intersect") "" else "!"
+                    "((__a, __b) => new Set([...__a].filter((__v) => ${filter}__b.has(__v))))" +
+                        "($left, new Set($right))"
+                }
+            }
         }
 
         // Member property assignment: bare `name = rhs` inside a class body
@@ -235,7 +252,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // wrongness surfaces far downstream (the Lua backend hit the same class of bug in #79).
         // Both the syntactic constructor shapes (`listOf(...) + x`) and TYPE-resolved operands
         // (`cards + card` on a List-typed property) must route here.
-        collectionOperator(e, left, right)?.let { return it }
+        collectionOperator(e, left, right, expr)?.let { return it }
 
         // Integer division: Kotlin truncates toward zero, but JS `/` is always floating-point. When both
         // operands are statically integer-typed, truncate (Math.trunc matches Kotlin's toward-zero result).
@@ -262,6 +279,7 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         e: KtBinaryExpression,
         left: String,
         right: String,
+        expr: JsExpressionTranspiler,
     ): String? {
         val leftIsMap = e.left.isMapConstructor || e.left?.resolvesToMapType() == true
         val leftIsList = e.left.isListConstructor || e.left?.resolvesToListType() == true
@@ -290,6 +308,21 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (e.operationToken == KtTokens.PLUSEQ || e.operationToken == KtTokens.MINUSEQ) {
             val adding = e.operationToken == KtTokens.PLUSEQ
             if (e.left?.resolvesToMutableMapType() == true) {
+                // A structural KEY must land on (or delete) the EXISTING entry — `set`/`delete`
+                // key on SameValueZero, so `m += P(1) to 2` grew the map Kotlin overwrites.
+                e.left?.resolveKeyComparerClass(expr.resolution())?.let { eq ->
+                    val put =
+                        "const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); " +
+                            "__m.set(__e === undefined ? __k : __e[0], __v);"
+                    val drop = "const __e = ktox_entryBy(__m, __k, $eq.__ktox_eq); if (__e !== undefined) __m.delete(__e[0]);"
+                    return when {
+                        adding && rightIsPair ->
+                            "((__m, __p) => { const __k = __p[0]; const __v = __p[1]; $put })($left, $right)"
+                        adding -> "((__m, __o) => { for (const [__k, __v] of __o) { $put } })($left, $right)"
+                        rightIsList -> "((__m, __ks) => { for (const __k of __ks) { $drop } })($left, $right)"
+                        else -> "((__m, __k) => { $drop })($left, $right)"
+                    }
+                }
                 return when {
                     adding && rightIsPair -> "((__m, __p) => { __m.set(__p[0], __p[1]); })($left, $right)"
                     adding -> "((__m, __o) => { for (const [__k, __v] of __o) __m.set(__k, __v); })($left, $right)"
@@ -299,6 +332,20 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
             if (e.left?.resolvesToMutableSetType() == true) {
                 val operandIsCollection = e.right?.resolvesToCollectionType() == true
+                // Same gate, element-keyed: `add` must not double-insert a structural equal, and
+                // `delete` must find the EQUAL member it could never look up by identity.
+                e.left?.resolveElementComparerClass(expr.resolution())?.let { eq ->
+                    val add = "if (!ktox_hasBy(__s, __v, $eq.__ktox_eq)) __s.add(__v);"
+                    val drop = "for (const __e of [...__s]) if ($eq.__ktox_eq(__e, __v)) __s.delete(__e);"
+                    return when {
+                        adding && operandIsCollection ->
+                            "((__s, __xs) => { for (const __v of __xs) { $add } })($left, $right)"
+                        adding -> "((__s, __v) => { $add })($left, $right)"
+                        operandIsCollection ->
+                            "((__s, __xs) => { for (const __v of __xs) { $drop } })($left, $right)"
+                        else -> "((__s, __v) => { $drop })($left, $right)"
+                    }
+                }
                 return when {
                     adding && operandIsCollection ->
                         "((__s, __xs) => { for (const __v of __xs) __s.add(__v); })($left, $right)"
@@ -316,19 +363,29 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         // first, which is right for a List and merely coincidental for a set-shaped array).
         if (leftIsSet && !leftIsMap) {
             val operandIsCollection = e.right?.resolvesToCollectionType() == true
+            val eq = e.left?.resolveElementComparerClass(expr.resolution())
             when (e.operationToken) {
                 KtTokens.PLUS ->
-                    return if (operandIsCollection) {
-                        "new Set([...$left, ...$right])"
-                    } else {
-                        "new Set([...$left, $right])"
+                    return when {
+                        eq != null && operandIsCollection ->
+                            "new Set(ktox_dedupeBy([...$left, ...$right], $eq.__ktox_eq))"
+                        eq != null -> "new Set(ktox_dedupeBy([...$left, $right], $eq.__ktox_eq))"
+                        operandIsCollection -> "new Set([...$left, ...$right])"
+                        else -> "new Set([...$left, $right])"
                     }
                 KtTokens.MINUS ->
-                    return if (operandIsCollection) {
-                        "((__s, __b) => { const __k = new Set(__b); " +
-                            "return new Set([...__s].filter((__v) => !__k.has(__v))); })($left, $right)"
-                    } else {
-                        "((__s, __v) => { const __r = new Set(__s); __r.delete(__v); return __r; })($left, $right)"
+                    return when {
+                        eq != null && operandIsCollection ->
+                            "((__s, __b) => new Set([...__s].filter((__v) => " +
+                                "!ktox_hasBy(__b, __v, $eq.__ktox_eq))))($left, $right)"
+                        eq != null ->
+                            "((__s, __v) => new Set([...__s].filter((__e) => " +
+                                "!$eq.__ktox_eq(__e, __v))))($left, $right)"
+                        operandIsCollection ->
+                            "((__s, __b) => { const __k = new Set(__b); " +
+                                "return new Set([...__s].filter((__v) => !__k.has(__v))); })($left, $right)"
+                        else ->
+                            "((__s, __v) => { const __r = new Set(__s); __r.delete(__v); return __r; })($left, $right)"
                     }
                 else -> {}
             }
@@ -341,38 +398,69 @@ class JsBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             KtTokens.PLUSEQ ->
                 if (leftIsMap) "$left = new Map([...$left, $mapRight])" else "$left = $left.concat($right)"
 
-            KtTokens.MINUS -> minusExpr(left, right, leftIsMap, rightIsList)
+            KtTokens.MINUS -> minusExpr(left, right, leftIsMap, rightIsList, minusComparer(e, expr, leftIsMap))
 
-            KtTokens.MINUSEQ -> "$left = ${minusExpr(left, right, leftIsMap, rightIsList)}"
+            KtTokens.MINUSEQ ->
+                "$left = ${minusExpr(left, right, leftIsMap, rightIsList, minusComparer(e, expr, leftIsMap))}"
 
             else -> null
         }
     }
 
     /**
+     * The comparer `minus` filters with, or null when identity agrees: the left operand's KEY
+     * comparer for a Map (its keys are what the operand names), its ELEMENT comparer for a list.
+     */
+    private fun minusComparer(
+        e: KtBinaryExpression,
+        expr: JsExpressionTranspiler,
+        leftIsMap: Boolean,
+    ): String? =
+        if (leftIsMap) {
+            e.left?.resolveKeyComparerClass(expr.resolution())
+        } else {
+            e.left?.resolveElementComparerClass(expr.resolution())
+        }
+
+    /**
      * Kotlin's `minus` removes ALL occurrences when the right operand is a collection, but only
      * the FIRST when it is a single element — hence the two shapes. The Map form drops the given
      * key(s) and rebuilds, since a JS Map is mutable and `minus` must not touch the original.
+     * `includes`/`indexOf` are SameValueZero, so with a structural element every leg scans by [eq].
      */
     private fun minusExpr(
         left: String,
         right: String,
         leftIsMap: Boolean,
         rightIsList: Boolean,
+        eq: String?,
     ): String =
         when {
             leftIsMap && rightIsList ->
-                "((__m, __k) => new Map([...__m].filter(([__e]) => !__k.includes(__e))))($left, $right)"
+                eq?.let {
+                    "((__m, __k) => new Map([...__m].filter(([__e]) => " +
+                        "!ktox_hasBy(__k, __e, $it.__ktox_eq))))($left, $right)"
+                } ?: "((__m, __k) => new Map([...__m].filter(([__e]) => !__k.includes(__e))))($left, $right)"
 
             leftIsMap ->
-                "((__m, __k) => new Map([...__m].filter(([__e]) => __e !== __k)))($left, $right)"
+                eq?.let {
+                    "((__m, __k) => new Map([...__m].filter(([__e]) => !$it.__ktox_eq(__e, __k))))($left, $right)"
+                } ?: "((__m, __k) => new Map([...__m].filter(([__e]) => __e !== __k)))($left, $right)"
 
             rightIsList ->
-                "((__a, __b) => __a.filter((__e) => !__b.includes(__e)))($left, $right)"
+                eq?.let {
+                    "((__a, __b) => __a.filter((__e) => !ktox_hasBy(__b, __e, $it.__ktox_eq)))($left, $right)"
+                } ?: "((__a, __b) => __a.filter((__e) => !__b.includes(__e)))($left, $right)"
 
             else ->
-                "((__a, __b) => { const __i = __a.indexOf(__b); " +
-                    "return __i < 0 ? __a.slice() : __a.slice(0, __i).concat(__a.slice(__i + 1)); })($left, $right)"
+                eq?.let {
+                    "((__a, __b) => { const __i = __a.findIndex((__e) => $it.__ktox_eq(__e, __b)); " +
+                        "return __i < 0 ? __a.slice() : __a.slice(0, __i).concat(__a.slice(__i + 1)); })" +
+                        "($left, $right)"
+                } ?: (
+                    "((__a, __b) => { const __i = __a.indexOf(__b); " +
+                        "return __i < 0 ? __a.slice() : __a.slice(0, __i).concat(__a.slice(__i + 1)); })($left, $right)"
+                )
         }
 
     /**

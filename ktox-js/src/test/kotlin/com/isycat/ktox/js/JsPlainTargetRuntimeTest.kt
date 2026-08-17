@@ -94,6 +94,26 @@ class JsPlainTargetRuntimeTest {
     }
 
     @Test
+    fun `structural element and key equality runs on the plain target`() {
+        // Every helper the comparer-driven emissions call must live in ktox_lib.js alone — under
+        // panorama the whole lib is preloaded, so ONLY this harness proves the plain target stands.
+        assertProbe(
+            """
+            data class P(val a: Int)
+
+            fun probe(): String {
+                val set = setOf(P(1), P(1)).size
+                val found = P(1) in listOf(P(1))
+                val read = mapOf(P(1) to "x")[P(1)]
+                val eq = setOf(P(1)) == setOf(P(1))
+                return "${'$'}set/${'$'}found/${'$'}read/${'$'}eq"
+            }
+            """,
+            "1/true/x/true",
+        )
+    }
+
+    @Test
     fun `a mutable list drops its first and last`() {
         assertProbe(
             """

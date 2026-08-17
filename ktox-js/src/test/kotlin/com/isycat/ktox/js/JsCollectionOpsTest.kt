@@ -89,6 +89,52 @@ class JsCollectionOpsTest {
         assertFalse(js.contains(".includes("), "Set.contains must use .has():\n$js")
     }
 
+    // --- Element-equality gate: scalar sites stay native --------------------------
+
+    @Test
+    fun `scalar-keyed set and map sites emit no equality helpers`() {
+        // The comparer gate answers null for every scalar/String element and key, so these sites
+        // must stay byte-identical native emissions — the helpers are the structural path's cost.
+        val js =
+            transpileSource(
+                """
+                fun f(x: Int): String {
+                    val s = setOf(1, 2)
+                    val m = mutableMapOf("a" to 1)
+                    m["b"] = 2
+                    m.put("c", 3)
+                    val u = (s union setOf(3)).size
+                    return "${'$'}{x in s}/${'$'}{s.contains(x)}/${'$'}{m["a"]}/${'$'}{m.containsKey("a")}/${'$'}u"
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, ".has(")
+        assertContains(js, ".get(")
+        for (helper in listOf("ktox_hasBy", "ktox_entryBy", "ktox_dedupeBy", "ktox_entriesDedupeBy")) {
+            assertFalse(js.contains(helper), "a scalar site must not pay for $helper:\n$js")
+        }
+    }
+
+    @Test
+    fun `structural set and map sites route through the comparer helpers`() {
+        val js =
+            transpileSource(
+                """
+                data class P(val a: Int)
+
+                fun f(p: P): String {
+                    val s = setOf(P(1), P(1))
+                    val m = mapOf(P(1) to "x")
+                    return "${'$'}{p in s}/${'$'}{m[p]}"
+                }
+                """.trimIndent(),
+            )
+        assertContains(js, "ktox_dedupeBy")
+        assertContains(js, "ktox_hasBy")
+        assertContains(js, "ktox_entryBy")
+        assertContains(js, "P.__ktox_eq")
+    }
+
     @Test
     fun `in on a List still uses includes`() {
         val js =

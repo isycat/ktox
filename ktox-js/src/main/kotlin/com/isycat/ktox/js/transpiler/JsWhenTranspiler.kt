@@ -4,6 +4,11 @@ import com.isycat.ktox.core.whenSubjectComparer
 import com.isycat.ktox.core.Inline
 import com.isycat.ktox.core.KtWhenTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.isMapViewRead
+import com.isycat.ktox.core.resolveElementComparerClass
+import com.isycat.ktox.core.resolveKeyComparerClass
+import com.isycat.ktox.core.resolvesToMapType
+import com.isycat.ktox.core.resolvesToSetType
 import org.jetbrains.kotlin.psi.KtWhenConditionInRange
 import org.jetbrains.kotlin.psi.KtWhenConditionIsPattern
 import org.jetbrains.kotlin.psi.KtWhenConditionWithExpression
@@ -93,7 +98,27 @@ object JsWhenTranspiler : KtWhenTranspiler {
                         is KtWhenConditionInRange -> {
                             val range = cond.rangeExpression?.let { expr.asExpression(it, context) } ?: ""
                             val neg = if (cond.isNegated) "!" else ""
-                            if (subject != null) "${neg}$range.includes($subject)" else null
+                            // The membership `in` spelling, one syntax over: the same Map/Set/List
+                            // split and the same comparer gate as the binary `in` operator. A Set
+                            // range was `.includes` — a TypeError — and a record subject compared
+                            // by identity, so the branch never matched.
+                            val rangeExpr = cond.rangeExpression
+                            val isMap = rangeExpr?.resolvesToMapType() == true && !rangeExpr.isMapViewRead()
+                            val isSet = rangeExpr?.resolvesToSetType() == true && !rangeExpr.isMapViewRead()
+                            val keyEq =
+                                if (isMap) rangeExpr?.resolveKeyComparerClass(expr.resolution()) else null
+                            val elementEq =
+                                if (!isMap) rangeExpr?.resolveElementComparerClass(expr.resolution()) else null
+                            when {
+                                subject == null -> null
+                                keyEq != null -> {
+                                    val cmp = if (cond.isNegated) "===" else "!=="
+                                    "(ktox_entryBy($range, $subject, $keyEq.__ktox_eq) $cmp undefined)"
+                                }
+                                elementEq != null -> "${neg}ktox_hasBy($range, $subject, $elementEq.__ktox_eq)"
+                                isMap || isSet -> "$neg$range.has($subject)"
+                                else -> "$neg$range.includes($subject)"
+                            }
                         }
 
                         is KtWhenConditionIsPattern -> {
