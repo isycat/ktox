@@ -103,6 +103,36 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * An object-expression member of a shape neither dynamic target can lower — emitting it
+         * anyway produced code that ran and answered nil/undefined, silently.
+         */
+        fun forObjectExpressionMember(
+            element: KtElement,
+            what: String,
+            why: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Object expression: $what — $why.\n  At: ${locationOf(element)}",
+            )
+
+        /**
+         * An object-expression member body reads a MEMBER of an enclosing declaration. The
+         * anonymous object owns its member bodies (that is what makes its OWN members resolve),
+         * so an enclosing member would emit as a bare name — a nil global read, and for a write a
+         * REAL global write in a shared VM that can clobber an unrelated symbol.
+         */
+        fun forObjectExpressionCapture(
+            element: KtElement,
+            name: String,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "Object expression captures enclosing member '$name' — member bodies belong to the " +
+                    "anonymous object, so the reference would emit a bare global (and a write would " +
+                    "CLOBBER a real global). Copy the value into a local before the object " +
+                    "expression, or qualify it explicitly.\n  At: ${locationOf(element)}",
+            )
+
+        /**
          * Two classes/objects would emit the SAME flat global name — nested/private scoping is
          * not represented in the dynamic targets, so the second silently clobbers the first at
          * require time. pocket2 KTOX-ISSUES #12.

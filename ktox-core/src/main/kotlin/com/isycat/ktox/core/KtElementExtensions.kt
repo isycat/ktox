@@ -30,6 +30,7 @@ import org.jetbrains.kotlin.psi.KtLoopExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
+import org.jetbrains.kotlin.psi.KtObjectLiteralExpression
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtParenthesizedExpression
 import org.jetbrains.kotlin.psi.KtPostfixExpression
@@ -39,9 +40,13 @@ import org.jetbrains.kotlin.psi.KtPsiFactory
 import org.jetbrains.kotlin.psi.KtQualifiedExpression
 import org.jetbrains.kotlin.psi.KtReturnExpression
 import org.jetbrains.kotlin.psi.KtSafeQualifiedExpression
+import org.jetbrains.kotlin.psi.KtSimpleNameExpression
 import org.jetbrains.kotlin.psi.KtStringTemplateExpression
+import org.jetbrains.kotlin.psi.KtSuperTypeCallEntry
 import org.jetbrains.kotlin.psi.KtThisExpression
 import org.jetbrains.kotlin.psi.KtThrowExpression
+import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
+import org.jetbrains.kotlin.psi.KtTypeReference
 import org.jetbrains.kotlin.psi.KtValueArgument
 import org.jetbrains.kotlin.psi.KtValueArgumentList
 import org.jetbrains.kotlin.psi.KtWhenExpression
@@ -3406,6 +3411,237 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
         }
     }
     return members
+}
+
+/**
+ * Whether this declaration inherits ANYTHING an emitter has to construct or materialize: a
+ * super-constructor call, a source interface (whose name an `is` check consults), an unprovided
+ * interface default, or a field-backed abstract property's accessor.
+ *
+ * The object-expression gate: an inheriting `object : X { … }` must emit a CONSTRUCTED instance,
+ * while one with nothing to inherit stays a plain table/literal — the engine options-bag idiom
+ * (`ExecuteOrderFromTable(object : ExecuteOrderOptions { … })`) hands such literals to native
+ * calls, which must see the declared keys and nothing else. A composite predicate, IN CORE, so the
+ * backends cannot gate on different halves of it and drift.
+ */
+fun KtClassOrObject.inheritsAnything(
+    resolveClass: (String) -> KtClassOrObject?,
+    resolveAllSymbols: (String) -> List<KtNamedDeclaration>,
+): Boolean =
+    superTypeListEntries.filterIsInstance<KtSuperTypeCallEntry>().isNotEmpty() ||
+        implementedSourceInterfaceNames(resolveAllSymbols).isNotEmpty() ||
+        unprovidedInterfaceDefaults(resolveClass).isNotEmpty() ||
+        fieldBackedAbstractProperties(resolveClass).isNotEmpty()
+
+/**
+ * The name an object-expression FUNCTION member is emitted under — its own `@NativeName`, else the
+ * overridden supertype declaration's (an engine hook override must keep the engine's name), else
+ * the Kotlin name. The same resolution [KtFunctionTranspiler.transpile] applies to every declared
+ * function; the object-literal path bypasses that dispatch, so it asks here instead.
+ */
+fun KtNamedFunction.objectExpressionMemberName(resolveClass: (String) -> KtClassOrObject?): String? =
+    declaredNativeName() ?: resolveInheritedNativeName(resolveClass) ?: name
+
+/**
+ * Rejects, LOUDLY, every object-expression member shape neither dynamic target can lower — the
+ * shapes that previously emitted code that ran and answered nil/undefined:
+ *
+ *  - a property with an accessor body or a delegate (a literal's key holds one VALUE; the emitted
+ *    key would answer nil on every read while the provided-set suppresses the interface default);
+ *  - an `external fun` member (nothing exists to bind it to on a freshly built table — the
+ *    KTOX-ISSUES #42 stub-clobber shape);
+ *  - two members emitting ONE name (last wins silently at load — the object face of #9);
+ *  - a member body (or, on a constructed object, a property initializer) reading a MEMBER of an
+ *    enclosing declaration: the anonymous object owns its bodies, so the read would emit a bare
+ *    global — and a write a REAL global write in a shared VM;
+ *  - a property initializer reading a SIBLING member: a literal's entries cannot see each other
+ *    during construction, and both backends resolved the name somewhere else entirely.
+ *
+ * [constructed] is the caller's [inheritsAnything]-or-has-init-blocks answer and decides which
+ * scope property initializers run in: a plain table's initializers evaluate in the ENCLOSING scope
+ * (where an enclosing member read is legal and correct), a constructed object's are owned by the
+ * object.
+ */
+fun KtObjectLiteralExpression.validateObjectExpressionMembers(
+    resolveClass: (String) -> KtClassOrObject?,
+    constructed: Boolean,
+) {
+    val declaration = objectDeclaration
+    val members = declaration.body?.declarations.orEmpty()
+
+    for (prop in members.filterIsInstance<KtProperty>()) {
+        if (prop.getter?.bodyExpression != null || prop.setter?.bodyExpression != null || prop.delegate != null) {
+            throw KtoxUnsupportedException.forObjectExpressionMember(
+                prop,
+                "property '${prop.name}' has an accessor body or delegate",
+                "a literal's key holds one value, so the read would answer nil/undefined silently. " +
+                    "Compute the value into a plain initializer, or lift the object to a named class",
+            )
+        }
+    }
+
+    val emitted = mutableMapOf<String, KtNamedDeclaration>()
+    for (member in members) {
+        val name =
+            when (member) {
+                is KtNamedFunction -> {
+                    if (member.isExternalBinding() && !member.hasExplicitNormalBehavior()) {
+                        throw KtoxUnsupportedException.forObjectExpressionMember(
+                            member,
+                            "'external fun ${member.name}' inside an object expression",
+                            "a freshly built table has no native slot to bind, so the member would " +
+                                "emit a stub or nothing. Remove it or lift the object to a named " +
+                                "declaration",
+                        )
+                    }
+                    if (member.replaceReferencesWithLiteral() != null || member.isDefinitionSuppressed()) null
+                    else if (member.bodyExpression == null) null
+                    else member.objectExpressionMemberName(resolveClass)
+                }
+
+                is KtProperty -> member.nativeName() ?: member.name
+                else -> null
+            } ?: continue
+        emitted.put(name, member as KtNamedDeclaration)?.let { other ->
+            throw KtoxUnsupportedException.forCollidingOverloads(member, name, other)
+        }
+    }
+
+    val objectNames = declaration.sourceClosureMemberNames(resolveClass)
+    val enclosingNames =
+        generateSequence(parent) { it.parent }
+            .filterIsInstance<KtClassOrObject>()
+            .flatMap { it.sourceClosureMemberNames(resolveClass) + it.companionMemberNames() }
+            .toSet()
+    val localNames = declaration.declaredLocalNames()
+    val captures = (enclosingNames - objectNames) - localNames
+
+    fun rejectCapture(scope: KtElement) {
+        findBareReference(scope, captures)?.let { offending ->
+            throw KtoxUnsupportedException.forObjectExpressionCapture(offending, offending.getReferencedName())
+        }
+    }
+
+    for (member in members) {
+        when (member) {
+            is KtNamedFunction -> member.bodyExpression?.let(::rejectCapture)
+
+            is KtAnonymousInitializer -> member.body?.let(::rejectCapture)
+
+            is KtProperty -> {
+                val initializer = member.initializer ?: continue
+                if (constructed) rejectCapture(initializer)
+                val siblings = (objectNames - localNames) - setOfNotNull(member.name)
+                findBareReference(initializer, siblings)?.let { offending ->
+                    throw KtoxUnsupportedException.forObjectExpressionMember(
+                        offending,
+                        "property initializer reads sibling member '${offending.getReferencedName()}'",
+                        "a literal's entries cannot see each other during construction. Compute the " +
+                            "value into a local before the object expression",
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Every member name reachable through this declaration's SOURCE closure — its own body members and
+ * constructor parameters, and those of every resolvable supertype. The names a bare reference
+ * inside one of its member bodies legitimately resolves to the declaration itself.
+ */
+private fun KtClassOrObject.sourceClosureMemberNames(resolveClass: (String) -> KtClassOrObject?): Set<String> {
+    val names = mutableSetOf<String>()
+    val seen = mutableSetOf<String>()
+
+    fun walk(node: KtClassOrObject) {
+        node.body?.declarations?.filterIsInstance<KtNamedDeclaration>()?.mapNotNullTo(names) { it.name }
+        node.primaryConstructor?.valueParameters?.mapNotNullTo(names) { it.name }
+        for (entry in node.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() ?: continue
+            if (!seen.add(superName)) continue
+            resolveClass(superName)?.let { walk(it) }
+        }
+    }
+    walk(this)
+    return names
+}
+
+/** The names of this declaration's companion-object members — statics a bare reference can mean. */
+private fun KtClassOrObject.companionMemberNames(): Set<String> =
+    body
+        ?.declarations
+        ?.filterIsInstance<org.jetbrains.kotlin.psi.KtObjectDeclaration>()
+        ?.filter { it.isCompanion() }
+        ?.flatMap { companion -> companion.declarations.mapNotNull { (it as? KtNamedDeclaration)?.name } }
+        ?.toSet()
+        .orEmpty()
+
+/**
+ * Every LOCAL name declared anywhere inside this declaration — parameters, local variables,
+ * destructuring entries. Coarse (scope-insensitive) on purpose: a name matching any local is
+ * assumed shadowed and never reported, so the capture check errs toward missing a capture rather
+ * than rejecting valid code.
+ */
+private fun KtClassOrObject.declaredLocalNames(): Set<String> {
+    val names = mutableSetOf<String>()
+    accept(
+        object : KtTreeVisitorVoid() {
+            override fun visitParameter(parameter: KtParameter) {
+                parameter.name?.let(names::add)
+                super.visitParameter(parameter)
+            }
+
+            override fun visitProperty(property: KtProperty) {
+                if (property.isLocal) property.name?.let(names::add)
+                super.visitProperty(property)
+            }
+
+            override fun visitDestructuringDeclaration(destructuringDeclaration: KtDestructuringDeclaration) {
+                destructuringDeclaration.entries.forEach { entry -> entry.name?.let(names::add) }
+                super.visitDestructuringDeclaration(destructuringDeclaration)
+            }
+        },
+    )
+    return names
+}
+
+/**
+ * The first BARE reference in [scope] whose name is in [flagged] — one with no explicit receiver
+ * and outside type position — or null. Bare, because a qualified read (`Config.max`) names its own
+ * receiver and resolves fine; only the implicit-receiver form depends on who owns the body.
+ */
+private fun findBareReference(
+    scope: KtElement,
+    flagged: Set<String>,
+): KtNameReferenceExpression? {
+    if (flagged.isEmpty()) return null
+    var found: KtNameReferenceExpression? = null
+    scope.accept(
+        object : KtTreeVisitorVoid() {
+            override fun visitSimpleNameExpression(expression: KtSimpleNameExpression) {
+                super.visitSimpleNameExpression(expression)
+                if (found != null || expression !is KtNameReferenceExpression) return
+                if (expression.getReferencedName() !in flagged) return
+                if (PsiTreeUtil.getParentOfType(expression, KtTypeReference::class.java) != null) return
+                val parent = expression.parent
+                val hasReceiver =
+                    (parent is KtQualifiedExpression && parent.selectorExpression == expression) ||
+                        (
+                            parent is KtCallExpression &&
+                                parent.calleeExpression == expression &&
+                                (parent.parent as? KtQualifiedExpression)?.selectorExpression == parent
+                        )
+                if (!hasReceiver) found = expression
+            }
+        },
+    )
+    return found
 }
 
 /**

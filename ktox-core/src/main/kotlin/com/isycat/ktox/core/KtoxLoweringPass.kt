@@ -3766,6 +3766,39 @@ class KtoxLoweringPass(
         }
     }
 
+    /**
+     * Whether [receiverExpr] is a bare reference to a local or property whose value IS an object
+     * literal declaring [member] in its own body — the one receiver shape whose members exist in
+     * the tree but in NO symbol index, because the type is anonymous.
+     */
+    private fun receiverBoundToObjectLiteralMember(
+        receiverExpr: KtExpression?,
+        member: String,
+    ): Boolean {
+        val name = (receiverExpr as? KtNameReferenceExpression)?.getReferencedName() ?: return false
+        var scope: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = receiverExpr.parent
+        while (scope != null) {
+            val declarations =
+                when (scope) {
+                    is KtBlockExpression -> scope.statements.filterIsInstance<KtProperty>()
+                    is org.jetbrains.kotlin.psi.KtClassBody -> scope.declarations.filterIsInstance<KtProperty>()
+                    is KtFile -> scope.declarations.filterIsInstance<KtProperty>()
+                    else -> emptyList()
+                }
+            val bound = declarations.firstOrNull { it.name == name }
+            if (bound != null) {
+                val literal =
+                    org.jetbrains.kotlin.psi.KtPsiUtil.deparenthesize(bound.initializer)
+                        as? org.jetbrains.kotlin.psi.KtObjectLiteralExpression ?: return false
+                return literal.objectDeclaration.declarations.any {
+                    (it as? org.jetbrains.kotlin.psi.KtNamedDeclaration)?.name == member
+                }
+            }
+            scope = scope.parent
+        }
+        return false
+    }
+
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
@@ -3799,6 +3832,15 @@ class KtoxLoweringPass(
                 frontendResolvedToMember = call.getUserData(RESOLVED_CALLEE)?.isExtension == false,
             )
         if (final == null) {
+            // A receiver bound to an object EXPRESSION has an anonymous type no index carries, so
+            // neither classifier below can see its members: the stdlib pass hijacked `x.add(1)` on
+            // `val x = object { fun add(…) }` into the collection lowering (a boolean answer), and
+            // the extern enforcement failed the build on any member name no NAMED declaration
+            // shares. The declaration is right there in the tree — its member call is settled.
+            if (receiverBoundToObjectLiteralMember(e.receiverExpression, source)) {
+                call.putUserData(DECLARED_MEMBER_CALL, true)
+                return
+            }
             classifyStdlibSelectorCall(call, source, e.receiverExpression, owner)
             // Only once the call is KNOWN to be the stdlib's: a user function of the same name owns
             // its own type argument.
