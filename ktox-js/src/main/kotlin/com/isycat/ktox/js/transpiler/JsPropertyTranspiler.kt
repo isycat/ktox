@@ -70,6 +70,14 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             }
             val pName = element.declaredNativeName() ?: element.name ?: return
             val capName = pName.replaceFirstChar { it.uppercaseChar() }
+            // A COMPANION member's accessor is a STATIC: core expands companion members into the
+            // outer class's own scope, and every read site calls the class (`Registry.getEntries()`).
+            // Without the prefix the accessor was an instance method next to a static call —
+            // `Registry.getEntries is not a function` the first time the value was touched. An enum
+            // companion is excluded: the enum emitter renders an object literal, where method
+            // shorthand is legal and `static` is a SyntaxError.
+            val accessorPrefix =
+                if (isInCompanion && objectParent?.isEnumCompanion() != true) "static " else ""
             // Member `by lazy` → cached getter METHOD over an instance backing field. This
             // branch previously matched nothing for a lazy member, so the property emitted
             // NOTHING at all — the #124 hole's delegate-shaped sibling (#133).
@@ -83,7 +91,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
                             ?: call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
                     }?.bodyExpression
             if (memberLazyBody != null) {
-                writer.beginBlock("get$capName()")
+                writer.beginBlock("${accessorPrefix}get$capName()")
                 // A separate DONE flag, not `=== undefined`: a lazy whose value IS undefined (or
                 // null, or false) is computed and cached in Kotlin, and re-running the body on
                 // every read is a different program — one whose side effects happen over and over.
@@ -103,7 +111,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             val getter = element.getter
             val setter = element.setter
             if (getter?.bodyExpression != null) {
-                writer.beginBlock("get$capName()")
+                writer.beginBlock("${accessorPrefix}get$capName()")
                 val getterBody = getter.bodyExpression!!
                 if (getterBody is KtBlockExpression) {
                     expr.transpileBlock(getterBody, context)
@@ -114,7 +122,7 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
             }
             if (setter?.bodyExpression != null) {
                 val paramName = setter.parameter?.name ?: "value"
-                writer.beginBlock("set$capName($paramName)")
+                writer.beginBlock("${accessorPrefix}set$capName($paramName)")
                 val setterBody = setter.bodyExpression!!
                 if (setterBody is KtBlockExpression) {
                     expr.transpileBlock(setterBody, context)

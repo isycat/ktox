@@ -120,6 +120,46 @@ class JsLazyCachingTest {
     }
 
     @Test
+    fun `a companion lazy emits a static accessor and computes once`() {
+        // The read site is a STATIC call (`Registry.getEntries()`), so the accessor must be
+        // `static` — the instance-method shape was `Registry.getEntries is not a function`.
+        assertProbe(
+            """
+                var runs = 0
+
+                class Registry {
+                    companion object {
+                        val entries: Int by lazy {
+                            runs += 1
+                            42
+                        }
+                    }
+                }
+
+                fun probe(): String = "" + Registry.entries + "/" + Registry.entries + "/" + runs
+            """,
+            "42/42/1",
+        )
+    }
+
+    @Test
+    fun `a companion accessor-bodied property reads statically`() {
+        assertProbe(
+            """
+                class Labeled {
+                    companion object {
+                        val label: String
+                            get() = "L"
+                    }
+                }
+
+                fun probe(): String = Labeled.label
+            """,
+            "L",
+        )
+    }
+
+    @Test
     fun `two instances each compute their own`() {
         assertProbe(
             """
