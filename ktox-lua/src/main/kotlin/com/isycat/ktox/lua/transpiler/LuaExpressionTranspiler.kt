@@ -41,8 +41,14 @@ import com.isycat.ktox.core.stringSurfaceRejection
 import com.isycat.ktox.core.isFirstArgRegex
 import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
+import com.isycat.ktox.core.implementedSourceInterfaceNames
+import com.isycat.ktox.core.inheritsAnything
+import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.kotlinLine
+import com.isycat.ktox.core.objectExpressionMemberName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveArrayReceiverType
+import com.isycat.ktox.core.validateObjectExpressionMembers
 import com.isycat.ktox.core.resolveFqn
 import com.isycat.ktox.core.resolvesToSequenceType
 import com.isycat.ktox.core.resolvesToMapType
@@ -1298,7 +1304,11 @@ class LuaExpressionTranspiler(
      * global in dot-static members, so `state = x` inside an object died at runtime.
      */
     private fun bareAccessorReceiver(): String {
-        val obj = (ownerClass as? KtObjectDeclaration)?.takeUnless { it.isCompanion() } ?: return "self:"
+        // An ANONYMOUS object (an object EXPRESSION) is an INSTANCE, not a global singleton: it
+        // has no table name to qualify with, and the template rendered the literal text `null:`.
+        val obj =
+            (ownerClass as? KtObjectDeclaration)
+                ?.takeUnless { it.isCompanion() || it.name == null } ?: return "self:"
         val sep = if (obj.superTypeListEntries.isEmpty()) "." else ":"
         return "${obj.name}$sep"
     }
@@ -2221,30 +2231,41 @@ class LuaExpressionTranspiler(
     ): String = "(${transpileExpression(e.expression, context)})"
 
     /**
-     * Transpiles an object literal expression.
-     *
-     * Emits a Lua table that includes all named function members of the anonymous object.
-     * Each function is emitted with `self` as the first parameter so that `this`-references
-     * inside the body are correctly lowered.  Properties are emitted as simple key = value
-     * pairs.  Supertype declarations are noted in a comment but not enforced at runtime
-     * (Lua has no interface dispatch).
-     *
-     * Example:
-     * ```kotlin
-     * object : Runnable {
-     *     override fun run() { doSomething() }
-     * }
-     * ```
-     * ->
-     * ```lua
-     * {
-     *     run = function(self)
-     *         doSomething()
-     *     end,
-     * }
-     * ```
+     * An object EXPRESSION. One that inherits something (or carries an init block) is CONSTRUCTED
+     * and its own members laid over the result, exactly as a named `object X : Base(21)` is (see
+     * [LuaObjectTranspiler], which explains why a bare literal was wrong); one with nothing to
+     * inherit stays a plain table — the engine options-bag idiom
+     * (`ExecuteOrderFromTable(object : ExecuteOrderOptions { … })` must arrive as the declared
+     * keys and nothing else). Core owns the gate ([inheritsAnything]) and the member validation,
+     * so both backends split — and reject — identically.
      */
     override fun transpileObjectLiteral(
+        e: KtObjectLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val declaration = e.objectDeclaration
+        val resolveClass = { simple: String -> resolveSourceSymbol(simple) as? KtClassOrObject }
+        val constructed =
+            declaration.inheritsAnything(resolveClass) { resolveSourceSymbols(it) } ||
+                declaration.body?.anonymousInitializers.orEmpty().isNotEmpty()
+        e.validateObjectExpressionMembers(resolveClass, constructed)
+        if (!constructed) return transpileObjectTable(e, context)
+        val luaContext =
+            context as? LuaFileTranspiler.LuaTranspilerContext
+                ?: throw KtoxUnsupportedException(
+                    "object expression with a supertype needs the file transpiler's context to " +
+                        "construct its base — none was available here",
+                )
+        return transpileObjectInstance(e, luaContext)
+    }
+
+    /**
+     * An object expression with nothing to inherit — a plain table, which is also the shape an
+     * @NativeName-keyed engine options bag has to keep. Property initializers transpile in the
+     * ENCLOSING context on purpose: a table constructor evaluates its values in the surrounding
+     * scope, so an enclosing member read there is correct as-is.
+     */
+    private fun transpileObjectTable(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
     ): String {
@@ -2258,27 +2279,8 @@ class LuaExpressionTranspiler(
         for (decl in declarations) {
             when (decl) {
                 is KtNamedFunction -> {
-                    val name = decl.name ?: continue
-                    val params = decl.valueParameters.joinToString(", ") { it.name ?: "_" }
-                    val allParams = if (params.isEmpty()) "self" else "self, $params"
-                    val innerWriter = writer.createInnerWriter()
-                    innerWriter.indent()
-                    val innerTranspiler = makeInner(innerWriter)
-                    // #142: context-routed statements must follow the body into the inner writer.
-                    val innerContext = context.makeInner(innerWriter, innerTranspiler)
-                    when (val body = decl.bodyExpression) {
-                        null -> Unit
-                        // An EXPRESSION body IS the return value. Transpiled as a statement it
-                        // emitted a bare `"x"` between `function(self)` and `end`, which lua does
-                        // not parse — so an object expression with one `= …` override took the
-                        // whole file down with it.
-                        !is KtBlockExpression ->
-                            innerWriter.line("return ${innerTranspiler.asExpression(body, innerContext)}")
-                        else -> innerTranspiler.transpile(body, innerContext)
-                    }
-                    innerWriter.dedent()
-                    val body = innerWriter.toString().trimEnd()
-                    parts.add("$innerIndent$name = function($allParams)\n$body\n$innerIndent end")
+                    val name = emittedObjectMemberName(decl) ?: continue
+                    parts.add("$innerIndent$name = ${objectMemberFunction(decl, e, context)}")
                 }
 
                 is KtProperty -> {
@@ -2303,6 +2305,120 @@ class LuaExpressionTranspiler(
 
         if (parts.isEmpty()) return "{}"
         return "{\n${parts.joinToString(",\n")},\n$indent}"
+    }
+
+    /**
+     * An object expression that inherits something — built by the base constructor (or a fresh
+     * table for an interface-only one), then its own members, its interface names and the
+     * materialized interface defaults laid over it, and returned. A bare table carried no base
+     * state, no base method and no interface name: `o.twice()` was a nil call and every `is`
+     * against the supertype false, silently.
+     *
+     * The instance local is named `self` because that is the implicit receiver a member body
+     * already renders: a property INITIALIZER that reads a sibling member resolves to this table,
+     * and inside a method body `self` is that method's own receiver parameter — the same table at
+     * runtime. Safe ONLY because every body in here transpiles with the anonymous object as owner
+     * (nothing inside can mean an enclosing `self`; core's capture validation rejected those) —
+     * reverting the ownership without renaming the local would silently read the wrong object.
+     */
+    private fun transpileObjectInstance(
+        e: KtObjectLiteralExpression,
+        luaContext: LuaFileTranspiler.LuaTranspilerContext,
+    ): String {
+        val declaration = e.objectDeclaration
+        val base = LuaClassTranspiler.superConstructorCall(declaration, luaContext)
+        val interfaces = declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
+        val inner = writer.createInnerWriter().also { it.indent() }
+        // The object's OWN declaration is the scope its members resolve in — see
+        // [objectMemberFunction].
+        val memberExpr = luaContext.fileTranspiler.makeExpression(declaration).makeInner(inner)
+        val memberContext = luaContext.makeInner(inner, memberExpr)
+
+        inner.line("local self = ${base ?: "{}"}")
+        if (interfaces.isNotEmpty()) {
+            inner.line("self.__ktox_interfaces = {${interfaces.joinToString(", ") { "\"$it\"" }}}")
+        }
+        for (decl in declaration.declarations) {
+            when (decl) {
+                is KtNamedFunction -> {
+                    val name = emittedObjectMemberName(decl) ?: continue
+                    inner.line("self.$name = ${objectMemberFunction(decl, e, memberContext)}")
+                }
+
+                is KtProperty -> {
+                    // Written in declaration order into the SAME writer the value hoists into, so a
+                    // value that needs statements gets them before the field it initialises.
+                    val key = objectLiteralPropertyKey(decl, e)
+                    val value = decl.initializer?.let { memberExpr.asExpression(it, memberContext) } ?: "nil"
+                    inner.line("self.$key = $value")
+                }
+
+                is KtAnonymousInitializer -> {
+                    when (val body = decl.body) {
+                        is KtBlockExpression -> memberExpr.transpileBlock(body, memberContext)
+                        null -> Unit
+                        else -> memberExpr.transpile(body, memberContext)
+                    }
+                }
+
+                else -> Unit
+            }
+        }
+        emitInterfaceDefaultMembers(declaration, "self", memberContext)
+        inner.line("return self")
+        return "(function()\n${inner.toString().trimEnd()}\n${writer.indentOf(writer.currentIndent)}end)()"
+    }
+
+    /**
+     * The name an object-expression function member is emitted under, skipping the members core
+     * never emits (inlined literals, suppressed definitions) — the object-literal face of the
+     * resolution [com.isycat.ktox.core.KtFunctionTranspiler.transpile] applies everywhere else.
+     */
+    private fun emittedObjectMemberName(fn: KtNamedFunction): String? {
+        if (fn.replaceReferencesWithLiteral() != null || fn.isDefinitionSuppressed()) return null
+        if (fn.bodyExpression == null) return null
+        return fn.objectExpressionMemberName { resolveSourceSymbol(it) as? KtClassOrObject }
+    }
+
+    /**
+     * An object-literal function member as `function(self, …) … end`.
+     *
+     * Owned by the OBJECT, not the enclosing class: with the enclosing class as owner scope a bare
+     * read of a sibling member was a nil global, a bare call a nil function, and `super.f()`
+     * dispatched through the ENCLOSING declaration's base. The signature goes through the file
+     * transpiler's builders so a defaulted or vararg parameter behaves as it does everywhere else
+     * — the naive name join dropped the default and `add(1)` arithmetic'd against nil.
+     */
+    private fun objectMemberFunction(
+        fn: KtNamedFunction,
+        e: KtObjectLiteralExpression,
+        context: TranspilerContext,
+    ): String {
+        val luaContext =
+            context as? LuaFileTranspiler.LuaTranspilerContext
+                ?: throw KtoxUnsupportedException(
+                    "object expression member '${fn.name}' needs the file transpiler's context for " +
+                        "its parameter handling — none was available here",
+                )
+        val ft = luaContext.fileTranspiler
+        val outerWriter = context.writer as BaseTranspilerWriter
+        val declared = ft.buildParamList(fn)
+        val params = if (declared.isEmpty()) "self" else "self, $declared"
+        val bodyWriter = outerWriter.createInnerWriter().also { it.indent() }
+        val bodyExpr = ft.makeExpression(e.objectDeclaration).makeInner(bodyWriter)
+        // #142: context-routed statements must follow the body into the inner writer.
+        val bodyContext = luaContext.makeInner(bodyWriter, bodyExpr)
+        ft.buildParamDefaults(fn, bodyContext).takeIf { it.isNotEmpty() }?.lines()?.forEach { bodyWriter.line(it) }
+        when (val body = fn.bodyExpression) {
+            null -> Unit
+            // An EXPRESSION body IS the return value. Transpiled as a statement it emitted a bare
+            // `"x"` between `function(self)` and `end`, which lua does not parse — so an object
+            // expression with one `= …` override took the whole file down with it.
+            !is KtBlockExpression -> bodyWriter.line("return ${bodyExpr.asExpression(body, bodyContext)}")
+            else -> bodyExpr.transpile(body, bodyContext)
+        }
+        val closingIndent = outerWriter.indentOf(outerWriter.currentIndent + 1)
+        return "function($params)\n${bodyWriter.toString().trimEnd()}\n$closingIndent end"
     }
 
     /**
