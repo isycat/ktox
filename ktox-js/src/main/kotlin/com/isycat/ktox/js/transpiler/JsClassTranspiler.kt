@@ -1,6 +1,5 @@
 package com.isycat.ktox.js.transpiler
 
-import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.KotlinInfix
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
@@ -10,7 +9,6 @@ import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
 import com.isycat.ktox.core.fieldComparesStructurally
-import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.replaceReferencesWithLiteral
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
@@ -255,12 +253,16 @@ object JsClassTranspiler : KtClassTranspiler {
             }
         }
 
+        // Interfaces emit nothing in JS, so every default-bodied member an implementor does not
+        // provide has to be materialized here. BEFORE the data-class members: two same-named
+        // members in one class body resolve to the LAST one, and Kotlin's generated toString/equals
+        // beat an interface default, never the other way round.
+        emitInterfaceDefaults(cls, context, objectLiteralStyle = false)
+
         // Data class: the members Kotlin SYNTHESIZES. ktox-lua is the reference for what they are.
         if (cls.isData()) {
             emitDataClassMembers(cls, name, ctorParams, context)
         }
-
-        emitAbstractPropertyAccessors(cls, context)
 
         writer.endBlock()
 
@@ -272,53 +274,6 @@ object JsClassTranspiler : KtClassTranspiler {
         }
         emitInterfaceMembership(cls, name, context)
         writer.line()
-    }
-
-    /**
-     * Emits the accessor a supertype-typed read goes through for every ABSTRACT property this class
-     * backs with a plain FIELD — `getName() { return this.name; }`.
-     *
-     * The reading half of [com.isycat.ktox.core.isAbstractMember]: a call site typed as the interface
-     * cannot know whether the implementor in hand stores the value or computes it, so it always
-     * calls, and the stored ones have to answer that call. (The same rule, and the same comment, as
-     * ktox-lua: one behaviour, two renderings.)
-     */
-    private fun emitAbstractPropertyAccessors(
-        cls: KtClass,
-        context: TranspilerContext,
-    ) {
-        val writer = context.writer as? JsWriter ?: return
-        val resolveClass = { simple: String ->
-            context.expressionTranspiler.resolveSourceSymbol(simple) as? org.jetbrains.kotlin.psi.KtClassOrObject
-        }
-        for (backing in cls.fieldBackedAbstractProperties(resolveClass)) {
-            val suffix = backing.sourceName.replaceFirstChar { it.uppercaseChar() }
-            writer.line("get$suffix() { return this.${backing.fieldName}; }")
-            if (backing.isMutable) {
-                writer.line("set$suffix(value) { this.${backing.fieldName} = value; }")
-            }
-        }
-    }
-
-    /**
-     * Records the SOURCE interfaces [cls] implements, as a static list beside the emitted class.
-     *
-     * An interface is not a JS value, so `x is Marker` cannot be an `instanceof` — the name was
-     * never declared and the check threw a ReferenceError that took the whole script with it (#176).
-     * The list is the full closure, superclasses' interfaces included, so a membership test reads
-     * one property and no chain. (The same rule, and the same list, as ktox-lua's
-     * `__ktox_interfaces`.)
-     */
-    private fun emitInterfaceMembership(
-        cls: org.jetbrains.kotlin.psi.KtClassOrObject,
-        name: String,
-        context: TranspilerContext,
-    ) {
-        val writer = context.writer as? JsWriter ?: return
-        val interfaces =
-            cls.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
-        if (interfaces.isEmpty()) return
-        writer.line("$name.__ktox_interfaces = [${interfaces.joinToString(", ") { "\"$it\"" }}];")
     }
 
     /**

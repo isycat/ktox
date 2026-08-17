@@ -3241,7 +3241,15 @@ fun KtClassOrObject.fieldBackedAbstractProperties(
         node.body
             ?.declarations
             ?.filterIsInstance<KtProperty>()
-            ?.filter { it.isAbstractMember() }
+            // A property whose READ is a call: ABSTRACT, or given a getter BODY by the supertype
+            // (an interface/base-class default). Both lower a supertype-typed read to `get<Name>`,
+            // so an implementor that answers with a plain FIELD owes the accessor either way. Only
+            // the abstract half was here, so `class C : I { override val label = "c" }` against
+            // `interface I { val label: String get() = "d" }` carried no getLabel at all and an
+            // I-typed read was a nil call in lua and a TypeError in JS. A getter-bodied property
+            // declared by the class ITSELF cannot reach this: ownFields below excludes every
+            // property that has a getter body.
+            ?.filter { it.isAbstractMember() || it.getter?.bodyExpression != null }
             ?.forEach { abstract[it.name ?: return@forEach] = it.isVar }
         for (entry in node.superTypeListEntries) {
             val superName =
@@ -3282,6 +3290,123 @@ data class AbstractPropertyBacking(
     val fieldName: String,
     val isMutable: Boolean,
 )
+
+/**
+ * A default-bodied interface member an implementor must MATERIALIZE, and the interface whose scope
+ * its body belongs to.
+ *
+ * [function] is null for a property's default GETTER — there are no parameters to render, only the
+ * accessor name. [body] is the block or expression to transpile, never absent (a member without one
+ * is not a default).
+ */
+data class InterfaceDefaultMember(
+    val declaringInterface: KtClass,
+    val emittedName: String,
+    val function: KtNamedFunction?,
+    val body: KtExpression,
+)
+
+/** The members every type has — an interface cannot legally implement them, and no `by` clause
+ * forwards them (see [KtoxAnalysis.delegatedMembersOf]), so they are never materialized either. */
+private val ANY_MEMBER_NAMES = setOf("equals", "hashCode", "toString")
+
+/**
+ * Every default-bodied method AND default-getter property of this declaration's SOURCE interface
+ * closure that neither it nor its source superclass chain provides — in the order an emitter should
+ * write them.
+ *
+ * A target that has no runtime interface (lua's single-base class tables, JS's not-emitted-at-all
+ * interfaces) gives an implementor nothing to inherit, so every taker of a default has to carry the
+ * member itself or the call is nil / `not a function` (pocket2 #87, #155; the property face is #178,
+ * where an interface-typed read lowers to `x.getFoo()` because the property has a getter body).
+ *
+ * The bookkeeping is the semantics:
+ *  - functions and properties are SEPARATE namespaces — a property `foo` and a function `foo()` do
+ *    not shadow each other;
+ *  - a CONSTRUCTOR `override val` counts as provided: it emits a field, and materializing the
+ *    interface default over it would answer the default forever;
+ *  - a source SUPERCLASS provides for its subclasses, an interface provides for nobody;
+ *  - the first interface in the walk wins a duplicated default name;
+ *  - an Any member ([ANY_MEMBER_NAMES]) never materializes: Kotlin forbids an interface implementing
+ *    one, and a `by`-delegating wrapper deliberately keeps `Any`'s (delegatedMembersOf forwards
+ *    none) — materializing an invalid interface `toString` would also diverge from lua's own
+ *    fqn-fallback emission.
+ *
+ * [resolveClass] resolves a supertype's SIMPLE name to its source declaration (a module's own symbol
+ * lookup); an unresolvable supertype is external and contributes nothing.
+ */
+fun KtClassOrObject.unprovidedInterfaceDefaults(
+    resolveClass: (String) -> KtClassOrObject?,
+): List<InterfaceDefaultMember> {
+    val providedFunctions = mutableSetOf<String>()
+    val providedProperties = mutableSetOf<String>()
+    val interfaces = mutableListOf<KtClass>()
+    val seen = mutableSetOf<String>()
+
+    fun collect(
+        node: KtClassOrObject,
+        provides: Boolean,
+    ) {
+        if (provides) {
+            node.body?.declarations?.filterIsInstance<KtNamedFunction>()?.mapNotNullTo(providedFunctions) { it.name }
+            node.body?.declarations?.filterIsInstance<KtProperty>()?.mapNotNullTo(providedProperties) { it.name }
+            node.primaryConstructor
+                ?.valueParameters
+                ?.filter { it.hasValOrVar() }
+                ?.mapNotNullTo(providedProperties) { it.name }
+        }
+        for (entry in node.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() ?: continue
+            if (!seen.add(superName)) continue
+            val superCls = resolveClass(superName) as? KtClass ?: continue
+            if (superCls.isInterface()) {
+                interfaces.add(superCls)
+                collect(superCls, provides = false)
+            } else {
+                collect(superCls, provides = true)
+            }
+        }
+    }
+    collect(this, provides = true)
+
+    val members = mutableListOf<InterfaceDefaultMember>()
+    for (iface in interfaces) {
+        val declarations = iface.body?.declarations ?: continue
+        for (fn in declarations.filterIsInstance<KtNamedFunction>()) {
+            val body = fn.bodyExpression ?: continue
+            val sourceName = fn.name ?: continue
+            if (sourceName in ANY_MEMBER_NAMES) continue
+            if (!providedFunctions.add(sourceName)) continue
+            members +=
+                InterfaceDefaultMember(
+                    declaringInterface = iface,
+                    emittedName = resolveNativeName(fn, sourceName) ?: sourceName,
+                    function = fn,
+                    body = body,
+                )
+        }
+        for (prop in declarations.filterIsInstance<KtProperty>()) {
+            val body = prop.getter?.bodyExpression ?: continue
+            val sourceName = prop.name ?: continue
+            if (!providedProperties.add(sourceName)) continue
+            members +=
+                InterfaceDefaultMember(
+                    declaringInterface = iface,
+                    emittedName =
+                        prop.declaredNativeName("get") ?: prop.declaredNativeName()
+                            ?: "get${sourceName.replaceFirstChar { it.uppercaseChar() }}",
+                    function = null,
+                    body = body,
+                )
+        }
+    }
+    return members
+}
 
 /**
  * Whether this property is `by lazy { … }` — the one delegate every backend renders, as a cached

@@ -4283,6 +4283,15 @@ class JsExpressionTranspiler(
     override fun makeInner(writer: BaseTranspilerWriter): KtExpressionTranspiler =
         JsExpressionTranspiler(writer as? JsWriter ?: JsWriter(), ownerClass, fileTranspiler, receiverAlias)
 
+    /**
+     * A copy of this transpiler whose OWNER SCOPE is [owner] — how a body declared in ONE
+     * declaration is rendered as a member of another (an interface default materialized onto an
+     * implementor). The receiver alias is deliberately NOT carried: the body lands in a method
+     * shorthand, where `this` is the receiver, not an extension function's `self` parameter.
+     */
+    internal fun withOwner(owner: KtClassOrObject): JsExpressionTranspiler =
+        JsExpressionTranspiler(writer, owner, fileTranspiler, receiverAlias = null)
+
     // ─── NativeName setter dispatch (core hooks) ──────────────────────────────
 
     /**

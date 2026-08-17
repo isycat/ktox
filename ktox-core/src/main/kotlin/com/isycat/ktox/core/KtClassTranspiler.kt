@@ -53,6 +53,9 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
             element.isInterface() -> transpileInterfaceDeclaration(element, name, context)
             element.isEnum() -> {
                 element.checkEnumMembersLowerable()
+                element.checkNoInterfaceDefaultsOnEnum {
+                    context.expressionTranspiler.resolveSourceSymbol(it) as? KtClassOrObject
+                }
                 transpileEnumClassDeclaration(element, name, context)
             }
             else -> transpileClassDeclaration(element, name, context)
@@ -261,6 +264,26 @@ fun enumEntryArgument(
         ?.getArgumentExpression()
         ?.let { return it }
     return param.defaultValue
+}
+
+/**
+ * Rejects an enum that TAKES an interface default, which no target can carry.
+ *
+ * An entry is a bare wire value at runtime, so a default-bodied interface member has nowhere to
+ * materialize — the same reason [checkEnumMembersLowerable] rejects body members. Where a class
+ * or object materializes the default, an enum silently shipped a nil / `not a function` at every
+ * interface-typed call site.
+ */
+fun KtClass.checkNoInterfaceDefaultsOnEnum(resolveClass: (String) -> KtClassOrObject?) {
+    unprovidedInterfaceDefaults(resolveClass).firstOrNull()?.let { member ->
+        throw KtoxUnsupportedException(
+            "enum '${name}' takes default-bodied member '${member.emittedName}' from interface " +
+                "'${member.declaringInterface.name}' (${containingKtFile.name}) — an entry is a bare wire " +
+                "value at runtime, so an interface default has nowhere to materialize — and overriding " +
+                "it is unlowerable too (enum body members). Dispatch in a `when` or an extension " +
+                "function instead.",
+        )
+    }
 }
 
 /**

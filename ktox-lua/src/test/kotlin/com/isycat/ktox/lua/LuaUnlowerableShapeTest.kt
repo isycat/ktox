@@ -135,4 +135,40 @@ class LuaUnlowerableShapeTest {
             """,
         )
     }
+
+    @Test
+    fun `an enum taking an interface default is rejected`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    interface Wired {
+                        fun describe(): String = "d"
+                    }
+
+                    enum class Tier(val rank: Int) : Wired {
+                        BRONZE(1),
+                        SILVER(2),
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "describe")
+    }
+
+    @Test
+    fun `an enum implementing an abstract-only interface is accepted`() {
+        // Only DEFAULTS have nowhere to live; a marker or abstract-only interface contributes
+        // nothing an entry would have to carry.
+        transpile(
+            """
+            interface Marker
+
+            enum class Tier(val rank: Int) : Marker {
+                BRONZE(1),
+                SILVER(2),
+            }
+            """,
+        )
+    }
 }

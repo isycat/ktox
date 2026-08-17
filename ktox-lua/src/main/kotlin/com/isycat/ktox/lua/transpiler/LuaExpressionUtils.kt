@@ -3,6 +3,7 @@ package com.isycat.ktox.lua.transpiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.fieldBackedAbstractProperties
 import com.isycat.ktox.core.implementedSourceInterfaceNames
+import com.isycat.ktox.core.unprovidedInterfaceDefaults
 import org.jetbrains.kotlin.psi.*
 
 /**
@@ -53,6 +54,58 @@ fun emitAbstractPropertyAccessors(
         }
         context.writer.line()
     }
+}
+
+/**
+ * Emits every default-bodied interface method AND default-getter property of [cls]'s source
+ * interface closure that it does not provide, as a member of [name], then the accessors its
+ * FIELD-backed abstract properties owe.
+ *
+ * Interfaces emit no lua of their own, so an implementor must MATERIALIZE the defaults it does not
+ * override — otherwise the member is nil on every instance (`listener:onBattleEnd(e)` on a listener
+ * that overrides only part of BattleEventListener, pocket2 #87; #155 for objects; #178 for the
+ * property face, where an interface-typed read emits `x:getFoo()`). The body transpiles with the
+ * INTERFACE as owner scope: its members resolve against `self`, which dispatches dynamically.
+ *
+ * WHICH members are owed is core's ([unprovidedInterfaceDefaults]); this renders them. Shared and
+ * PUBLIC because a class emitted by another transpiler is the same class — a host-framework
+ * engine-class transpiler owes its classes exactly these members. The defaults loop needs the
+ * lua file transpiler's expression machinery and is gated on the lua context; the trailing
+ * [emitAbstractPropertyAccessors] works with ANY context and stays unconditional, so a foreign
+ * caller can never silently lose the accessors it already emits today.
+ */
+fun emitInterfaceDefaultMembers(
+    cls: KtClassOrObject,
+    name: String,
+    context: TranspilerContext,
+) {
+    val writer = context.writer
+    val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext
+    if (luaContext != null) {
+        val resolveClass = { simple: String ->
+            context.expressionTranspiler.resolveSourceSymbol(simple) as? KtClassOrObject
+        }
+        for (member in cls.unprovidedInterfaceDefaults(resolveClass)) {
+            val fileTranspiler = luaContext.fileTranspiler
+            val ifaceExpr = fileTranspiler.makeExpression(member.declaringInterface)
+            val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
+            val params = member.function?.let { fileTranspiler.buildParamList(it) }.orEmpty()
+            writer.beginBlock("function $name:${member.emittedName}($params)")
+            member.function?.let { fn ->
+                val paramDefaults = fileTranspiler.buildParamDefaults(fn, ifaceContext)
+                if (paramDefaults.isNotEmpty()) {
+                    for (line in paramDefaults.lines()) writer.line(line)
+                }
+            }
+            when (val body = member.body) {
+                is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
+                else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
+            }
+            writer.endBlock()
+            writer.line()
+        }
+    }
+    emitAbstractPropertyAccessors(cls, name, context)
 }
 
 /**

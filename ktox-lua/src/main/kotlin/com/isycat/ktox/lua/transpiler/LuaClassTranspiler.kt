@@ -14,7 +14,6 @@ import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
-import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -281,7 +280,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         // otherwise the method is nil on instances (`listener:onBattleEnd(e)` on a listener
         // that only overrides part of BattleEventListener — pocket2 #87). A default provided
         // by the class itself or an ancestor SOURCE class wins.
-        emitInterfaceDefaultMethods(cls, name, context)
+        emitInterfaceDefaultMembers(cls, name, context)
 
         // Data class: auto-generate equals(), toString(), copy(), componentN()
         if (cls.isData()) {
@@ -351,125 +350,6 @@ object LuaClassTranspiler : KtClassTranspiler {
         }
 
         writer.line()
-    }
-
-    /**
-     * Emits every default-bodied method AND default-getter property of the class's SOURCE
-     * interface closure that neither the class nor its source superclass chain provides, as a
-     * member of [className]. The body transpiles with the INTERFACE as owner scope (its members
-     * resolve against `self`, which dispatches dynamically at runtime).
-     *
-     * Properties matter for the same reason methods do: a call site typed as the interface emits
-     * `x:getFoo()` for a property the interface gives a getter body, so an implementor that does
-     * not override it must carry that getter or the read is a nil call (#178).
-     */
-    /** Shared with [LuaObjectTranspiler]: an `object X : SomeInterface` needs the same
-     * materialization a class does — it inherits nothing at runtime either (#155). */
-    internal fun emitInterfaceDefaultMethods(
-        cls: KtClassOrObject,
-        className: String,
-        context: TranspilerContext,
-    ) {
-        val writer = context.writer
-        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
-        fun resolveClass(name: String): KtClass? =
-            context.expressionTranspiler.resolveSourceSymbol(name) as? KtClass
-
-        val provided = mutableSetOf<String>()
-        // Separate namespace: a property `foo` and a function `foo()` do not shadow each other,
-        // and a CONSTRUCTOR `override val` counts as provided (it emits a field, not a getter —
-        // materializing the interface default over it would answer the default forever).
-        val providedProperties = mutableSetOf<String>()
-        val interfaces = mutableListOf<KtClass>()
-        val seen = mutableSetOf<String>()
-        fun collect(
-            node: KtClassOrObject,
-            providesMethods: Boolean,
-        ) {
-            if (providesMethods) {
-                node.body
-                    ?.declarations
-                    ?.filterIsInstance<KtNamedFunction>()
-                    ?.mapNotNullTo(provided) { it.name }
-                node.body
-                    ?.declarations
-                    ?.filterIsInstance<KtProperty>()
-                    ?.mapNotNullTo(providedProperties) { it.name }
-                node.primaryConstructor
-                    ?.valueParameters
-                    ?.filter { it.hasValOrVar() }
-                    ?.mapNotNullTo(providedProperties) { it.name }
-            }
-            for (entry in node.superTypeListEntries) {
-                val superName =
-                    entry.typeReference
-                        ?.text
-                        ?.substringBefore('<')
-                        ?.substringBefore('(')
-                        ?.trim() ?: continue
-                if (!seen.add(superName)) continue
-                val superCls = resolveClass(superName) ?: continue
-                if (superCls.isInterface()) {
-                    interfaces.add(superCls)
-                    collect(superCls, providesMethods = false)
-                } else {
-                    collect(superCls, providesMethods = true)
-                }
-            }
-        }
-        collect(cls, providesMethods = true)
-
-        for (iface in interfaces) {
-            val defaults =
-                iface.body
-                    ?.declarations
-                    ?.filterIsInstance<KtNamedFunction>()
-                    ?.filter { it.bodyExpression != null } ?: continue
-            for (fn in defaults) {
-                val sourceName = fn.name ?: continue
-                if (!provided.add(sourceName)) continue
-                val fnName = resolveNativeName(fn, sourceName) ?: sourceName
-                val ft = luaContext.fileTranspiler
-                val params = ft.buildParamList(fn)
-                val ifaceExpr = ft.makeExpression(iface)
-                val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
-                val paramDefaults = ft.buildParamDefaults(fn, ifaceContext)
-                writer.beginBlock("function $className:$fnName($params)")
-                if (paramDefaults.isNotEmpty()) {
-                    for (line in paramDefaults.lines()) writer.line(line)
-                }
-                when (val body = fn.bodyExpression) {
-                    is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
-                    null -> {}
-                    else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
-                }
-                writer.endBlock()
-                writer.line()
-            }
-            val defaultProperties =
-                iface.body
-                    ?.declarations
-                    ?.filterIsInstance<KtProperty>()
-                    ?.filter { it.getter?.bodyExpression != null } ?: continue
-            for (prop in defaultProperties) {
-                val sourceName = prop.name ?: continue
-                if (!providedProperties.add(sourceName)) continue
-                val getterName =
-                    prop.declaredNativeName("get") ?: prop.declaredNativeName()
-                        ?: "get${sourceName.replaceFirstChar { it.uppercaseChar() }}"
-                val ifaceExpr = luaContext.fileTranspiler.makeExpression(iface)
-                val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
-                writer.beginBlock("function $className:$getterName()")
-                when (val body = prop.getter?.bodyExpression) {
-                    is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
-                    null -> {}
-                    else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
-                }
-                writer.endBlock()
-                writer.line()
-            }
-        }
-        emitAbstractPropertyAccessors(cls, className, context)
     }
 
     private fun emitOperatorMetamethods(

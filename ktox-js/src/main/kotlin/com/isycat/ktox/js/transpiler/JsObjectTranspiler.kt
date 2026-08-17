@@ -1,6 +1,5 @@
 package com.isycat.ktox.js.transpiler
 
-import com.isycat.ktox.core.implementedSourceInterfaceNames
 import com.isycat.ktox.core.isLazyDelegate
 import com.isycat.ktox.core.KtObjectTranspiler
 import com.isycat.ktox.core.TranspilerContext
@@ -68,6 +67,12 @@ object JsObjectTranspiler : KtObjectTranspiler {
             ?.declarations
             ?.filterNot { it is org.jetbrains.kotlin.psi.KtAnonymousInitializer || it in deferred }
             ?.forEach { context.transpileDefault(it) }
+        // An object inherits nothing at runtime either: `object X : SomeInterface` carrying only
+        // defaults emitted an EMPTY literal and every call on it was a TypeError (the lua face of
+        // this is #155). Inside the literal, so the members land on the object itself — and so do
+        // the get<Name>/set<Name> accessors its field-backed abstract properties owe, which this
+        // emitter never carried at all.
+        emitInterfaceDefaults(element, context, objectLiteralStyle = !context.objectMembersEmitClassStyle)
         val initializers = element.body?.anonymousInitializers.orEmpty()
         val expr = context.expressionTranspiler as? JsExpressionTranspiler
         if (initializers.isNotEmpty() || deferred.isNotEmpty()) {
@@ -91,11 +96,7 @@ object JsObjectTranspiler : KtObjectTranspiler {
         }
         // Its own list, not a static beside it: an object literal's constructor is the plain Object
         // every other literal shares, so a static there would answer for all of them (#176).
-        val interfaces =
-            element.implementedSourceInterfaceNames { context.expressionTranspiler.resolveSourceSymbols(it) }
-        if (interfaces.isNotEmpty()) {
-            writer.line("$name.__ktox_interfaces = [${interfaces.joinToString(", ") { "\"$it\"" }}];")
-        }
+        emitInterfaceMembership(element, name, context)
         // Frozen AFTER init, not around the literal: everything __ktoxInit__ does is a write to the
         // object, and a frozen one refuses every one of them.
         if (!hasMutableState) {

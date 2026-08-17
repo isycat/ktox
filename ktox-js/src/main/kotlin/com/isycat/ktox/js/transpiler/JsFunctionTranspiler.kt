@@ -110,7 +110,7 @@ object JsFunctionTranspiler : KtFunctionTranspiler {
         }
     }
 
-    private fun buildParamList(
+    internal fun buildParamList(
         func: KtNamedFunction,
         expr: JsExpressionTranspiler,
         context: TranspilerContext,

@@ -2045,9 +2045,17 @@ class PocketIssueMatrixTest {
                 .containsMatchIn(lua),
             "#178: the class's own override must not be duplicated:\n$lua",
         )
+        // A CONSTRUCTOR `override val` is a FIELD: the interface default must not shadow it — but
+        // an interface-typed read still calls `b:getScale()`, so the field owes the one-line
+        // ACCESSOR (the fieldBackedAbstractProperties widening; it answers the field, never "1").
+        assertContains(
+            lua,
+            "function FieldBacked:getScale() return self.scale end",
+            message = "#178: a field-backed override owes the accessor an interface-typed read calls:\n$lua",
+        )
         assertFalse(
-            lua.contains("function FieldBacked:getScale()"),
-            "#178: a CONSTRUCTOR `override val` is a field — the default must not shadow it:\n$lua",
+            lua.contains("function FieldBacked:getScale()\n"),
+            "#178: the interface default must not materialize over the field:\n$lua",
         )
     }
 
