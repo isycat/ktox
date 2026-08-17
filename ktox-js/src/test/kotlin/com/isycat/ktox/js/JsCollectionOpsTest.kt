@@ -450,6 +450,63 @@ class JsCollectionOpsTest {
         assertContains(js, """.push("x")""")
     }
 
+    @Test
+    fun `collection add survives on a null-checked local read out of a map`() {
+        // The map VALUE type (last type argument) is the indexed-access element type, so a
+        // nullable local read out of the map classifies as a collection receiver even with a
+        // user `add` in scope — the lua twin is pinned in TranspilerMapFunctionsTest.
+        val js = transpileSource(
+            """
+            class Panel
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Shop {
+                private val optionsByTier = mutableMapOf<Int, MutableList<Panel>>()
+
+                fun place(tier: Int, opt: Panel) {
+                    if (!optionsByTier.containsKey(tier)) {
+                        optionsByTier[tier] = mutableListOf()
+                    }
+                    val tierOptions = optionsByTier[tier]
+                    if (tierOptions != null) {
+                        tierOptions.add(opt)
+                    }
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, "tierOptions.push(opt)")
+        assertFalse(js.contains("tierOptions.add("), "map-value list add must not emit a raw method call:\n$js")
+    }
+
+    @Test
+    fun `collection add and addAll survive on a non-null-asserted indexed map value`() {
+        val js = transpileSource(
+            """
+            class Vec {
+                fun add(other: Vec): Vec = other
+            }
+
+            class Shop {
+                private val remappings = mutableMapOf<String, MutableList<String>>()
+
+                fun remap(k: String, v: String) {
+                    remappings[k]!!.add(v)
+                }
+
+                fun remapAll(k: String, vs: List<String>) {
+                    remappings[k]!!.addAll(vs)
+                }
+            }
+            """.trimIndent()
+        )
+        assertContains(js, ".push(v)")
+        assertFalse(js.contains(".add(v)"), "indexed map-value add must not emit a raw method call:\n$js")
+        assertFalse(js.contains(".addAll("), "indexed map-value addAll must not emit a raw method call:\n$js")
+    }
+
     // --- The *Indexed family + withIndex ---------------------------------------
     // Kotlin's indexed lambda is (index, element); a JS Array callback passes (element, index),
     // so the emitted arrow must SWAP the param names, and the method must be the plain JS
