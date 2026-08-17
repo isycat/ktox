@@ -113,6 +113,11 @@ class KtoxResolution(
         if (receiverFqn == null) return symbols.first()
         val receiverSimple = receiverFqn.substringAfterLast('.').substringBefore('<').trimEnd('?')
         symbols.firstOrNull { it.enclosingClassSimpleName() == receiverSimple }?.let { return it }
+        // A COMPANION member reads through the OUTER class's name (`Registry.entries`), but its
+        // enclosing class is "Companion" — so a same-named INSTANCE property of any other class
+        // outclaimed it above and the receiver-scoped walk below never saw it: the companion read
+        // degraded to a raw field index and its accessor never ran.
+        symbols.firstOrNull { it.companionOwnerSimpleName() == receiverSimple }?.let { return it }
         // A KNOWN source receiver type scopes the pick to its SOURCE SUPERTYPE CLOSURE — a member
         // it inherits from a source base class is a legitimate match; a same-named member of an
         // UNRELATED class is not, whatever the receiver.
@@ -138,6 +143,13 @@ class KtoxResolution(
         // plain top-level declaration stays excluded — it can never be the target of a
         // qualified access (#71), and accepting it blocked the classpath rename fallback.
         return symbols.firstOrNull { it.enclosingClassSimpleName() != null || it.isExtensionCallable() }
+    }
+
+    /** The OUTER class a companion member is read through (`Registry` for `Registry.entries`), or null. */
+    private fun KtNamedDeclaration.companionOwnerSimpleName(): String? {
+        val companion = containingClassOrObject as? org.jetbrains.kotlin.psi.KtObjectDeclaration ?: return null
+        if (!companion.isCompanion()) return null
+        return companion.containingClassOrObject?.name
     }
 
     /** Whether this declaration is an extension (fun/val/var with a receiver type). */

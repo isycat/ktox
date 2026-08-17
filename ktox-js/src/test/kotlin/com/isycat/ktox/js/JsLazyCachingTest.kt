@@ -143,6 +143,40 @@ class JsLazyCachingTest {
     }
 
     @Test
+    fun `a companion lazy next to a same-named instance property reads statically`() {
+        // Resolution collision: the plural symbol index skipped companion members, so any class
+        // declaring an instance `a` made `CompAfter.a` a raw field index — the lazy body never
+        // ran and the read answered undefined forever.
+        assertProbe(
+            """
+                var evals = 0
+
+                class InstBefore {
+                    val a: Int by lazy {
+                        evals += 1
+                        1
+                    }
+                }
+
+                class CompAfter {
+                    companion object {
+                        val a: Int by lazy {
+                            evals += 1
+                            2
+                        }
+                    }
+                }
+
+                fun probe(): String {
+                    val x = CompAfter.a
+                    return "" + x + "/" + evals
+                }
+            """,
+            "2/1",
+        )
+    }
+
+    @Test
     fun `a companion accessor-bodied property reads statically`() {
         assertProbe(
             """

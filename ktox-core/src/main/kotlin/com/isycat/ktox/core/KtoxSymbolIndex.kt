@@ -166,11 +166,18 @@ class KtoxSymbolIndex private constructor(
                                 addDeep(member)
                                 declFqn?.let { owner -> member.name?.let { addFqn("$owner.$it", member) } }
                             }
-                            // The singular scan sees one level of nested class/object (companion)
-                            // members at this traversal position; the plural scan does not.
+                            // One level of nested class/object (companion) members, in BOTH scans.
+                            // The plural scan used to skip them, so a companion member was
+                            // invisible to receiver-scoped resolution whenever ANY class declared
+                            // an instance member of the same name — `CompAfter.a` next to an
+                            // unrelated `val a` degraded to a raw field index and the companion's
+                            // accessor never ran.
                             if (member is KtClassOrObject) {
                                 for (inner in member.declarations) {
-                                    if (inner is KtNamedDeclaration) addDeep(inner)
+                                    if (inner is KtNamedDeclaration) {
+                                        addShort(inner)
+                                        addDeep(inner)
+                                    }
                                 }
                             }
                         }
