@@ -30,9 +30,15 @@ import com.isycat.ktox.core.stdlibVarargArguments
 import com.isycat.ktox.core.stringElementOp
 import com.isycat.ktox.core.stringSurfaceRejection
 import com.isycat.ktox.core.suppliesStdlibParameter
+import com.isycat.ktox.core.implementedSourceInterfaceNames
+import com.isycat.ktox.core.inheritsAnything
+import com.isycat.ktox.core.isDefinitionSuppressed
 import com.isycat.ktox.core.isLocalInvokeCall
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
+import com.isycat.ktox.core.objectExpressionMemberName
+import com.isycat.ktox.core.replaceReferencesWithLiteral
+import com.isycat.ktox.core.validateObjectExpressionMembers
 import com.isycat.ktox.core.referenceExtensionReceiverFqn
 import com.isycat.ktox.core.sourceCalleeName
 import com.isycat.ktox.core.resolveArrayReceiverType
@@ -379,7 +385,10 @@ class JsExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (isBareOwnerMemberReference(expression, expression.getReferencedName())) {
-            return "this.$resolvedName"
+            // The receiver ALIAS where one is bound (an extension body's `self` parameter, an
+            // object-expression init block's IIFE local) — a literal `this` there is the enclosing
+            // scope's, or undefined in a strict-mode function.
+            return "${receiverAlias ?: "this"}.$resolvedName"
         }
         // A bare reference to a COMPANION member is emitted as a `static` class field, so it must be
         // qualified `ClassName.member` — a bare identifier would be a ReferenceError at runtime.
@@ -398,7 +407,7 @@ class JsExpressionTranspiler(
         nativePropName: String,
         rhs: String,
         context: TranspilerContext,
-    ): String = "this.$nativePropName = $rhs"
+    ): String = "${receiverAlias ?: "this"}.$nativePropName = $rhs"
 
     /**
      * `@ReplaceReferencesWithLiteral` substitutes a reference with a literal **string** value
@@ -1137,40 +1146,115 @@ class JsExpressionTranspiler(
         return "(${asExpression(inner, context)})"
     }
 
+    /**
+     * An object EXPRESSION. One that inherits something (or carries an init block) IS an instance
+     * of what it names: built by the base constructor with its own members laid over the result —
+     * the same shape [JsObjectTranspiler] gives a named `object X : Base(…)` — plus the
+     * `__ktox_interfaces` list `is` consults, the materialized interface defaults and the
+     * field-backed accessors. The bare literal answered `instanceof` false, read every inherited
+     * property as undefined, and made `o.twice()` a TypeError, silently. One with nothing to
+     * inherit stays a plain literal (the engine options-bag idiom must arrive as the declared keys
+     * and nothing else). Core owns the gate ([inheritsAnything]) and the member validation, so
+     * both backends split — and reject — identically.
+     *
+     * Each initialised property becomes a `key: value` entry; the key (honoring @NativeName from
+     * the overridden interface member, e.g. `override var orderType` → `OrderType`) is resolved by
+     * core's objectLiteralPropertyKey, so JS and Lua agree on keys. Property initializers evaluate
+     * in the ENCLOSING scope (that is where a JS literal's values run); init blocks run AFTER
+     * them, owned by the object — the same load-order deviation [JsObjectTranspiler] documents.
+     */
     override fun transpileObjectLiteral(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
     ): String {
-        // Construct an anonymous object that implements an interface as a JS object literal. Each
-        // initialised property becomes a `key: value` entry; the key (honoring @NativeName from the
-        // overridden interface member, e.g. `override var orderType` → `OrderType`) is resolved by
-        // core's objectLiteralPropertyKey, so JS and Lua agree on keys. Function members become
-        // method-shorthand entries (`name(params) { … }`), matching the Lua target.
-        val body = e.objectDeclaration.body
+        val declaration = e.objectDeclaration
+        val resolveClass = { simple: String -> resolveSourceSymbol(simple) as? KtClassOrObject }
+        val initBlocks = declaration.body?.anonymousInitializers.orEmpty()
+        val constructed =
+            declaration.inheritsAnything(resolveClass) { resolveSourceSymbols(it) } || initBlocks.isNotEmpty()
+        e.validateObjectExpressionMembers(resolveClass, constructed)
+
+        val body = declaration.body
         val members = mutableListOf<String>()
         body?.properties.orEmpty().forEach { prop ->
             val initializer = prop.initializer ?: return@forEach
             members.add("${objectLiteralPropertyKey(prop, e)}: ${asExpression(initializer, context)}")
         }
         body?.functions.orEmpty().forEach { fn ->
-            // Abstract overrides (no body) have no runtime representation — skip them.
+            // Abstract overrides (no body) have no runtime representation — skip them, as core
+            // does the members it never emits.
             if (fn.bodyExpression == null) return@forEach
-            members.add(transpileObjectLiteralMethod(fn, context))
+            if (fn.replaceReferencesWithLiteral() != null || fn.isDefinitionSuppressed()) return@forEach
+            members.add(transpileObjectLiteralMethod(fn, declaration, context))
+        }
+        val base: String?
+        if (constructed) {
+            // The members no interface dispatches at runtime, and the accessor a field-backed
+            // abstract property is read through — an interface is not a JS value, so an
+            // implementor that does not carry them has nothing at those names.
+            val defaultsWriter = writer.createInnerWriter().also { it.indent() }
+            val defaultsExpr = JsExpressionTranspiler(defaultsWriter, declaration, fileTranspiler, receiverAlias = null)
+            emitInterfaceDefaults(declaration, context.makeInner(defaultsWriter, defaultsExpr), objectLiteralStyle = true)
+            defaultsWriter.toString().trim().removeSuffix(",").takeIf { it.isNotEmpty() }?.let { members.add(it) }
+            // Its own list, not a static beside it: an object literal's constructor is the plain
+            // Object every other literal shares, so a static there would answer for all of them
+            // (#176). The list is the full closure, so carrying it here shadows nothing.
+            val interfaces = declaration.implementedSourceInterfaceNames { resolveSourceSymbols(it) }
+            if (interfaces.isNotEmpty()) {
+                members.add("__ktox_interfaces: [${interfaces.joinToString(", ") { "\"$it\"" }}]")
+            }
+            base = JsClassTranspiler.superConstructorCall(declaration, context)
+        } else {
+            base = null
         }
 
-        return if (members.isEmpty()) "{}" else "{ ${members.joinToString(", ")} }"
+        val literal = if (members.isEmpty()) "{}" else "{ ${members.joinToString(", ")} }"
+        val value =
+            when {
+                base != null && members.isEmpty() -> base
+                base != null -> "Object.assign($base, $literal)"
+                else -> literal
+            }
+        if (initBlocks.isEmpty()) return value
+
+        val initWriter = writer.createInnerWriter().also { it.indent() }
+        // `self`, not `this`: inside the arrow IIFE `this` is the enclosing scope's, and the init
+        // statements' implicit receiver must be the object being built.
+        val initExpr = JsExpressionTranspiler(initWriter, declaration, fileTranspiler, receiverAlias = "self")
+        val initCtx = context.makeInner(initWriter, initExpr)
+        for (block in initBlocks) {
+            when (val blockBody = block.body) {
+                is KtBlockExpression -> initExpr.transpileBlock(blockBody, initCtx)
+                null -> Unit
+                else -> initExpr.transpile(blockBody, initCtx)
+            }
+        }
+        val inner = writer.indentOf(writer.currentIndent + 1)
+        val closing = writer.indentOf(writer.currentIndent)
+        return "(() => {\n${inner}const self = $value;\n$initWriter${inner}return self;\n$closing})()"
     }
 
-    /** Renders an object-literal function member as a JS method shorthand `name(params) { body }`. */
+    /**
+     * Renders an object-literal function member as a JS method shorthand `name(params) { body }`.
+     *
+     * Owned by the OBJECT, not the enclosing class: with the enclosing class as owner scope a bare
+     * read of a sibling member emitted the ENCLOSING receiver, and `super.f()` dispatched through
+     * the enclosing declaration's base. `receiverAlias` is dropped for the same reason — inside a
+     * method shorthand `this` is the object, never an enclosing extension's `self` parameter. The
+     * name and parameter list go through the shared resolution ([objectExpressionMemberName],
+     * [JsFunctionTranspiler.buildParamList]) so @NativeName overrides and ES6 parameter defaults
+     * behave as they do on every other emitted function.
+     */
     private fun transpileObjectLiteralMethod(
         fn: org.jetbrains.kotlin.psi.KtNamedFunction,
+        owner: org.jetbrains.kotlin.psi.KtObjectDeclaration,
         context: TranspilerContext,
     ): String {
-        val name = fn.name ?: "_"
-        val params = fn.valueParameters.mapIndexed { i, p -> jsParamName(p.name, i) }.joinToString(", ")
+        val name = fn.objectExpressionMemberName { resolveSourceSymbol(it) as? KtClassOrObject } ?: "_"
         val innerWriter = writer.createInnerWriter().also { it.indent() }
-        val innerExpr = JsExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerExpr = JsExpressionTranspiler(innerWriter, owner, fileTranspiler, receiverAlias = null)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
+        val params = JsFunctionTranspiler.buildParamList(fn, innerExpr, innerCtx, isExtension = false)
         val blockBody = fn.bodyBlockExpression
         if (blockBody != null) {
             blockBody.statements.forEach { innerExpr.transpile(it, innerCtx) }
@@ -4355,7 +4439,7 @@ class JsExpressionTranspiler(
         expression: KtNameReferenceExpression,
         access: PropertyAccessInfo,
         context: TranspilerContext,
-    ): String = "this.${access.name}()"
+    ): String = "${receiverAlias ?: "this"}.${access.name}()"
 
     /**
      * Emits a JS setter call for a bare property assignment with `@set:NativeName`.
@@ -4367,7 +4451,7 @@ class JsExpressionTranspiler(
         setter: PropertyAccessInfo,
         rhsStr: String,
         context: TranspilerContext,
-    ): String = "this.${setter.name}($rhsStr)"
+    ): String = "${receiverAlias ?: "this"}.${setter.name}($rhsStr)"
 
     private fun buildCallArgList(
         call: KtCallExpression,
