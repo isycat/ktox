@@ -109,6 +109,25 @@ end
 -- Global / Default random (delegates to Lua's built-in math.random)
 -- =========================================================================
 
+-- Kotlin's Random.Default is entropy-seeded; bare Lua 5.1's math.random is NOT — a fresh VM
+-- (every Dota match) replays the identical sequence, so the first shop roll of every game was
+-- the same. Seed once at load from whatever entropy the host offers: the clock when os is
+-- exposed, and a heap address (per-boot ASLR) when it is not. The first draws of a freshly
+-- seeded 5.1 LCG correlate with the seed, so a few are discarded.
+do
+    local seed = 0
+    if os ~= nil and os.time ~= nil then seed = os.time() end
+    if os ~= nil and os.clock ~= nil then seed = seed + os.clock() * 1000000 end
+    local address = tostring({}):match("0[xX](%x+)")
+    if address ~= nil then
+        seed = seed + (tonumber(address:sub(-8), 16) or 0)
+    end
+    math.randomseed(seed % 2147483647)
+    math.random()
+    math.random()
+    math.random()
+end
+
 -- nextInt(): returns a random Int in [Int.MIN_VALUE, Int.MAX_VALUE].
 -- nextInt(until): returns a random Int in [0, until).
 -- nextInt(from, until): returns a random Int in [from, until).
