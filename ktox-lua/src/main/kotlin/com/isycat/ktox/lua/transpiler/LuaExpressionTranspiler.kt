@@ -3594,7 +3594,8 @@ class LuaExpressionTranspiler(
             }
         }
 
-        // Kotlin map constructors → ktox_mapOf({key, value}, ...) — an ORDERED map.
+        // Kotlin map constructors → ktox_mapOf({{key, value}, ...}) — an ORDERED map, its
+        // entries in ONE table: a call caps at ~250 ARGUMENTS on lua 5.1, and config maps are bigger.
         //
         // The `{[k] = v}` literal put each entry in the table's HASH part, so every iteration
         // face walked pairs() order where Kotlin's mapOf is a LinkedHashMap: `mapOf("b" to 1,
@@ -3633,7 +3634,7 @@ class LuaExpressionTranspiler(
                     return "ktox_pairsToMap({$entries}, $eq)"
                 }
             }
-            return "ktox_mapOf($entries)"
+            return if (entries.isEmpty()) "ktox_mapOf()" else "ktox_mapOf({$entries})"
         }
 
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)

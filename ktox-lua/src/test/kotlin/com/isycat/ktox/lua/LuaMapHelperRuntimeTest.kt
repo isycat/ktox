@@ -201,19 +201,19 @@ class LuaMapHelperRuntimeTest {
                 // Duplicate keys: FIRST key's position, LAST value.
                 Triple(
                     "duplicate key position",
-                    """table.concat(ktox_keys(ktox_mapOf({"b", 1}, {"a", 2}, {"b", 9})), ",")""",
+                    """table.concat(ktox_keys(ktox_mapOf({{"b", 1}, {"a", 2}, {"b", 9}})), ",")""",
                     mapOf("b" to 1, "a" to 2, "b" to 9).keys.joinToString(","),
                 ),
                 Triple(
                     "duplicate key value",
-                    """ktox_mapOf({"b", 1}, {"a", 2}, {"b", 9})["b"]""",
+                    """ktox_mapOf({{"b", 1}, {"a", 2}, {"b", 9}})["b"]""",
                     mapOf("b" to 1, "a" to 2, "b" to 9)["b"],
                 ),
                 // removeKey compacts the key list, so a re-added key APPENDS.
                 Triple(
                     "remove then re-put appends",
                     """(function()
-                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        local m = ktox_mapOf({{"b", 1}, {"a", 2}, {"c", 3}})
                         ktox_removeKey(m, "b")
                         m["b"] = 9
                         return table.concat(ktox_keys(m), ",")
@@ -244,7 +244,7 @@ class LuaMapHelperRuntimeTest {
                 Triple(
                     "raw-nil'd key is skipped",
                     """(function()
-                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        local m = ktox_mapOf({{"b", 1}, {"a", 2}, {"c", 3}})
                         m["a"] = nil
                         local parts = {}
                         for k in ktox_mpairs(m) do parts[#parts + 1] = k end
@@ -257,7 +257,7 @@ class LuaMapHelperRuntimeTest {
                 Triple(
                     "raw-nil'd then re-put keeps position",
                     """(function()
-                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        local m = ktox_mapOf({{"b", 1}, {"a", 2}, {"c", 3}})
                         m["a"] = nil
                         m["a"] = 9
                         return table.concat(ktox_keys(m), ",")
@@ -278,7 +278,7 @@ class LuaMapHelperRuntimeTest {
                 Triple(
                     "raw walk sees only entries",
                     """(function()
-                        local m = ktox_mapOf({"b", 1}, {"a", 2})
+                        local m = ktox_mapOf({{"b", 1}, {"a", 2}})
                         m["c"] = 3
                         local n, bad = 0, false
                         local k, v = next(m)
@@ -295,7 +295,7 @@ class LuaMapHelperRuntimeTest {
                 Triple(
                     "stripped map still reads and iterates",
                     """(function()
-                        local m = ktox_mapOf({"b", 1}, {"a", 2})
+                        local m = ktox_mapOf({{"b", 1}, {"a", 2}})
                         setmetatable(m, nil)
                         local n = 0
                         for k, v in ktox_mpairs(m) do n = n + v end

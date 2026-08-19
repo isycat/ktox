@@ -2967,15 +2967,20 @@ end
 
 -- mapOf: constructs an ORDERED map from {key, value} records, in argument order. Duplicate
 -- keys keep the FIRST key's position and the LAST value, which is LinkedHashMap's contract.
-function ktox_mapOf(...)
+-- ONE table of {key, value} records, never varargs: lua caps a CALL at ~250 arguments
+-- (register-bound, luaj stricter still), and a generated config map blew straight past it.
+-- A table constructor SETLIST-batches without any such ceiling.
+function ktox_mapOf(entries)
     local m = setmetatable({}, {
         __newindex = ktox_mapAppendKey,
         __ktox_keys = {},
         __ktox_kset = {},
     })
-    for i = 1, select("#", ...) do
-        local p = select(i, ...)
-        m[p[1]] = p[2]
+    if entries ~= nil then
+        for i = 1, #entries do
+            local p = entries[i]
+            m[p[1]] = p[2]
+        end
     end
     return m
 end

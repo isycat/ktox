@@ -32,7 +32,7 @@ class TranspilerMapFunctionsTest {
     }
 
     // -------------------------------------------------------------------------
-    // Map constructors → ktox_mapOf({key, value}, ...) — the ORDERED map. The `{[k] = v}`
+    // Map constructors → ktox_mapOf({{key, value}, ...}) — the ORDERED map. The `{[k] = v}`
     // literal put every entry in the hash part, so iteration order was pairs() order where
     // Kotlin's mapOf is a LinkedHashMap.
     // -------------------------------------------------------------------------
@@ -48,7 +48,7 @@ class TranspilerMapFunctionsTest {
             lua,
             """
             function test()
-                return ktox_mapOf({"a", 1}, {"b", 2})
+                return ktox_mapOf({{"a", 1}, {"b", 2}})
             end
             """.trimIndent(),
         )
@@ -73,7 +73,7 @@ class TranspilerMapFunctionsTest {
             fun test(): MutableMap<String, Int> = mutableMapOf("x" to 10)
             """.trimIndent()
         )
-        assertContains(lua, """ktox_mapOf({"x", 10})""")
+        assertContains(lua, """ktox_mapOf({{"x", 10}})""")
         assertFalse(lua.contains("mutableMapOf("), "mutableMapOf must not appear in Lua output")
     }
 
@@ -478,7 +478,7 @@ class TranspilerMapFunctionsTest {
             fun test(): Map<String, Int> = linkedMapOf("a" to 1, "b" to 2)
             """.trimIndent()
         )
-        assertContains(lua, """ktox_mapOf({"a", 1}, {"b", 2})""")
+        assertContains(lua, """ktox_mapOf({{"a", 1}, {"b", 2}})""")
         assertFalse(lua.contains("linkedMapOf("), "linkedMapOf must not appear in Lua output")
     }
 
