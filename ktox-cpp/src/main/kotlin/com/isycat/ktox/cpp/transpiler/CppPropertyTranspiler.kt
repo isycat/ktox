@@ -4,9 +4,9 @@ import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isLazyDelegate
+import com.isycat.ktox.core.lazyDelegateBody
 import org.jetbrains.kotlin.psi.KtBlockExpression
-import org.jetbrains.kotlin.psi.KtCallExpression
-import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
 
@@ -57,35 +57,15 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         // does not even compile once anything reads the property (#247).
         if (transpileExtensionPropertyGetter(element, type, expr, context, writer, fileTranspiler)) return
 
-        // Top-level `by lazy { }` → static optional + getter function
-        val delegate = element.delegate
-        val isLazyDelegate =
-            delegate?.expression?.let {
-                (it as? KtCallExpression)?.calleeExpression?.text == "lazy"
-            } == true
-        if (isLazyDelegate) {
-            val lazyExpr = delegate.expression
-            val lazyLambda =
-                (lazyExpr as? KtCallExpression)
-                    ?.lambdaArguments
-                    ?.firstOrNull()
-                    ?.getLambdaExpression()
-                    ?: (lazyExpr as? KtCallExpression)
-                        ?.valueArguments
-                        ?.firstOrNull()
-                        ?.getArgumentExpression()
-                        as? KtLambdaExpression
-            val lazyBody = lazyLambda?.bodyExpression
+        // Top-level `by lazy { }` → static optional + getter function. The memo is EMPLACED,
+        // never assigned — see [CppExpressionTranspiler.lazyMemoValue] for both halves of why.
+        if (element.isLazyDelegate()) {
+            val lazyBody = element.lazyDelegateBody() as? KtBlockExpression
             writer.line("static std::optional<$type> __${name}_lazy;")
             writer.beginBlock("$type get${name.replaceFirstChar { it.uppercaseChar() }}()")
             writer.beginBlock("if (!__${name}_lazy.has_value())")
             if (lazyBody != null) {
-                val stmts = lazyBody.statements
-                if (stmts.size == 1) {
-                    writer.line("__${name}_lazy = ${expr.asExpression(stmts[0], context)};")
-                } else {
-                    expr.transpileBlock(lazyBody, context)
-                }
+                writer.line("__${name}_lazy.emplace(${expr.lazyMemoValue(lazyBody, context, type)});")
             }
             writer.endBlock()
             writer.line("return *__${name}_lazy;")

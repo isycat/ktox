@@ -5,6 +5,8 @@ import com.isycat.ktox.core.KtClassTranspiler
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isLazyDelegate
+import com.isycat.ktox.core.lazyDelegateBody
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.core.usesBackingField
 import org.jetbrains.kotlin.lexer.KtTokens
@@ -12,7 +14,6 @@ import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
-import org.jetbrains.kotlin.psi.KtLambdaExpression
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtProperty
@@ -28,7 +29,7 @@ object CppClassTranspiler : KtClassTranspiler {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
         val fileTranspiler = ctx.fileTranspiler
-        val expr = context.expressionTranspiler
+        val expr = context.expressionTranspiler as? CppExpressionTranspiler ?: return
 
         val isData = cls.hasModifier(KtTokens.DATA_KEYWORD)
         val isOpen = cls.hasModifier(KtTokens.OPEN_KEYWORD)
@@ -125,12 +126,7 @@ object CppClassTranspiler : KtClassTranspiler {
                     val pName = resolveNativeName(decl, decl.name ?: "") ?: decl.name ?: continue
                     val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                     val hasExplicitGetter = decl.getter?.bodyExpression != null
-                    val isLazyDelegate =
-                        decl.delegate?.expression?.let {
-                            (it as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                ?.calleeExpression
-                                ?.text == "lazy"
-                        } == true
+                    val isLazyDelegate = decl.isLazyDelegate()
                     // CORE settled which accessors actually touch the backing field. The regex over
                     // accessor SOURCE text this replaces read `get() = "field"` and `get() = field(3)`
                     // as backing-field users and allocated a slot for a property that has none.
@@ -258,12 +254,7 @@ object CppClassTranspiler : KtClassTranspiler {
                         val pName = decl.name ?: continue
                         val pType = decl.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
                         val getter = decl.getter
-                        val isLazyDelegate =
-                            decl.delegate?.expression?.let {
-                                (it as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                    ?.calleeExpression
-                                    ?.text == "lazy"
-                            } == true
+                        val isLazyDelegate = decl.isLazyDelegate()
                         // Explicit getter → emit as a member function
                         if (getter?.bodyExpression != null) {
                             val body2 = getter.bodyExpression!!
@@ -282,31 +273,17 @@ object CppClassTranspiler : KtClassTranspiler {
                             }
                             writer.line()
                         }
-                        // `by lazy` delegate → emit cached getter
+                        // `by lazy` delegate → emit cached getter. The memo is EMPLACED, never
+                        // assigned — see [CppExpressionTranspiler.lazyMemoValue] for both halves
+                        // of why.
                         if (isLazyDelegate) {
-                            val lazyExpr = decl.delegate!!.expression
-                            val lazyLambda =
-                                (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                    ?.lambdaArguments
-                                    ?.firstOrNull()
-                                    ?.getLambdaExpression()
-                                    ?: (lazyExpr as? org.jetbrains.kotlin.psi.KtCallExpression)
-                                        ?.valueArguments
-                                        ?.firstOrNull()
-                                        ?.getArgumentExpression()
-                                        as? org.jetbrains.kotlin.psi.KtLambdaExpression
-                            val lazyBody = lazyLambda?.bodyExpression
+                            val lazyBody = decl.lazyDelegateBody() as? KtBlockExpression
                             writer.beginBlock(
                                 "$pType get${pName.replaceFirstChar { it.uppercaseChar() }}() const",
                             )
                             writer.beginBlock("if (!__${pName}_lazy.has_value())")
                             if (lazyBody != null) {
-                                val stmts = lazyBody.statements
-                                if (stmts.size == 1) {
-                                    writer.line("__${pName}_lazy = ${expr.asExpression(stmts[0], context)};")
-                                } else {
-                                    expr.transpileBlock(lazyBody, context)
-                                }
+                                writer.line("__${pName}_lazy.emplace(${expr.lazyMemoValue(lazyBody, context, pType)});")
                             }
                             writer.endBlock()
                             writer.line("return *__${pName}_lazy;")

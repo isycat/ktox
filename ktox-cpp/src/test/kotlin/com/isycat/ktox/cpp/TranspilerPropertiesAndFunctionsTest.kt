@@ -269,7 +269,7 @@ class TranspilerPropertiesAndFunctionsTest {
 
                 int32_t getExpensive() const {
                     if (!__expensive_lazy.has_value()) {
-                        __expensive_lazy = computeIt();
+                        __expensive_lazy.emplace(computeIt());
                     }
                     return *__expensive_lazy;
                 }

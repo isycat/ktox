@@ -693,6 +693,17 @@ class CppExpressionTranspiler(
     override fun transpileBlockExpression(
         e: KtBlockExpression,
         context: TranspilerContext,
+    ): String = transpileBlockExpressionTyped(e, context, returnType = null)
+
+    /**
+     * A block as an immediately-invoked lambda. [returnType] pins the lambda's return type where
+     * deduction would answer the wrong type — a body whose trailing expression is `null` deduces
+     * `std::nullopt_t`, not the `std::optional` its consumer stores.
+     */
+    fun transpileBlockExpressionTyped(
+        e: KtBlockExpression,
+        context: TranspilerContext,
+        returnType: String?,
     ): String {
         val innerWriter = writer.createInnerWriter()
         val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
@@ -700,7 +711,28 @@ class CppExpressionTranspiler(
         val stmts = e.statements
         stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
         stmts.lastOrNull()?.let { innerExpr.transpileStatementAsImplicitReturn(it, innerCtx) }
-        return "[&]() {\n$innerWriter}()"
+        val arrow = returnType?.let { " -> $it" } ?: ""
+        return "[&]()$arrow {\n$innerWriter}()"
+    }
+
+    /**
+     * The value a lazy memo stores: the body's single expression, or the whole multi-statement
+     * body as a typed immediately-invoked lambda routing its trailing expression out — emitted
+     * verbatim as statements, the trailing expression was DISCARDED and the memo never assigned,
+     * so `return *__x_lazy;` dereferenced an empty optional on every read (UB, exit 0 on this
+     * machine's release CRT) while the body's side effects re-ran forever.
+     *
+     * Callers must EMPLACE the result, never assign it: a nullable lazy's memo is an
+     * `optional<optional<T>>`, and `=` UNWRAPS an optional right-hand side — a computed null
+     * disengaged the slot, spelling "computed null" identically to "never computed".
+     */
+    fun lazyMemoValue(
+        body: KtBlockExpression,
+        context: TranspilerContext,
+        type: String,
+    ): String {
+        val single = body.statements.singleOrNull()
+        return if (single != null) asExpression(single, context) else transpileBlockExpressionTyped(body, context, type)
     }
 
     override fun transpileIf(
