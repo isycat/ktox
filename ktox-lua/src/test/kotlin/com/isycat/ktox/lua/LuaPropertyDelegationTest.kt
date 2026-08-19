@@ -184,7 +184,227 @@ class LuaPropertyDelegationTest {
     }
 
     @Test
-    fun `Delegates observable is rejected loudly`() {
+    fun `an observable delegate fires its callback after every write`() {
+        // One probe pins the whole ObservableProperty contract: the initial value reads back
+        // before any write, the callback fires on EVERY write (old == new included), the
+        // KProperty parameter is the property's source name, and a getter read inside the
+        // callback sees the NEW value (the write happens before the callback).
+        assertEquals(
+            "init/watched:init>a;cur=a|watched:a>a;cur=a|watched:a>b;cur=b|",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                class Observed {
+                    var log = ""
+                    var watched: String by Delegates.observable("init") { p, old, new ->
+                        log = log + p + ":" + old + ">" + new + ";cur=" + watched + "|"
+                    }
+                }
+
+                fun probe(): String {
+                    val o = Observed()
+                    val before = o.watched
+                    o.watched = "a"
+                    o.watched = "a"
+                    o.watched = "b"
+                    return before + "/" + o.log
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `an observable callback's own labeled return exits the callback alone`() {
+        // The write still lands (it precedes the callback), only the logging is skipped.
+        assertEquals(
+            "skip/init>a|",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                class Observed {
+                    var log = ""
+                    var watched: String by Delegates.observable("init") { _, old, new ->
+                        if (new == "skip") return@observable
+                        log = log + old + ">" + new + "|"
+                    }
+                }
+
+                fun probe(): String {
+                    val o = Observed()
+                    o.watched = "a"
+                    o.watched = "skip"
+                    return o.watched + "/" + o.log
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a vetoable delegate gates the write on the callback's last expression`() {
+        // Multi-statement body: the side effect runs for BOTH writes (the split moves every
+        // statement but the last), a getter read inside the body sees the OLD value, the
+        // rejected write leaves the property unchanged, and the accepted one lands.
+        assertEquals(
+            "5/7/5->3;at=5|5->7;at=5|",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                class Gated {
+                    var trace = ""
+                    var level: Int by Delegates.vetoable(5) { _, old, new ->
+                        trace = trace + old + "->" + new + ";at=" + level + "|"
+                        new >= old
+                    }
+                }
+
+                fun probe(): String {
+                    val g = Gated()
+                    g.level = 3
+                    val afterReject = g.level
+                    g.level = 7
+                    return "" + afterReject + "/" + g.level + "/" + g.trace
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a notNull delegate throws on unassigned read naming the property`() {
+        assertEquals(
+            "THREW:count/42",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                class Holder {
+                    var count: Int by Delegates.notNull()
+                }
+
+                fun probe(): String {
+                    val h = Holder()
+                    var unassigned = "?"
+                    try {
+                        unassigned = "" + h.count
+                    } catch (e: Exception) {
+                        unassigned = if ((e.message ?: "").contains("count")) "THREW:count" else "THREW:?"
+                    }
+                    h.count = 42
+                    return unassigned + "/" + h.count
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `top-level observable and notNull delegates work`() {
+        assertEquals(
+            "t/topWatched:t>x|THREW/9",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                var topLog = ""
+
+                var topWatched: String by Delegates.observable("t") { p, old, new ->
+                    topLog = topLog + p + ":" + old + ">" + new + "|"
+                }
+
+                var seed: Int by Delegates.notNull()
+
+                fun probe(): String {
+                    val before = topWatched
+                    topWatched = "x"
+                    var unassigned = "?"
+                    try {
+                        unassigned = "" + seed
+                    } catch (e: Exception) {
+                        unassigned = "THREW"
+                    }
+                    seed = 9
+                    return before + "/" + topLog + unassigned + "/" + seed
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a named-argument observable maps its arguments by parameter`() {
+        assertEquals(
+            "i/i>z",
+            probe(
+                """
+                import kotlin.properties.Delegates
+
+                class Observed {
+                    var log = ""
+                    var watched: String by Delegates.observable(
+                        onChange = { _, old, new -> log = old + ">" + new },
+                        initialValue = "i",
+                    )
+                }
+
+                fun probe(): String {
+                    val o = Observed()
+                    val before = o.watched
+                    o.watched = "z"
+                    return before + "/" + o.log
+                }
+                """,
+            ),
+        )
+    }
+
+    @Test
+    fun `a stored Delegates instance is rejected loudly`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import kotlin.properties.Delegates
+                    import kotlin.properties.ReadWriteProperty
+
+                    class Observed {
+                        val saved: ReadWriteProperty<Any?, String> =
+                            Delegates.observable("i") { _, _, _ -> }
+                        var watched: String by saved
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "DIRECT")
+        assertContains(failure.message ?: "", "kotlin.properties.Delegates")
+    }
+
+    @Test
+    fun `a non-literal observable callback is rejected loudly`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import kotlin.properties.Delegates
+                    import kotlin.reflect.KProperty
+
+                    fun onChange(p: KProperty<*>, old: String, new: String) {}
+
+                    class Observed {
+                        var watched: String by Delegates.observable("i", ::onChange)
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "LITERAL lambda")
+    }
+
+    @Test
+    fun `a KProperty member other than name in an observable callback is rejected loudly`() {
         val failure =
             assertFailsWith<KtoxUnsupportedException> {
                 transpile(
@@ -193,13 +413,75 @@ class LuaPropertyDelegationTest {
 
                     class Observed {
                         var log = ""
-                        var watched: String by Delegates.observable("init") { _, old, new -> log = old + ">" + new }
+                        var watched: String by Delegates.observable("i") { p, _, _ ->
+                            log = p.returnType.toString()
+                        }
                     }
                     """,
                 )
             }
-        assertContains(failure.message ?: "", "kotlin.properties.Delegates")
-        assertContains(failure.message ?: "", "setter body")
+        assertContains(failure.message ?: "", "returnType")
+    }
+
+    @Test
+    fun `a valued labeled return in a vetoable callback is rejected loudly`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import kotlin.properties.Delegates
+
+                    class Gated {
+                        var level: Int by Delegates.vetoable(5) { _, old, new ->
+                            if (new < 0) return@vetoable false
+                            new >= old
+                        }
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "return@vetoable")
+    }
+
+    @Test
+    fun `a declaration shadowing an observable callback parameter is rejected loudly`() {
+        // The inlining rewrites the parameter's references BY NAME, so a shadowing inner
+        // declaration would silently capture the wrong value — rejected instead.
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import kotlin.properties.Delegates
+
+                    class Observed {
+                        var log = ""
+                        var watched: String by Delegates.observable("i") { _, old, new ->
+                            listOf("x").forEach { new -> log = log + new }
+                            log = log + old
+                        }
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "SHADOWS")
+    }
+
+    @Test
+    fun `a local Delegates observable still rejects as LOCAL`() {
+        val failure =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpile(
+                    """
+                    import kotlin.properties.Delegates
+
+                    fun probe(): String {
+                        var watched: String by Delegates.observable("i") { _, _, _ -> }
+                        return watched
+                    }
+                    """,
+                )
+            }
+        assertContains(failure.message ?: "", "LOCAL")
     }
 
     @Test

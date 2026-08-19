@@ -565,6 +565,16 @@ object KtoxAnalysis {
                 descriptor.setter
                     ?.let { context[BindingContext.DELEGATED_PROPERTY_RESOLVED_CALL, it] }
                     ?.resultingDescriptor
+            // The delegate expression's own callee when it IS a direct call (bare or the selector
+            // of a dot-qualified) — asked of the frontend, so import aliasing and the unqualified
+            // `import ...Delegates.observable` form classify identically. A non-call answers null.
+            val factoryCall =
+                when (delegate) {
+                    is KtCallExpression -> delegate
+                    is org.jetbrains.kotlin.psi.KtDotQualifiedExpression ->
+                        delegate.selectorExpression as? KtCallExpression
+                    else -> null
+                }
             PropertyDelegateTarget(
                 delegateTypeFqn = context.getType(delegate)?.let { fqnOf(it) },
                 getValueFqn = getValue.fqNameSafe.asString(),
@@ -573,6 +583,12 @@ object KtoxAnalysis {
                     org.jetbrains.kotlin.resolve.DescriptorToSourceUtils.descriptorToDeclaration(getValue)
                         is org.jetbrains.kotlin.psi.KtNamedFunction,
                 valueTypeText = renderType(descriptor.type),
+                factoryFqn =
+                    factoryCall
+                        ?.getResolvedCall(context)
+                        ?.resultingDescriptor
+                        ?.fqNameSafe
+                        ?.asString(),
             )
         }
 
@@ -684,6 +700,14 @@ data class PropertyDelegateTarget(
      * custom delegate's `getValue` off the stdlib map routing.
      */
     val valueTypeText: String,
+    /**
+     * The fully-qualified callee of the delegate EXPRESSION when it is a direct call (`by
+     * Delegates.observable(...)`, bare or dot-qualified) — the classifier for the Delegates
+     * factory inlinings, which are only sound on a direct call: the call's instance is anonymous
+     * and unnameable, so no second property can share its state. Null for any other shape
+     * (a stored delegate, a SAM literal, a non-call expression).
+     */
+    val factoryFqn: String?,
 )
 
 /** A forwarded member's parameter, named and typed as the forwarder redeclares it. */

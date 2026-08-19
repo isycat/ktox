@@ -65,6 +65,14 @@ class KtoxLoweringPass(
         private const val UNBOUND_ARG = "__ktox_a"
 
         /**
+         * The statement [spliceBodyPlaceholder] replaces with a Delegates callback's MOVED body,
+         * and the expression the vetoable gate replaces — placeholders in synthesized accessor
+         * templates, never in an emitted tree.
+         */
+        private const val BODY_PLACEHOLDER = "__ktox_body"
+        private const val GATE_PLACEHOLDER = "__ktox_gate"
+
+        /**
          * The callee's SOURCE name, stamped on a [KtCallExpression] when the lowering renames its callee
          * to the final target name. CORE-INTERNAL resolution metadata: classpath/JVM type inference must
          * keep keying on the source name (the JVM method is `getHero`, not `GetHero`). Language modules
@@ -973,25 +981,41 @@ class KtoxLoweringPass(
                     if (!isKProperty) continue
                     val name = parameter.name ?: continue
                     declared.parent.node.replaceChild(declared.node, factory.createType("String").node)
-                    for (reference in function.collectDescendantsOfType<KtNameReferenceExpression>()) {
-                        if (reference.getReferencedName() != name) continue
-                        val qualified = reference.parent as? KtQualifiedExpression ?: continue
-                        if (qualified.receiverExpression !== reference) continue
-                        val member =
-                            (qualified.selectorExpression as? KtNameReferenceExpression)
-                                ?.getReferencedName()
-                        if (member != "name") {
-                            throw KtoxUnsupportedException(
-                                "ktox: cannot lower '$name.${qualified.selectorExpression?.text}' in " +
-                                    "'${function.name}' (${file.name}) — a KProperty is a handle on a " +
-                                    "declaration that does not survive emission, and only its `name` has " +
-                                    "a value either target can carry (line ${qualified.kotlinLine()}).",
-                            )
-                        }
-                        qualified.parent.node.replaceChild(qualified.node, factory.createExpression(name).node)
+                    collapseKPropertyReads(function, name) { qualified ->
+                        "ktox: cannot lower '$name.${qualified.selectorExpression?.text}' in " +
+                            "'${function.name}' (${file.name}) — a KProperty is a handle on a " +
+                            "declaration that does not survive emission, and only its `name` has " +
+                            "a value either target can carry (line ${qualified.kotlinLine()})."
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * The KProperty-parameter convention, applied to one scope: every `<paramName>.name` read
+     * collapses to the bare parameter (which IS the property's name string at every synthesized
+     * call site), and any OTHER member read on it rejects loudly with [message] — reflection over
+     * a program that no longer exists, and a nil there is a delegate quietly answering the wrong
+     * value forever. Shared by the delegate OPERATORS ([lowerKPropertyParameters]) and the
+     * Delegates factory callbacks ([lowerCallbackDelegatedProperty]).
+     */
+    private fun collapseKPropertyReads(
+        scope: PsiElement,
+        paramName: String,
+        message: (KtQualifiedExpression) -> String,
+    ) {
+        for (reference in scope.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (reference.getReferencedName() != paramName) continue
+            val qualified = reference.parent as? KtQualifiedExpression ?: continue
+            if (qualified.receiverExpression !== reference) continue
+            val member =
+                (qualified.selectorExpression as? KtNameReferenceExpression)
+                    ?.getReferencedName()
+            if (member != "name") {
+                throw KtoxUnsupportedException(message(qualified))
+            }
+            qualified.parent.node.replaceChild(qualified.node, factory.createExpression(paramName).node)
         }
     }
 
@@ -1020,9 +1044,10 @@ class KtoxLoweringPass(
      *    receiver (top level, companion, plain object — see [passesThisRef]).
      *
      * Everything it cannot do faithfully is rejected LOUDLY: delegated locals (no accessor to
-     * route through), `kotlin.properties.Delegates` (observable/vetoable/notNull — no inlining
-     * yet), any delegate whose `getValue` is compiled code no target emits, and any delegate
-     * analysis cannot type.
+     * route through), any `kotlin.properties` delegate that is not a direct
+     * `Delegates.observable/vetoable/notNull` call (those three INLINE — see
+     * [lowerCallbackDelegatedProperty] and [lowerNotNullDelegatedProperty]), any delegate whose
+     * `getValue` is compiled code no target emits, and any delegate analysis cannot type.
      */
     private fun lowerPropertyDelegation(file: KtFile) {
         KtoxTiming.count("lower.lowerPropertyDelegation") {
@@ -1054,12 +1079,7 @@ class KtoxLoweringPass(
             target.delegateTypeFqn?.removeSuffix("?") in MAP_DELEGATE_TYPES ->
                 lowerMapDelegatedProperty(property, target)
             target.getValueFqn.startsWith("kotlin.properties.") ->
-                throw KtoxUnsupportedException(
-                    "ktox: cannot lower `by` on $where — kotlin.properties.Delegates " +
-                        "(observable/vetoable/notNull) has no lowering yet, and a stub would read a " +
-                        "value the delegate never wrote. Use a `var` with an explicit setter body " +
-                        "that runs the callback instead.",
-                )
+                lowerDelegatesFactoryProperty(property, target, where)
             target.getValueIsSourceDeclared -> lowerCustomDelegatedProperty(property, target)
             else ->
                 throw KtoxUnsupportedException(
@@ -1152,6 +1172,352 @@ class KtoxLoweringPass(
     }
 
     /**
+     * The `kotlin.properties` arm: a DIRECT `Delegates.observable/vetoable/notNull(...)` call
+     * INLINES (phase 2 of the delegation lowering, pure synthesis — every emitter renders members
+     * it already knows, no runtime additions); every other kotlin.properties delegate still
+     * rejects loudly.
+     *
+     * Direct-call only, deliberately: a stored or laundered delegate instance (`by savedDelegate`,
+     * `by Delegates.observable(...).also { }`, a `ReadOnlyProperty { }` SAM) has IDENTITY — two
+     * properties `by` the same observable share ONE stored value — which per-property backing
+     * fields cannot replicate. A direct call's instance is anonymous and unnameable, which is
+     * exactly what makes the inlining sound.
+     */
+    private fun lowerDelegatesFactoryProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+        where: String,
+    ) {
+        when (target.factoryFqn) {
+            "kotlin.properties.Delegates.observable" ->
+                lowerCallbackDelegatedProperty(property, target, where, vetoes = false)
+            "kotlin.properties.Delegates.vetoable" ->
+                lowerCallbackDelegatedProperty(property, target, where, vetoes = true)
+            "kotlin.properties.Delegates.notNull" -> lowerNotNullDelegatedProperty(property, target)
+            else ->
+                throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on $where — its getValue is '${target.getValueFqn}', " +
+                        "and only a DIRECT kotlin.properties.Delegates.observable/vetoable/notNull " +
+                        "call inlines: a stored, wrapped, or SAM-built kotlin.properties delegate " +
+                        "has instance identity no per-property lowering can carry. Write the " +
+                        "Delegates call in the `by` clause itself, or use a `var` with an explicit " +
+                        "setter body.",
+                )
+        }
+    }
+
+    /**
+     * `var x: T by Delegates.observable(init) { p, old, new -> body }` → the members Kotlin
+     * DEFINES it as — a private holder seeded with the MOVED initial value plus an accessor pair
+     * whose setter inlines the MOVED callback body:
+     *
+     *     private var __ktox_delegate_x: T = <init>
+     *     var x: T
+     *         get() = __ktox_delegate_x
+     *         set(__ktox_value: T) {
+     *             val __ktox_old: T = __ktox_delegate_x
+     *             __ktox_delegate_x = __ktox_value
+     *             <body>
+     *         }
+     *
+     * Exact per `ObservableProperty.setValue`: old is read BEFORE the write, the callback runs
+     * AFTER it (a getter read inside the body sees the new value), it fires even when old == new
+     * (no equality gate), and an assignment inside the body recurses into the setter exactly as
+     * Kotlin recurses into setValue. [vetoes] flips the shape to vetoable's beforeChange gate —
+     * the body runs BEFORE the write and its LAST expression decides it:
+     *
+     *     set(__ktox_value: T) {
+     *         val __ktox_old: T = __ktox_delegate_x
+     *         <body but its last expression>
+     *         if (<last expression>) { __ktox_delegate_x = __ktox_value }
+     *     }
+     *
+     * so `false` → no write, an exception mid-body → no write, and a getter read during the body
+     * sees the OLD value.
+     *
+     * The callback's parameters never become locals; their REFERENCES rewrite into the setter's
+     * own names — the KProperty parameter to the property's SOURCE name as a string (the
+     * [lowerKPropertyParameters] convention: `.name` reads collapse first, any other member
+     * rejects), the old value to `__ktox_old`, the new value to `__ktox_value`. Load-bearing, not
+     * a style choice: the idiomatic callback names its parameters `old` and `new`, and `new` is a
+     * RESERVED word in JS — a synthesized `const new = …` fails the whole module to parse. The
+     * rewrite is by name, so an inner declaration SHADOWING a callback parameter rejects loudly;
+     * `_` parameters have no references and need nothing. A `val by Delegates.observable(...)`
+     * (legal, if pointless) keeps the holder + getter and drops the callback Kotlin would never
+     * call.
+     */
+    private fun lowerCallbackDelegatedProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+        where: String,
+        vetoes: Boolean,
+    ) {
+        val name = property.name ?: return
+        val kind = if (vetoes) "vetoable" else "observable"
+        val factoryCall = property.delegateFactoryCall() ?: return
+        val supplied =
+            KtoxAnalysis.suppliedArguments(factoryCall)
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by Delegates.$kind` on $where — analysis could not map " +
+                        "the factory call's arguments.",
+                )
+        val initial =
+            supplied["initialValue"]?.singleOrNull()?.getArgumentExpression()
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by Delegates.$kind` on $where — analysis could not find " +
+                        "the initialValue argument.",
+                )
+        val callback =
+            supplied["onChange"]?.singleOrNull()?.getArgumentExpression()
+                as? org.jetbrains.kotlin.psi.KtLambdaExpression
+        if (property.isVar && callback == null) {
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `by Delegates.$kind` on $where — the callback must be a " +
+                    "LITERAL lambda at the call site (a reference or a function-typed variable " +
+                    "has no body to inline into the setter). Pass the lambda directly.",
+            )
+        }
+        val bodyBlock = if (property.isVar) callback?.bodyExpression else null
+        val parameters = callback?.valueParameters.orEmpty()
+        val pName = parameters.getOrNull(0)?.name?.takeUnless { it == "_" }
+        val oldName = parameters.getOrNull(1)?.name?.takeUnless { it == "_" }
+        val newName = parameters.getOrNull(2)?.name?.takeUnless { it == "_" }
+        if (vetoes && bodyBlock != null && bodyBlock.statements.isEmpty()) {
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `by Delegates.vetoable` on $where — the callback has no " +
+                    "result expression to gate the write with.",
+            )
+        }
+        // Rewrites run while the callback still hangs off the property (pure PSI, but the loud
+        // rejections should name a tree that still exists): shadow guard, the KProperty
+        // convention, the parameter-reference rewrites, then the callback's own labeled returns.
+        val paramNames = setOfNotNull(pName, oldName, newName)
+        if (bodyBlock != null && paramNames.isNotEmpty()) {
+            bodyBlock
+                .collectDescendantsOfType<KtNamedDeclaration>()
+                .firstOrNull { it.name in paramNames }
+                ?.let { shadow ->
+                    throw KtoxUnsupportedException(
+                        "ktox: cannot lower `by Delegates.$kind` on $where — '${shadow.name}' " +
+                            "redeclared inside the callback SHADOWS its parameter, and the " +
+                            "inlining rewrites the parameter's references by name. Rename the " +
+                            "inner '${shadow.name}' (line ${shadow.kotlinLine()}).",
+                    )
+                }
+        }
+        if (bodyBlock != null && pName != null) {
+            collapseKPropertyReads(callback!!, pName) { qualified ->
+                "ktox: cannot lower '$pName.${qualified.selectorExpression?.text}' in the " +
+                    "Delegates.$kind callback of $where — a KProperty is a handle on a " +
+                    "declaration that does not survive emission, and only its `name` has a value " +
+                    "either target can carry (line ${qualified.kotlinLine()})."
+            }
+        }
+        val holder = "__ktox_delegate_$name"
+        if (bodyBlock != null) {
+            // Never bound as user-named locals: `new` is the IDIOMATIC callback name and a
+            // RESERVED word in JS — `const new = …` fails the whole module to parse.
+            pName?.let { rewriteCallbackParamReferences(bodyBlock, it, "\"$name\"") }
+            oldName?.let { rewriteCallbackParamReferences(bodyBlock, it, "__ktox_old") }
+            newName?.let { rewriteCallbackParamReferences(bodyBlock, it, "__ktox_value") }
+        }
+        val label = factoryCall.calleeExpression?.text?.substringAfterLast('.') ?: kind
+        if (bodyBlock != null) rewriteCallbackReturns(bodyBlock, label, kind, where, vetoes)
+
+        val keyword = if (property.isVar) "var" else "val"
+        property.takeDelegateNode()
+        val initialNode = initial.node.also { it.treeParent.removeChild(it) }
+        insertHolder(property, "private $keyword $holder: ${target.valueTypeText} = __ktox_e", initialNode)
+        ensureDeclaredType(property, target)
+
+        val lines = mutableListOf<String>()
+        if (oldName != null) lines += "val __ktox_old: ${target.valueTypeText} = $holder"
+        if (vetoes) {
+            lines += "$BODY_PLACEHOLDER()"
+            lines += "if ($GATE_PLACEHOLDER) {"
+            lines += "    $holder = __ktox_value"
+            lines += "}"
+        } else {
+            lines += "$holder = __ktox_value"
+            lines += "$BODY_PLACEHOLDER()"
+        }
+        val setterText =
+            "\n    set(__ktox_value: ${target.valueTypeText}) {\n" +
+                lines.joinToString("\n") { "        $it" } +
+                "\n    }"
+        val accessors =
+            attachAccessors(
+                property,
+                "val $name: ${target.valueTypeText}\n    get() = $holder" +
+                    if (property.isVar) setterText else "",
+            )
+        if (bodyBlock == null) return
+        val setter = accessors.single { it.isSetter }
+        val statements = bodyBlock.statements
+        spliceBodyPlaceholder(setter, if (vetoes) statements.dropLast(1) else statements)
+        if (vetoes) {
+            val gate =
+                setter.collectDescendantsOfType<KtNameReferenceExpression>()
+                    .single { it.getReferencedName() == GATE_PLACEHOLDER }
+            val gateNode = statements.last().node.also { it.treeParent.removeChild(it) }
+            gate.parent.node.replaceChild(gate.node, gateNode)
+        }
+    }
+
+    /**
+     * `var x: T by Delegates.notNull()` → a NULLABLE holder plus a guarded accessor pair —
+     * Kotlin's `NotNullVar` exactly, its message included:
+     *
+     *     private var __ktox_delegate_x: T? = null
+     *     var x: T
+     *         get() { val __ktox_v = __ktox_delegate_x; if (__ktox_v == null) throw …; return __ktox_v }
+     *         set(__ktox_value) { __ktox_delegate_x = __ktox_value }
+     *
+     * The stdlib signature enforces `T : Any`, so null is an unambiguous unassigned sentinel, and
+     * an unassigned read is LOUD where the recorded lateinit decision leaves reads silent. The
+     * `= null` initializer is explicit and load-bearing on JS: an elided field would be
+     * `undefined`, and while the emitted guard is the loose `== null` both nils satisfy, a field
+     * that never exists is one emitter optimization away from a silent miss. A `val by
+     * Delegates.notNull()` (legal, if pointless) keeps the getter alone and throws forever —
+     * faithful.
+     */
+    private fun lowerNotNullDelegatedProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+    ) {
+        val name = property.name ?: return
+        val holder = "__ktox_delegate_$name"
+        val keyword = if (property.isVar) "var" else "val"
+        property.takeDelegateNode()
+        insertHolder(property, "private $keyword $holder: ${target.valueTypeText}? = null")
+        ensureDeclaredType(property, target)
+        attachAccessors(
+            property,
+            "val $name: ${target.valueTypeText}\n" +
+                "    get() {\n" +
+                "        val __ktox_v = $holder\n" +
+                "        if (__ktox_v == null) {\n" +
+                "            throw IllegalStateException(\"Property $name should be initialized " +
+                "before get.\")\n" +
+                "        }\n" +
+                "        return __ktox_v\n" +
+                "    }" +
+                if (property.isVar) {
+                    "\n    set(__ktox_value) {\n        $holder = __ktox_value\n    }"
+                } else {
+                    ""
+                },
+        )
+    }
+
+    /**
+     * The direct factory CALL in this property's `by` clause (bare or the selector of a
+     * dot-qualified `Delegates.observable(...)`), or null for any other delegate expression —
+     * the same unwrap [KtoxAnalysis.propertyDelegateOf] classifies
+     * [PropertyDelegateTarget.factoryFqn] with.
+     */
+    private fun KtProperty.delegateFactoryCall(): KtCallExpression? =
+        when (val expression = delegate?.expression) {
+            is KtCallExpression -> expression
+            is KtDotQualifiedExpression -> expression.selectorExpression as? KtCallExpression
+            else -> null
+        }
+
+    /**
+     * Rewrites every reference to a Delegates-callback parameter under [scope] into
+     * [replacementText] — the parameter is DEFINED as that value once the body inlines, and the
+     * references must not keep a name the setter never binds. Selector positions and named
+     * arguments keep their names (they reference members, not the parameter); nested literals are
+     * NOT skipped — a closure capturing the parameter captures the setter's replacement instead
+     * (the shadow guard in [lowerCallbackDelegatedProperty] rejects redeclarations first).
+     */
+    private fun rewriteCallbackParamReferences(
+        scope: PsiElement,
+        paramName: String,
+        replacementText: String,
+    ) {
+        for (reference in scope.collectDescendantsOfType<KtNameReferenceExpression>()) {
+            if (reference.getReferencedName() != paramName) continue
+            if ((reference.parent as? KtQualifiedExpression)?.selectorExpression === reference) continue
+            if (reference.parent is org.jetbrains.kotlin.psi.KtValueArgumentName) continue
+            reference.parent.node.replaceChild(
+                reference.node,
+                factory.createExpression(replacementText).node,
+            )
+        }
+    }
+
+    /**
+     * The callback's OWN `return@<label>`s, rewritten for the setter they now live in (nested
+     * literals keep theirs — they move intact and stay closures): an unvalued one becomes the
+     * plain `return` the setter gives exactly Kotlin's meaning, since nothing follows the body;
+     * a VALUED one — vetoable's gate riding an early exit — cannot be expressed by the
+     * statements/last-expression split and rejects loudly.
+     */
+    private fun rewriteCallbackReturns(
+        body: KtBlockExpression,
+        label: String,
+        kind: String,
+        where: String,
+        vetoes: Boolean,
+    ) {
+        for (ret in ownLabeledReturns(body, label)) {
+            if (vetoes || ret.returnedExpression != null) {
+                throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by Delegates.$kind` on $where — a labeled " +
+                        "`return@$label` carrying the callback's result cannot survive the " +
+                        "inlining (the lowered setter reads the body's LAST expression as the " +
+                        "result). Restructure the callback so its last expression is the result " +
+                        "(line ${ret.kotlinLine()}).",
+                )
+            }
+            val labelNode = ret.getTargetLabel()?.node ?: continue
+            labelNode.treeParent.removeChild(labelNode)
+        }
+    }
+
+    /**
+     * Every `return@[label]` belonging to [root]'s own level — the [ownUnlabelledReturn] scoping:
+     * nested literals and local functions are skipped, their returns are their own.
+     */
+    private fun ownLabeledReturns(
+        root: PsiElement,
+        label: String,
+    ): List<org.jetbrains.kotlin.psi.KtReturnExpression> =
+        buildList {
+            fun walk(node: PsiElement) {
+                if (node is org.jetbrains.kotlin.psi.KtReturnExpression && node.getLabelName() == label) add(node)
+                for (child in node.children) {
+                    if (child is org.jetbrains.kotlin.psi.KtFunctionLiteral || child is KtNamedFunction) continue
+                    walk(child)
+                }
+            }
+            walk(root)
+        }
+
+    /**
+     * Replaces the `__ktox_body()` placeholder statement under [container] with [statements],
+     * MOVED in order — the lowering's discipline: moved, never re-parsed (re-parsing text loses
+     * string templates and lambdas, and the frontend's stamps travel with the nodes).
+     */
+    private fun spliceBodyPlaceholder(
+        container: PsiElement,
+        statements: List<KtExpression>,
+    ) {
+        val placeholder =
+            container.collectDescendantsOfType<KtCallExpression>()
+                .single { it.calleeExpression?.text == BODY_PLACEHOLDER }
+        val block = placeholder.parent
+        for (statement in statements) {
+            val node = statement.node
+            node.treeParent.removeChild(node)
+            block.node.addChild(node, placeholder.node)
+            block.node.addChild(factory.createNewLine().node, placeholder.node)
+        }
+        block.node.removeChild(placeholder.node)
+    }
+
+    /**
      * Writes [target]'s value type onto a `by` property declared without one (`val tag by
      * Const("x")` is legal Kotlin) — the surviving property header is what every downstream
      * consumer reads (collection routing, local-variable typing, cpp's verbatim rendering).
@@ -1188,14 +1554,19 @@ class KtoxLoweringPass(
         return !owner.isCompanion() && owner.superTypeListEntries.isNotEmpty()
     }
 
-    /** Inserts [text] (whose `__ktox_e` initializer receives [initializer]) directly before [property]. */
+    /**
+     * Inserts [text] (whose `__ktox_e` initializer receives [initializer], when one is given —
+     * notNull's holder keeps its literal `= null`) directly before [property].
+     */
     private fun insertHolder(
         property: KtProperty,
         text: String,
-        initializer: org.jetbrains.kotlin.com.intellij.lang.ASTNode,
+        initializer: org.jetbrains.kotlin.com.intellij.lang.ASTNode? = null,
     ) {
         val holder = factory.createProperty(text)
-        holder.initializer?.let { it.parent.node.replaceChild(it.node, initializer) }
+        if (initializer != null) {
+            holder.initializer?.let { it.parent.node.replaceChild(it.node, initializer) }
+        }
         val parent = property.parent
         registerSynthesized(
             property.containingClassOrObject?.fqName?.asString(),
