@@ -117,6 +117,22 @@ std::string toString(const T& value) {
     return oss.str();
 }
 
+// Kotlin stringification where the generic ostream form answers wrong: a Boolean is the word
+// ("true"/"false", not 1/0), and a nullable prints its value or "null" — std::optional has no
+// operator<< at all, so without these a stringified nullable was a COMPILE error.
+inline std::string toString(bool value) {
+    return value ? "true" : "false";
+}
+
+inline std::string toString(std::nullopt_t) {
+    return "null";
+}
+
+template<typename T>
+std::string toString(const std::optional<T>& value) {
+    return value.has_value() ? toString(*value) : "null";
+}
+
 // Scope functions
 template<typename T, typename F>
 T& also(T& obj, F block) {
