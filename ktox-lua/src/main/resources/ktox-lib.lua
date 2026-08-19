@@ -638,17 +638,28 @@ end
 -- Takes the elements as ONE table literal: a vararg call breaks past ~200 elements
 -- ("function or expression too complex" — Lua 5.1's per-call register limit), while a
 -- table constructor has no such limit (KTOX-ISSUES #56).
-function ktox_setOf(input)
+function ktox_setOf(input, eq)
     local r, n = {}, 0
     for i = 1, #input do
         local v = input[i]
         local seen = false
         for j = 1, n do
-            if r[j] == v then seen = true; break end
+            if r[j] == v or (eq ~= nil and eq(r[j], v)) then seen = true; break end
         end
         if not seen then n = n + 1; r[n] = v end
     end
     return r
+end
+
+-- hasBy: membership under an explicit COMPARER — Kotlin's `contains` for elements that compare
+-- structurally. The lua twin of the JS runtime's ktox_hasBy: the comparer's own first leg is
+-- identity, so one scan answers both faces. Gated sites pass the emitted `<Class>.__ktox_eq`
+-- (or ktox_deepEquals for collection-typed elements); ungated sites never route here.
+function ktox_hasBy(t, v, eq)
+    for i = 1, #t do
+        if eq(t[i], v) then return true end
+    end
+    return false
 end
 
 -- union / intersect / subtract: Kotlin's Set algebra. All three answer a SET, so all three DEDUPE.
@@ -657,7 +668,22 @@ end
 -- text: `union(a, b)` was a nil global, `a:union(b)` a nil method. A plain concat is NOT an
 -- acceptable stand-in — ktox_plus on two set-shaped arrays answers 4 elements where Kotlin answers 3.
 -- The results stay INSERTION-ORDERED, matching Kotlin's LinkedHashSet contract.
-function ktox_union(a, b)
+-- With a comparer the seen/keep/drop tables cannot serve — a table KEY is raw identity and never
+-- consults anything — so each helper's gated face scans instead. The identity-keyed tables stay
+-- the ungated fast path.
+function ktox_union(a, b, eq)
+    if eq ~= nil then
+        local r, n = {}, 0
+        for i = 1, #a do
+            local v = a[i]
+            if not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
+        end
+        for i = 1, #b do
+            local v = b[i]
+            if not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
+        end
+        return r
+    end
     local r, n = {}, 0
     local seen = {}
     for i = 1, #a do
@@ -671,7 +697,15 @@ function ktox_union(a, b)
     return r
 end
 
-function ktox_intersect(a, b)
+function ktox_intersect(a, b, eq)
+    if eq ~= nil then
+        local r, n = {}, 0
+        for i = 1, #a do
+            local v = a[i]
+            if ktox_hasBy(b, v, eq) and not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
+        end
+        return r
+    end
     local keep = {}
     for i = 1, #b do keep[b[i]] = true end
     local r, n = {}, 0
@@ -683,7 +717,15 @@ function ktox_intersect(a, b)
     return r
 end
 
-function ktox_subtract(a, b)
+function ktox_subtract(a, b, eq)
+    if eq ~= nil then
+        local r, n = {}, 0
+        for i = 1, #a do
+            local v = a[i]
+            if not ktox_hasBy(b, v, eq) and not ktox_hasBy(r, v, eq) then n = n + 1; r[n] = v end
+        end
+        return r
+    end
     local drop = {}
     for i = 1, #b do drop[b[i]] = true end
     local r, n = {}, 0
@@ -696,11 +738,11 @@ function ktox_subtract(a, b)
 end
 
 -- containsAll: true when every element of `other` is present in `t`.
-function ktox_containsAll(t, other)
+function ktox_containsAll(t, other, eq)
     for i = 1, #other do
         local found = false
         for j = 1, #t do
-            if t[j] == other[i] then found = true; break end
+            if t[j] == other[i] or (eq ~= nil and eq(t[j], other[i])) then found = true; break end
         end
         if not found then return false end
     end
@@ -726,9 +768,9 @@ function ktox_addAll(t, other)
 end
 
 -- remove: removes the first element equal to `value`. Returns true if found.
-function ktox_remove(t, value)
+function ktox_remove(t, value, eq)
     for i = 1, #t do
-        if t[i] == value then
+        if t[i] == value or (eq ~= nil and eq(t[i], value)) then
             table.remove(t, i)
             return true
         end
@@ -766,7 +808,12 @@ end
 -- removeKey: Kotlin MutableMap.remove(key) — deletes BY KEY and returns the previous value
 -- (or nil). The array-backed ktox_remove scans for an equal VALUE and silently no-ops on a
 -- hash-part map (KTOX-ISSUES #54); map-typed receivers route here instead.
-function ktox_removeKey(t, key)
+function ktox_removeKey(t, key, eq)
+    if eq ~= nil then
+        local k = ktox_entryBy(t, key, eq)
+        if k == nil then return nil end
+        key = k
+    end
     local prev = t[key]
     t[key] = nil
     return prev
@@ -1073,16 +1120,17 @@ end
 -- -------------------------------------------------------------------------
 
 -- distinct: returns a copy with duplicate values removed (first occurrence wins).
-function ktox_distinct(t)
+function ktox_distinct(t, eq)
     -- Scanned with `==`, not marked in a `seen` table: a table KEY is raw identity and never
     -- consults `__eq`, so two equal data-class instances both survived here while `setOf` and
     -- `contains` — which do use `==` — agreed they were one. Two spellings of one question
-    -- disagreeing inside a single runtime.
+    -- disagreeing inside a single runtime. The optional trailing `eq` is the structural comparer
+    -- gated sites pass — the only face a metatable-less wire value can compare through.
     local r, n = {}, 0
     for i = 1, #t do
         local v, found = t[i], false
         for j = 1, n do
-            if r[j] == v then found = true break end
+            if r[j] == v or (eq ~= nil and eq(r[j], v)) then found = true break end
         end
         if not found then n = n + 1; r[n] = v end
     end
@@ -1143,10 +1191,13 @@ end
 -- -------------------------------------------------------------------------
 
 -- groupBy: groups elements into a table of lists keyed by fn(element).
-function ktox_groupBy(t, fn)
+-- The optional trailing `eq` is the KEY comparer the construction gate names: without it a
+-- structural key opened a NEW group per instance (see ktox_entryBy).
+function ktox_groupBy(t, fn, eq)
     local r = {}
     for i = 1, #t do
         local v = t[i]; local k = fn(v)
+        if eq ~= nil then k = ktox_entryBy(r, k, eq) or k end
         local g = r[k]
         if g == nil then g = {}; r[k] = g end
         g[#g + 1] = v
@@ -1155,9 +1206,9 @@ function ktox_groupBy(t, fn)
 end
 
 -- associateBy: creates a table mapping fn(element) → element.
-function ktox_associateBy(t, fn)
+function ktox_associateBy(t, fn, eq)
     local r = {}
-    for i = 1, #t do local v = t[i]; r[fn(v)] = v end
+    for i = 1, #t do local v = t[i]; ktox_put(r, fn(v), v, eq) end
     return r
 end
 
@@ -1315,15 +1366,15 @@ end
 -- distinguish from an empty list.
 -- • map + pair  → new map with the pair {key, value} inserted
 -- • map + map   → new map merged (right-hand entries win)
-function ktox_mapPlus(m1, m2)
+function ktox_mapPlus(m1, m2, eq)
     local r = {}
     for k, v in pairs(m1) do r[k] = v end
     if #m2 > 0 then
         -- m2 is a Pair represented as {key, value}.
-        r[m2[1]] = m2[2]
+        ktox_put(r, m2[1], m2[2], eq)
     else
         -- m2 is another map.
-        for k, v in pairs(m2) do r[k] = v end
+        for k, v in pairs(m2) do ktox_put(r, k, v, eq) end
     end
     return r
 end
@@ -1331,12 +1382,14 @@ end
 -- minus: removes an element from a list or a key from a map.
 -- • list - scalar → new list with all occurrences of scalar removed
 -- • map  - key    → new map without the given key
-function ktox_minus(t, elem)
+-- The optional trailing `eq` is the structural comparer gated sites pass: the KEY comparer for a
+-- map receiver, the ELEMENT comparer for a list/set one — the emitter picks from the static type.
+function ktox_minus(t, elem, eq)
     if #t == 0 then
         -- Map: remove key.
         local r = {}
         for k, v in pairs(t) do
-            if k ~= elem then r[k] = v end
+            if k ~= elem and not (eq ~= nil and eq(k, elem)) then r[k] = v end
         end
         return r
     end
@@ -1344,7 +1397,7 @@ function ktox_minus(t, elem)
     local r, n = {}, 0
     for i = 1, #t do
         local v = t[i]
-        if v ~= elem then n = n + 1; r[n] = v end
+        if v ~= elem and not (eq ~= nil and eq(v, elem)) then n = n + 1; r[n] = v end
     end
     return r
 end
@@ -1394,14 +1447,14 @@ end
 -- Split from ktox_minus at emit time, the way ktox_mapMinus is and for the same reason: the scalar
 -- helper compares each element against the whole right-hand TABLE, so nothing ever matched and the
 -- receiver came back unchanged. Equality is `==`, so a data class's own `__eq` decides.
-function ktox_minusAll(t, others)
+function ktox_minusAll(t, others, eq)
     local drop, n = {}, #others
     for i = 1, n do drop[i] = others[i] end
     local r, count = {}, 0
     for i = 1, #t do
         local v, found = t[i], false
         for j = 1, n do
-            if drop[j] == v then found = true break end
+            if drop[j] == v or (eq ~= nil and eq(drop[j], v)) then found = true break end
         end
         if not found then count = count + 1; r[count] = v end
     end
@@ -1716,16 +1769,22 @@ local function _compactInPlace(t, keep)
     return w ~= n
 end
 
-function ktox_removeAll(t, predOrColl)
+function ktox_removeAll(t, predOrColl, eq)
     if type(predOrColl) == "function" then
         return _compactInPlace(t, function(v) return not predOrColl(v) end)
+    end
+    if eq ~= nil then
+        return _compactInPlace(t, function(v) return not ktox_hasBy(predOrColl, v, eq) end)
     end
     return _compactInPlace(t, function(v) return not ktox_contains(predOrColl, v) end)
 end
 
-function ktox_retainAll(t, predOrColl)
+function ktox_retainAll(t, predOrColl, eq)
     if type(predOrColl) == "function" then
         return _compactInPlace(t, predOrColl)
+    end
+    if eq ~= nil then
+        return _compactInPlace(t, function(v) return ktox_hasBy(predOrColl, v, eq) end)
     end
     return _compactInPlace(t, function(v) return ktox_contains(predOrColl, v) end)
 end
@@ -2514,7 +2573,17 @@ function ktox_Comparator(fn)
 end
 
 -- distinctBy: returns a list containing only elements with distinct keys (fn(element)).
-function ktox_distinctBy(t, fn)
+-- With a comparer the seen TABLE cannot serve — a table KEY is raw identity and never consults
+-- `__eq`, so structural selector keys never collapsed, even for constructed instances.
+function ktox_distinctBy(t, fn, eq)
+    if eq ~= nil then
+        local keys, r, n = {}, {}, 0
+        for i = 1, #t do
+            local k = fn(t[i])
+            if not ktox_hasBy(keys, k, eq) then keys[n + 1] = k; n = n + 1; r[n] = t[i] end
+        end
+        return r
+    end
     local seen, r, n = {}, {}, 0
     for i = 1, #t do
         local k = fn(t[i])
@@ -2528,19 +2597,19 @@ end
 -- -------------------------------------------------------------------------
 
 -- associate: creates a map from pairs returned by fn(element) → {key, value}.
-function ktox_associate(t, fn)
+function ktox_associate(t, fn, eq)
     local m = {}
     for i = 1, #t do
         local pair = fn(t[i])
-        m[pair[1]] = pair[2]
+        ktox_put(m, pair[1], pair[2], eq)
     end
     return m
 end
 
 -- associateWith: creates a map from each element to fn(element).
-function ktox_associateWith(t, fn)
+function ktox_associateWith(t, fn, eq)
     local m = {}
-    for i = 1, #t do m[t[i]] = fn(t[i]) end
+    for i = 1, #t do ktox_put(m, t[i], fn(t[i]), eq) end
     return m
 end
 
@@ -2744,10 +2813,10 @@ function ktox_plusElement(t, elem)
 end
 
 -- minusElement: returns a new list with the first occurrence of elem removed.
-function ktox_minusElement(t, elem)
+function ktox_minusElement(t, elem, eq)
     local r, n, removed = {}, 0, false
     for i = 1, #t do
-        if not removed and t[i] == elem then removed = true
+        if not removed and (t[i] == elem or (eq ~= nil and eq(t[i], elem))) then removed = true
         else n = n + 1; r[n] = t[i] end
     end
     return r
@@ -2761,13 +2830,13 @@ function ktox_toCollection(t, dst)
 end
 
 -- toSet: returns an array-table of distinct elements (set semantics).
-function ktox_toSet(t)
-    return ktox_distinct(t)
+function ktox_toSet(t, eq)
+    return ktox_distinct(t, eq)
 end
 
 -- toHashSet: returns a set (same as toSet in Lua).
-function ktox_toHashSet(t)
-    return ktox_distinct(t)
+function ktox_toHashSet(t, eq)
+    return ktox_distinct(t, eq)
 end
 
 -- toMutableList: returns a mutable copy (same as toList in Lua).
@@ -2776,8 +2845,8 @@ function ktox_toMutableList(t)
 end
 
 -- toMutableSet: returns a mutable set (same as toSet in Lua).
-function ktox_toMutableSet(t)
-    return ktox_distinct(t)
+function ktox_toMutableSet(t, eq)
+    return ktox_distinct(t, eq)
 end
 
 -- toSortedSet: returns a sorted array of distinct elements.
@@ -2842,15 +2911,34 @@ end
 -- Map / table-as-dictionary
 -- -------------------------------------------------------------------------
 
+-- entryBy: the EXISTING key of `m` that compares equal to `key` under `eq`, or nil. The lua twin
+-- of the JS runtime's ktox_entryBy and the one lookup behind every keyed member below: lua table
+-- indexing is raw identity, so a structurally-equal record key is only findable by scanning. The
+-- raw index stays the fast path — a map never holds a nil value, so `m[key] ~= nil` IS presence.
+function ktox_entryBy(m, key, eq)
+    if m[key] ~= nil then return key end
+    for k in pairs(m) do
+        if eq(k, key) then return k end
+    end
+    return nil
+end
+
 -- containsKey: true if the map has a non-nil value for key.
 -- get: Kotlin Map.get — plain key lookup (maps use raw keys; never a method call).
-function ktox_get(m, key)
-    return m[key]
+-- Every keyed member takes the optional trailing `eq` the KEY comparer gate names: without it a
+-- record key structurally held read nil — the quietest failure available, because an absent entry
+-- is exactly what every Kotlin-shaped consumer expects nil to mean.
+function ktox_get(m, key, eq)
+    local v = m[key]
+    if v ~= nil or eq == nil then return v end
+    local k = ktox_entryBy(m, key, eq)
+    if k == nil then return nil end
+    return m[k]
 end
 
 -- getValue: Kotlin Map.getValue -- LOUD on a missing key (Kotlin throws NoSuchElementException).
-function ktox_getValue(m, key)
-    local v = m[key]
+function ktox_getValue(m, key, eq)
+    local v = ktox_get(m, key, eq)
     if v == nil then
         ktox_throw("NoSuchElementException", "Key " .. tostring(key) .. " is missing in the map.")
     end
@@ -2858,14 +2946,29 @@ function ktox_getValue(m, key)
 end
 
 -- put: Kotlin MutableMap.put — writes the key, returning the PREVIOUS value (Kotlin contract).
-function ktox_put(m, key, value)
+-- With a comparer the write lands on the EXISTING structural key (LinkedHashMap's contract:
+-- the first insertion keeps the slot).
+function ktox_put(m, key, value, eq)
+    if eq ~= nil then
+        key = ktox_entryBy(m, key, eq) or key
+    end
     local old = m[key]
     m[key] = value
     return old
 end
 
-function ktox_containsKey(m, key)
-    return m[key] ~= nil
+-- putIfAbsent: Kotlin MutableMap.putIfAbsent — writes only when the key is absent, answering the
+-- PREVIOUS value (nil when it wrote).
+function ktox_putIfAbsent(m, key, value, eq)
+    local v = ktox_get(m, key, eq)
+    if v ~= nil then return v end
+    ktox_put(m, key, value, eq)
+    return nil
+end
+
+function ktox_containsKey(m, key, eq)
+    if eq == nil then return m[key] ~= nil end
+    return ktox_entryBy(m, key, eq) ~= nil
 end
 
 -- containsValue: true if any value in the map equals value.
@@ -2877,15 +2980,15 @@ function ktox_containsValue(m, value)
 end
 
 -- getOrDefault: returns m[key] when present, otherwise default.
-function ktox_getOrDefault(m, key, default)
-    local v = m[key]
+function ktox_getOrDefault(m, key, default, eq)
+    local v = ktox_get(m, key, eq)
     if v ~= nil then return v end
     return default
 end
 
 -- getOrElse: returns m[key] when present, otherwise the result of fn().
-function ktox_getOrElse(m, key, fn)
-    local v = m[key]
+function ktox_getOrElse(m, key, fn, eq)
+    local v = ktox_get(m, key, eq)
     if v ~= nil then return v end
     return fn()
 end
@@ -2938,7 +3041,13 @@ end
 -- whole map came back as a "filtered" copy. The scalar `map - key` form stays in ktox_minus. The
 -- discriminator cannot come from the runtime — a Pair and a list of keys are both `#t > 0` tables —
 -- so the emitter selects this helper from the operand's TYPE, the way ktox_mapPlus already is.
-function ktox_mapMinus(m, keys)
+function ktox_mapMinus(m, keys, eq)
+    if eq ~= nil then
+        local r = {}
+        for k, v in pairs(m) do r[k] = v end
+        for i = 1, #keys do ktox_removeKey(r, keys[i], eq) end
+        return r
+    end
     local drop = {}
     for i = 1, #keys do drop[keys[i]] = true end
     local r = {}
@@ -2953,12 +3062,12 @@ end
 -- ktox_mapPlus tests `#m2 > 0` and so read ANY array-shaped right operand as a SINGLE Pair: a list
 -- of two pairs became one entry keyed by the TABLE `{"y", 8}`. Same reason as mapMinus — the
 -- overload has to be chosen at emit time, where the type is known.
-function ktox_mapPlusPairs(m, pairsList)
+function ktox_mapPlusPairs(m, pairsList, eq)
     local r = {}
     for k, v in pairs(m) do r[k] = v end
     for i = 1, #pairsList do
         local p = pairsList[i]
-        r[p[1]] = p[2]
+        ktox_put(r, p[1], p[2], eq)
     end
     return r
 end
@@ -2970,21 +3079,21 @@ end
 -- through a parameter, a field or a closure never saw the write: `probe(t); t["z"]` was nil where
 -- Kotlin answers 9. A read-only `var m: Map<K, V>` still rebinds, because there Kotlin really does
 -- resolve `m = m + pair`.
-function ktox_putPair(m, p)
-    m[p[1]] = p[2]
+function ktox_putPair(m, p, eq)
+    ktox_put(m, p[1], p[2], eq)
     return m
 end
 
-function ktox_putAllPairs(m, pairsList)
+function ktox_putAllPairs(m, pairsList, eq)
     for i = 1, #pairsList do
         local p = pairsList[i]
-        m[p[1]] = p[2]
+        ktox_put(m, p[1], p[2], eq)
     end
     return m
 end
 
-function ktox_removeKeys(m, keys)
-    for i = 1, #keys do m[keys[i]] = nil end
+function ktox_removeKeys(m, keys, eq)
+    for i = 1, #keys do ktox_removeKey(m, keys[i], eq) end
     return m
 end
 
@@ -2994,11 +3103,11 @@ end
 -- produces {[1]={"a",1}, [2]={"b",2}} — every lookup by key nil. Do NOT branch inside one helper
 -- on `#t`: an empty list and an empty map are the same table, which is the exact reason
 -- ktox_mapPlus had to be split out of ktox_plus.
-function ktox_pairsToMap(pairsList)
+function ktox_pairsToMap(pairsList, eq)
     local r = {}
     for i = 1, #pairsList do
         local p = pairsList[i]
-        r[p[1]] = p[2]
+        ktox_put(r, p[1], p[2], eq)
     end
     return r
 end
@@ -3021,10 +3130,13 @@ function ktox_filterValues(m, fn)
     return r
 end
 
--- toMap: returns a shallow copy of the map table.
-function ktox_toMap(m)
+-- toMap: returns a shallow copy of the map table. With a comparer, structurally-equal keys merge
+-- during the copy — the face `HashMap(m)` takes for a wire map whose keys never went through put.
+function ktox_toMap(m, eq)
     local r = {}
-    for k, v in pairs(m) do r[k] = v end
+    for k, v in pairs(m) do
+        if eq == nil then r[k] = v else ktox_put(r, k, v, eq) end
+    end
     return r
 end
 
@@ -3163,17 +3275,17 @@ function ktox_isNullOrEmpty(t)
 end
 
 -- putAll: copies all entries from other into m (mutating).
-function ktox_putAll(m, other)
-    for k, v in pairs(other) do m[k] = v end
+function ktox_putAll(m, other, eq)
+    for k, v in pairs(other) do ktox_put(m, k, v, eq) end
 end
 
 -- getOrPut: returns m[key] when present; otherwise calls fn(), stores the
 -- result under key, and returns it.
-function ktox_getOrPut(m, key, fn)
-    local v = m[key]
+function ktox_getOrPut(m, key, fn, eq)
+    local v = ktox_get(m, key, eq)
     if v ~= nil then return v end
     v = fn()
-    m[key] = v
+    ktox_put(m, key, v, eq)
     return v
 end
 
@@ -3326,7 +3438,12 @@ end
 -- because it is byte-wise here.
 function ktox_indexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
-        for i = 1, #s do if s[i] == sub then return i - 1 end end
+        -- On a LIST receiver the third slot carries the optional element COMPARER — a list
+        -- indexOf has no startIndex overload, so the slots cannot collide with the string face.
+        local eq = type(startIndex) == "function" and startIndex or nil
+        for i = 1, #s do
+            if s[i] == sub or (eq ~= nil and eq(s[i], sub)) then return i - 1 end
+        end
         return -1
     end
     if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
@@ -3341,7 +3458,11 @@ end
 -- Returns -1 if not found.
 function ktox_lastIndexOf(s, sub, startIndex, ignoreCase)
     if type(s) == "table" then
-        for i = #s, 1, -1 do if s[i] == sub then return i - 1 end end
+        -- Same comparer slot as ktox_indexOf's table branch.
+        local eq = type(startIndex) == "function" and startIndex or nil
+        for i = #s, 1, -1 do
+            if s[i] == sub or (eq ~= nil and eq(s[i], sub)) then return i - 1 end
+        end
         return -1
     end
     if ignoreCase then s, sub = string.lower(s), string.lower(sub) end
@@ -4078,6 +4199,13 @@ function ktox_deepEquals(a, b)
     for k, v in pairs(a) do
         aCount = aCount + 1
         local other = b[k]
+        if other == nil and type(k) == "table" then
+            -- A RECORD key is found by VALUE, the way Kotlin's Map equality finds it: the raw
+            -- index above is identity for a table key and never consults __eq, so map == map
+            -- with record keys answered false while the sets right beside it compared true.
+            local bk = ktox_entryBy(b, k, ktox_deepEquals)
+            if bk ~= nil then other = b[bk] end
+        end
         if other == nil then return false end
         if v ~= other and not ktox_deepEquals(v, other) then return false end
     end
