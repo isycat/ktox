@@ -153,4 +153,28 @@ class CppLazyCachingTest {
         )
     }
 
+    @Test
+    fun `a companion lazy computes once`() {
+        CppExecutionHarness.assertProbe(
+            """
+                var runs = 0
+
+                class Registry {
+                    companion object {
+                        val slots: Int by lazy {
+                            runs += 1
+                            42
+                        }
+                    }
+                }
+
+                fun probe(): String {
+                    val first = Registry.slots
+                    val second = Registry.slots
+                    return "${'$'}{first}/${'$'}{second}/${'$'}{runs}"
+                }
+            """,
+            "42/42/1",
+        )
+    }
 }

@@ -42,6 +42,27 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
                 writer.line("$staticKw $type $name = ${expr.asExpression(element.initializer!!, context)};")
                 writer.line()
             }
+            // An object/companion `by lazy` is a STATIC slot + getter — the accessor shape every
+            // read site calls (`Registry::getSlots()`, and through `instance().getX()` for a
+            // singleton, since a static member is callable via an instance). No branch matched a
+            // static lazy before, so the property emitted NOTHING and the first read was a loud
+            // compile error — the cpp face of the JS #133 hole.
+            if (isStatic && element.isLazyDelegate()) {
+                val name = element.name ?: return
+                val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                val lazyBody = element.lazyDelegateBody() as? KtBlockExpression
+                writer.line("static inline std::optional<$type> __${name}_lazy;")
+                writer.beginBlock("static $type get${name.replaceFirstChar { it.uppercaseChar() }}()")
+                writer.beginBlock("if (!__${name}_lazy.has_value())")
+                if (lazyBody != null) {
+                    writer.line("__${name}_lazy.emplace(${expr.lazyMemoValue(lazyBody, context, type)});")
+                }
+                writer.endBlock()
+                writer.line("return *__${name}_lazy;")
+                writer.endBlock()
+                writer.line()
+                return
+            }
             // Member accessor methods (explicit getter/setter/lazy) are emitted in CppClassTranspiler.
             return
         }
