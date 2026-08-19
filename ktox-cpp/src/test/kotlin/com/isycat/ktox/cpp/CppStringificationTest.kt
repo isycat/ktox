@@ -23,4 +23,26 @@ class CppStringificationTest {
             "true/false/null/5",
         )
     }
+
+    @Test
+    fun `a simple-name template entry resolves through core like the block form`() {
+        // `"$cached"` emitted the raw source TEXT where `"${cached}"` resolved — a bare name no
+        // declaration carries once the property's read is an accessor call.
+        CppExecutionHarness.assertProbe(
+            """
+                var runs = 0
+
+                val cached: Int by lazy {
+                    runs += 1
+                    7
+                }
+
+                fun probe(): String {
+                    val warm = cached
+                    return "${'$'}warm/${'$'}cached/${'$'}runs"
+                }
+            """,
+            "7/7/1",
+        )
+    }
 }

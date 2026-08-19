@@ -536,8 +536,16 @@ class CppExpressionTranspiler(
                         entry.text
                     }
 
+                    // Through asExpression, exactly as the `${...}` block form below: the raw
+                    // source TEXT skipped core's read resolution, so `"$cached"` on a lazy or
+                    // accessor-bodied property emitted the bare name instead of its getter call.
                     is KtSimpleNameStringTemplateEntry -> {
-                        "\" + ktox::toString(${entry.expression?.text ?: ""}) + \""
+                        "\" + ktox::toString(${entry.expression?.let {
+                            asExpression(
+                                it,
+                                context,
+                            )
+                        } ?: ""}) + \""
                     }
 
                     is KtBlockStringTemplateEntry -> {
