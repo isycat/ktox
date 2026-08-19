@@ -215,7 +215,7 @@ class LuaMapOrderRuntimeTest {
      */
     @Test
     fun `a four-hundred-entry map literal loads and keeps insertion order`() {
-        val entries = (1..400).joinToString(", ") { "\"k${"$"}{it.toString().padStart(3, '0')}\" to $it" }
+        val entries = (1..400).joinToString(", ") { "\"k${it.toString().padStart(3, '0')}\" to $it" }
         val lua =
             transpile(
                 """
