@@ -1856,9 +1856,13 @@ class LuaExpressionTranspiler(
             val range = entriesBase ?: expression.loopRange
             val isMapIteration = entriesBase != null || range?.resolvesToMapType() == true
             if (isMapIteration) {
+                // ktox_mpairs, not pairs(): Kotlin map iteration is INSERTION-ordered
+                // (LinkedHashMap), and pairs() is hash order. The helper walks the ordered
+                // map's metatable key list and degrades to pairs() for a metatable-less map
+                // (one that round-tripped the wire).
                 val params = destr.entries.joinToString(", ") { it.name ?: "_" }
                 writer.beginBlock(
-                    "for $params in pairs(${transpileExpression(range, context)}) do",
+                    "for $params in ktox_mpairs(${transpileExpression(range, context)}) do",
                 )
             } else {
                 writer.beginBlock(
@@ -3590,37 +3594,22 @@ class LuaExpressionTranspiler(
             }
         }
 
-        // Kotlin map constructors → Lua table literal {[key] = value, ...}.
-        // Each argument should be a `key to value` pair expression.
+        // Kotlin map constructors → ktox_mapOf({key, value}, ...) — an ORDERED map.
+        //
+        // The `{[k] = v}` literal put each entry in the table's HASH part, so every iteration
+        // face walked pairs() order where Kotlin's mapOf is a LinkedHashMap: `mapOf("b" to 1,
+        // "a" to 2).keys.joinToString(",")` answered hash order, silently. ktox_mapOf keeps an
+        // insertion-ordered key list in the map's METATABLE (the raw table stays wire-plain),
+        // and each key/value still renders exactly once. A Pair VALUE argument already renders
+        // as the same {k, v} record the helper takes — which also fixes `mapOf(pairVariable)`,
+        // previously spliced into the literal as an ARRAY element.
         if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            // The construction face of the KEY comparer gate. A table literal with record keys
-            // constructs identity-keyed slots directly — `{[P:new(1)] = "x", [P:new(1)] = "y"}`
-            // carries duplicate structural keys before any member is called — and pairs() order
-            // is arbitrary, so the dedupe must see the pairs IN SOURCE ORDER for the last value
-            // to win the way LinkedHashMap's contract says.
-            if (!argIsSubstituted && e.valueArguments.isNotEmpty()) {
-                keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)?.let { eq ->
-                    val entries =
-                        e.valueArguments.joinToString(", ") { arg ->
-                            val argExpression = arg.getArgumentExpression()
-                            if (argExpression is KtBinaryExpression &&
-                                argExpression.operationReference.text == "to"
-                            ) {
-                                "{${transpileExpression(argExpression.left, context)}, " +
-                                    "${transpileExpression(argExpression.right, context)}}"
-                            } else {
-                                // A Pair VALUE already renders as the same {k, v} record.
-                                transpileExpression(argExpression, context)
-                            }
-                        }
-                    return "ktox_pairsToMap({$entries}, $eq)"
-                }
-            }
-            // A substituted argument carries a Pair VALUE, never the `k to v` literal this reads for
-            // — a `?.` chain cannot BE that literal — so it renders as the argument it is.
-            val pairs =
+            // A substituted argument carries a Pair VALUE, never the `k to v` literal the entry
+            // renderer reads for — a `?.` chain cannot BE that literal — so it renders as the
+            // argument it is.
+            val entries =
                 if (argIsSubstituted) {
                     args
                 } else {
@@ -3629,18 +3618,22 @@ class LuaExpressionTranspiler(
                         if (argExpression is KtBinaryExpression &&
                             argExpression.operationReference.text == "to"
                         ) {
-                            "[${
-                                transpileExpression(
-                                    argExpression.left,
-                                    context,
-                                )
-                            }] = ${transpileExpression(argExpression.right, context)}"
+                            "{${transpileExpression(argExpression.left, context)}, " +
+                                "${transpileExpression(argExpression.right, context)}}"
                         } else {
                             transpileExpression(argExpression, context)
                         }
                     }
                 }
-            return "{$pairs}"
+            // The construction face of the KEY comparer gate: with record keys the dedupe must
+            // see the pairs IN SOURCE ORDER for the last value to win the way LinkedHashMap's
+            // contract says. ktox_pairsToMap builds the same ordered map.
+            if (!argIsSubstituted && e.valueArguments.isNotEmpty()) {
+                keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)?.let { eq ->
+                    return "ktox_pairsToMap({$entries}, $eq)"
+                }
+            }
+            return "ktox_mapOf($entries)"
         }
 
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
@@ -3845,8 +3838,11 @@ class LuaExpressionTranspiler(
         // argument → the matching copy helper.
         val collectionKind = KotlinMetadata.COLLECTION_CLASS_CONSTRUCTORS[callee]
         if (collectionKind != null && e.isStdlibEligibleCall()) {
+            // The empty MAP forms construct the ordered map, like mutableMapOf() — a plain `{}`
+            // would iterate in pairs() order forever.
+            val empty = if (collectionKind == "mutableMapOf") "ktox_mapOf()" else "{}"
             val singleArg = e.valueArguments.singleOrNull()?.getArgumentExpression()
-            if (e.valueArguments.isEmpty() || singleArg is KtConstantExpression) return "{}"
+            if (e.valueArguments.isEmpty() || singleArg is KtConstantExpression) return empty
             if (singleArg != null) {
                 val rendered = transpileExpression(singleArg, context)
                 return when (collectionKind) {
@@ -3864,7 +3860,7 @@ class LuaExpressionTranspiler(
                 }
             }
             // Multi-arg forms (capacity + load factor) carry no lua-representable state.
-            return "{}"
+            return empty
         }
 
         // kotlinx.datetime constructors: LocalDate(y,m,d), LocalDateTime(y,m,d,h,mi,s,ns),

@@ -816,6 +816,17 @@ function ktox_removeKey(t, key, eq)
     end
     local prev = t[key]
     t[key] = nil
+    -- Compact the ordered-map sidecar, so a re-added key APPENDS — remove-then-re-put moves
+    -- the key to the end, which is LinkedHashMap's contract. O(n) list scan; maps are small.
+    local mt = getmetatable(t)
+    local kset = type(mt) == "table" and rawget(mt, "__ktox_kset") or nil
+    if kset ~= nil and kset[key] ~= nil then
+        kset[key] = nil
+        local keys = mt.__ktox_keys
+        for i = 1, #keys do
+            if keys[i] == key then table.remove(keys, i) break end
+        end
+    end
     return prev
 end
 
@@ -824,6 +835,11 @@ end
 -- clearing left a map's hash part fully populated (KTOX-ISSUES #54).
 function ktox_clear(t)
     for k in pairs(t) do t[k] = nil end
+    local mt = getmetatable(t)
+    if type(mt) == "table" and rawget(mt, "__ktox_keys") ~= nil then
+        mt.__ktox_keys = {}
+        mt.__ktox_kset = {}
+    end
 end
 
 -- -------------------------------------------------------------------------
@@ -1194,7 +1210,7 @@ end
 -- The optional trailing `eq` is the KEY comparer the construction gate names: without it a
 -- structural key opened a NEW group per instance (see ktox_entryBy).
 function ktox_groupBy(t, fn, eq)
-    local r = {}
+    local r = ktox_mapOf()
     for i = 1, #t do
         local v = t[i]; local k = fn(v)
         if eq ~= nil then k = ktox_entryBy(r, k, eq) or k end
@@ -1207,7 +1223,7 @@ end
 
 -- associateBy: creates a table mapping fn(element) → element.
 function ktox_associateBy(t, fn, eq)
-    local r = {}
+    local r = ktox_mapOf()
     for i = 1, #t do local v = t[i]; ktox_put(r, fn(v), v, eq) end
     return r
 end
@@ -1342,13 +1358,13 @@ function ktox_plus(t1, t2)
     if t1_is_map or t2_is_map then
         -- At least one operand is a string-keyed map: perform map merge.
         -- This also covers the edge case of an empty map + a map (e.g. {} + mapOf("a" to 1)).
-        local r = {}
-        for k, v in pairs(t1) do r[k] = v end
+        local r = ktox_mapOf()
+        for k, v in ktox_mpairs(t1) do r[k] = v end
         if #t2 > 0 then
             -- t2 is a Pair represented as {key, value}.
             r[t2[1]] = t2[2]
         else
-            for k, v in pairs(t2) do r[k] = v end
+            for k, v in ktox_mpairs(t2) do r[k] = v end
         end
         return r
     end
@@ -1367,14 +1383,14 @@ end
 -- • map + pair  → new map with the pair {key, value} inserted
 -- • map + map   → new map merged (right-hand entries win)
 function ktox_mapPlus(m1, m2, eq)
-    local r = {}
-    for k, v in pairs(m1) do r[k] = v end
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m1) do r[k] = v end
     if #m2 > 0 then
         -- m2 is a Pair represented as {key, value}.
         ktox_put(r, m2[1], m2[2], eq)
     else
         -- m2 is another map.
-        for k, v in pairs(m2) do ktox_put(r, k, v, eq) end
+        for k, v in ktox_mpairs(m2) do ktox_put(r, k, v, eq) end
     end
     return r
 end
@@ -1387,8 +1403,8 @@ end
 function ktox_minus(t, elem, eq)
     if #t == 0 then
         -- Map: remove key.
-        local r = {}
-        for k, v in pairs(t) do
+        local r = ktox_mapOf()
+        for k, v in ktox_mpairs(t) do
             if k ~= elem and not (eq ~= nil and eq(k, elem)) then r[k] = v end
         end
         return r
@@ -2598,7 +2614,7 @@ end
 
 -- associate: creates a map from pairs returned by fn(element) → {key, value}.
 function ktox_associate(t, fn, eq)
-    local m = {}
+    local m = ktox_mapOf()
     for i = 1, #t do
         local pair = fn(t[i])
         ktox_put(m, pair[1], pair[2], eq)
@@ -2608,7 +2624,7 @@ end
 
 -- associateWith: creates a map from each element to fn(element).
 function ktox_associateWith(t, fn, eq)
-    local m = {}
+    local m = ktox_mapOf()
     for i = 1, #t do ktox_put(m, t[i], fn(t[i]), eq) end
     return m
 end
@@ -2651,7 +2667,7 @@ end
 -- groupingBy: groups elements by key and returns an aggregate map {key → count}.
 -- In Kotlin this returns a Grouping object; here it eagerly counts occurrences.
 function ktox_groupingBy(t, fn)
-    local m = {}
+    local m = ktox_mapOf()
     for i = 1, #t do
         local k = fn(t[i])
         m[k] = (m[k] or 0) + 1
@@ -2909,7 +2925,79 @@ end
 
 -- -------------------------------------------------------------------------
 -- Map / table-as-dictionary
+--
+-- INSERTION ORDER. Kotlin's mapOf/mutableMapOf are LinkedHashMaps, so every iteration face
+-- observes insertion order; lua's pairs() walks hash order. An ordered map here carries a
+-- SIDECAR living entirely in its METATABLE — never as table fields, so the raw table stays a
+-- plain wire-shaped map (Valve's CustomGameEventManager serializes raw fields and drops the
+-- metatable):
+--   mt.__ktox_keys : the keys, in first-insertion order
+--   mt.__ktox_kset : the same keys as a set, so membership is O(1)
+--   mt.__newindex  : ktox_mapAppendKey (one shared global function)
+-- __newindex fires exactly and only on ABSENT-key writes — precisely when insertion order
+-- changes — so every write path (raw `m[k] = v`, ktox_put, ktox_putAll, helpers writing into
+-- maps) maintains the sidecar with no cooperation from the writer.
+--
+-- INVARIANT (loud, per the design): all writes into a sidecar-carrying map must be normal
+-- assignments. A foreign rawset() (or a C-side write) lands in the table but off the key list,
+-- and ordered iteration silently DROPS it. No transpiled or engine path does this today — a
+-- wire-received map is metatable-less and iterates by pairs() — but if that is ever violated,
+-- the fix is a union walk (key list first, then pairs() for unlisted keys) in ktox_mpairs.
+--
+-- A metatable-less map stays plain FOREVER: helpers never create a sidecar on a non-empty
+-- plain map (a partial key list is worse than none) and ktox_mpairs degrades to pairs() for it.
 -- -------------------------------------------------------------------------
+
+-- mapAppendKey: the shared __newindex of every ordered map. Fires only on absent-key writes.
+-- A nil value never lists the key (a map entry whose value is nil does not exist); a key that
+-- was raw-nil'd and re-put is already in the key set, so it keeps its ORIGINAL list position —
+-- matching Kotlin's put-on-existing-key given the pre-existing nil-value divergence.
+function ktox_mapAppendKey(t, k, v)
+    if v ~= nil then
+        local mt = getmetatable(t)
+        local kset = mt.__ktox_kset
+        if kset[k] == nil then
+            kset[k] = true
+            local keys = mt.__ktox_keys
+            keys[#keys + 1] = k
+        end
+    end
+    rawset(t, k, v)
+end
+
+-- mapOf: constructs an ORDERED map from {key, value} records, in argument order. Duplicate
+-- keys keep the FIRST key's position and the LAST value, which is LinkedHashMap's contract.
+function ktox_mapOf(...)
+    local m = setmetatable({}, {
+        __newindex = ktox_mapAppendKey,
+        __ktox_keys = {},
+        __ktox_kset = {},
+    })
+    for i = 1, select("#", ...) do
+        local p = select(i, ...)
+        m[p[1]] = p[2]
+    end
+    return m
+end
+
+-- mpairs: the order-observing iteration over a map. Walks the sidecar's key list in insertion
+-- order (skipping a key whose value was raw-nil'd) when the map carries one, and degrades to
+-- plain pairs() for a metatable-less map — the contract a wire round-tripped map relies on.
+function ktox_mpairs(m)
+    local mt = getmetatable(m)
+    local keys = type(mt) == "table" and rawget(mt, "__ktox_keys") or nil
+    if keys == nil then return pairs(m) end
+    local i = 0
+    return function()
+        while true do
+            i = i + 1
+            local k = keys[i]
+            if k == nil then return nil end
+            local v = rawget(m, k)
+            if v ~= nil then return k, v end
+        end
+    end
+end
 
 -- entryBy: the EXISTING key of `m` that compares equal to `key` under `eq`, or nil. The lua twin
 -- of the JS runtime's ktox_entryBy and the one lookup behind every keyed member below: lua table
@@ -3011,15 +3099,15 @@ end
 -- hands this lambda an entry, so the contract is ONE argument. That also makes every other
 -- entry-taking op over a map (mapNotNull/sortedBy/maxByOrNull/sumOf) correct for free.
 function ktox_mapValues(m, fn)
-    local r = {}
-    for k, v in pairs(m) do r[k] = fn(ktox_entryRecord(k, v)) end
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do r[k] = fn(ktox_entryRecord(k, v)) end
     return r
 end
 
 -- mapKeys: creates a new map with fn(entry) as keys and the same values.
 function ktox_mapKeys(m, fn)
-    local r = {}
-    for k, v in pairs(m) do r[fn(ktox_entryRecord(k, v))] = v end
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do r[fn(ktox_entryRecord(k, v))] = v end
     return r
 end
 
@@ -3043,15 +3131,15 @@ end
 -- so the emitter selects this helper from the operand's TYPE, the way ktox_mapPlus already is.
 function ktox_mapMinus(m, keys, eq)
     if eq ~= nil then
-        local r = {}
-        for k, v in pairs(m) do r[k] = v end
+        local r = ktox_mapOf()
+        for k, v in ktox_mpairs(m) do r[k] = v end
         for i = 1, #keys do ktox_removeKey(r, keys[i], eq) end
         return r
     end
     local drop = {}
     for i = 1, #keys do drop[keys[i]] = true end
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if not drop[k] then r[k] = v end
     end
     return r
@@ -3063,8 +3151,8 @@ end
 -- of two pairs became one entry keyed by the TABLE `{"y", 8}`. Same reason as mapMinus — the
 -- overload has to be chosen at emit time, where the type is known.
 function ktox_mapPlusPairs(m, pairsList, eq)
-    local r = {}
-    for k, v in pairs(m) do r[k] = v end
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do r[k] = v end
     for i = 1, #pairsList do
         local p = pairsList[i]
         ktox_put(r, p[1], p[2], eq)
@@ -3104,7 +3192,7 @@ end
 -- on `#t`: an empty list and an empty map are the same table, which is the exact reason
 -- ktox_mapPlus had to be split out of ktox_plus.
 function ktox_pairsToMap(pairsList, eq)
-    local r = {}
+    local r = ktox_mapOf()
     for i = 1, #pairsList do
         local p = pairsList[i]
         ktox_put(r, p[1], p[2], eq)
@@ -3114,8 +3202,8 @@ end
 
 -- filterKeys: keeps only entries where fn(key) is truthy.
 function ktox_filterKeys(m, fn)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if fn(k) then r[k] = v end
     end
     return r
@@ -3123,8 +3211,8 @@ end
 
 -- filterValues: keeps only entries where fn(value) is truthy.
 function ktox_filterValues(m, fn)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if fn(v) then r[k] = v end
     end
     return r
@@ -3133,8 +3221,8 @@ end
 -- toMap: returns a shallow copy of the map table. With a comparer, structurally-equal keys merge
 -- during the copy — the face `HashMap(m)` takes for a wire map whose keys never went through put.
 function ktox_toMap(m, eq)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if eq == nil then r[k] = v else ktox_put(r, k, v, eq) end
     end
     return r
@@ -3148,14 +3236,14 @@ ktox_toMutableMap = ktox_toMap
 -- keys: returns an array of the map's keys.
 function ktox_keys(m)
     local r, n = {}, 0
-    for k in pairs(m) do n = n + 1; r[n] = k end
+    for k in ktox_mpairs(m) do n = n + 1; r[n] = k end
     return r
 end
 
 -- values: returns an array of the map's values.
 function ktox_values(m)
     local r, n = {}, 0
-    for _, v in pairs(m) do n = n + 1; r[n] = v end
+    for _, v in ktox_mpairs(m) do n = n + 1; r[n] = v end
     return r
 end
 
@@ -3164,7 +3252,7 @@ end
 -- so a `(k, v)` destructured lambda over `map.entries` resolves against the SAME object.
 function ktox_entries(m)
     local r, n = {}, 0
-    for k, v in pairs(m) do n = n + 1; r[n] = ktox_entryRecord(k, v) end
+    for k, v in ktox_mpairs(m) do n = n + 1; r[n] = ktox_entryRecord(k, v) end
     return r
 end
 
@@ -3174,13 +3262,13 @@ end
 
 -- mapForEach: calls fn(key, value) for each map entry.
 function ktox_mapForEach(m, fn)
-    for k, v in pairs(m) do fn(k, v) end
+    for k, v in ktox_mpairs(m) do fn(k, v) end
 end
 
 -- mapFilter: returns a new map keeping entries where fn(key, value) is truthy.
 function ktox_mapFilter(m, fn)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if fn(k, v) then r[k] = v end
     end
     return r
@@ -3192,8 +3280,8 @@ end
 -- the other iterable ops use (that yields a LIST). Only the callback shape differs from mapFilter:
 -- one entry record instead of (key, value).
 function ktox_mapFilterEntry(m, fn)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if fn(ktox_entryRecord(k, v)) then r[k] = v end
     end
     return r
@@ -3201,8 +3289,8 @@ end
 
 -- mapFilterNotEntry: the inverse of mapFilterEntry, likewise answering a MAP.
 function ktox_mapFilterNotEntry(m, fn)
-    local r = {}
-    for k, v in pairs(m) do
+    local r = ktox_mapOf()
+    for k, v in ktox_mpairs(m) do
         if not fn(ktox_entryRecord(k, v)) then r[k] = v end
     end
     return r
@@ -3211,14 +3299,14 @@ end
 -- mapTransform: collects fn(key, value) results into a list.
 function ktox_mapTransform(m, fn)
     local r, n = {}, 0
-    for k, v in pairs(m) do n = n + 1; r[n] = fn(k, v) end
+    for k, v in ktox_mpairs(m) do n = n + 1; r[n] = fn(k, v) end
     return r
 end
 
 -- mapFlatMap: flat-maps fn(key, value) → list into a single list.
 function ktox_mapFlatMap(m, fn)
     local r, n = {}, 0
-    for k, v in pairs(m) do
+    for k, v in ktox_mpairs(m) do
         local inner = fn(k, v)
         for i = 1, #inner do n = n + 1; r[n] = inner[i] end
     end
@@ -3276,7 +3364,7 @@ end
 
 -- putAll: copies all entries from other into m (mutating).
 function ktox_putAll(m, other, eq)
-    for k, v in pairs(other) do ktox_put(m, k, v, eq) end
+    for k, v in ktox_mpairs(other) do ktox_put(m, k, v, eq) end
 end
 
 -- getOrPut: returns m[key] when present; otherwise calls fn(), stores the
@@ -4247,18 +4335,23 @@ function ktox_tostring(v)
     if type(v) == "table" then
         local meta = getmetatable(v)
         if meta == nil or meta.__tostring == nil then
+            -- An ordered map IS a map, whatever its keys: an integer-keyed one has an array
+            -- part, and the `#v > 0` sniff below would print it as a LIST. The sidecar is the
+            -- one place the map-ness is recorded, so it decides first — and its key list makes
+            -- the print insertion-ordered, the way Kotlin's LinkedHashMap toString is.
+            local ordered = type(meta) == "table" and rawget(meta, "__ktox_keys") ~= nil
             local n = #v
-            if n > 0 then
+            if n > 0 and not ordered then
                 local parts = {}
                 for i = 1, n do parts[i] = ktox_tostring(v[i]) end
                 return "[" .. table.concat(parts, ", ") .. "]"
             end
             local parts, count = {}, 0
-            for k, entry in pairs(v) do
+            for k, entry in ktox_mpairs(v) do
                 count = count + 1
                 parts[count] = ktox_tostring(k) .. "=" .. ktox_tostring(entry)
             end
-            if count == 0 then return "[]" end
+            if count == 0 then return ordered and "{}" or "[]" end
             return "{" .. table.concat(parts, ", ") .. "}"
         end
     end

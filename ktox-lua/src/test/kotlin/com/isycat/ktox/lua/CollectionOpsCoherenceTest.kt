@@ -188,7 +188,7 @@ class CollectionOpsCoherenceTest {
                 """,
             )
         assertTrue(
-            lua.contains("for k, v in pairs(m) do"),
+            lua.contains("for k, v in ktox_mpairs(m) do"),
             "for over .entries must iterate the map itself:\n$lua",
         )
         assertTrue(

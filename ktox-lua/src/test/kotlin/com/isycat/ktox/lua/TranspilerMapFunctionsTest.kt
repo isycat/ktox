@@ -32,11 +32,13 @@ class TranspilerMapFunctionsTest {
     }
 
     // -------------------------------------------------------------------------
-    // Map constructors → Lua table literals
+    // Map constructors → ktox_mapOf({key, value}, ...) — the ORDERED map. The `{[k] = v}`
+    // literal put every entry in the hash part, so iteration order was pairs() order where
+    // Kotlin's mapOf is a LinkedHashMap.
     // -------------------------------------------------------------------------
 
     @Test
-    fun `mapOf with pairs emits Lua key-value table`() {
+    fun `mapOf with pairs emits an ordered ktox_mapOf construction`() {
         val lua = transpileSource(
             """
             fun test(): Map<String, Int> = mapOf("a" to 1, "b" to 2)
@@ -46,43 +48,60 @@ class TranspilerMapFunctionsTest {
             lua,
             """
             function test()
-                return {["a"] = 1, ["b"] = 2}
+                return ktox_mapOf({"a", 1}, {"b", 2})
             end
             """.trimIndent(),
         )
-        assertFalse(lua.contains("mapOf("), "mapOf must not appear in Lua output")
+        assertFalse(lua.contains(" mapOf("), "bare mapOf must not appear in Lua output")
     }
 
     @Test
-    fun `mapOf empty emits empty table`() {
+    fun `mapOf empty emits an empty ordered map`() {
         val lua = transpileSource(
             """
             fun test(): Map<String, Int> = mapOf()
             """.trimIndent()
         )
-        assertContains(lua, "{}")
-        assertFalse(lua.contains("mapOf("), "mapOf must not appear in Lua output")
+        assertContains(lua, "ktox_mapOf()")
+        assertFalse(lua.contains(" mapOf("), "bare mapOf must not appear in Lua output")
     }
 
     @Test
-    fun `mutableMapOf with pairs emits Lua key-value table`() {
+    fun `mutableMapOf with pairs emits an ordered ktox_mapOf construction`() {
         val lua = transpileSource(
             """
             fun test(): MutableMap<String, Int> = mutableMapOf("x" to 10)
             """.trimIndent()
         )
-        assertContains(lua, """["x"] = 10""")
+        assertContains(lua, """ktox_mapOf({"x", 10})""")
         assertFalse(lua.contains("mutableMapOf("), "mutableMapOf must not appear in Lua output")
     }
 
     @Test
-    fun `emptyMap emits empty table`() {
+    fun `HashMap and LinkedHashMap constructors emit the empty ordered map`() {
+        val lua = transpileSource(
+            """
+            fun test(): Int {
+                val a = HashMap<String, Int>()
+                val b = LinkedHashMap<String, Int>()
+                a["x"] = 1
+                b["y"] = 2
+                return a.size + b.size
+            }
+            """.trimIndent()
+        )
+        assertContains(lua, "local a = ktox_mapOf()")
+        assertContains(lua, "local b = ktox_mapOf()")
+    }
+
+    @Test
+    fun `emptyMap emits an empty ordered map`() {
         val lua = transpileSource(
             """
             fun test(): Map<String, Int> = emptyMap()
             """.trimIndent()
         )
-        assertContains(lua, "{}")
+        assertContains(lua, "ktox_mapOf()")
         assertFalse(lua.contains("emptyMap("), "emptyMap must not appear in Lua output")
     }
 
@@ -453,14 +472,13 @@ class TranspilerMapFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `linkedMapOf emits Lua key-value table`() {
+    fun `linkedMapOf emits an ordered ktox_mapOf construction`() {
         val lua = transpileSource(
             """
             fun test(): Map<String, Int> = linkedMapOf("a" to 1, "b" to 2)
             """.trimIndent()
         )
-        assertContains(lua, """["a"] = 1""")
-        assertContains(lua, """["b"] = 2""")
+        assertContains(lua, """ktox_mapOf({"a", 1}, {"b", 2})""")
         assertFalse(lua.contains("linkedMapOf("), "linkedMapOf must not appear in Lua output")
     }
 
@@ -498,13 +516,15 @@ class TranspilerMapFunctionsTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `for loop with destructuring emits pairs iteration`() {
+    fun `for loop with destructuring emits ordered map iteration`() {
         val lua = transpileSource(
             """
             fun test(m: Map<String, Int>) { for ((k, v) in m) { println(k) } }
             """.trimIndent()
         )
-        assertContains(lua, "for k, v in pairs(m) do")
+        // ktox_mpairs walks insertion order and degrades to pairs() for a metatable-less
+        // (wire round-tripped) map.
+        assertContains(lua, "for k, v in ktox_mpairs(m) do")
         assertFalse(lua.contains("ipairs"), "destructuring for-loop over map must not use ipairs")
     }
 

@@ -193,4 +193,130 @@ class LuaMapHelperRuntimeTest {
             ),
         )
     }
+
+    @Test
+    fun `the ordered map keeps LinkedHashMap's insertion contract`() {
+        check(
+            listOf(
+                // Duplicate keys: FIRST key's position, LAST value.
+                Triple(
+                    "duplicate key position",
+                    """table.concat(ktox_keys(ktox_mapOf({"b", 1}, {"a", 2}, {"b", 9})), ",")""",
+                    mapOf("b" to 1, "a" to 2, "b" to 9).keys.joinToString(","),
+                ),
+                Triple(
+                    "duplicate key value",
+                    """ktox_mapOf({"b", 1}, {"a", 2}, {"b", 9})["b"]""",
+                    mapOf("b" to 1, "a" to 2, "b" to 9)["b"],
+                ),
+                // removeKey compacts the key list, so a re-added key APPENDS.
+                Triple(
+                    "remove then re-put appends",
+                    """(function()
+                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        ktox_removeKey(m, "b")
+                        m["b"] = 9
+                        return table.concat(ktox_keys(m), ",")
+                    end)()""",
+                    "a,c,b",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `mpairs degrades to pairs for a plain map and skips a raw-nil'd key`() {
+        check(
+            listOf(
+                // A metatable-less map — the wire round-trip shape — must still iterate EVERY
+                // entry (in pairs order, by contract).
+                Triple(
+                    "plain map iterates fully",
+                    """(function()
+                        local n = 0
+                        for k, v in ktox_mpairs({["a"] = 1, ["b"] = 2, ["c"] = 3}) do n = n + v end
+                        return n
+                    end)()""",
+                    6,
+                ),
+                // A raw-nil'd key stays on the key LIST but has no value — the walk must skip it,
+                // not stop at it and not yield a nil value.
+                Triple(
+                    "raw-nil'd key is skipped",
+                    """(function()
+                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        m["a"] = nil
+                        local parts = {}
+                        for k in ktox_mpairs(m) do parts[#parts + 1] = k end
+                        return table.concat(parts, ",")
+                    end)()""",
+                    "b,c",
+                ),
+                // ...and a re-put of that key keeps its ORIGINAL position (matching Kotlin's
+                // put-on-existing-key, given the nil-value-means-absent divergence).
+                Triple(
+                    "raw-nil'd then re-put keeps position",
+                    """(function()
+                        local m = ktox_mapOf({"b", 1}, {"a", 2}, {"c", 3})
+                        m["a"] = nil
+                        m["a"] = 9
+                        return table.concat(ktox_keys(m), ",")
+                    end)()""",
+                    "b,a,c",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun `the sidecar never leaks into the table and stripping the metatable leaves a plain map`() {
+        check(
+            listOf(
+                // next()-walking the raw table must see ONLY real entries — the shape Valve's
+                // CustomGameEventManager serializes. Any __ktox_* field in the table itself
+                // would go over the wire.
+                Triple(
+                    "raw walk sees only entries",
+                    """(function()
+                        local m = ktox_mapOf({"b", 1}, {"a", 2})
+                        m["c"] = 3
+                        local n, bad = 0, false
+                        local k, v = next(m)
+                        while k ~= nil do
+                            n = n + 1
+                            if type(k) == "string" and k:find("__ktox") then bad = true end
+                            k, v = next(m, k)
+                        end
+                        return tostring(n) .. "," .. tostring(bad)
+                    end)()""",
+                    "3,false",
+                ),
+                // The degradation contract: a stripped map is a well-formed plain map.
+                Triple(
+                    "stripped map still reads and iterates",
+                    """(function()
+                        local m = ktox_mapOf({"b", 1}, {"a", 2})
+                        setmetatable(m, nil)
+                        local n = 0
+                        for k, v in ktox_mpairs(m) do n = n + v end
+                        return tostring(m["b"]) .. "," .. tostring(n)
+                    end)()""",
+                    "1,3",
+                ),
+                // A plain non-empty map never GROWS a sidecar: helpers must not bolt a partial
+                // key list onto it (worse than none), so its derived copies are ordered but the
+                // original stays pairs-contract plain.
+                Triple(
+                    "plain map stays plain through reads",
+                    """(function()
+                        local m = {["a"] = 1, ["b"] = 2}
+                        ktox_keys(m)
+                        ktox_mapSize(m)
+                        return tostring(getmetatable(m) == nil)
+                    end)()""",
+                    "true",
+                ),
+            ),
+        )
+    }
 }

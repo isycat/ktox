@@ -746,7 +746,7 @@ class TranspilerIterableFunctionsTest {
             }
             """.trimIndent()
         )
-        assertContains(lua, "for k, v in pairs(m) do")
+        assertContains(lua, "for k, v in ktox_mpairs(m) do")
     }
 
     @Test

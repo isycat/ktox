@@ -1300,7 +1300,7 @@ end
 
 function KtoxSequence:groupBy(fn)
     local gen = self._gen()
-    local result = {}
+    local result = ktox_mapOf()
     local v = gen()
     while v ~= nil do
         local k = fn(v)
@@ -1329,7 +1329,7 @@ end
 
 function KtoxSequence:associate(fn)
     local gen = self._gen()
-    local result = {}
+    local result = ktox_mapOf()
     local v = gen()
     while v ~= nil do
         local pair = fn(v); result[pair[1]] = pair[2]
@@ -1340,7 +1340,7 @@ end
 
 function KtoxSequence:associateBy(fn)
     local gen = self._gen()
-    local result = {}
+    local result = ktox_mapOf()
     local v = gen()
     while v ~= nil do result[fn(v)] = v; v = gen() end
     return result
@@ -1365,7 +1365,7 @@ end
 
 function KtoxSequence:associateWith(fn)
     local gen = self._gen()
-    local result = {}
+    local result = ktox_mapOf()
     local v = gen()
     while v ~= nil do result[v] = fn(v); v = gen() end
     return result
@@ -1416,7 +1416,7 @@ end
 -- runtime carried it (`attempt to call a nil value (method 'toMap')`). The FREE-call form was worse: it
 -- fell to ktox_toMap, which `pairs()`-copied the WRAPPER table and answered {_gen = <function>}.
 function KtoxSequence:toMap(destination)
-    local m = destination or {}
+    local m = destination or ktox_mapOf()
     local gen = self._gen()
     local v = gen()
     while v ~= nil do

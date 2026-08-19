@@ -950,7 +950,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_mapPlus({["a"] = 1}, ({"b", 2}))
+                return ktox_mapPlus(ktox_mapOf({"a", 1}), ({"b", 2}))
             end
             """.trimIndent(),
         )
@@ -970,7 +970,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                return ktox_minus({["a"] = 1, ["b"] = 2}, "a")
+                return ktox_minus(ktox_mapOf({"a", 1}, {"b", 2}), "a")
             end
             """.trimIndent(),
         )
@@ -1080,7 +1080,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                local m = {["a"] = 1}
+                local m = ktox_mapOf({"a", 1})
                 ktox_putPair(m, {"b", 2})
             end
             """.trimIndent(),
@@ -1104,8 +1104,8 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                local m = {["a"] = 1}
-                ktox_putAll(m, {["b"] = 2})
+                local m = ktox_mapOf({"a", 1})
+                ktox_putAll(m, ktox_mapOf({"b", 2}))
             end
             """.trimIndent(),
         )
@@ -1128,7 +1128,7 @@ class TranspilerInfixAndExtensionTest {
             lua,
             """
             function test()
-                local m = {["a"] = 1, ["b"] = 2}
+                local m = ktox_mapOf({"a", 1}, {"b", 2})
                 ktox_removeKey(m, "a")
             end
             """.trimIndent(),

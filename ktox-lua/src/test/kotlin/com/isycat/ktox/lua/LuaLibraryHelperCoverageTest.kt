@@ -68,6 +68,21 @@ class LuaLibraryHelperCoverageTest {
     }
 
     @Test
+    fun `every helper the emitter names directly is defined`() {
+        // These are not registry-routed — the emitter splices them by name (map construction,
+        // ordered map iteration, and the shared __newindex appender ktox_mapOf installs), so no
+        // registry sweep can catch their absence. A missing one is #235's class: every map
+        // literal in the shipped tree calls a nil global.
+        val emitted = listOf("mapOf", "mpairs", "mapAppendKey", "pairsToMap", "entries", "iter")
+        val missing = emitted.filterNot { ktoxLibDefines(it) }
+        assertTrue(
+            missing.isEmpty(),
+            "the emitter names these helpers directly and ktox-lib.lua does not define them:\n" +
+                missing.sorted().joinToString("\n") { "  ktox_$it" },
+        )
+    }
+
+    @Test
     fun `the refusal list names nothing the library actually defines`() {
         // A refusal that is quietly implemented is a stale comment at best and a contradiction at
         // worst: the emitter would route the call while this file claims it cannot be rendered.

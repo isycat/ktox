@@ -5273,7 +5273,7 @@ class PocketIssueMatrixTest {
         assertContains(lua, "local __ktox_d = p", message = "#248: the pair statement binds once:$NL$lua")
         assertContains(lua, "local i = __ktox_d[1]", message = "#248: IndexedValue reads by index:$NL$lua")
         // Map.Entry: the (k, v) helper and the pairs walk — the entry never becomes an object.
-        assertContains(lua, "for k, v in pairs(m) do", message = "#248: the entry loop walks pairs:$NL$lua")
+        assertContains(lua, "for k, v in ktox_mpairs(m) do", message = "#248: the entry loop walks the ordered map:$NL$lua")
         assertContains(lua, "ktox_mapForEach(m, function(k, v)", message = "#248: the entry callback:$NL$lua")
         assertLoads(lua, "#248")
     }
