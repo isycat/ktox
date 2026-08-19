@@ -791,6 +791,10 @@ object KotlinMetadata {
             "isNullOrEmpty",
             "getOrPut",
             "put",
+            // Kotlin's put-only-when-absent, answering the PREVIOUS value. It sat only in the
+            // MUTABLE_COLLECTION_MEMBERS reject-set, so the whole member failed the lua build
+            // while its siblings put/getOrPut routed; ktox_putIfAbsent now lowers it.
+            "putIfAbsent",
             "putAll",
             // A shallow copy, and the copy must be INDEPENDENT. Absent from every registry it was
             // never stamped, so it landed as `m:toMutableMap()` / `m.toMutableMap()` — a nil method

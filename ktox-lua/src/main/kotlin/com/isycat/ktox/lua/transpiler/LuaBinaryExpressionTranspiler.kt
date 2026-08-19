@@ -100,6 +100,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     val right = expressionTranspiler.asExpression(e.right, context)
                     return "$arr:set($indices, $right)"
                 }
+
+                // An indexed WRITE on a map whose KEY compares structurally must land on the
+                // EXISTING key: the raw bracket write is identity, so `m[P(1)] = 2` after
+                // `m[P(1)] = 1` grew the map to two entries, both unreadable through `m[P(1)]`.
+                if (leftExpr.indexExpressions.size == 1) {
+                    keyComparerExpression(arrayExpr, expressionTranspiler.resolution())?.let { eq ->
+                        val arr = expressionTranspiler.asExpression(arrayExpr, context)
+                        val index = expressionTranspiler.asExpression(leftExpr.indexExpressions[0], context)
+                        val right = expressionTranspiler.asExpression(e.right, context)
+                        return "ktox_put($arr, $index, $right, $eq)"
+                    }
+                }
             }
         }
 
@@ -145,10 +157,13 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             // and a list of Pairs are indistinguishable, so the discriminator has to
                             // come from the operand's TYPE here (pocket2 KTOX-ISSUES #202's shape,
                             // map edition).
+                            val keyEq =
+                                keyComparerExpression(e.left, expressionTranspiler.resolution())
+                                    ?.let { ", $it" } ?: ""
                             if (e.right.isRightOperandPairCollection()) {
-                                return "ktox_mapPlusPairs($left, $right)"
+                                return "ktox_mapPlusPairs($left, $right$keyEq)"
                             }
-                            return "ktox_mapPlus($left, $right)"
+                            return "ktox_mapPlus($left, $right$keyEq)"
                         }
 
                         // `Set + x` keeps SET semantics: both overloads answer a deduped Set in
@@ -156,12 +171,15 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         // as 2. Checked BEFORE the list leg — LIST_CONSTRUCTORS contains the set
                         // factories, so `setOf(...) + x` used to take the concat route.
                         e.left?.resolvesToSetType() == true -> {
+                            val eq =
+                                elementComparerExpression(e.left, expressionTranspiler.resolution())
+                                    ?.let { ", $it" } ?: ""
                             val rightIsCollection =
                                 e.right.isListConstructor || e.right?.resolvesToCollectionType() == true
                             return if (rightIsCollection) {
-                                "ktox_union($left, $right)"
+                                "ktox_union($left, $right$eq)"
                             } else {
-                                "ktox_plusUnique($left, $right)"
+                                "ktox_plusUnique($left, $right$eq)"
                             }
                         }
 
@@ -193,24 +211,41 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     if ((e.left.isMapConstructor || e.left?.resolvesToMapType() == true) &&
                         e.right?.resolvesToCollectionType() == true
                     ) {
-                        return "ktox_mapMinus($left, $right)"
+                        return keyComparerExpression(e.left, expressionTranspiler.resolution())
+                            ?.let { "ktox_mapMinus($left, $right, $it)" }
+                            ?: "ktox_mapMinus($left, $right)"
                     }
                     // `list - Iterable` is a different overload from `list - element`, told apart
                     // the same way `+` tells its two apart and for the same reason: ktox_minus
                     // compares each element against the TABLE, nothing ever matches, and the
                     // receiver comes back whole as a "filtered" copy.
-                    if ((e.left.isListConstructor || e.left?.resolvesToListType() == true) &&
+                    // A SET-typed left takes the same legs: `Set - x` answers a Set minus the
+                    // element(s), which the list helpers already produce (the receiver holds no
+                    // duplicates to begin with).
+                    if ((
+                            e.left.isListConstructor || e.left?.resolvesToListType() == true ||
+                                e.left?.resolvesToSetType() == true
+                        ) &&
                         (
                             e.right.isListConstructor ||
                                 e.right?.resolvesToCollectionType() == true
                         )
                     ) {
-                        return "ktox_minusAll($left, $right)"
+                        return elementComparerExpression(e.left, expressionTranspiler.resolution())
+                            ?.let { "ktox_minusAll($left, $right, $it)" }
+                            ?: "ktox_minusAll($left, $right)"
                     }
                     if (e.left.isListConstructor || e.left.isMapConstructor ||
-                        e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true
+                        e.left?.resolvesToListType() == true || e.left?.resolvesToMapType() == true ||
+                        e.left?.resolvesToSetType() == true
                     ) {
-                        return "ktox_minus($left, $right)"
+                        // The comparer follows the container shape the way ktox_minus's own
+                        // branches do: the KEY comparer for a map, the ELEMENT one for a list/set.
+                        val resolution = expressionTranspiler.resolution()
+                        val eq =
+                            keyComparerExpression(e.left, resolution)
+                                ?: elementComparerExpression(e.left, resolution)
+                        return eq?.let { "ktox_minus($left, $right, $it)" } ?: "ktox_minus($left, $right)"
                     }
                     "-"
                 }
@@ -330,6 +365,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     resolveCompoundAssignOverload(methodName, left, right, e.left, context, e)
                         ?.let { return it }
                     val rhs = e.right
+                    val resolution = expressionTranspiler.resolution()
+                    // The gated comparers, rendered as the helpers' optional trailing argument —
+                    // empty for the common ungated call, so its emission stays byte-identical.
+                    val keyEq = keyComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
+                    val elementEq = elementComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
                     return when {
                         // A MUTABLE map's `+=` is `put` — IN PLACE. The rebinding form below is
                         // correct only for a read-only `var m: Map<K, V>`, where Kotlin really does
@@ -338,9 +378,9 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         e.left?.resolvesToMutableMapType() == true -> {
                             when {
                                 rhs.isMapConstructor || rhs?.resolvesToMapType() == true ->
-                                    "ktox_putAll($left, $right)"
-                                rhs.isRightOperandPairCollection() -> "ktox_putAllPairs($left, $right)"
-                                else -> "ktox_putPair($left, $right)"
+                                    "ktox_putAll($left, $right$keyEq)"
+                                rhs.isRightOperandPairCollection() -> "ktox_putAllPairs($left, $right$keyEq)"
+                                else -> "ktox_putPair($left, $right$keyEq)"
                             }
                         }
 
@@ -349,18 +389,29 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         // double-inserted even scalars (Kotlin's Set.addAll never does).
                         e.left?.resolvesToMutableSetType() == true -> {
                             if (rhs != null && rhs.resolvesToCollectionType()) {
-                                "ktox_addAllUnique($left, $right)"
+                                "ktox_addAllUnique($left, $right$elementEq)"
                             } else {
-                                "ktox_addUnique($left, $right)"
+                                "ktox_addUnique($left, $right$elementEq)"
                             }
                         }
 
                         rhs is KtBinaryExpression && rhs.operationReference.text == KotlinInfix.TO -> {
-                            "$left = ktox_mapPlus($left, $right)"
+                            "$left = ktox_mapPlus($left, $right$keyEq)"
                         }
 
                         rhs.isMapConstructor -> {
-                            "$left = ktox_mapPlus($left, $right)"
+                            "$left = ktox_mapPlus($left, $right$keyEq)"
+                        }
+
+                        // A read-only Set var rebinds, and `s = s + xs` is Kotlin's Set.plus —
+                        // deduped. Ordered before the list-constructor RHS leg, which would
+                        // concat.
+                        e.left?.resolvesToSetType() == true -> {
+                            if (rhs.isListConstructor || rhs?.resolvesToCollectionType() == true) {
+                                "$left = ktox_union($left, $right$elementEq)"
+                            } else {
+                                "$left = ktox_plusUnique($left, $right$elementEq)"
+                            }
                         }
 
                         rhs.isListConstructor -> {
@@ -380,7 +431,7 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         }
 
                         e.left?.resolvesToMapType() == true -> {
-                            "$left = ktox_mapPlus($left, $right)"
+                            "$left = ktox_mapPlus($left, $right$keyEq)"
                         }
 
                         else -> {
@@ -399,14 +450,19 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // rebinding form is correct only for a read-only `var`, where Kotlin resolves
                     // `m = m - key`; through a parameter or a field the rebind lost the write.
                     if (e.operationToken == KtTokens.MINUSEQ) {
+                        val resolution = expressionTranspiler.resolution()
                         if (e.left?.resolvesToMutableMapType() == true) {
+                            val keyEq = keyComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
                             return if (e.right?.resolvesToCollectionType() == true) {
-                                "ktox_removeKeys($left, $right)"
+                                "ktox_removeKeys($left, $right$keyEq)"
                             } else {
-                                "ktox_removeKey($left, $right)"
+                                "ktox_removeKey($left, $right$keyEq)"
                             }
                         }
-                        if (e.left?.resolvesToMutableSetType() == true) return "ktox_remove($left, $right)"
+                        if (e.left?.resolvesToMutableSetType() == true) {
+                            val eq = elementComparerExpression(e.left, resolution)?.let { ", $it" } ?: ""
+                            return "ktox_remove($left, $right$eq)"
+                        }
                     }
                     return when (e.operationToken) {
                         KtTokens.MINUSEQ -> "$left = ktox_minusAssign($left, $right)"
@@ -577,7 +633,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         // `union(a, b)`, a nil global. All three answer a deduped SET, so
                         // `ktox_plus` would not do (it answers 4 elements where Kotlin answers 3).
                         in KotlinMetadata.SET_ALGEBRA_FUNCTIONS -> {
-                            "ktox_$opText($left, $right)"
+                            // The infix spelling carries the same element comparer the dot form
+                            // gets through helperArgs.
+                            elementComparerExpression(e.left, expressionTranspiler.resolution())
+                                ?.let { "ktox_$opText($left, $right, $it)" }
+                                ?: "ktox_$opText($left, $right)"
                         }
 
                         else -> {
@@ -733,7 +793,18 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
         if (rangeExpression == null) return "true"
         val check =
             transpileBoundedRangeCheck(left, rangeExpression, expressionTranspiler, context)
-                ?: "ktox_contains(${expressionTranspiler.asExpression(rangeExpression, context)}, $left)"
+                ?: run {
+                    // `x in xs` IS `xs.contains(x)`, gated the same way: a keyed comparer for a
+                    // map range, an element comparer for a collection one, ktox_contains untouched
+                    // otherwise (its third slot is the string face's ignoreCase).
+                    val range = expressionTranspiler.asExpression(rangeExpression, context)
+                    val resolution = expressionTranspiler.resolution()
+                    keyComparerExpression(rangeExpression, resolution)
+                        ?.let { "ktox_containsKey($range, $left, $it)" }
+                        ?: elementComparerExpression(rangeExpression, resolution)
+                            ?.let { "ktox_hasBy($range, $left, $it)" }
+                        ?: "ktox_contains($range, $left)"
+                }
         return if (negated) "not $check" else check
     }
 

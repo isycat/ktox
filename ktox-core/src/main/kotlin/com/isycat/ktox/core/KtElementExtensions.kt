@@ -3210,6 +3210,27 @@ fun KtCallExpression.resolveSelectorComparerClass(resolution: KtoxResolution?): 
     return resolution.structuralElementClass(KtoxAnalysis.typeFqnOf(last))
 }
 
+/**
+ * The RUNTIME deep-equality helper ("deepEquals" / "deepEqualsUnordered") that decides ELEMENT
+ * equality for this LIST- or SET-typed expression when the element type is ITSELF a collection,
+ * or null otherwise.
+ *
+ * `listOf(listOf(1)).contains(listOf(1))` is true in Kotlin — a collection's equality is its
+ * CONTENTS — and no class comparer can be named for it: [resolveElementComparerClass] deliberately
+ * answers only source classes. The emitters hand the runtime's own deep comparer instead. A SET
+ * element compares unordered, because both dynamic targets represent it insertion-ordered.
+ */
+fun KtExpression.resolveElementDeepEqualityHelper(): String? {
+    val receiverType = KtoxAnalysis.typeFqnOf(this)?.trimEnd('?') ?: return null
+    if (receiverType !in LIST_SHAPED_RECEIVERS && receiverType !in SET_SHAPED_RECEIVERS) return null
+    val elementFqn = KtoxAnalysis.typeArgumentFqns(this).firstOrNull()?.trimEnd('?') ?: return null
+    return when (elementFqn) {
+        in SET_SHAPED_RECEIVERS -> "deepEqualsUnordered"
+        in LIST_SHAPED_RECEIVERS, in MAP_SHAPED_RECEIVERS -> "deepEquals"
+        else -> null
+    }
+}
+
 /** The shared predicate of the three comparer gates: a SOURCE class declaring structural equality. */
 private fun KtoxResolution?.structuralElementClass(elementFqn: String?): String? {
     val fqn = elementFqn?.trimEnd('?') ?: return null

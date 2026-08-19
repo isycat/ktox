@@ -255,12 +255,19 @@ object LuaWhenTranspiler : KtWhenTranspiler {
                     } else {
                         null
                     }
-                        ?: "ktox_contains(${
-                            expressionTranspiler.asExpression(
-                                rangeExpression,
-                                context,
-                            )
-                        }, $target)"
+                        ?: run {
+                            // The when-in fall-through is `range.contains(subject)`, gated the
+                            // same way the `in` operator is: a key comparer for a map range, an
+                            // element comparer for a collection one, ktox_contains untouched
+                            // otherwise.
+                            val range = expressionTranspiler.asExpression(rangeExpression, context)
+                            val resolution = expressionTranspiler.resolution()
+                            keyComparerExpression(rangeExpression, resolution)
+                                ?.let { "ktox_containsKey($range, $target, $it)" }
+                                ?: elementComparerExpression(rangeExpression, resolution)
+                                    ?.let { "ktox_hasBy($range, $target, $it)" }
+                                ?: "ktox_contains($range, $target)"
+                        }
 
                 if (cond.isNegated) "not $check" else check
             }

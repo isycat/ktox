@@ -2,6 +2,7 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
+import com.isycat.ktox.core.KtoxResolution
 import com.isycat.ktox.core.NullSafeChain
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.extractNullSafeChain
@@ -12,6 +13,10 @@ import com.isycat.ktox.core.isListConstructor
 import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.isScopeFunctionCall
 import com.isycat.ktox.core.isStdlibEligibleCall
+import com.isycat.ktox.core.resolveElementComparerClass
+import com.isycat.ktox.core.resolveElementDeepEqualityHelper
+import com.isycat.ktox.core.resolveKeyComparerClass
+import com.isycat.ktox.core.resolveSelectorComparerClass
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
 import com.isycat.ktox.core.resolvesToSequenceType
@@ -231,6 +236,123 @@ fun setAwareHelperName(
         funcName == "getOrElse" && receiver?.resolvesToListType() == true -> "getOrElseIndex"
         else -> funcName
     }
+
+/**
+ * The helpers whose optional TRAILING comparer decides ELEMENT equality, resolved from the
+ * receiver — the lua consumption of [com.isycat.ktox.core.resolveElementComparerClass]. Every
+ * name here scans with `==` and answered identity for a metatable-less wire value; the comparer
+ * is the only face such a value can compare through. Omitted when the gate answers null, so an
+ * ungated call stays byte-identical.
+ */
+private val ELEMENT_COMPARER_HELPERS =
+    setOf(
+        "hasBy", "containsAll", "indexOf", "lastIndexOf", "distinct", "toSet", "toHashSet",
+        "toMutableSet", "union", "intersect", "subtract", "addUnique", "addAllUnique",
+        "plusUnique", "remove", "removeAll", "retainAll", "minusElement", "minusAll",
+    )
+
+/**
+ * The map-member helpers whose optional trailing comparer decides KEY equality, resolved from the
+ * MAP receiver — [com.isycat.ktox.core.resolveKeyComparerClass]. Lua table indexing is raw
+ * identity, so without the comparer every one of these missed a structurally-held record key.
+ */
+private val KEY_COMPARER_HELPERS =
+    setOf(
+        "get", "getValue", "put", "putIfAbsent", "containsKey", "getOrDefault", "getOrElse",
+        "getOrPut", "removeKey", "removeKeys", "putPair", "putAll", "putAllPairs",
+        "mapPlus", "mapPlusPairs", "mapMinus", "toMap",
+    )
+
+/**
+ * The map BUILDERS, whose key comparer is named by the CALL's own RESULT type (the receiver types
+ * as a list; the selector's key type is nameable nowhere else). Gated to the single-selector
+ * spelling: with a second value-transform argument the appended comparer would land in its slot.
+ */
+private val RESULT_KEY_COMPARER_HELPERS = setOf("pairsToMap", "groupBy", "associateBy", "associate", "associateWith")
+
+/** The node whose type IS the call's result: the qualified parent for a selector, else the call. */
+fun callResultNode(call: KtCallExpression): KtExpression =
+    (call.parent as? KtQualifiedExpression)?.takeIf { it.selectorExpression == call } ?: call
+
+/** The receiver expression of a call spelled as a qualified selector, or null for a bare call. */
+private fun callReceiver(call: KtCallExpression): KtExpression? =
+    (call.parent as? KtQualifiedExpression)
+        ?.takeIf { it.selectorExpression == call }
+        ?.receiverExpression
+
+/**
+ * Routes a member whose GATED lowering is a different helper. `contains` cannot thread a comparer
+ * through ktox_contains — its third slot is already the string face's ignoreCase — so a gated
+ * collection receiver takes ktox_hasBy and a gated map receiver the keyed ktox_containsKey.
+ * Ungated calls keep their existing route untouched.
+ */
+fun comparerAwareHelperName(
+    funcName: String,
+    receiverExpr: KtExpression?,
+    resolution: KtoxResolution?,
+): String =
+    when {
+        funcName != "contains" || receiverExpr == null -> funcName
+        receiverExpr.resolveKeyComparerClass(resolution) != null -> "containsKey"
+        receiverExpr.resolveElementComparerClass(resolution) != null ||
+            receiverExpr.resolveElementDeepEqualityHelper() != null -> "hasBy"
+        else -> funcName
+    }
+
+/**
+ * The comparer expression Kotlin's equality needs for [receiverExpr]'s ELEMENTS, or null when lua's
+ * identity already agrees: the emitted class comparer (`P.__ktox_eq`) for a record element, the
+ * runtime deep comparer for a collection-typed element (`listOf(listOf(1)).contains(listOf(1))`
+ * is true in Kotlin and no class comparer can be named for it).
+ */
+fun elementComparerExpression(
+    receiverExpr: KtExpression?,
+    resolution: KtoxResolution?,
+): String? =
+    receiverExpr?.resolveElementComparerClass(resolution)?.let { "$it.__ktox_eq" }
+        ?: receiverExpr?.resolveElementDeepEqualityHelper()?.let { "ktox_$it" }
+
+/** The KEY-equality half of [elementComparerExpression], for a Map-typed [receiverExpr]. */
+fun keyComparerExpression(
+    receiverExpr: KtExpression?,
+    resolution: KtoxResolution?,
+): String? = receiverExpr?.resolveKeyComparerClass(resolution)?.let { "$it.__ktox_eq" }
+
+/**
+ * The TRAILING comparer argument the gated `ktox_` helper call named [helperName] carries, or null
+ * when identity already agrees with Kotlin — in which case the argument is omitted and the emitted
+ * call stays byte-identical to the ungated form.
+ */
+fun helperComparerArg(
+    call: KtCallExpression,
+    helperName: String,
+    resolution: KtoxResolution?,
+): String? {
+    val receiver = callReceiver(call)
+    return when {
+        helperName in ELEMENT_COMPARER_HELPERS -> elementComparerExpression(receiver, resolution)
+        helperName in KEY_COMPARER_HELPERS -> keyComparerExpression(receiver, resolution)
+        helperName in RESULT_KEY_COMPARER_HELPERS && call.valueArguments.size <= 1 ->
+            keyComparerExpression(callResultNode(call), resolution)
+        helperName == "distinctBy" && call.valueArguments.size <= 1 ->
+            call.resolveSelectorComparerClass(resolution)?.let { "$it.__ktox_eq" }
+        // ktox_minus serves both container shapes; the emitter picks the comparer the same way the
+        // helper picks its branch — by the receiver's static kind.
+        helperName == "minus" ->
+            keyComparerExpression(receiver, resolution) ?: elementComparerExpression(receiver, resolution)
+        else -> null
+    }
+}
+
+/** [args] with the gated comparer for [helperName] appended, when the gates name one. */
+fun LuaExpressionTranspiler.withComparerArg(
+    call: KtCallExpression,
+    helperName: String,
+    args: String,
+): String {
+    val eq = helperComparerArg(call, helperName, resolution()) ?: return args
+    return if (args.isEmpty()) eq else "$args, $eq"
+}
 
 /**
  * The NEAREST enclosing try-body block this element sits in — crossing no function/lambda
@@ -621,10 +743,24 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         // silent no-op on a map (pocket2 KTOX-ISSUES #203). Deeper steps act on an
                         // untypeable temp and keep the collection default.
                         val effectiveName =
-                            entryRouted ?: if (i == 0) setAwareHelperName(name, chain.root) else name
+                            entryRouted ?: if (i == 0) {
+                                comparerAwareHelperName(
+                                    setAwareHelperName(name, chain.root),
+                                    chain.root,
+                                    resolution(),
+                                )
+                            } else {
+                                name
+                            }
                         val effectivePrev =
                             if (entryRouted == null && rootIsMapShaped) "ktox_entries($prev)" else prev
-                        guardStep(prev, ktoxCall(effectiveName, effectivePrev, args), step)
+                        // The gated trailing comparer, appended without re-rendering the already
+                        // transpiled arguments (a second transpileArgs would double-hoist).
+                        val gatedArgs =
+                            helperComparerArg(step, effectiveName, resolution())
+                                ?.let { if (args.isEmpty()) it else "$args, $it" }
+                                ?: args
+                        guardStep(prev, ktoxCall(effectiveName, effectivePrev, gatedArgs), step)
                     } else if (name == "toString" && args.isEmpty() && step.isStdlibEligibleCall()) {
                         "($prev ~= nil) and tostring($prev) or nil"
                     } else if (coerceOp != null) {

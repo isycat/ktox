@@ -623,9 +623,14 @@ class LuaExpressionTranspiler(
         val signature =
             slottedStdlibSignatures[helperName]
                 ?: stringSlottedSignatures[helperName]?.takeIf { call.hasCharSequenceReceiver() }
-        return signature
-            ?.let { stdlibSlottedArgs(call, it, context) }
-            ?: transpileArgs(call, context)
+        val args =
+            signature
+                ?.let { stdlibSlottedArgs(call, it, context) }
+                ?: transpileArgs(call, context)
+        // The TRAILING structural comparer, when the core gates name one for this helper — the
+        // lua consumption of resolveElementComparerClass and friends. Null for scalars, strings,
+        // classpath element types and every unregistered helper, so the common call is untouched.
+        return withComparerArg(call, helperName, args)
     }
 
     /**
@@ -1671,7 +1676,13 @@ class LuaExpressionTranspiler(
                     !selector.hasDestructuringLambdaArg &&
                     receiverExpr.resolvesToMapType()
             }
-        val name = entryRouted ?: mapFilterRouted ?: setAwareHelperName(funcName, receiverExpr)
+        val name =
+            entryRouted ?: mapFilterRouted
+                ?: comparerAwareHelperName(
+                    setAwareHelperName(funcName, receiverExpr),
+                    receiverExpr,
+                    fileTranspiler?.resolution,
+                )
         // EVERY helper that is not one of the map (k, v) forms hands its lambda ONE element, so a
         // destructured parameter must unpack that element — not become two positional parameters.
         // Gating this on MAP_ENTRY_ROUTING meant only the eight names with a map variant were
@@ -2192,6 +2203,15 @@ class LuaExpressionTranspiler(
                 ) {
                     writer.line("$arr:set($indices, $right)")
                     return
+                }
+
+                // An indexed WRITE on a map whose KEY compares structurally lands on the
+                // EXISTING key — the raw bracket write grew a second identity-keyed entry.
+                if (left.indexExpressions.size == 1) {
+                    keyComparerExpression(arrayExpr, fileTranspiler?.resolution)?.let { eq ->
+                        writer.line("ktox_put($arr, $indices, $right, $eq)")
+                        return
+                    }
                 }
 
                 // Use Lua assignment syntax if not an operator overload.
@@ -3505,7 +3525,12 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.SET_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
-            return if (args.isEmpty()) "{}" else "ktox_setOf({$args})"
+            if (args.isEmpty()) return "{}"
+            // The construction face of the element comparer gates: the call's own RESULT type is
+            // the one place a builder names the element it dedupes. Null for scalars and classpath
+            // element types, so the common factory stays byte-identical.
+            val eq = elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+            return if (eq != null) "ktox_setOf({$args}, $eq)" else "ktox_setOf({$args})"
         }
 
         // listOfNotNull → compacting factory. VARARGS, not a table literal (unlike every other
@@ -3570,6 +3595,29 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
+            // The construction face of the KEY comparer gate. A table literal with record keys
+            // constructs identity-keyed slots directly — `{[P:new(1)] = "x", [P:new(1)] = "y"}`
+            // carries duplicate structural keys before any member is called — and pairs() order
+            // is arbitrary, so the dedupe must see the pairs IN SOURCE ORDER for the last value
+            // to win the way LinkedHashMap's contract says.
+            if (!argIsSubstituted && e.valueArguments.isNotEmpty()) {
+                keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)?.let { eq ->
+                    val entries =
+                        e.valueArguments.joinToString(", ") { arg ->
+                            val argExpression = arg.getArgumentExpression()
+                            if (argExpression is KtBinaryExpression &&
+                                argExpression.operationReference.text == "to"
+                            ) {
+                                "{${transpileExpression(argExpression.left, context)}, " +
+                                    "${transpileExpression(argExpression.right, context)}}"
+                            } else {
+                                // A Pair VALUE already renders as the same {k, v} record.
+                                transpileExpression(argExpression, context)
+                            }
+                        }
+                    return "ktox_pairsToMap({$entries}, $eq)"
+                }
+            }
             // A substituted argument carries a Pair VALUE, never the `k to v` literal this reads for
             // — a `?.` chain cannot BE that literal — so it renders as the argument it is.
             val pairs =
@@ -3802,8 +3850,16 @@ class LuaExpressionTranspiler(
             if (singleArg != null) {
                 val rendered = transpileExpression(singleArg, context)
                 return when (collectionKind) {
-                    "mutableSetOf" -> "ktox_toSet($rendered)"
-                    "mutableMapOf" -> "ktox_toMap($rendered)"
+                    // The copy constructors dedupe/key by the RESULT's own element/key type — the
+                    // same construction face setOf takes, spelled `HashSet(xs)` / `HashMap(m)`.
+                    "mutableSetOf" ->
+                        elementComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+                            ?.let { "ktox_toSet($rendered, $it)" }
+                            ?: "ktox_toSet($rendered)"
+                    "mutableMapOf" ->
+                        keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)
+                            ?.let { "ktox_toMap($rendered, $it)" }
+                            ?: "ktox_toMap($rendered)"
                     else -> "ktox_toMutableList($rendered)"
                 }
             }
@@ -4167,6 +4223,14 @@ class LuaExpressionTranspiler(
         }
         if (simple in LIST_INDEX_TYPES && e.indexExpressions.size == 1) {
             return "${parenthesizeIndexTarget(arr)}[($indexText) + 1]"
+        }
+        // A map READ whose KEY compares structurally: the raw bracket read is identity, so
+        // `mapOf(P(1) to "x")[P(1)]` answered nil for a key the map holds. Reads only — an
+        // indexed WRITE routes through ktox_put at its assignment sites.
+        if (!isLhsOfAssignment && e.indexExpressions.size == 1) {
+            keyComparerExpression(arrayExpr, fileTranspiler?.resolution)?.let { eq ->
+                return "ktox_get(${parenthesizeIndexTarget(arr)}, $indexText, $eq)"
+            }
         }
         return "${parenthesizeIndexTarget(arr)}[$indexText]"
     }
