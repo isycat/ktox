@@ -206,4 +206,29 @@ class LuaMapOrderRuntimeTest {
             ),
         )
     }
+
+    /**
+     * A GENERATED config map is hundreds of entries in one literal. As varargs that blew lua's
+     * ~250-argument call ceiling ("function or expression too complex" under luaj, register
+     * exhaustion on 5.1) — caught in a consumer's gate, pinned here: one entries TABLE has no
+     * such ceiling, and order still holds across the whole width.
+     */
+    @Test
+    fun `a four-hundred-entry map literal loads and keeps insertion order`() {
+        val entries = (1..400).joinToString(", ") { "\"k${"$"}{it.toString().padStart(3, '0')}\" to $it" }
+        val lua =
+            transpile(
+                """
+                fun probe(): String {
+                    val m = mapOf($entries)
+                    return m.size.toString() + "/" + m.keys.first() + "/" + m.keys.last()
+                }
+                """,
+            )
+        val globals = org.luaj.vm2.lib.jse.JsePlatform.standardGlobals()
+        val lib = checkNotNull(javaClass.getResource("/ktox-lib.lua")) { "/ktox-lib.lua" }.readText()
+        globals.load(lib, "ktox-lib.lua").call()
+        globals.load(lua, "@Test.lua").call()
+        assertEquals("400/k001/k400", globals.get("probe").call().tojstring())
+    }
 }
