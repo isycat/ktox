@@ -1032,9 +1032,9 @@ class KtoxLoweringPass(
      *
      * `lazy` alone stays with the emitters: their hand-rolled done-flag branches are green in all
      * five sites, and folding them in here would churn every lazy emission for zero behavior.
-     * FIXME(#delegation-phase-2): fold the six hand-rolled lazy branches (LuaPropertyTranspiler x2,
-     * LuaClassTranspiler, JsPropertyTranspiler x2, JsClassTranspiler) into this lowering so they
-     * cannot drift.
+     * FIXME(#delegation-phase-2): fold the nine hand-rolled lazy branches (LuaPropertyTranspiler
+     * x2, LuaClassTranspiler, JsPropertyTranspiler x2, JsClassTranspiler, CppPropertyTranspiler
+     * x2, CppClassTranspiler) into this lowering so they cannot drift.
      *
      * Faithful in the places it is easy not to be:
      *  - the delegate expression is evaluated once, into the holder, in declaration order;
