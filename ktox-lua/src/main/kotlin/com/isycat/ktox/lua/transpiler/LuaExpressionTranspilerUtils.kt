@@ -210,6 +210,9 @@ fun setAwareHelperName(
 ): String =
     when {
         funcName == "add" && receiver?.resolvesToSetType() == true -> "addUnique"
+        // Kotlin Set.addAll must not append duplicates either — the blind list append answered
+        // size 3 for add(1) + addAll(listOf(1, 2)) where Kotlin answers 2, wrong even for scalars.
+        funcName == "addAll" && receiver?.resolvesToSetType() == true -> "addAllUnique"
         funcName == "remove" && receiver?.resolvesToMapType() == true -> "removeKey"
         // `List<Pair<K, V>>.toMap()` is a DIFFERENT operation from `Map.toMap()`. ktox_toMap is a
         // shallow `pairs()` copy, which on a list of pairs copies the NUMERIC indices and answers

@@ -151,6 +151,20 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                             return "ktox_mapPlus($left, $right)"
                         }
 
+                        // `Set + x` keeps SET semantics: both overloads answer a deduped Set in
+                        // Kotlin, and the list-face concat below answered `(setOf(1) + 1).size`
+                        // as 2. Checked BEFORE the list leg — LIST_CONSTRUCTORS contains the set
+                        // factories, so `setOf(...) + x` used to take the concat route.
+                        e.left?.resolvesToSetType() == true -> {
+                            val rightIsCollection =
+                                e.right.isListConstructor || e.right?.resolvesToCollectionType() == true
+                            return if (rightIsCollection) {
+                                "ktox_union($left, $right)"
+                            } else {
+                                "ktox_plusUnique($left, $right)"
+                            }
+                        }
+
                         e.left.isListConstructor || e.right.isListConstructor ||
                             e.left?.resolvesToListType() == true ||
                             e.right?.resolvesToListType() == true -> {
@@ -331,9 +345,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         }
 
                         // A MUTABLE collection's `+=` is `add`/`addAll`, likewise in place.
+                        // The SET face dedupes on both spellings: the blind list append
+                        // double-inserted even scalars (Kotlin's Set.addAll never does).
                         e.left?.resolvesToMutableSetType() == true -> {
                             if (rhs != null && rhs.resolvesToCollectionType()) {
-                                "ktox_addAll($left, $right)"
+                                "ktox_addAllUnique($left, $right)"
                             } else {
                                 "ktox_addUnique($left, $right)"
                             }

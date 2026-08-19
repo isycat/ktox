@@ -599,12 +599,39 @@ end
 
 -- addUnique: Kotlin MutableSet.add — appends only when absent (Set semantics on the
 -- insertion-ordered array representation). Returns true when the element was added.
-function ktox_addUnique(t, value)
+-- The optional trailing `eq` is the structural comparer gated sites pass (see ktox_hasBy).
+function ktox_addUnique(t, value, eq)
     for i = 1, #t do
-        if t[i] == value then return false end
+        if t[i] == value or (eq ~= nil and eq(t[i], value)) then return false end
     end
     table.insert(t, value)
     return true
+end
+
+-- addAllUnique: Kotlin MutableSet.addAll — appends each ABSENT element, answering whether the set
+-- changed. ktox_addAll is the LIST face and appends blindly, so a Set receiver double-inserted
+-- even scalars: add(1) then addAll(listOf(1, 2)) answered size 3 where Kotlin answers 2.
+-- The optional trailing `eq` is the structural comparer gated sites pass (see ktox_hasBy).
+function ktox_addAllUnique(t, other, eq)
+    local changed = false
+    for i = 1, #other do
+        if ktox_addUnique(t, other[i], eq) then changed = true end
+    end
+    return changed
+end
+
+-- plusUnique: Kotlin `Set + element` — a COPY with the element appended only when absent. ktox_plus
+-- is the list face and appends blindly, so `setOf(1) + 1` answered 2 elements where Kotlin
+-- answers 1.
+function ktox_plusUnique(t, elem, eq)
+    local n = #t
+    local r = {}
+    for i = 1, n do r[i] = t[i] end
+    for i = 1, n do
+        if r[i] == elem or (eq ~= nil and eq(r[i], elem)) then return r end
+    end
+    r[n + 1] = elem
+    return r
 end
 
 -- setOf/mutableSetOf: builds an insertion-ordered array WITHOUT duplicates (Set semantics).
