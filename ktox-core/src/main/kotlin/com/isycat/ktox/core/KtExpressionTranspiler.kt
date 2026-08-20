@@ -134,7 +134,13 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         } else {
             val result = dispatch(element, context, Inline.AS_STATEMENT)
             if (result != null && result.isNotEmpty()) {
-                getTranspilerWriter().line(result)
+                // A statement that RENDERS starting with `(` — an IIFE — JUXTAPOSES onto a
+                // preceding expression statement in lua: `x = name` + `(function() … end)()`
+                // parses as ONE statement calling the stored value (KTOX-ISSUES #279; PUC lua
+                // rejects the shape at parse time, luaj runs the misparse). JS's semicolon
+                // insertion has the same trap. A leading `;` is an empty statement in every
+                // target and severs the ambiguity.
+                getTranspilerWriter().line(if (result.startsWith("(")) ";$result" else result)
             }
         }
     }
@@ -218,7 +224,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
             is KtThrowExpression -> transpileThrow(e, context)
             is KtIsExpression -> transpileIs(e, context)
             is KtBinaryExpressionWithTypeRHS -> transpileBinaryWithTypeRHS(e, context)
-            is KtAnnotatedExpression -> transpileAnnotated(e, context)
+            // The annotation does not survive emission, and the BASE must keep this dispatch's
+            // own statement/expression position: routing a STATEMENT through the expression face
+            // forced `@Suppress(...) if (...) { error(...) }` into its IIFE form, whose leading
+            // `(` JUXTAPOSES onto a preceding expression statement in lua — parsed as a CALL of
+            // the stored value (KTOX-ISSUES #279).
+            is KtAnnotatedExpression ->
+                if (inline.value) {
+                    e.baseExpression?.let { dispatch(it, context, inline) } ?: ""
+                } else {
+                    transpileAnnotated(e, context)
+                }
             is KtLabeledExpression -> transpileLabeled(e, context)
             is KtCollectionLiteralExpression -> transpileCollectionLiteral(e, context)
             is KtProperty -> inlineOrOther { transpileLocalProperty(e, context) }

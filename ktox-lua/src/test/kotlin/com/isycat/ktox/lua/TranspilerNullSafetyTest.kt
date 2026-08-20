@@ -186,12 +186,13 @@ class TranspilerNullSafetyTest {
         // An IIFE, not a bare `do` block: the identical shape appears where the call's VALUE is
         // wanted, and emitting statements there answered nothing at all — a `when` branch of this
         // shape resolved to nil (#201). As a STATEMENT the wrapper is still just a call, and the
-        // value it hands back is simply unused.
+        // value it hands back is simply unused. The leading `;` severs lua's call juxtaposition
+        // with whatever expression statement precedes it (KTOX-ISSUES #279).
         assertContains(
             lua,
             """
             function test()
-                (function()
+                ;(function()
                     do
                         local __t0 = aaa
                         local __t1 = (__t0 ~= nil) and __t0.bbb or nil
