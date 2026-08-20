@@ -1396,7 +1396,7 @@ function ktox_mapPlus(m1, m2, eq)
 end
 
 -- minus: removes an element from a list or a key from a map.
--- • list - scalar → new list with all occurrences of scalar removed
+-- • list - scalar → new list without the FIRST occurrence of scalar
 -- • map  - key    → new map without the given key
 -- The optional trailing `eq` is the structural comparer gated sites pass: the KEY comparer for a
 -- map receiver, the ELEMENT comparer for a list/set one — the emitter picks from the static type.
@@ -1409,13 +1409,10 @@ function ktox_minus(t, elem, eq)
         end
         return r
     end
-    -- List: remove all occurrences of elem.
-    local r, n = {}, 0
-    for i = 1, #t do
-        local v = t[i]
-        if v ~= elem and not (eq ~= nil and eq(v, elem)) then n = n + 1; r[n] = v end
-    end
-    return r
+    -- List: Kotlin's `minus(element)` removes only the FIRST occurrence — removing all of them
+    -- here answered `listOf(1, 2, 1) - 1` as {2}, a plausible list with no error anywhere. The
+    -- iterable form (every occurrence of each subtrahend element) is ktox_minusAll's.
+    return ktox_minusElement(t, elem, eq)
 end
 
 -- plusAssign: implements Kotlin's `+=` operator for both numeric, string, and collection types.

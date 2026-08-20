@@ -55,9 +55,11 @@ class LuaCollectionElementEqualityTest {
     }
 
     @Test
-    fun `subtracting a single element still works`() {
+    fun `subtracting a single element removes only the first occurrence`() {
+        // This pin used to expect "2" — the author's recollection, not Kotlin's answer: the
+        // single-element `minus` drops the FIRST occurrence and keeps the rest.
         assertEquals(
-            "2",
+            (listOf(1, 2, 1) - 1).joinToString(","),
             probe(
                 """
                 fun probe(): String = (listOf(1, 2, 1) - 1).joinToString(",")
