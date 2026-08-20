@@ -3691,6 +3691,15 @@ class LuaExpressionTranspiler(
             return if (entries.isEmpty()) "ktox_mapOf()" else "ktox_mapOf({$entries})"
         }
 
+        // Kotlin's `require(cond)` collides with lua's module LOADER: a SATISFIED precondition
+        // aborted the caller with "string expected, got boolean". The classified stdlib call
+        // renames to the lib helper; check/checkNotNull/requireNotNull are lib globals under
+        // their own names (KTOX-ISSUES #284 — a user function named `require` still claims the
+        // call through the classification, as ever).
+        if (calleeRef != null && resolvedCallee == "require" && e.isStdlibEligibleCall()) {
+            return "ktox_require_that($args)"
+        }
+
         val invokeOverload = resolveUnaryOverload(KotlinInfix.INVOKE, resolvedCallee, e.calleeExpression)
         if (invokeOverload != null) return "$resolvedCallee:invoke($args)"
 

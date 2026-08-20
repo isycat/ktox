@@ -57,6 +57,36 @@ function ktox_throw(typeName, message)
     error(ktox_exception(typeName, message, _KTOX_RUNTIME_SUPERTYPES), 2)
 end
 
+-- The Kotlin precondition family. `check`/`checkNotNull`/`requireNotNull` land here as the flat
+-- globals the classified calls name (nothing in lua claims them); bare `require` COLLIDES with
+-- lua's module loader -- a SATISFIED `require(x > 0)` aborted the caller with "string expected,
+-- got boolean" -- so its calls are RENAMED to ktox_require_that at emission (KTOX-ISSUES #284:
+-- `check` was a nil call from a green build). The message may be the lazy lambda Kotlin passes:
+-- called only on failure.
+local function ktox_precond_message(msg, default)
+    if msg == nil then return default end
+    if type(msg) == "function" then return tostring(msg()) end
+    return tostring(msg)
+end
+
+function ktox_require_that(cond, msg)
+    if not cond then ktox_throw("IllegalArgumentException", ktox_precond_message(msg, "Failed requirement.")) end
+end
+
+function check(cond, msg)
+    if not cond then ktox_throw("IllegalStateException", ktox_precond_message(msg, "Check failed.")) end
+end
+
+function requireNotNull(value, msg)
+    if value == nil then ktox_throw("IllegalArgumentException", ktox_precond_message(msg, "Required value was null.")) end
+    return value
+end
+
+function checkNotNull(value, msg)
+    if value == nil then ktox_throw("IllegalStateException", ktox_precond_message(msg, "Required value was null.")) end
+    return value
+end
+
 -- Whether a caught error matches a Kotlin catch clause's declared type. Exception/Throwable are
 -- catch-alls (any lua error is catchable there). ktox exceptions match their own type or any
 -- recorded supertype; a transpiled user exception CLASS instance matches via the metatable chain.
