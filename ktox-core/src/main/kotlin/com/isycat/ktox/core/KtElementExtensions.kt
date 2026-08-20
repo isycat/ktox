@@ -1917,6 +1917,16 @@ fun KtExpression.resolvesToSetType(): Boolean {
             if (e.calleeExpression?.text in SET_FACTORY_NAMES) return true
         is KtDotQualifiedExpression ->
             if ((e.selectorExpression as? KtCallExpression)?.sourceCalleeName() in SET_CONVERSION_NAMES) return true
+        // A `+`/`-` CHAIN over sets is still a set (Kotlin's Set `plus`/`minus` answer the
+        // RECEIVER's kind), and only the LEFT spine may classify — see the map case's rationale.
+        // Without it `setOf(a) + b + c` fell past the set leg into list concat, which does not
+        // dedupe (KTOX-ISSUES #276's set face).
+        is KtBinaryExpression ->
+            if ((e.operationToken == KtTokens.PLUS || e.operationToken == KtTokens.MINUS) &&
+                e.left?.resolvesToSetType() == true
+            ) {
+                return true
+            }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false
@@ -2001,6 +2011,18 @@ fun KtExpression.resolvesToMapType(): Boolean {
             // `m.filter { … }.size` emitted `#(…)`, which is 0 for a string-keyed table.
             if (name in MAP_PRESERVING_OPS && e.receiverExpression.resolvesToMapType()) return true
         }
+        // A `+`/`-` CHAIN over maps is still a map — the sibling of [resolvesToListType]'s #202
+        // case that maps never got: `m1 + m2 + m3` nests, so the outer `+`'s left operand is the
+        // inner `+`, an expression the factory/type sniffs cannot name, and the outer operator
+        // lowered to arithmetic on two tables (KTOX-ISSUES #276). Only the LEFT spine classifies:
+        // Kotlin's Map `plus`/`minus` answer the RECEIVER's kind whatever the right operand is
+        // (a Pair, a Map, a list of pairs or keys).
+        is KtBinaryExpression ->
+            if ((e.operationToken == KtTokens.PLUS || e.operationToken == KtTokens.MINUS) &&
+                e.left?.resolvesToMapType() == true
+            ) {
+                return true
+            }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false
@@ -2389,12 +2411,18 @@ fun KtExpression.resolvesToListType(): Boolean {
         // nests, so the OUTER `+`'s left operand is the inner `+` — an expression with no
         // resolvable type of its own, which left the outer one lowering to arithmetic on two
         // tables (pocket2 KTOX-ISSUES #202).
-        is KtBinaryExpression ->
+        is KtBinaryExpression -> {
             if (e.operationToken == KtTokens.PLUS &&
                 (e.left?.resolvesToListType() == true || e.right?.resolvesToListType() == true)
             ) {
                 return true
             }
+            // A `-` chain classifies by its LEFT spine only: `-` answers the RECEIVER's kind,
+            // and `mapOf(…) - listOf(keys)` is a MAP with a list-typed right operand.
+            if (e.operationToken == KtTokens.MINUS && e.left?.resolvesToListType() == true) {
+                return true
+            }
+        }
         else -> {}
     }
     val base = collectionTypeBase(e, this) ?: return false

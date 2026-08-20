@@ -89,6 +89,28 @@ class JsMapSetRuntimeTest {
     private val mSrc = """mapOf("a" to 1, "b" to 2, "c" to 0)"""
 
     @Test
+    fun `plus and minus chains keep the receiver's collection kind`() {
+        // `m1 + m2 + m3` nests, so the outer operator's left operand is the inner chain — an
+        // expression the factory/type sniffs could not name. Lists got the chain case in #202;
+        // maps and sets did not, and a raw JS `+` on two of these STRINGIFIES both operands
+        // (KTOX-ISSUES #276's routing half).
+        assertKotlinParity(
+            listOf(
+                """(mapOf("a" to 1) + mapOf("b" to 2) + mapOf("c" to 3)).size""" to
+                    (mapOf("a" to 1) + mapOf("b" to 2) + mapOf("c" to 3)).size,
+                """(mapOf("a" to 1) + mapOf("b" to 2) + ("d" to 4))["d"]""" to
+                    (mapOf("a" to 1) + mapOf("b" to 2) + ("d" to 4))["d"],
+                """(mapOf("a" to 1, "z" to 26) + mapOf("d" to 4) - "a").size""" to
+                    (mapOf("a" to 1, "z" to 26) + mapOf("d" to 4) - "a").size,
+                """(setOf(1, 2) + setOf(2, 3) + 3).joinToString(",")""" to
+                    (setOf(1, 2) + setOf(2, 3) + 3).joinToString(","),
+                """(listOf(1, 2, 1) - 1 + 9).joinToString(",")""" to
+                    (listOf(1, 2, 1) - 1 + 9).joinToString(","),
+            ),
+        )
+    }
+
+    @Test
     fun `map views answer real sizes and memberships`() {
         assertKotlinParity(
             listOf(
