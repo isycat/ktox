@@ -2205,6 +2205,15 @@ class KtoxLoweringPass(
                 return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
             }
         }
+        // Extension-receiver leg — the WRITE twin of rewriteBareAccessorRead's extension leg
+        // (#153): a bare assignment inside an extension body to a property the RECEIVER
+        // declares is `this.name = …` under Kotlin's implicit-this rule. Bare, it emitted a
+        // GLOBAL write — silently in every dynamic VM, an undeclared identifier in C++.
+        extensionReceiverFqnAt(ref)?.let { extFqn ->
+            if (resolution.bareReadBindsExtensionReceiver(extFqn, name)) {
+                return ref.replace(factory.createExpression("this.$name")) as KtQualifiedExpression
+            }
+        }
         // Classpath-inherited leg (#230), the write twin of rewriteBareAccessorRead's
         // classpathInheritedGetter leg. A property the owner's SOURCE chain declares stays
         // bare here — the ordinary member lowering owns it.

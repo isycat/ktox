@@ -174,6 +174,25 @@ class LuaExtensionReceiverTest {
     }
 
     @Test
+    fun `a bare member WRITE in an extension body assigns through self`() {
+        // The WRITE twin of the bare-read rule: `count = …` inside an extension body assigns the
+        // RECEIVER's property under Kotlin's implicit-this. Bare, it wrote a GLOBAL — silently in
+        // lua (the read side already qualified, so `count = self.count + 1` corrupted a global
+        // while the object never changed), an undeclared identifier in C++.
+        val lua =
+            transpileSource(
+                """
+                class Tally(var count: Int)
+
+                fun Tally.bump() {
+                    count = count + 1
+                }
+                """,
+            )
+        assertTrue("self.count = self.count + 1" in lua, "the bare member write escaped to a global:\n$lua")
+    }
+
+    @Test
     fun `an extension PROPERTY getter resolves bare receiver members the same way`() {
         val lua =
             transpileSource(
