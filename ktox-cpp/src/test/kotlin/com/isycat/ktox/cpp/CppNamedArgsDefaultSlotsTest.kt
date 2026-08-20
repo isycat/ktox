@@ -43,7 +43,7 @@ class CppNamedArgsDefaultSlotsTest {
         )
         val cpp = transpiler.transpile(file, allSourceFiles = listOf(file))
         assertTrue(
-            cpp.contains("Payload(\"t\", 0, 0, \"n\")"),
+            cpp.contains("std::make_shared<Payload>(\"t\", 0, 0, \"n\")"),
             "interior skipped slots must inline their defaults:\n$cpp",
         )
     }
@@ -60,8 +60,8 @@ class CppNamedArgsDefaultSlotsTest {
             """.trimIndent(),
         )
         val cpp = transpiler.transpile(file, allSourceFiles = listOf(file))
-        assertTrue(cpp.contains("Payload(\"t\", 5, \"\")"), "trailing ctor default must materialize:\n$cpp")
-        assertTrue(cpp.contains("Payload(\"t\", 0, \"\")"), "all omitted ctor defaults materialize:\n$cpp")
+        assertTrue(cpp.contains("std::make_shared<Payload>(\"t\", 5, \"\")"), "trailing ctor default must materialize:\n$cpp")
+        assertTrue(cpp.contains("std::make_shared<Payload>(\"t\", 0, \"\")"), "all omitted ctor defaults materialize:\n$cpp")
     }
 
     @Test

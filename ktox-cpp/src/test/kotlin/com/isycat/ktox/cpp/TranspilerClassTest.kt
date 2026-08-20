@@ -108,7 +108,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            bool operator==(const Pair& other) const { return first == other.first && second == other.second; }
+            bool operator==(const Pair& other) const { return ktox::eq(first, other.first) && ktox::eq(second, other.second); }
             """.trimIndent(),
         )
     }
@@ -145,9 +145,9 @@ class TranspilerClassTest {
 
                 Point(int32_t x, int32_t y) : x(x), y(y) {}
 
-                bool operator==(const Point& other) const { return x == other.x && y == other.y; }
+                bool operator==(const Point& other) const { return ktox::eq(x, other.x) && ktox::eq(y, other.y); }
                 std::string toString() const { return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")"; }
-                Point copy() const { return *this; }
+                std::shared_ptr<Point> copy() const { return std::make_shared<Point>(*this); }
                 auto component1() const { return x; }
                 auto component2() const { return y; }
             """.trimIndent(),

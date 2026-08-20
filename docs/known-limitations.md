@@ -81,21 +81,33 @@ appended positionally. (Kotlin jar classes — the normal ktox dependency — ar
 - **Backends:** core resolution (all).
 - **Workaround:** pass arguments positionally, or compile the Java dependency with `-parameters`.
 
-### C++ data classes and pure-data interfaces stay VALUE types (interim)
+### C++ pure-data interfaces stay VALUE aggregates (interim)
 
-The C++ reference model (user classes emit as `std::shared_ptr<T>` — mutation through parameters,
-no slicing, `===` identity) covers plain/open/abstract/sealed classes and function-carrying
-interfaces. Two shapes are still values, **as an interim stage split, not an end state**:
-
-- a `data class` passed to a function that mutates its `var` field mutates a COPY;
-- a pure-data `interface` (`interface Opts { var count: Int }`) aggregate has the same
-  silent-copy behavior through parameters.
-
-Both are scheduled to join the pointer model (data classes first). Until then, treat data-class
-and aggregate parameters as read-only snapshots.
+The C++ reference model (user classes — data classes included — emit as `std::shared_ptr<T>`:
+mutation through parameters, no slicing, `===` identity) does not yet cover pure-data
+interfaces: an `interface Opts { var count: Int }` aggregate passed to a mutating function
+mutates a COPY. This is an interim stage split, not an end state — aggregates are scheduled to
+join the pointer model.
 
 - **Backend:** C++.
-- **Workaround:** mutate through a plain class, or return the changed value.
+- **Workaround:** mutate through a class, or return the changed value.
+
+### C++ data-class references: structural faces with edges
+
+Data classes are references with Kotlin's structural faces (`==` via `ktox::eq` derefs the
+member `operator==`, `copy()` answers a fresh reference, destructuring derefs). Edges:
+
+- a data class KEYING a hashed container (`Set<Point>`, `Map<Point, V>`) is REJECTED loudly —
+  identity hashing would answer wrong membership silently, and structural hashing is not
+  synthesized yet;
+- `groupBy`/`associateBy` whose SELECTOR answers a data-class key hit the same hazard without
+  the rejection (the key type is inferred, not written) — avoid data-class keys there;
+- `copy(x = …)` with argument overrides is not modeled (the emitted `copy()` takes no
+  parameters — a call with arguments fails the C++ compile loudly);
+- a data class with a SUPERTYPE cannot destructure in C++ (structured bindings reject bases) —
+  loud compile error;
+- `this` used as a value inside a data-class method does not compile (data classes carry no
+  `shared_from_this`, keeping destructuring legal).
 
 ### C++ `equals` taking the class's own type is equality; `equals(Any?)` is not renderable
 

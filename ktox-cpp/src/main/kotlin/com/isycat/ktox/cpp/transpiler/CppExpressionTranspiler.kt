@@ -366,7 +366,10 @@ class CppExpressionTranspiler(
                 if (name == null || name == "_") "__ktox_u${++underscoreIdx}" else name
             }
         val rhs = declaration.initializer?.let { asExpression(it, context) } ?: ""
-        writer.line("${keyword}auto [$names] = $rhs;")
+        // A REFERENCE right-hand side dereferences: structured bindings destructure the pointee's
+        // fields (Kotlin's componentN order is the data class's field order).
+        val deref = if (exprIsPointerish(declaration.initializer)) "*" else ""
+        writer.line("${keyword}auto [$names] = $deref$rhs;")
     }
 
     override fun transpileWhile(
@@ -1495,7 +1498,13 @@ class CppExpressionTranspiler(
             }
 
             "remove" -> {
-                "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
+                // A REFERENCE element removes by Kotlin equality (first occurrence) — std::remove's
+                // shared_ptr == would silently match identity only.
+                if (exprIsPointerish(regularArgs.firstOrNull()?.getArgumentExpression())) {
+                    "ktox::removeElement($receiver, $args)"
+                } else {
+                    "$receiver.erase(std::remove($receiver.begin(), $receiver.end(), $args), $receiver.end())"
+                }
             }
 
             "removeAt" -> {

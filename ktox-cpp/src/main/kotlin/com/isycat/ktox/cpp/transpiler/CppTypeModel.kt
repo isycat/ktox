@@ -24,7 +24,14 @@ enum class CppClassKind {
      */
     POINTER,
 
-    /** A `data class`: stays a value this stage (structural ==/copy() already emitted). */
+    /**
+     * A `data class`: also a `std::shared_ptr<T>` reference (Kotlin data classes ARE references
+     * — a `var` field mutated through a parameter is visible), but the emitted class keeps its
+     * value-level faces: member `operator==` (which `ktox::eq` dereferences into), `toString`,
+     * `copy()` (returning a fresh reference), `componentN`. Unlike [POINTER] roots it does NOT
+     * derive `ktox::KtObject` — an inherited data member (enable_shared_from_this's weak_ptr)
+     * would break the structured bindings Kotlin destructuring lowers to.
+     */
     DATA,
 
     /** A pure-data interface: stays the designated-initialiser aggregate this stage. */
@@ -104,8 +111,8 @@ class CppTypeModel(allFiles: List<KtFile>) {
     /** The kind of a declaration directly (the emitting transpiler holds the PSI). */
     fun kindOf(cls: KtClassOrObject?): CppClassKind? = cls?.let { classify(it, mutableSetOf()) }
 
-    /** True when values of [name] are `std::shared_ptr<T>` references. */
-    fun isPointer(name: String?): Boolean = kindOf(name) == CppClassKind.POINTER
+    /** True when values of [name] are `std::shared_ptr<T>` references (POINTER and DATA kinds). */
+    fun isPointer(name: String?): Boolean = kindOf(name).isReference
 
     private fun classify(
         decl: KtClassOrObject,
@@ -151,6 +158,10 @@ class CppTypeModel(allFiles: List<KtFile>) {
     }
 
     companion object {
+        /** POINTER and DATA values are both `std::shared_ptr<T>` references. */
+        val CppClassKind?.isReference: Boolean
+            get() = this == CppClassKind.POINTER || this == CppClassKind.DATA
+
         /** The Kotlin exception names [CppFileTranspiler.KOTLIN_TYPE_TO_CPP] maps to C++ exceptions. */
         val EXCEPTION_BASES: Set<String> =
             setOf(

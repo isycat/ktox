@@ -293,6 +293,75 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+// ---------------------------------------------------------------------------
+// Equality-aware container faces for REFERENCE elements: Kotlin's contains/distinct/minus/
+// remove/sorted compare elements by equals/compareTo, and the generic helpers' shared_ptr
+// ==/< would silently answer identity/address-order instead. Each overload is more
+// specialized than its generic twin, so plain-value containers keep their fast paths.
+// ---------------------------------------------------------------------------
+
+template<typename T, typename U>
+bool contains(const std::vector<std::shared_ptr<T>>& c, const U& value) {
+    for (const auto& item : c) {
+        if (eq(item, value)) return true;
+    }
+    return false;
+}
+
+template<typename T>
+std::vector<std::shared_ptr<T>> distinct(const std::vector<std::shared_ptr<T>>& c) {
+    std::vector<std::shared_ptr<T>> result;
+    for (const auto& item : c) {
+        if (!contains(result, item)) result.push_back(item);
+    }
+    return result;
+}
+
+template<typename T, typename U>
+std::vector<std::shared_ptr<T>> minus(
+    const std::vector<std::shared_ptr<T>>& a,
+    const std::shared_ptr<U>& element) {
+    std::vector<std::shared_ptr<T>> result;
+    bool removed = false;
+    for (const auto& item : a) {
+        if (!removed && eq(item, element)) {
+            removed = true;
+            continue;
+        }
+        result.push_back(item);
+    }
+    return result;
+}
+
+template<typename T>
+std::vector<std::shared_ptr<T>> minus(
+    const std::vector<std::shared_ptr<T>>& a,
+    const std::vector<std::shared_ptr<T>>& b) {
+    std::vector<std::shared_ptr<T>> result;
+    for (const auto& item : a) {
+        if (!contains(b, item)) result.push_back(item);
+    }
+    return result;
+}
+
+// Kotlin MutableList.remove(element): erase the FIRST occurrence matching equality.
+template<typename T, typename U>
+bool removeElement(std::vector<std::shared_ptr<T>>& c, const U& value) {
+    for (auto it = c.begin(); it != c.end(); ++it) {
+        if (eq(*it, value)) {
+            c.erase(it);
+            return true;
+        }
+    }
+    return false;
+}
+
+template<typename T>
+std::vector<std::shared_ptr<T>> sorted(std::vector<std::shared_ptr<T>> c) {
+    std::sort(c.begin(), c.end(), [](const auto& a, const auto& b) { return lt(a, b); });
+    return c;
+}
+
 // The NULLABLE-reference faces (optional<shared_ptr<U>>): Kotlin's null is never an instance,
 // `as` on null throws (NullPointerException shape), `as?` answers null.
 template<typename T, typename U>

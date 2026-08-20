@@ -2,6 +2,7 @@ package com.isycat.ktox.cpp.transpiler
 
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtClassTranspiler
+import com.isycat.ktox.cpp.transpiler.CppTypeModel.Companion.isReference
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
@@ -219,10 +220,13 @@ object CppClassTranspiler : KtClassTranspiler {
             }
         }
 
-        // data class auto-generated methods
+        // data class auto-generated methods. Fields compare through ktox::eq — a field of
+        // REFERENCE type must compare Kotlin's way (declared equals / structural for data,
+        // identity otherwise), and raw shared_ptr == would silently be identity for all three.
         if (isData && ctorParams.isNotEmpty()) {
             writer.line()
-            val equalsCond = ctorParams.joinToString(" && ") { p -> "${p.name!!} == other.${p.name!!}" }
+            val equalsCond =
+                ctorParams.joinToString(" && ") { p -> "ktox::eq(${p.name!!}, other.${p.name!!})" }
             writer.line("bool operator==(const $name& other) const { return $equalsCond; }")
             val toStringParts =
                 ctorParams
@@ -237,7 +241,9 @@ object CppClassTranspiler : KtClassTranspiler {
                         }
                     }.joinToString("") + " + \")\""
             writer.line("std::string toString() const { return $toStringParts; }")
-            writer.line("$name copy() const { return *this; }")
+            // copy() answers a FRESH reference over a field-wise copy — mutating the copy must
+            // not touch the original, exactly Kotlin's copy().
+            writer.line("std::shared_ptr<$name> copy() const { return std::make_shared<$name>(*this); }")
             ctorParams.forEachIndexed { i, p ->
                 writer.line("auto component${i + 1}() const { return ${p.name!!}; }")
             }
@@ -384,11 +390,12 @@ object CppClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val body = cls.body ?: return
-        // Reference-model classes: operands at every call site are std::shared_ptr, so the free
-        // overloads forward through the reference and dereference the member. equals/compareTo
-        // emit NOTHING here — ktox::eq/ktox::lt (the ==/< lowerings) call the members directly,
-        // and a free ==/< on shared_ptr operands would silently shadow reference identity.
-        val isPointerKind = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
+        // Reference-model classes (POINTER and DATA alike): operands at every call site are
+        // std::shared_ptr, so the free overloads forward through the reference and dereference
+        // the member. equals/compareTo emit NOTHING here — ktox::eq/ktox::lt (the ==/<
+        // lowerings) call the members directly, and a free ==/< on shared_ptr operands would
+        // silently shadow reference identity.
+        val isPointerKind = fileTranspiler.typeModel.kindOf(cls).isReference
         for (decl in body.declarations) {
             if (decl !is KtNamedFunction) continue
             if (!decl.hasModifier(KtTokens.OPERATOR_KEYWORD) &&

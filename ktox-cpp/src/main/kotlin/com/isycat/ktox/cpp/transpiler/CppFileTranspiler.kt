@@ -320,7 +320,22 @@ class CppFileTranspiler(
         if (angleBracket > 0 && t.endsWith('>')) {
             val baseName = t.substring(0, angleBracket).trim()
             val typeArgsStr = t.substring(angleBracket + 1, t.length - 1)
-            val typeArgs = splitTypeArgs(typeArgsStr).joinToString(", ") { mapType(it) }
+            val rawArgs = splitTypeArgs(typeArgsStr)
+            // A DATA-CLASS key in a hashed container would hash the shared_ptr — IDENTITY where
+            // Kotlin's data semantics are STRUCTURAL, a wrong set membership with exit 0. Until
+            // structural hashing lands, reject loudly (the value model failed the C++ compile on
+            // the missing std::hash here, so no working program regresses).
+            if (baseName in HASHED_KEY_CONTAINERS &&
+                typeModel.kindOf(rawArgs.firstOrNull()) == CppClassKind.DATA
+            ) {
+                throw com.isycat.ktox.core.KtoxUnsupportedException(
+                    "ktox-cpp: '$t' keys a HASHED container by a data class — the reference " +
+                        "emission would hash identity where Kotlin's data equality is " +
+                        "structural, answering wrong membership silently. Key by a scalar " +
+                        "field, or use a List of pairs.",
+                )
+            }
+            val typeArgs = rawArgs.joinToString(", ") { mapType(it) }
             KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
             val generic = "$baseName<$typeArgs>"
             return if (wrapPointer && typeModel.isPointer(baseName)) "std::shared_ptr<$generic>" else generic
@@ -450,6 +465,19 @@ class CppFileTranspiler(
                 "ArithmeticException" to "std::runtime_error",
                 "NumberFormatException" to "std::invalid_argument",
                 "Error" to "std::runtime_error",
+            )
+
+        /** Containers that HASH their key (first type argument). */
+        val HASHED_KEY_CONTAINERS: Set<String> =
+            setOf(
+                "Set",
+                "MutableSet",
+                "HashSet",
+                "LinkedHashSet",
+                "Map",
+                "MutableMap",
+                "HashMap",
+                "LinkedHashMap",
             )
 
         val KOTLIN_COLLECTION_TO_CPP: Map<String, String> =

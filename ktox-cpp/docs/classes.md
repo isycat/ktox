@@ -31,12 +31,18 @@ Not every declaration is a reference. The carve-outs, each keeping its value rep
 
 | Kind                    | Representation                                          |
 | ----------------------- | ------------------------------------------------------- |
-| `data class`            | value (structural `operator==`, `toString`, `copy()`)   |
 | pure-data `interface`   | aggregate struct (designated-initialiser construction)  |
 | `enum class`            | C++ `enum class`                                        |
 | class-level `@NativeName` | externally owned native type, never wrapped           |
 | exception family        | value — C++ throws by value, catches by reference       |
 | `object` singleton      | `Foo::instance()` reference                             |
+
+`data class`es ARE references (Kotlin data classes are objects: a `var` field mutated through a
+parameter is visible to the caller), but keep their value-level faces: `==` stays structural
+(`ktox::eq` dereferences into the member `operator==`, field-wise through `ktox::eq` so
+reference-typed fields compare Kotlin's way), `copy()` answers a fresh independent reference,
+`componentN`/destructuring deref the pointee. A data class keying a HASHED container is rejected
+loudly — identity hashing would silently break structural membership.
 
 Only a *positively classified* user class changes emission: an unresolved type keeps the value
 shapes, and any mismatch fails the C++ compile loudly rather than emitting silently wrong code.
@@ -199,13 +205,20 @@ private:
 
 ### Data Classes
 
-`data class` declarations generate standard C++ boilerplate like `operator==` and `toString()`.
-Data classes are (for now — see `docs/known-limitations.md`) VALUE types: they construct on the
-stack and copy on assignment, which matches their structural-equality, `copy()`-centric usage.
+`data class` declarations are references like every class, and generate the structural
+boilerplate on the pointee: member `operator==` (what `ktox::eq` dereferences into),
+`toString()`, `copy()` returning a fresh reference, and `componentN()`.
 
 **Kotlin:**
 ```kotlin
 data class Point(val x: Int, val y: Int)
+
+val a = Point(1, 2)
+val b = Point(1, 2)
+a == b    // true  — structural (ktox::eq derefs operator==)
+a === b   // false — identity (pointer compare)
+val (x, y) = a          // structured binding over *a
+val c = a.copy()        // independent object
 ```
 
 **C++:**
@@ -218,12 +231,16 @@ public:
     Point(int32_t x, int32_t y) : x(x), y(y) {}
 
     bool operator==(const Point& other) const {
-        return x == other.x && y == other.y;
+        return ktox::eq(x, other.x) && ktox::eq(y, other.y);
     }
 
     std::string toString() const {
         return "Point(x=" + ktox::toString(x) + ", y=" + ktox::toString(y) + ")";
     }
+
+    std::shared_ptr<Point> copy() const { return std::make_shared<Point>(*this); }
+    auto component1() const { return x; }
+    auto component2() const { return y; }
 };
 ```
 
