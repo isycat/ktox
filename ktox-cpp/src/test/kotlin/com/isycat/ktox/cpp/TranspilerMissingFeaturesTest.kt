@@ -163,22 +163,32 @@ class TranspilerMissingFeaturesTest {
             }
             """.trimIndent(),
         )
-        // operator get is valid and should be emitted
-        assertContains(
-            cpp,
+        // Reference-model classes emit NO free operator[] at all — a shared_ptr operand has no
+        // subscript, C++ (pre-23) rejects a free operator[], and Kotlin's a[k]/a[k]=v lower to
+        // get/set calls THROUGH the reference at every use site instead.
+        assertContains(cpp, "int32_t get(int32_t i)")
+        assertFalse(
+            cpp.contains("operator[]"),
+            "reference-model classes render subscripts as ->get/->set calls, never operator[]",
+        )
+    }
+
+    @Test
+    fun `indexed read and write on a reference route through get and set`() {
+        val cpp = transpileSource(
             """
-            inline int32_t operator[](Matrix& a, int32_t k) { return a.get(k); }
+            class Matrix(val rows: Int, val cols: Int) {
+                operator fun get(i: Int): Int = i
+                operator fun set(i: Int, value: Int) {}
+            }
+            fun test(m: Matrix): Int {
+                m[2] = 9
+                return m[1]
+            }
             """.trimIndent(),
         )
-        // operator set must NOT produce 3-arg operator[] (invalid C++)
-        assertFalse(
-            cpp.contains("operator[](Matrix& a, int32_t k, int32_t v)"),
-            "3-argument operator[] is invalid C++ — must not be emitted for operator set",
-        )
-        assertFalse(
-            cpp.contains("operator[]") && cpp.contains("void operator[]") && cpp.contains(", int32_t v)"),
-            "operator set must not produce invalid C++ void operator[](T, K, V)",
-        )
+        assertContains(cpp, "m->set(2, 9);")
+        assertContains(cpp, "return m->get(1);")
     }
 
     // -------------------------------------------------------------------------
@@ -301,7 +311,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Doc : public Printable {
+            class Doc : public Printable, public ktox::KtObject {
             """.trimIndent(),
         )
     }
@@ -325,11 +335,11 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Doc : public Printable, public Serializable {
+            class Doc : public Printable, public Serializable, public ktox::KtObject {
             """.trimIndent(),
         )
         assertFalse(
-            cpp.contains("class Doc {") || cpp.contains("class Doc : public Printable {"),
+            cpp.contains("class Doc : public Printable, public ktox::KtObject {"),
             "All implemented interfaces must appear in the inheritance list",
         )
     }
@@ -372,7 +382,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Adder {
+            class Adder : public ktox::KtObject {
             public:
                 int32_t n;
 
@@ -407,7 +417,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Counter {
+            class Counter : public ktox::KtObject {
             public:
                 int32_t count;
 
@@ -502,7 +512,7 @@ class TranspilerMissingFeaturesTest {
         assertContains(
             cpp,
             """
-            class Base {
+            class Base : public ktox::KtObject {
             public:
 
                 [[noreturn]] virtual void error(std::string msg) {

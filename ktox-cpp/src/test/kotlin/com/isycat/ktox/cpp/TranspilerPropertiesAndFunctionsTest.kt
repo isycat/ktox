@@ -53,7 +53,7 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            class Box {
+            class Box : public ktox::KtObject {
             public:
                 int32_t width;
                 int32_t height;
@@ -86,7 +86,7 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            class Counter {
+            class Counter : public ktox::KtObject {
             public:
 
                 std::string getLabel() const {
@@ -202,15 +202,15 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                int32_t dot(Vec other) {
-                    return x * other.x + y * other.y;
+                int32_t dot(std::shared_ptr<Vec> other) {
+                    return x * other->x + y * other->y;
                 }
 
             };
@@ -219,8 +219,8 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            int32_t test(Vec a, Vec b) {
-                return a.dot(b);
+            int32_t test(std::shared_ptr<Vec> a, std::shared_ptr<Vec> b) {
+                return a->dot(b);
             }
             """.trimIndent(),
         )
@@ -263,7 +263,7 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            class Foo {
+            class Foo : public ktox::KtObject {
             public:
                 mutable std::optional<int32_t> __expensive_lazy;
 
@@ -297,7 +297,7 @@ class TranspilerPropertiesAndFunctionsTest {
         assertContains(
             cpp,
             """
-            class Wrapper {
+            class Wrapper : public ktox::KtObject {
             public:
                 int32_t __x_field;
 

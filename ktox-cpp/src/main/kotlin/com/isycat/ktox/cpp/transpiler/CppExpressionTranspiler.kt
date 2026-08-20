@@ -80,9 +80,61 @@ class CppExpressionTranspiler(
     private val fileTranspiler: CppFileTranspiler,
     /** When non-null, `this` expressions inside the body are rendered as this alias (e.g. `"self"` for extension functions). */
     private val receiverAlias: String? = null,
+    /** True when the [receiverAlias] binds a reference (std::shared_ptr) — member access is `->`. */
+    private val receiverAliasIsPointer: Boolean = false,
 ) : KtExpressionTranspiler {
     /** Exposes the file transpiler for use in companion transpilers (e.g. CppBinaryExpressionTranspiler). */
     val fileTranspilerRef: CppFileTranspiler get() = fileTranspiler
+
+    // ── Reference-model classification ────────────────────────────────────────
+    // User classes emit as std::shared_ptr (see CppTypeModel). Emission decisions that depend
+    // on an EXPRESSION's shape — '.' vs '->', ktox::eq routing, pointer casts — ask these
+    // helpers. Only a POSITIVE classification changes emission: an unresolved type keeps
+    // today's value shapes, and any mismatch fails the C++ compile loudly, never silently.
+
+    /** The declared/proven Kotlin type of [expr] (`?`-marked when nullable), or null. */
+    private fun typeNameOf(expr: KtExpression): String? {
+        com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expr)?.let { return it }
+        if (expr is KtNameReferenceExpression) {
+            expr.resolveLocalVariableType(expr.getReferencedName())?.let { return it }
+        }
+        return null
+    }
+
+    /** True when [expr] is a NON-NULL reference (a bare std::shared_ptr value). */
+    internal fun exprIsPointer(expr: KtExpression?): Boolean {
+        if (expr == null) return false
+        val raw = typeNameOf(expr) ?: return false
+        return !raw.trim().endsWith("?") && fileTranspiler.typeModel.isPointer(raw)
+    }
+
+    /** True when [expr] is a reference, nullable or not (shared_ptr, possibly optional-wrapped). */
+    internal fun exprIsPointerish(expr: KtExpression?): Boolean {
+        if (expr == null) return false
+        return fileTranspiler.typeModel.isPointer(typeNameOf(expr))
+    }
+
+    /** True when analysis PROVES [expr] non-nullable (unknown types answer false). */
+    private fun exprIsProvenNonNullable(expr: KtExpression?): Boolean {
+        if (expr == null) return false
+        val t = typeNameOf(expr) ?: return false
+        return !t.trim().endsWith("?")
+    }
+
+    /**
+     * The member-access separator for a receiver: `->` for `this`, for a pointer-bound receiver
+     * alias, and for any expression POSITIVELY classified as a non-null reference; `.` otherwise.
+     */
+    internal fun memberSep(
+        receiverExpr: KtExpression?,
+        receiverStr: String,
+    ): String =
+        when {
+            receiverStr == "this" -> "->"
+            receiverAlias != null && receiverStr == receiverAlias && receiverAliasIsPointer -> "->"
+            exprIsPointer(receiverExpr) -> "->"
+            else -> "."
+        }
 
     override fun getOwnerClass(): KtClassOrObject? = ownerClass
 
@@ -438,8 +490,10 @@ class CppExpressionTranspiler(
             writer.endBlock()
             for (catch in expression.catchClauses) {
                 val param = catch.catchParameter
+                // Catch clauses take the POINTEE type: C++ throws by value, catches by reference.
                 val paramType =
-                    param?.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "std::exception"
+                    param?.typeReference?.text?.let { fileTranspiler.mapType(it, wrapPointer = false) }
+                        ?: "std::exception"
                 val paramName = param?.name ?: "e"
                 writer.beginBlock("catch ($paramType& $paramName)")
                 catch.catchBody?.let { transpile(it, context) }
@@ -488,7 +542,7 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val thisRef = receiverAlias ?: "this"
-        val sep = if (thisRef == "this") "->" else "."
+        val sep = if (thisRef == "this" || receiverAliasIsPointer) "->" else "."
         return "[this](auto it){ return ${thisRef}${sep}$name(it); }"
     }
 
@@ -498,7 +552,7 @@ class CppExpressionTranspiler(
         name: String,
         context: TranspilerContext,
     ): String {
-        val sep = if (receiver == "this") "->" else "."
+        val sep = memberSep(e.receiverExpression, receiver)
         return "[&](auto it){ return $receiver${sep}$name(it); }"
     }
 
@@ -631,7 +685,53 @@ class CppExpressionTranspiler(
     override fun transpileThis(
         e: KtThisExpression,
         context: TranspilerContext,
-    ): String = receiverAlias ?: "this"
+    ): String {
+        receiverAlias?.let { return it }
+        // Receiver position (`this.member`) stays the raw pointer — the arrow is chosen there.
+        val parent = e.parent
+        if (parent is KtQualifiedExpression && parent.receiverExpression === e) return "this"
+        val owner = ownerClass as? KtClass
+        val ownerName = owner?.name
+        if (ownerName == null || fileTranspiler.typeModel.kindOf(owner) != CppClassKind.POINTER) {
+            return "this"
+        }
+        // `this` as a VALUE must rejoin the shared_ptr family — a raw pointer handed out as a
+        // value would type-mismatch every reference-typed slot (and never share ownership).
+        // Inside construction the object is not owned by any shared_ptr yet, so
+        // shared_from_this is bad_weak_ptr at runtime: reject at transpile time instead.
+        if (isInsideConstructionContext(e, owner)) {
+            throw KtoxUnsupportedException(
+                "ktox-cpp: `this` used as a VALUE inside a constructor/init block of " +
+                    "'$ownerName' (${e.containingKtFile.name}) — the object is not owned by a " +
+                    "shared_ptr yet (bad_weak_ptr at runtime). Move the escape out of " +
+                    "construction (e.g. into a factory or a later call).",
+            )
+        }
+        return "std::static_pointer_cast<$ownerName>(this->shared_from_this())"
+    }
+
+    /**
+     * True when [e] sits inside an init block or secondary constructor of [owner] — including
+     * through a lambda declared there (a captured `this` escaping construction is the same
+     * bad_weak_ptr, so the walk is deliberately conservative and only a method or accessor
+     * boundary clears it).
+     */
+    private fun isInsideConstructionContext(
+        e: KtExpression,
+        owner: KtClass,
+    ): Boolean {
+        var cur: PsiElement? = e
+        while (cur != null && cur !== owner) {
+            when (cur) {
+                is org.jetbrains.kotlin.psi.KtAnonymousInitializer -> return true
+                is org.jetbrains.kotlin.psi.KtSecondaryConstructor -> return true
+                is KtNamedFunction -> return false
+                is org.jetbrains.kotlin.psi.KtPropertyAccessor -> return false
+            }
+            cur = cur.parent
+        }
+        return false
+    }
 
     /**
      * Emits `super` as the C++ qualified base-class name (e.g. `Animal`).
@@ -736,7 +836,22 @@ class CppExpressionTranspiler(
     ): String {
         val left = asExpression(e.left, context)
         val op = e.operationReference.text
-        val type = e.right?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+        val typeText = e.right?.text
+        // Reference casts: checked (ktox::cast throws like ClassCastException — a
+        // static_pointer_cast would answer a well-typed pointer to the wrong object with
+        // exit 0), and `as?` answers Kotlin's nullable shape (optional<shared_ptr>).
+        if (typeText != null &&
+            exprIsPointerish(e.left) &&
+            fileTranspiler.typeModel.isPointer(typeText)
+        ) {
+            val target = fileTranspiler.mapType(typeText, wrapPointer = false)
+            return when (op) {
+                "as" -> "ktox::cast<$target>($left)"
+                "as?" -> "ktox::safeCast<$target>($left)"
+                else -> left
+            }
+        }
+        val type = typeText?.let { fileTranspiler.mapType(it) } ?: "auto"
         return when (op) {
             "as" -> "static_cast<$type>($left)"
             "as?" -> "dynamic_cast<$type*>(&$left)"
@@ -758,9 +873,19 @@ class CppExpressionTranspiler(
         e: KtIsExpression,
         context: TranspilerContext,
     ): String {
-        val expr = asExpression(e.leftHandSide, context)
-        val type = e.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
         val neg = if (e.isNegated) "!" else ""
+        val typeText = e.typeReference?.text
+        // Reference operand: the shared_ptr itself carries the object — is-check through
+        // dynamic_pointer_cast (null is never an instance, matching Kotlin).
+        if (typeText != null &&
+            exprIsPointerish(e.leftHandSide) &&
+            fileTranspiler.typeModel.isPointer(typeText)
+        ) {
+            val target = fileTranspiler.mapType(typeText, wrapPointer = false)
+            return "${neg}ktox::isInstance<$target>(${asExpression(e.leftHandSide, context)})"
+        }
+        val expr = asExpression(e.leftHandSide, context)
+        val type = typeText?.let { fileTranspiler.mapType(it, wrapPointer = false) } ?: "auto"
         return "$neg(dynamic_cast<$type*>(&$expr) != nullptr)"
     }
 
@@ -788,7 +913,7 @@ class CppExpressionTranspiler(
         returnType: String?,
     ): String {
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         val stmts = e.statements
         stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
@@ -826,8 +951,17 @@ class CppExpressionTranspiler(
 
         if (!inline.value) {
             // Expression context: ternary
-            val thenExpr = e.then?.let { asExpression(it, context) } ?: "std::nullopt"
-            val elseExpr = e.`else`?.let { asExpression(it, context) } ?: "std::nullopt"
+            var thenExpr = e.then?.let { asExpression(it, context) } ?: "std::nullopt"
+            var elseExpr = e.`else`?.let { asExpression(it, context) } ?: "std::nullopt"
+            // Kotlin types `if (c) x else null` as X?, but C++'s conditional operator finds no
+            // common type between a value and nullopt_t. Wrap the value branch in std::optional
+            // when analysis PROVES it non-nullable (an already-optional branch must not
+            // double-wrap; an unproven branch keeps the old shape, failing loudly at compile).
+            if (thenExpr == "std::nullopt" && elseExpr != "std::nullopt" && exprIsProvenNonNullable(e.`else`)) {
+                elseExpr = "std::optional{$elseExpr}"
+            } else if (elseExpr == "std::nullopt" && thenExpr != "std::nullopt" && exprIsProvenNonNullable(e.then)) {
+                thenExpr = "std::optional{$thenExpr}"
+            }
             return "($cond ? $thenExpr : $elseExpr)"
         }
 
@@ -891,7 +1025,7 @@ class CppExpressionTranspiler(
                 ""
             }
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         val body = e.bodyExpression
         if (body != null) {
@@ -913,7 +1047,7 @@ class CppExpressionTranspiler(
                     "$pType ${cppParamName(param.name, i)}"
                 }.joinToString(", ")
         val innerWriter = writer.createInnerWriter()
-        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+        val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
         val innerCtx = context.makeInner(innerWriter, innerExpr)
         val blockBody = e.bodyBlockExpression
         if (blockBody != null) {
@@ -930,6 +1064,12 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val array = asExpression(e.arrayExpression, context)
+        // A reference receiver has no operator[]: Kotlin `a[k]` IS `a.get(k)` — call it through
+        // the reference. (Write form `a[k] = v` routes to set(...) in the binary transpiler.)
+        if (exprIsPointer(e.arrayExpression)) {
+            val args = e.indexExpressions.joinToString(", ") { asExpression(it, context) }
+            return "$array->get($args)"
+        }
         val indices = e.indexExpressions.joinToString("][") { asExpression(it, context) }
         return "$array[$indices]"
     }
@@ -954,8 +1094,8 @@ class CppExpressionTranspiler(
         val receiverExpr = e.receiverExpression
         val receiver = asExpression(receiverExpr, context)
         val selector = e.selectorExpression
-        // In C++, `this` is a pointer → use `->` for member access.
-        val sep = if (receiver == "this") "->" else "."
+        // `this` is a raw pointer and a reference-classified receiver is a shared_ptr → `->`.
+        val sep = memberSep(receiverExpr, receiver)
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
@@ -975,7 +1115,7 @@ class CppExpressionTranspiler(
                 }
                 // Object singleton: Obj.func() → Obj::instance().func()
                 if (receiver in fileTranspiler.objectSingletonNames) {
-                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr)
+                    val inner = transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep = ".")
                     return inner.replaceFirst("$receiver.", "$receiver::instance().")
                 }
                 // Companion class static method: Config.foo() → Config::foo()
@@ -987,7 +1127,7 @@ class CppExpressionTranspiler(
                         "$receiver::$funcName($cppArgs)"
                     }
                 }
-                transpileDotCall(receiver, funcName, selector, context, receiverExpr)
+                transpileDotCall(receiver, funcName, selector, context, receiverExpr, sep)
             }
 
             is KtNameReferenceExpression -> {
@@ -1030,7 +1170,11 @@ class CppExpressionTranspiler(
         call: KtCallExpression,
         context: TranspilerContext,
         receiverExpr: KtExpression? = null,
+        /** The member separator the CALLER decided (it holds the receiver's expression/shape). */
+        sep: String? = null,
     ): String {
+        val resolvedSep = sep ?: if (receiver == "this") "->" else "."
+        val receiverIsRef = resolvedSep == "->"
         val regularArgs =
             call.valueArguments
                 .filter { it.getArgumentExpression() !is KtLambdaExpression }
@@ -1046,6 +1190,7 @@ class CppExpressionTranspiler(
             paramOverride: String? = null,
             implicitReturn: Boolean = false,
             innerReceiverAlias: String? = null,
+            innerReceiverAliasIsPointer: Boolean = false,
         ): String {
             if (trailingLambda == null) return ""
             val params = trailingLambda.valueParameters
@@ -1082,6 +1227,7 @@ class CppExpressionTranspiler(
                     ownerClass,
                     fileTranspiler,
                     innerReceiverAlias ?: receiverAlias,
+                    if (innerReceiverAlias != null) innerReceiverAliasIsPointer else receiverAliasIsPointer,
                 )
             val innerCtx = context.makeInner(innerWriter, innerExpr)
             if (implicitReturn) {
@@ -1112,10 +1258,10 @@ class CppExpressionTranspiler(
                 } else {
                     if (trailingLambda != null) "$args, ${lambdaStr()}" else args
                 }
-            // `this` is a pointer in C++ — member access needs the arrow (bare accessor
-            // reads lower to `this.<prop>` qualified form in core and land here).
-            val sep = if (receiver == "this") "->" else "."
-            return "$receiver$sep$nativeName($combinedArgs)"
+            // `this` is a raw pointer and a reference receiver is a shared_ptr — both take the
+            // arrow (bare accessor reads lower to `this.<prop>` qualified form in core and
+            // land here).
+            return "$receiver$resolvedSep$nativeName($combinedArgs)"
         }
         if (!call.isStdlibEligibleCall()) return plainDotCall()
 
@@ -1140,7 +1286,12 @@ class CppExpressionTranspiler(
             }
 
             "apply" -> {
-                val lambda = lambdaStr("auto& self", innerReceiverAlias = "self")
+                val lambda =
+                    lambdaStr(
+                        "auto& self",
+                        innerReceiverAlias = "self",
+                        innerReceiverAliasIsPointer = receiverIsRef,
+                    )
                 "ktox::apply($receiver, $lambda)"
             }
 
@@ -1732,23 +1883,27 @@ class CppExpressionTranspiler(
     ): String {
         val receiver = asExpression(e.receiverExpression, context)
         val selector = e.selectorExpression
+        // The safe helpers unwrap the optional: for a nullable REFERENCE the unwrapped `__it`
+        // is the shared_ptr itself, so its member access takes the arrow.
+        val innerSep = if (exprIsPointerish(e.receiverExpression)) "->" else "."
         return when (selector) {
             is KtCallExpression -> {
                 val funcName = selector.calleeExpression?.text ?: return receiver
                 // Delegate to transpileDotCall so that stdlib mappings (e.g. uppercase →
                 // ktox::to_upper, let → ktox::let) are applied to the `__it` temp variable.
-                val innerResult = transpileDotCall("__it", funcName, selector, context)
+                val innerResult = transpileDotCall("__it", funcName, selector, context, sep = innerSep)
                 "ktox::safe_call($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
             is KtNameReferenceExpression -> {
                 val propName = selector.getReferencedName()
-                val innerResult = transpileDotProperty("__it", propName, ".", stdlibEligible = e.isStdlibEligibleMember())
+                val innerResult =
+                    transpileDotProperty("__it", propName, innerSep, stdlibEligible = e.isStdlibEligibleMember())
                 "ktox::safe_get($receiver, [&](auto& __it) { return $innerResult; })"
             }
 
             else -> {
-                "ktox::safe_get($receiver, [&](auto& __it) { return __it.${selector?.text ?: ""}; })"
+                "ktox::safe_get($receiver, [&](auto& __it) { return __it$innerSep${selector?.text ?: ""}; })"
             }
         }
     }
@@ -1779,11 +1934,11 @@ class CppExpressionTranspiler(
         val sep =
             when {
                 isSuper -> "::"
-                receiver == "this" -> "->"
-                else -> "."
+                else -> memberSep(receiverExpr, receiver)
             }
         return if (qualified is KtSafeQualifiedExpression) {
-            "ktox::safe_get($receiver, [&](auto& __it) { return __it${sep}${access.name}(); })"
+            val innerSep = if (exprIsPointerish(receiverExpr)) "->" else "."
+            "ktox::safe_get($receiver, [&](auto& __it) { return __it${innerSep}${access.name}(); })"
         } else {
             "$receiver${sep}${access.name}()"
         }
@@ -1802,7 +1957,7 @@ class CppExpressionTranspiler(
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
                 val innerExpr =
-                    CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                    CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
                 val innerCtx = context.makeInner(innerWriter, innerExpr)
                 val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
                 stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
@@ -1822,7 +1977,14 @@ class CppExpressionTranspiler(
             val lambdaArg = e.lambdaArguments.firstOrNull()?.getLambdaExpression()
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
-                val innerExpr = CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, "self")
+                val innerExpr =
+                    CppExpressionTranspiler(
+                        innerWriter,
+                        ownerClass,
+                        fileTranspiler,
+                        "self",
+                        receiverAliasIsPointer = exprIsPointer(objArg),
+                    )
                 val innerCtx = context.makeInner(innerWriter, innerExpr)
                 val stmts = lambdaArg.bodyExpression?.statements ?: emptyList()
                 stmts.dropLast(1).forEach { innerExpr.transpile(it, innerCtx) }
@@ -1838,7 +2000,7 @@ class CppExpressionTranspiler(
             if (lambdaArg != null) {
                 val innerWriter = writer.createInnerWriter()
                 val innerExpr =
-                    CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias)
+                    CppExpressionTranspiler(innerWriter, ownerClass, fileTranspiler, receiverAlias, receiverAliasIsPointer)
                 val innerCtx = context.makeInner(innerWriter, innerExpr)
                 lambdaArg.bodyExpression?.let { innerExpr.transpileBlock(it, innerCtx) }
                 val lambdaStr = "[&](int32_t __i) {\n$innerWriter}"
@@ -2005,6 +2167,10 @@ class CppExpressionTranspiler(
 
         val typeArgsStr = buildTypeArgString(e)
         val typeArgsPart = if (typeArgsStr.isNotEmpty()) "<$typeArgsStr>" else ""
+        // A reference-model class constructs on the heap: the value IS the reference.
+        if (fileTranspiler.typeModel.isPointer(callee)) {
+            return "std::make_shared<$callee$typeArgsPart>($args)"
+        }
         // The FINAL class name (its @NativeName when one applies), already resolved by CORE and passed in.
         return "$callee$typeArgsPart($args)"
     }
@@ -2059,11 +2225,11 @@ class CppExpressionTranspiler(
         val sep =
             when {
                 receiverExpr is KtSuperExpression -> "::"
-                receiver == "this" -> "->"
-                else -> "."
+                else -> memberSep(receiverExpr, receiver)
             }
         return if (qualified is KtSafeQualifiedExpression) {
-            "ktox::safe_get($receiver, [&](auto& __it) { return __it$sep$name; })"
+            val innerSep = if (exprIsPointerish(receiverExpr)) "->" else "."
+            "ktox::safe_get($receiver, [&](auto& __it) { return __it$innerSep$name; })"
         } else {
             "$receiver$sep$name"
         }
@@ -2114,15 +2280,8 @@ class CppExpressionTranspiler(
         rhs: KtExpression,
         context: TranspilerContext,
     ): String {
-        val sep =
-            if (qualified.receiverExpression is KtThisExpression ||
-                qualified.receiverExpression.text == "this"
-            ) {
-                "->"
-            } else {
-                "."
-            }
         val receiver = asExpression(qualified.receiverExpression, context)
+        val sep = memberSep(qualified.receiverExpression, receiver)
         val rhsStr = asExpression(rhs, context)
         return "$receiver$sep${setter.name}($rhsStr)"
     }
@@ -2159,15 +2318,8 @@ class CppExpressionTranspiler(
         token: IElementType,
         context: TranspilerContext,
     ): String {
-        val sep =
-            if (qualified.receiverExpression is KtThisExpression ||
-                qualified.receiverExpression.text == "this"
-            ) {
-                "->"
-            } else {
-                "."
-            }
         val receiver = asExpression(qualified.receiverExpression, context)
+        val sep = memberSep(qualified.receiverExpression, receiver)
         val getterExpr = if (getter.isFunctionCall) "$receiver$sep${getter.name}()" else "$receiver$sep${getter.name}"
         val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
         return "$receiver$sep${setter.name}($newVal)"
@@ -2201,5 +2353,6 @@ class CppExpressionTranspiler(
             ownerClass,
             fileTranspiler,
             receiverAlias,
+            receiverAliasIsPointer,
         )
 }

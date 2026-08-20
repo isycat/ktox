@@ -293,6 +293,25 @@ std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
     return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
+// The NULLABLE-reference faces (optional<shared_ptr<U>>): Kotlin's null is never an instance,
+// `as` on null throws (NullPointerException shape), `as?` answers null.
+template<typename T, typename U>
+bool isInstance(const std::optional<U>& p) {
+    return p.has_value() && isInstance<T>(*p);
+}
+
+template<typename T, typename U>
+std::shared_ptr<T> cast(const std::optional<U>& p) {
+    if (!p.has_value()) throw std::runtime_error("NullPointerException: null cannot be cast");
+    return cast<T>(*p);
+}
+
+template<typename T, typename U>
+std::optional<std::shared_ptr<T>> safeCast(const std::optional<U>& p) {
+    if (!p.has_value()) return std::nullopt;
+    return safeCast<T>(*p);
+}
+
 // Kotlin evaluates a string template's parts LEFT TO RIGHT; a C++ `+` chain's operands are
 // unsequenced (MSVC ran a template's trailing part before the reads beside it), so a template
 // with side-effectful parts concatenates through a braced init-list, whose elements ARE

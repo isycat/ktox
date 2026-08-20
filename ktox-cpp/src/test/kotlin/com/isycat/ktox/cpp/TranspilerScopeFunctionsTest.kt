@@ -127,7 +127,7 @@ class TranspilerScopeFunctionsTest {
             cpp,
             """
             ktox::apply(c, [&](auto& self) {
-                self.count = 5;
+                self->count = 5;
             });
             """.trimIndent(),
         )

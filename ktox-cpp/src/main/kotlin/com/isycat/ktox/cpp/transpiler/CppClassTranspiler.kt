@@ -74,7 +74,8 @@ object CppClassTranspiler : KtClassTranspiler {
 
         // Map the super-class name through the type mapper so that Kotlin exception types
         // (e.g. RuntimeException → std::runtime_error) resolve to their C++ equivalents.
-        val mappedSuperClass = superClass?.let { fileTranspiler.mapType(it) }
+        // Base-class lists take the POINTEE type — a base is a class, never a shared_ptr.
+        val mappedSuperClass = superClass?.let { fileTranspiler.mapType(it, wrapPointer = false) }
 
         // std::exception has no message-accepting constructor. When a Kotlin class extends
         // Exception/Throwable (→ std::exception) with a message argument, we store the
@@ -82,9 +83,16 @@ object CppClassTranspiler : KtClassTranspiler {
         // attempting to pass the message to the base constructor (which would not compile).
         val isExceptionBaseWithMsg = mappedSuperClass == "std::exception" && superCtorArgs.isNotEmpty()
 
+        // A ROOT reference-model class (no superclass call entry) derives ktox::KtObject: the
+        // enable_shared_from_this face `this`-as-value needs, and the virtual Any-shaped
+        // toString a subclass override dispatches through. Non-root classes inherit it.
+        val isPointerKind = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
+        val rootObjectBase =
+            "ktox::KtObject".takeIf { isPointerKind && superClass == null }
         val allBases =
             listOfNotNull(mappedSuperClass ?: superClass) +
-                extraBases.map { fileTranspiler.mapType(it) }
+                extraBases.map { fileTranspiler.mapType(it, wrapPointer = false) } +
+                listOfNotNull(rootObjectBase)
         val classHeader =
             if (allBases.isNotEmpty()) {
                 "class $name : ${allBases.joinToString(", ") { "public $it" }}"
@@ -376,6 +384,11 @@ object CppClassTranspiler : KtClassTranspiler {
         context: TranspilerContext,
     ) {
         val body = cls.body ?: return
+        // Reference-model classes: operands at every call site are std::shared_ptr, so the free
+        // overloads forward through the reference and dereference the member. equals/compareTo
+        // emit NOTHING here — ktox::eq/ktox::lt (the ==/< lowerings) call the members directly,
+        // and a free ==/< on shared_ptr operands would silently shadow reference identity.
+        val isPointerKind = fileTranspiler.typeModel.kindOf(cls) == CppClassKind.POINTER
         for (decl in body.declarations) {
             if (decl !is KtNamedFunction) continue
             if (!decl.hasModifier(KtTokens.OPERATOR_KEYWORD) &&
@@ -386,6 +399,41 @@ object CppClassTranspiler : KtClassTranspiler {
             val funcName = decl.name ?: continue
             val params = decl.valueParameters
             val returnType = fileTranspiler.buildReturnType(decl)
+
+            if (isPointerKind) {
+                val ref = "const std::shared_ptr<$className>&"
+                when {
+                    UNARY_OPERATOR_MAP.containsKey(funcName) -> {
+                        val op = UNARY_OPERATOR_MAP[funcName]!!
+                        writer.line("inline $returnType operator$op($ref a) { return a->$funcName(); }")
+                    }
+
+                    BINARY_OPERATOR_MAP.containsKey(funcName) -> {
+                        val op = BINARY_OPERATOR_MAP[funcName]!!
+                        val rhsType =
+                            params
+                                .firstOrNull()
+                                ?.typeReference
+                                ?.text
+                                ?.let { fileTranspiler.mapType(it) }
+                                ?: "auto"
+                        if (funcName.endsWith("Assign")) {
+                            // Kotlin's opAssign mutates THROUGH the reference; the pointer itself
+                            // never reseats, so a `val` receiver (const shared_ptr) stays legal.
+                            writer.line(
+                                "inline void operator$op($ref a, $rhsType b) { a->$funcName(b); }",
+                            )
+                        } else {
+                            writer.line(
+                                "inline $returnType operator$op($ref a, $rhsType b) { return a->$funcName(b); }",
+                            )
+                        }
+                    }
+                    // equals/compareTo: routed through ktox::eq / ktox::lt-family at ==/< sites.
+                    // get/set/invoke: rendered at call sites through the reference (a->get(k)).
+                }
+                continue
+            }
 
             when {
                 UNARY_OPERATOR_MAP.containsKey(funcName) -> {

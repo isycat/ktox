@@ -81,6 +81,41 @@ appended positionally. (Kotlin jar classes — the normal ktox dependency — ar
 - **Backends:** core resolution (all).
 - **Workaround:** pass arguments positionally, or compile the Java dependency with `-parameters`.
 
+### C++ data classes and pure-data interfaces stay VALUE types (interim)
+
+The C++ reference model (user classes emit as `std::shared_ptr<T>` — mutation through parameters,
+no slicing, `===` identity) covers plain/open/abstract/sealed classes and function-carrying
+interfaces. Two shapes are still values, **as an interim stage split, not an end state**:
+
+- a `data class` passed to a function that mutates its `var` field mutates a COPY;
+- a pure-data `interface` (`interface Opts { var count: Int }`) aggregate has the same
+  silent-copy behavior through parameters.
+
+Both are scheduled to join the pointer model (data classes first). Until then, treat data-class
+and aggregate parameters as read-only snapshots.
+
+- **Backend:** C++.
+- **Workaround:** mutate through a plain class, or return the changed value.
+
+### C++ `equals` taking the class's own type is equality; `equals(Any?)` is not renderable
+
+`ktox::eq` (the C++ lowering of `==` on references) calls a declared `equals` member when it can —
+its emitted face takes the reference (`bool equals(std::shared_ptr<T>)`). Kotlin's true override
+signature `equals(other: Any?)` maps to `std::optional<ktox::Any>`, which no reference converts
+to, so a class using the `Any?` form falls back to a shape that fails the C++ compile at the first
+`==` (loud, never silently identity). Until `Any` unification lands, declare
+`fun equals(other: MyClass): Boolean` for structural equality in C++.
+
+- **Backend:** C++.
+
+### C++ exception-family classes keep value semantics permanently
+
+A class whose supertype chain reaches a mapped Kotlin exception throws by value and catches by
+reference — the C++ exception model. Mutating a caught exception through another reference to it
+is not visible, and such a class stored in non-throw contexts is also a value there.
+
+- **Backend:** C++ (by design; documented, not scheduled to change).
+
 ---
 
 ## 🟠 Invalid output (caught by the output check, not by the transpiler)
@@ -125,3 +160,26 @@ These inputs cannot be lowered correctly and are refused with a located error ra
 - **`super.property` read in lua / JS** — those targets keep fields on the INSTANCE, so the base name
   holds no storage to read. `super.method(...)` is supported on every target; C++ scopes members by
   class and accepts both. Override the property's getter, or read the field directly.
+
+- **C++ `this` used as a VALUE inside a constructor/init block** — the object is not owned by any
+  `shared_ptr` yet, so `shared_from_this` would be `bad_weak_ptr` at runtime. Rejected at
+  transpile time (conservatively: a lambda declared in an init block counts). Move the escape
+  into a method or factory.
+
+### C++ reference-model gaps that surface as loud compile errors (not rejections)
+
+The reference model changes emission only on a POSITIVE user-class classification; everything it
+cannot prove keeps value shapes and any mismatch fails the C++ compile. Known shapes that land
+there today, tracked as follow-ons:
+
+- **Smart-cast member use after `is`** — `if (a is Dog) a.bark()` still reads the base-typed
+  variable; the proper `dynamic_pointer_cast` temp lowering is unlocked but not implemented.
+- **`Any` unification** — `Any`-typed slots do not carry references (`ktox::Any` is unrelated to
+  user roots); `equals(Any?)`, heterogeneous `Any` collections and the like do not compile.
+- **A `lateinit`-shaped read of an uninitialized reference field** is a null `shared_ptr` — a
+  member-initializer-less field read before assignment is UB where the value model
+  default-constructed. Kotlin would not have compiled such code; `lateinit` is not modeled.
+- **A singleton `object` used as a typed value** stays the value emission (rare; loud today).
+- **Container equality helpers** (`contains`, `indexOf`, `remove`, `distinct`, `minus`) compare
+  reference ELEMENTS by identity until the data-class stage lands deref-aware overloads — for
+  plain classes without `equals` this already matches Kotlin.

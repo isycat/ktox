@@ -96,7 +96,7 @@ class TranspilerLanguageCoverageTest {
         assertContains(
             cpp,
             """
-            class Config {
+            class Config : public ktox::KtObject {
             public:
                 std::string host;
 
@@ -104,8 +104,8 @@ class TranspilerLanguageCoverageTest {
 
                 static constexpr auto DEFAULT_PORT = 8080;
 
-                static Config create() {
-                    return Config("localhost");
+                static std::shared_ptr<Config> create() {
+                    return std::make_shared<Config>("localhost");
                 }
 
             };
@@ -345,7 +345,7 @@ class TranspilerLanguageCoverageTest {
             cpp,
             """
             template <typename T>
-            class Box {
+            class Box : public ktox::KtObject {
             public:
                 T value;
 

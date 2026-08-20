@@ -73,8 +73,8 @@ class CppCtorParamTest {
             class Panel(@get:NativeName("GetId") @set:NativeName("SetId") var id: String)
             fun test(p: Panel) { p.id = "abc"; println(p.id) }
         """)
-        assertContains(cpp, "p.SetId(\"abc\");")
-        assertContains(cpp, "p.GetId()")
+        assertContains(cpp, "p->SetId(\"abc\");")
+        assertContains(cpp, "p->GetId()")
     }
 
     @Test
@@ -84,7 +84,7 @@ class CppCtorParamTest {
             class Panel(@get:NativeName("GetId") @set:NativeName("SetId") var id: String)
             fun test() { val p = Panel("abc"); p.id = "xyz"; println(p.id) }
         """)
-        assertContains(cpp, "p.SetId(\"xyz\");")
-        assertContains(cpp, "p.GetId()")
+        assertContains(cpp, "p->SetId(\"xyz\");")
+        assertContains(cpp, "p->GetId()")
     }
 }

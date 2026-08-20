@@ -364,7 +364,7 @@ class TranspilerCoverageTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `operator plus emits free operator+ function`() {
+    fun `operator plus emits free operator+ forwarding through the reference`() {
         val cpp = transpileSource(
             """
             class Vec(val x: Int, val y: Int) {
@@ -375,25 +375,25 @@ class TranspilerCoverageTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                Vec plus(Vec other) {
-                    return Vec(x + other.x, y + other.y);
+                std::shared_ptr<Vec> plus(std::shared_ptr<Vec> other) {
+                    return std::make_shared<Vec>(x + other->x, y + other->y);
                 }
 
             };
-            inline Vec operator+(Vec a, Vec b) { return a.plus(b); }
+            inline std::shared_ptr<Vec> operator+(const std::shared_ptr<Vec>& a, std::shared_ptr<Vec> b) { return a->plus(b); }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `operator minus emits free operator- function`() {
+    fun `operator minus emits free operator- forwarding through the reference`() {
         val cpp = transpileSource(
             """
             class Vec(val x: Int, val y: Int) {
@@ -404,25 +404,25 @@ class TranspilerCoverageTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                Vec minus(Vec other) {
-                    return Vec(x - other.x, y - other.y);
+                std::shared_ptr<Vec> minus(std::shared_ptr<Vec> other) {
+                    return std::make_shared<Vec>(x - other->x, y - other->y);
                 }
 
             };
-            inline Vec operator-(Vec a, Vec b) { return a.minus(b); }
+            inline std::shared_ptr<Vec> operator-(const std::shared_ptr<Vec>& a, std::shared_ptr<Vec> b) { return a->minus(b); }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `operator unaryMinus emits free unary operator- function`() {
+    fun `operator unaryMinus emits free unary operator- forwarding through the reference`() {
         val cpp = transpileSource(
             """
             class Vec(val x: Int, val y: Int) {
@@ -433,87 +433,79 @@ class TranspilerCoverageTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                Vec unaryMinus() {
-                    return Vec(-x, -y);
+                std::shared_ptr<Vec> unaryMinus() {
+                    return std::make_shared<Vec>(-x, -y);
                 }
 
             };
-            inline Vec operator-(Vec a) { return a.unaryMinus(); }
+            inline std::shared_ptr<Vec> operator-(const std::shared_ptr<Vec>& a) { return a->unaryMinus(); }
             """.trimIndent(),
         )
     }
 
     @Test
-    fun `operator equals emits free operator== and operator!= functions`() {
+    fun `equality on references routes through ktox eq - no free operator== is emitted`() {
+        // A free ==/!= on shared_ptr operands would silently shadow reference identity, so the
+        // reference model emits NONE: Kotlin's == lowers to ktox::eq, which calls a declared
+        // equals member (null-safe) and falls back to identity — Any.equals — otherwise.
         val cpp = transpileSource(
             """
-            class Point(val x: Int, val y: Int) {
-                override operator fun equals(other: Any?): Boolean = other is Point && x == (other as Point).x
+            class Word(val s: String) {
+                fun equals(other: Word): Boolean = other.s == s
             }
+            fun same(a: Word, b: Word): Boolean = a == b
+            fun ident(a: Word, b: Word): Boolean = a === b
             """.trimIndent(),
         )
-        assertContains(
-            cpp,
-            """
-            class Point {
-            public:
-                int32_t x;
-                int32_t y;
-
-                Point(int32_t x, int32_t y) : x(x), y(y) {}
-
-                virtual bool equals(std::optional<ktox::Any> other) {
-            """.trimIndent(),
-        )
-        assertContains(
-            cpp,
-            """
-            inline bool operator==(Point a, Point b) { return a.equals(b); }
-            inline bool operator!=(Point a, Point b) { return !a.equals(b); }
-            """.trimIndent(),
-        )
+        assertContains(cpp, "bool equals(std::shared_ptr<Word> other)")
+        assertContains(cpp, "return ktox::eq(a, b);")
+        assertContains(cpp, "return a == b;")
+        assertFalse(cpp.contains("operator=="), "no free operator== may shadow reference identity")
     }
 
     @Test
-    fun `operator compareTo emits all comparison operators`() {
+    fun `comparisons on references route through the ktox lt family`() {
+        // Raw shared_ptr </<= would silently compare ADDRESSES — comparisons on references
+        // dereference through compareTo via the ktox helpers instead of free operators.
         val cpp = transpileSource(
             """
             class Score(val value: Int) {
                 operator fun compareTo(other: Score): Int = value - other.value
             }
+            fun cmp(a: Score, b: Score): Boolean = a < b
+            fun cmpGe(a: Score, b: Score): Boolean = a >= b
             """.trimIndent(),
         )
         assertContains(
             cpp,
             """
-            class Score {
+            class Score : public ktox::KtObject {
             public:
                 int32_t value;
 
                 Score(int32_t value) : value(value) {}
 
-                int32_t compareTo(Score other) {
-                    return value - other.value;
+                int32_t compareTo(std::shared_ptr<Score> other) {
+                    return value - other->value;
                 }
 
             };
-            inline bool operator<(Score a, Score b) { return a.compareTo(b) < 0; }
-            inline bool operator<=(Score a, Score b) { return a.compareTo(b) <= 0; }
-            inline bool operator>(Score a, Score b) { return a.compareTo(b) > 0; }
-            inline bool operator>=(Score a, Score b) { return a.compareTo(b) >= 0; }
             """.trimIndent(),
         )
+        assertContains(cpp, "return ktox::lt(a, b);")
+        assertContains(cpp, "return ktox::ge(a, b);")
+        assertFalse(cpp.contains("operator<"), "no free operator< may shadow pointer ordering")
     }
 
     @Test
-    fun `operator times emits free operator asterisk function`() {
+    fun `operator times emits free operator asterisk forwarding through the reference`() {
         val cpp = transpileSource(
             """
             class Vec(val x: Int, val y: Int) {
@@ -524,19 +516,19 @@ class TranspilerCoverageTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                Vec times(int32_t scalar) {
-                    return Vec(x * scalar, y * scalar);
+                std::shared_ptr<Vec> times(int32_t scalar) {
+                    return std::make_shared<Vec>(x * scalar, y * scalar);
                 }
 
             };
-            inline Vec operator*(Vec a, int32_t b) { return a.times(b); }
+            inline std::shared_ptr<Vec> operator*(const std::shared_ptr<Vec>& a, int32_t b) { return a->times(b); }
             """.trimIndent(),
         )
     }

@@ -89,15 +89,15 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         assertContains(
             cpp,
             """
-            class Vec {
+            class Vec : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
 
                 Vec(int32_t x, int32_t y) : x(x), y(y) {}
 
-                int32_t dot(Vec other) {
-                    return x * other.x + y * other.y;
+                int32_t dot(std::shared_ptr<Vec> other) {
+                    return x * other->x + y * other->y;
                 }
 
             };
@@ -107,9 +107,9 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             int32_t test() {
-                auto a = Vec(3, 4);
-                auto b = Vec(1, 2);
-                return a.dot(b);
+                auto a = std::make_shared<Vec>(3, 4);
+                auto b = std::make_shared<Vec>(1, 2);
+                return a->dot(b);
             }
             """.trimIndent(),
         )
@@ -135,7 +135,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         assertContains(
             cpp,
             """
-            class Rect {
+            class Rect : public ktox::KtObject {
             public:
                 int32_t width;
                 int32_t height;
@@ -153,8 +153,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             int32_t test() {
-                const auto r = Rect(4, 5);
-                return r.getArea();
+                const auto r = std::make_shared<Rect>(4, 5);
+                return r->getArea();
             }
             """.trimIndent(),
         )
@@ -182,7 +182,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         assertContains(
             cpp,
             """
-            class Box {
+            class Box : public ktox::KtObject {
             public:
                 std::string label;
 
@@ -197,9 +197,9 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             std::string test() {
-                auto b = Box();
-                b.setLabel("  hi  ");
-                return b.label;
+                auto b = std::make_shared<Box>();
+                b->setLabel("  hi  ");
+                return b->label;
             }
             """.trimIndent(),
         )
@@ -228,7 +228,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         assertContains(
             cpp,
             """
-            class Config {
+            class Config : public ktox::KtObject {
             public:
                 std::string host;
                 int32_t port;
@@ -237,8 +237,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
 
                 static constexpr auto DEFAULT_PORT = 8080;
 
-                static Config createDefault() {
-                    return Config("localhost", 8080);
+                static std::shared_ptr<Config> createDefault() {
+                    return std::make_shared<Config>("localhost", 8080);
                 }
 
             };
@@ -249,7 +249,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             """
             std::string test() {
                 const auto cfg = Config::createDefault();
-                return cfg.host;
+                return cfg->host;
             }
             """.trimIndent(),
         )
@@ -287,7 +287,7 @@ class TranspilerInfixPropertiesAndInheritanceTest {
         assertContains(
             cpp,
             """
-            class Animal {
+            class Animal : public ktox::KtObject {
             public:
                 std::string name;
 
@@ -308,8 +308,8 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             cpp,
             """
             std::string test() {
-                auto d = Dog("Rex");
-                return d.sound();
+                auto d = std::make_shared<Dog>("Rex");
+                return d->sound();
             }
             """.trimIndent(),
         )
@@ -410,10 +410,10 @@ class TranspilerInfixPropertiesAndInheritanceTest {
             fun report(s: Slot): Int = s.doubled + s.describe("p").length
             """.trimIndent(),
         )
-        assertContains(cpp, "int32_t Slot_doubled(Slot self) {")
+        assertContains(cpp, "int32_t Slot_doubled(std::shared_ptr<Slot> self) {")
         assertContains(cpp, "Slot_doubled(s)")
         // The extension FUNCTION control: already the free face, pinned so the fix cannot regress it.
-        assertContains(cpp, "std::string describe(Slot self, std::string prefix)")
+        assertContains(cpp, "std::string describe(std::shared_ptr<Slot> self, std::string prefix)")
         assertContains(cpp, "describe(s, \"p\")")
     }
 }

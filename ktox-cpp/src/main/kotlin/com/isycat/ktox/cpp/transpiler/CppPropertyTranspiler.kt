@@ -183,7 +183,17 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
         val receiverType = fileTranspiler.mapType(receiverTypeRef.text)
         // `this` in the body IS the receiver parameter — the same rebinding an extension FUNCTION's
         // body gets (CppFunctionTranspiler), so both faces of one receiver read it the same way.
-        val bodyExpr = CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+        val selfIsPointer =
+            !receiverTypeRef.text.trim().endsWith("?") &&
+                fileTranspiler.typeModel.isPointer(receiverTypeRef.text)
+        val bodyExpr =
+            CppExpressionTranspiler(
+                writer,
+                expr.getOwnerClass(),
+                fileTranspiler,
+                receiverAlias = "self",
+                receiverAliasIsPointer = selfIsPointer,
+            )
         val bodyCtx = context.makeInner(writer, bodyExpr)
         writer.beginBlock("$type ${prefix}_$emittedName($receiverType self)")
         if (body is KtBlockExpression) {

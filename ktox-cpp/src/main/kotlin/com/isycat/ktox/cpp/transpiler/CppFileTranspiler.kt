@@ -67,6 +67,13 @@ class CppFileTranspiler(
     /** Names of `object` declarations that are singleton (non-companion), visible from this file. */
     internal val objectSingletonNames: Set<String> by lazy { collectObjectSingletonNames() }
 
+    /**
+     * The user-class classifier: WHICH emission kind each visible class takes (reference,
+     * value, enum, native, …). Every representation decision — shared_ptr wrapping,
+     * `->` vs `.`, make_shared construction, eq routing — consults this one index.
+     */
+    internal val typeModel: CppTypeModel by lazy { CppTypeModel(allFiles) }
+
     /** Names of classes that have a companion object, visible from this file. */
     internal val companionClasses: Set<String> by lazy { collectClassesWithCompanions() }
 
@@ -273,17 +280,64 @@ class CppFileTranspiler(
         return namespaces
     }
 
-    fun mapType(kotlinType: String): String {
-        val mapped = kotlinTypeToCpp(kotlinType)
-        // If the mapped type is still just a name, try to resolve its native name
-        if (!mapped.contains("<") && !mapped.contains("::") && !mapped.contains("std::")) {
+    fun mapType(kotlinType: String): String = mapType(kotlinType, wrapPointer = true)
+
+    /**
+     * Maps a Kotlin type reference to its C++ spelling. POINTER-classified user classes wrap to
+     * `std::shared_ptr<T>` at EVERY nesting level (`List<Dog>` → `std::vector<std::shared_ptr<Dog>>`;
+     * `Dog?` → `std::optional<std::shared_ptr<Dog>>`, so all existing nullable machinery keeps
+     * working unchanged). [wrapPointer] = false skips the wrap at the TOP level only — base-class
+     * lists, catch clauses and cast targets take the pointee type.
+     */
+    fun mapType(
+        kotlinType: String,
+        wrapPointer: Boolean,
+    ): String {
+        val t = kotlinType.trim()
+        // Nullable: T? → std::optional<T> (the wrapped pointee for a POINTER T).
+        if (t.endsWith("?")) {
+            return "std::optional<${mapType(t.dropLast(1), wrapPointer)}>"
+        }
+        // Function type: (A, B) -> C → std::function<C(A, B)>
+        if (t.startsWith("(") && t.contains("->")) {
+            val closeParen = t.indexOf(')')
+            val arrowIdx = t.lastIndexOf("->")
+            if (closeParen in 0 until arrowIdx) {
+                val paramsStr = if (closeParen > 1) t.substring(1, closeParen) else ""
+                val returnStr = t.substring(arrowIdx + 2).trim()
+                val params =
+                    if (paramsStr.isBlank()) {
+                        ""
+                    } else {
+                        splitTypeArgs(paramsStr).joinToString(", ") { mapType(it) }
+                    }
+                val returnType = if (returnStr == "Unit") "void" else mapType(returnStr)
+                return "std::function<$returnType($params)>"
+            }
+        }
+        // Generic type: Name<...>
+        val angleBracket = t.indexOf('<')
+        if (angleBracket > 0 && t.endsWith('>')) {
+            val baseName = t.substring(0, angleBracket).trim()
+            val typeArgsStr = t.substring(angleBracket + 1, t.length - 1)
+            val typeArgs = splitTypeArgs(typeArgsStr).joinToString(", ") { mapType(it) }
+            KOTLIN_COLLECTION_TO_CPP[baseName]?.let { return "$it<$typeArgs>" }
+            val generic = "$baseName<$typeArgs>"
+            return if (wrapPointer && typeModel.isPointer(baseName)) "std::shared_ptr<$generic>" else generic
+        }
+        KOTLIN_TYPE_TO_CPP[t]?.let { return it }
+        if (typeModel.isPointer(t)) {
+            return if (wrapPointer) "std::shared_ptr<$t>" else t
+        }
+        // A plain unmapped name: try to resolve its native name.
+        if (!t.contains("::")) {
             val exprTranspiler = makeExpression(null)
-            exprTranspiler.resolveNativeName(mapped)?.let { return it }
+            exprTranspiler.resolveNativeName(t)?.let { return it }
             // Fallback: look up class-level @NativeName from the classpath for imported types.
             // This is the language-agnostic core lookup; the utility lives in ktox-core.
-            resolveImportedClassNativeName(mapped, file)?.let { return it }
+            resolveImportedClassNativeName(t, file)?.let { return it }
         }
-        return mapped
+        return t
     }
 
     fun buildParamList(func: KtNamedFunction): String =

@@ -170,7 +170,7 @@ class TranspilerBasicTest {
         assertContains(
             cpp,
             """
-            class Person {
+            class Person : public ktox::KtObject {
             public:
                 std::string name;
                 int32_t age;
@@ -306,7 +306,7 @@ class TranspilerBasicTest {
             cpp,
             """
             template <typename T>
-            class Box {
+            class Box : public ktox::KtObject {
             public:
                 T value;
             """.trimIndent(),

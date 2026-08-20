@@ -9,6 +9,7 @@ import com.isycat.ktox.core.isMapConstructor
 import com.isycat.ktox.core.resolveLocalVariableType
 import com.isycat.ktox.core.resolvesToListType
 import com.isycat.ktox.core.resolvesToMapType
+import org.jetbrains.kotlin.psi.KtArrayAccessExpression
 import org.jetbrains.kotlin.psi.KtBinaryExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtThisExpression
@@ -41,12 +42,28 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         ?: e.left?.let { expr.asExpression(it, context) } ?: ""
                 return expr.transpileMemberPropertyAssignment(nativePropName, right, context)
             }
+            // Indexed write through a reference: a shared_ptr has no operator[], and Kotlin
+            // `a[k] = v` IS `a.set(k, v)` — call it through the reference.
+            (e.left as? KtArrayAccessExpression)?.let { access ->
+                if (expr.exprIsPointer(access.arrayExpression)) {
+                    val target = expr.asExpression(access.arrayExpression, context)
+                    val args = access.indexExpressions.joinToString(", ") { expr.asExpression(it, context) }
+                    return "$target->set($args, $right)"
+                }
+            }
         }
 
         val left = e.left?.let { expr.asExpression(it, context) } ?: ""
         return when (op) {
             "==", "!=" -> {
-                "$left $op $right"
+                // A reference operand routes through ktox::eq/neq — null-safe, structural when
+                // the class declares an equality, identity otherwise (Kotlin's == exactly).
+                // Comparisons AGAINST the null literal keep the optional shape's native ==.
+                if (referenceComparison(e, expr)) {
+                    "ktox::${if (op == "==") "eq" else "neq"}($left, $right)"
+                } else {
+                    "$left $op $right"
+                }
             }
 
             "===", "!==" -> {
@@ -69,7 +86,20 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
             }
 
             "<", ">", "<=", ">=" -> {
-                "$left $op $right"
+                // Reference operands order through the pointee's compareTo (ktox::lt-family
+                // dereferences) — raw shared_ptr </> would silently compare ADDRESSES.
+                if (expr.exprIsPointer(e.left) || expr.exprIsPointer(e.right)) {
+                    val helper =
+                        when (op) {
+                            "<" -> "lt"
+                            "<=" -> "le"
+                            ">" -> "gt"
+                            else -> "ge"
+                        }
+                    "ktox::$helper($left, $right)"
+                } else {
+                    "$left $op $right"
+                }
             }
 
             "+=", "-=" -> {
@@ -172,7 +202,9 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                         }
                     if (varType != null && op in (operatorOverloadClasses[varType] ?: emptySet())) {
                         // User-defined infix member function: a infixFn b → a.infixFn(b)
-                        "$left.$op($right)"
+                        // (through the reference when the lhs classifies as one).
+                        val sep = if (expr.fileTranspilerRef.typeModel.isPointer(varType)) "->" else "."
+                        "$left$sep$op($right)"
                     } else {
                         // Top-level infix function: a infixFn b → infixFn(a, b)
                         "$op($left, $right)"
@@ -183,6 +215,19 @@ class CppBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                 }
             }
         }
+    }
+
+    /**
+     * True when a `==`/`!=` should route through ktox::eq/neq: an operand POSITIVELY classifies
+     * as a reference and neither side is the null LITERAL (null comparisons keep the optional
+     * shape's native `== std::nullopt`, which is already null-identity).
+     */
+    private fun referenceComparison(
+        e: KtBinaryExpression,
+        expr: CppExpressionTranspiler,
+    ): Boolean {
+        if (e.left?.text == "null" || e.right?.text == "null") return false
+        return expr.exprIsPointerish(e.left) || expr.exprIsPointerish(e.right)
     }
 
     /**

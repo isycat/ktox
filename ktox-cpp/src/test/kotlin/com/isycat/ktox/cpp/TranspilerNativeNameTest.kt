@@ -86,9 +86,9 @@ class TranspilerNativeNameTest {
         assertContains(
             cpp,
             """
-            auto test(Base b, PoTayToeHaver p) {
-                const auto h = b.GetHealth();
-                b.SetHealth(200);
+            auto test(std::shared_ptr<Base> b, PoTayToeHaver p) {
+                const auto h = b->GetHealth();
+                b->SetHealth(200);
                 const auto x = p.poTayToe;
                 p.poTayToe = "poTayToe";
             }
@@ -130,8 +130,8 @@ class TranspilerNativeNameTest {
         assertContains(
             cpp,
             """
-            auto useHeroList(CScriptHeroList heroList) {
-                const auto hero = heroList.GetHero(0);
+            auto useHeroList(std::shared_ptr<CScriptHeroList> heroList) {
+                const auto hero = heroList->GetHero(0);
             }
             """.trimIndent(),
         )
@@ -174,7 +174,7 @@ class TranspilerNativeNameTest {
             cpp,
             """
             auto main() {
-                const auto hero = HeroList.GetHero(0);
+                const auto hero = HeroList->GetHero(0);
             }
             """.trimIndent(),
         )
@@ -500,7 +500,7 @@ class TranspilerNativeNameTest {
         assertContains(
             cpp,
             """
-            class Entity {
+            class Entity : public ktox::KtObject {
             public:
                 int32_t health;
 
@@ -538,7 +538,7 @@ class TranspilerNativeNameTest {
         assertContains(
             cpp,
             """
-            class HeroStats {
+            class HeroStats : public ktox::KtObject {
             public:
                 CScriptHeroList hero;
 

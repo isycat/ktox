@@ -50,7 +50,17 @@ object CppFunctionTranspiler : KtFunctionTranspiler {
         // We also wrap the context so nested dispatches (e.g. CppBinaryExpressionTranspiler) use bodyExpr.
         val bodyExpr =
             if (receiverTypeRef != null) {
-                CppExpressionTranspiler(writer, expr.getOwnerClass(), fileTranspiler, receiverAlias = "self")
+                // A reference-classified receiver binds `self` to a shared_ptr → member access `->`.
+                val selfIsPointer =
+                    !receiverTypeRef.text.trim().endsWith("?") &&
+                        fileTranspiler.typeModel.isPointer(receiverTypeRef.text)
+                CppExpressionTranspiler(
+                    writer,
+                    expr.getOwnerClass(),
+                    fileTranspiler,
+                    receiverAlias = "self",
+                    receiverAliasIsPointer = selfIsPointer,
+                )
             } else {
                 expr
             }

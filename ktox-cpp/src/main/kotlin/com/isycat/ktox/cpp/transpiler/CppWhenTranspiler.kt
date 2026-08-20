@@ -55,6 +55,11 @@ object CppWhenTranspiler : KtWhenTranspiler {
         val entries = element.entries
         if (entries.isEmpty()) return
 
+        val fileTranspiler = (context as? CppFileTranspiler.CppTranspilerContext)?.fileTranspiler
+        // A reference-classified subject carries its object in a shared_ptr: is-patterns check
+        // through ktox::isInstance (dynamic_pointer_cast), never dynamic_cast on the wrapper.
+        val subjectIsRef = subjectIsReference(element, expr, fileTranspiler)
+
         var first = true
         for (entry in entries) {
             val body = entry.expression
@@ -87,10 +92,15 @@ object CppWhenTranspiler : KtWhenTranspiler {
                         is KtWhenConditionIsPattern -> {
                             val type = cond.typeReference?.text ?: "auto"
                             val neg = if (cond.isNegated) "!" else ""
-                            if (subject != null) {
-                                "$neg(dynamic_cast<$type*>(&$subject) != nullptr)"
-                            } else {
-                                null
+                            when {
+                                subject == null -> null
+
+                                subjectIsRef && fileTranspiler?.typeModel?.isPointer(type) == true -> {
+                                    val target = fileTranspiler.mapType(type, wrapPointer = false)
+                                    "${neg}ktox::isInstance<$target>($subject)"
+                                }
+
+                                else -> "$neg(dynamic_cast<$type*>(&$subject) != nullptr)"
                             }
                         }
 
@@ -115,6 +125,25 @@ object CppWhenTranspiler : KtWhenTranspiler {
             writer.line("throw std::runtime_error(\"NoWhenBranchMatched\");")
             writer.endBlock()
         }
+    }
+
+    /**
+     * True when the when-subject is a (possibly nullable) reference — its own expression when
+     * bare, or the bound variable's declared type / initializer for `when (val x = …)`.
+     */
+    private fun subjectIsReference(
+        element: KtWhenExpression,
+        expr: CppExpressionTranspiler,
+        fileTranspiler: CppFileTranspiler?,
+    ): Boolean {
+        val subjectVariable = element.subjectVariable
+        if (subjectVariable != null) {
+            subjectVariable.typeReference?.text?.let { t ->
+                if (fileTranspiler?.typeModel?.isPointer(t) == true) return true
+            }
+            return expr.exprIsPointerish(subjectVariable.initializer)
+        }
+        return expr.exprIsPointerish(element.subjectExpression)
     }
 
     /**

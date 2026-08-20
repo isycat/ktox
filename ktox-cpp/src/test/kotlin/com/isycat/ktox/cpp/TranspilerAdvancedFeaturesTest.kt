@@ -115,7 +115,7 @@ class TranspilerAdvancedFeaturesTest {
             cpp,
             """
             template <typename T>
-            class Wrapper {
+            class Wrapper : public ktox::KtObject {
             public:
                 T value;
 
@@ -240,7 +240,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            class Animal {
+            class Animal : public ktox::KtObject {
             public:
                 std::string name;
 
@@ -274,7 +274,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            class Shape {
+            class Shape : public ktox::KtObject {
             public:
 
                 virtual double area() = 0;
@@ -318,7 +318,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            class Result {
+            class Result : public ktox::KtObject {
             public:
 
                 virtual ~Result() = default;
@@ -516,7 +516,7 @@ class TranspilerAdvancedFeaturesTest {
         assertContains(
             cpp,
             """
-            class Accumulator {
+            class Accumulator : public ktox::KtObject {
             public:
                 int32_t total;
 

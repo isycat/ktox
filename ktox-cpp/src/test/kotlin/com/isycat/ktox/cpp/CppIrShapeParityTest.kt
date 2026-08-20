@@ -65,9 +65,9 @@ class CppIrShapeParityTest {
                     }
                     """.trimIndent(),
             )
-        assertTrue(cpp.contains("h.SetHp(h.GetHp() + 5)"), "call+call compound:\n$cpp")
-        assertTrue(cpp.contains("h.mana_field = h.GetMana() + 3"), "call-getter + field-setter:\n$cpp")
-        assertTrue(cpp.contains("h.SetGold(h.gold_field + 2)"), "field-getter + call-setter:\n$cpp")
+        assertTrue(cpp.contains("h->SetHp(h->GetHp() + 5)"), "call+call compound:\n$cpp")
+        assertTrue(cpp.contains("h->mana_field = h->GetMana() + 3"), "call-getter + field-setter:\n$cpp")
+        assertTrue(cpp.contains("h->SetGold(h->gold_field + 2)"), "field-getter + call-setter:\n$cpp")
     }
 
     @Test
@@ -126,8 +126,8 @@ class CppIrShapeParityTest {
                     }
                     """.trimIndent(),
             )
-        assertFalse(cpp.contains("return it.mana_field"), "assignment binary must not be return-wrapped:\n$cpp")
-        assertTrue(cpp.contains("it.mana_field = 9"), "the field write must still emit:\n$cpp")
+        assertFalse(cpp.contains("return it->mana_field"), "assignment binary must not be return-wrapped:\n$cpp")
+        assertTrue(cpp.contains("it->mana_field = 9"), "the field write must still emit:\n$cpp")
     }
 
     @Test

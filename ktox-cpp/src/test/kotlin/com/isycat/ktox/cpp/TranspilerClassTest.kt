@@ -53,7 +53,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Point {
+            class Point : public ktox::KtObject {
             public:
                 int32_t x;
                 int32_t y;
@@ -79,7 +79,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Greeter {
+            class Greeter : public ktox::KtObject {
             public:
                 std::string name;
 
@@ -172,7 +172,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Animal {
+            class Animal : public ktox::KtObject {
             public:
                 std::string name;
 
@@ -205,7 +205,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Base {
+            class Base : public ktox::KtObject {
             public:
 
                 virtual int32_t compute() {
@@ -253,7 +253,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Shape {
+            class Shape : public ktox::KtObject {
             public:
 
                 virtual double area() = 0;
@@ -287,7 +287,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Result {
+            class Result : public ktox::KtObject {
             public:
 
                 virtual bool isSuccess() {
@@ -317,7 +317,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Counter {
+            class Counter : public ktox::KtObject {
             public:
                 int32_t start;
 
@@ -400,7 +400,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Foo {
+            class Foo : public ktox::KtObject {
             public:
 
                 int32_t getCounter() const {
@@ -444,7 +444,7 @@ class TranspilerClassTest {
         assertContains(
             cpp,
             """
-            class Foo {
+            class Foo : public ktox::KtObject {
             public:
                 std::string plainProp;
 
