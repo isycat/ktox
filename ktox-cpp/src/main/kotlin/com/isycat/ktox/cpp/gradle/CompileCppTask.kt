@@ -58,12 +58,11 @@ abstract class CompileCppTask : DefaultTask() {
             """.trimMargin(),
         )
 
-        val binary = File(outDir, "program")
-        val std = cppStandard.get()
-
-        val compiler = findCompiler()
-        if (compiler == null) {
-            val msg = "No C++ compiler found. Install g++ or clang++ to enable compileCpp."
+        // Toolchain discovery lives in CppOutputChecker (single source of truth, shared with
+        // checkCppOutput and the test-side execution harness) — including the MSVC arms.
+        val toolchain = com.isycat.ktox.cpp.CppOutputChecker.toolchain
+        if (toolchain == null) {
+            val msg = "No C++ compiler found. Install g++, clang++, or MSVC to enable compileCpp."
             if (failOnCppErrors.get()) {
                 error(msg)
             } else {
@@ -72,26 +71,11 @@ abstract class CompileCppTask : DefaultTask() {
             }
         }
 
-        val cmd =
-            listOf(
-                compiler,
-                "-std=$std",
-                "-I${includeDir.absolutePath}",
-                mainCpp.absolutePath,
-                "-o",
-                binary.absolutePath,
-            )
-        logger.info("Compiling C++: ${cmd.joinToString(" ")}")
+        val binary = File(outDir, if (toolchain.isMsvc) "program.exe" else "program")
+        val cmd = toolchain.compileCommand(mainCpp, includeDir, binary, cppStandard.get())
+        logger.info("Compiling C++ (${toolchain.label}): ${cmd.joinToString(" ")}")
 
-        val process =
-            ProcessBuilder(cmd)
-                .redirectErrorStream(true)
-                .start()
-        // Read all output on the current thread; safe because redirectErrorStream(true) merges
-        // stdout/stderr into a single stream, so there is no second un-consumed stream that
-        // could cause the process to block and deadlock.
-        val output = process.inputStream.bufferedReader().readText()
-        val exitCode = process.waitFor()
+        val (exitCode, output) = toolchain.run(cmd, outDir, timeoutSeconds = 600)
 
         if (output.isNotBlank()) logger.info(output)
 
@@ -102,8 +86,4 @@ abstract class CompileCppTask : DefaultTask() {
             logger.lifecycle("C++ compilation succeeded: ${binary.absolutePath}")
         }
     }
-
-    // Compiler discovery lives in CppOutputChecker (single source of truth, shared with
-    // checkCppOutput).
-    private fun findCompiler(): String? = com.isycat.ktox.cpp.CppOutputChecker.compiler
 }

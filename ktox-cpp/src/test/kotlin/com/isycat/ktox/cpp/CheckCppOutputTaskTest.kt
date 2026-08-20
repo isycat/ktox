@@ -26,7 +26,7 @@ class CheckCppOutputTaskTest {
 
     @Test
     fun `valid cpp passes and invalid cpp fails naming the file`() {
-        assumeTrue("no C++ compiler on PATH — skipping", CppOutputChecker.compiler != null)
+        assumeTrue("no C++ toolchain — skipping", CppOutputChecker.toolchain != null)
         val dir = Files.createTempDirectory("check-cpp").toFile()
         try {
             File(dir, "good.hpp").writeText("#pragma once\nint add(int a, int b) { return a + b; }\n")

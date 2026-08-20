@@ -20,9 +20,9 @@ import org.gradle.work.DisableCachingByDefault
  * Catches output that transpiled cleanly but no C++ compiler would accept. Fails the build
  * listing every offending file and its first error.
  *
- * ktox bundles no C++ compiler, so this uses `g++`/`clang++` when available and SKIPS with an
- * info message otherwise — best-effort insurance, mirroring `checkJsOutput`'s node-optional
- * pattern.
+ * ktox bundles no C++ compiler, so this uses the discovered system toolchain (g++, clang++, or
+ * MSVC — see [CppOutputChecker.toolchain]) and SKIPS with an info message when there is none —
+ * best-effort insurance, mirroring `checkJsOutput`'s node-optional pattern.
  *
  * Task id: `checkCppOutput` (wired into `check`).
  */
@@ -56,8 +56,8 @@ abstract class CheckCppOutputTask : DefaultTask() {
             logger.info("[ktox] checkCppOutput: no output directory at $dir — nothing to check")
             return
         }
-        if (CppOutputChecker.compiler == null) {
-            logger.info("[ktox] checkCppOutput: no g++/clang++ on PATH — skipping the emitted-C++ syntax check")
+        if (CppOutputChecker.toolchain == null) {
+            logger.info("[ktox] checkCppOutput: no C++ toolchain (g++/clang++/cl/vswhere) — skipping the emitted-C++ syntax check")
             return
         }
         val failures = mutableListOf<String>()
