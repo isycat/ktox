@@ -45,4 +45,27 @@ class CppStringificationTest {
             "7/7/1",
         )
     }
+
+    @Test
+    fun `template parts with side effects evaluate left to right`() {
+        // Kotlin guarantees the parts run in source order; the emitted `+` chain's operands are
+        // UNSEQUENCED in C++, and MSVC ran the trailing part first — the order string read "CBA"
+        // with every value still correct, so nothing threw.
+        CppExecutionHarness.assertProbe(
+            """
+                var order = ""
+
+                fun step(label: String, value: Int): Int {
+                    order += label
+                    return value
+                }
+
+                fun probe(): String {
+                    val text = "a=${'$'}{step("A", 1)} b=${'$'}{step("B", 2)} c=${'$'}{step("C", 3)}"
+                    return text + "|" + order
+                }
+            """,
+            "a=1 b=2 c=3|ABC",
+        )
+    }
 }

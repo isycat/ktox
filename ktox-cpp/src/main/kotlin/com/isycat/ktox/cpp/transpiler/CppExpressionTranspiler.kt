@@ -523,6 +523,14 @@ class CppExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         if (stringTemplate.entries.isEmpty()) return "\"\""
+        // Kotlin evaluates a template's parts LEFT TO RIGHT; the `+` chain below leaves its
+        // operands UNSEQUENCED in C++ (MSVC ran a trailing `${runs}` before the reads beside
+        // it). Two or more expression parts where any CALLS something route through
+        // ktox::concat's braced init-list, whose elements are sequenced — the cheap chain stays
+        // for everything order cannot hurt.
+        sequencedTemplateParts(stringTemplate, context)?.let { parts ->
+            return "ktox::concat({${parts.joinToString(", ")}})"
+        }
         val parts =
             stringTemplate.entries.map { entry ->
                 when (entry) {
@@ -563,6 +571,51 @@ class CppExpressionTranspiler(
                 }
             }
         return "\"${parts.joinToString("")}\""
+    }
+
+    /**
+     * The template's parts as sequenced `ktox::concat` arguments — literal/escape runs folded
+     * into one quoted chunk, each expression part a `ktox::toString(...)` — or null when the
+     * cheap `+` chain is safe: fewer than two expression parts (nothing to order), or none of
+     * them contains a CALL (the conservative side-effect test the lazy-elvis lowering uses).
+     */
+    private fun sequencedTemplateParts(
+        stringTemplate: KtStringTemplateExpression,
+        context: TranspilerContext,
+    ): List<String>? {
+        val expressions =
+            stringTemplate.entries.mapNotNull {
+                (it as? org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression)?.expression
+            }
+        if (expressions.size < 2) return null
+        val hasCall =
+            expressions.any { expr ->
+                expr is KtCallExpression ||
+                    org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                        .findChildOfType(expr, KtCallExpression::class.java) != null
+            }
+        if (!hasCall) return null
+        val parts = mutableListOf<String>()
+        val literalRun = StringBuilder()
+        fun flush() {
+            if (literalRun.isNotEmpty()) {
+                parts += "\"$literalRun\""
+                literalRun.clear()
+            }
+        }
+        for (entry in stringTemplate.entries) {
+            when (entry) {
+                is KtLiteralStringTemplateEntry ->
+                    literalRun.append(entry.text.replace("\\", "\\\\").replace("\"", "\\\""))
+                is org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression -> {
+                    flush()
+                    parts += "ktox::toString(${entry.expression?.let { asExpression(it, context) } ?: ""})"
+                }
+                else -> literalRun.append(entry.text)
+            }
+        }
+        flush()
+        return parts
     }
 
     /**

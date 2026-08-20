@@ -9,6 +9,7 @@ import com.isycat.ktox.core.lazyDelegateBody
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.KtStringTemplateExpression
 
 object CppPropertyTranspiler : KtPropertyTranspiler {
     /**
@@ -36,7 +37,16 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
             val isStatic = element.parent?.parent is KtObjectDeclaration
             if (isStatic && element.initializer != null) {
                 val name = element.name ?: return
-                val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+                // A string-literal VAR deduces `const char*` under auto — no `+=`, no
+                // std::string reassignment. A constexpr VAL keeps auto: std::string is not
+                // constexpr-constructible under C++17 and const char* reads fine.
+                val type =
+                    element.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                        ?: if (element.isVar && element.initializer is KtStringTemplateExpression) {
+                            "std::string"
+                        } else {
+                            "auto"
+                        }
                 // C++17: val → `static constexpr`, var → `static inline`
                 val staticKw = if (element.isVar) "static inline" else "static constexpr"
                 writer.line("$staticKw $type $name = ${expr.asExpression(element.initializer!!, context)};")
@@ -69,7 +79,12 @@ object CppPropertyTranspiler : KtPropertyTranspiler {
 
         // Top-level property
         val name = element.declaredNativeName() ?: element.name ?: return
-        val type = element.typeReference?.text?.let { fileTranspiler.mapType(it) } ?: "auto"
+        // A bare string literal deduces `const char*` under auto, which cannot take a later
+        // `+=` or std::string assignment — the same trap the LOCAL declaration path already
+        // sidesteps (see CppExpressionTranspiler's declaration typing).
+        val type =
+            element.typeReference?.text?.let { fileTranspiler.mapType(it) }
+                ?: if (element.initializer is KtStringTemplateExpression) "std::string" else "auto"
         val keyword = if (element.isVar) "" else "const "
 
         // An EXTENSION property's getter is a FREE function taking the receiver as its argument —

@@ -13,6 +13,7 @@
 #include <sstream>
 #include <cstdint>
 #include <tuple>
+#include <initializer_list>
 #include <iostream>
 #include <memory>
 
@@ -131,6 +132,16 @@ inline std::string toString(std::nullopt_t) {
 template<typename T>
 std::string toString(const std::optional<T>& value) {
     return value.has_value() ? toString(*value) : "null";
+}
+
+// Kotlin evaluates a string template's parts LEFT TO RIGHT; a C++ `+` chain's operands are
+// unsequenced (MSVC ran a template's trailing part before the reads beside it), so a template
+// with side-effectful parts concatenates through a braced init-list, whose elements ARE
+// sequenced ([dcl.init.list]/4).
+inline std::string concat(std::initializer_list<std::string> parts) {
+    std::string result;
+    for (const auto& part : parts) result += part;
+    return result;
 }
 
 // Scope functions
