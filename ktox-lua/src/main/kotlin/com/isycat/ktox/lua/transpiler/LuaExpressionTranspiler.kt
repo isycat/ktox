@@ -672,6 +672,41 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * The entries TABLE for a map factory whose argument list contains a `*spread` — each plain
+     * run's `{{k, v}, ...}` literal concatenated with the spread operands, which are already
+     * arrays of the same records (a Pair renders as exactly that `{k, v}` shape). A single-part
+     * spread passes through bare: ktox_mapOf/ktox_pairsToMap read their entries table without
+     * mutating it.
+     */
+    private fun mapConstructorSpreadEntries(
+        call: KtCallExpression,
+        context: TranspilerContext,
+    ): String {
+        val parts = mutableListOf<String>()
+        val plain = mutableListOf<String>()
+        fun flush() {
+            if (plain.isNotEmpty()) {
+                parts += "{${plain.joinToString(", ")}}"
+                plain.clear()
+            }
+        }
+        for (arg in call.valueArguments) {
+            val argExpression = arg.getArgumentExpression()
+            if (arg.getSpreadElement() != null) {
+                flush()
+                parts += transpileExpression(argExpression, context)
+            } else if (argExpression is KtBinaryExpression && argExpression.operationReference.text == "to") {
+                plain += "{${transpileExpression(argExpression.left, context)}, " +
+                    "${transpileExpression(argExpression.right, context)}}"
+            } else {
+                plain += transpileExpression(argExpression, context)
+            }
+        }
+        flush()
+        return if (parts.size == 1) parts.single() else "ktox_concatLists(${parts.joinToString(", ")})"
+    }
+
+    /**
      * Returns `true` when [name] refers to a `val`/`var` member property of
      * [ownerClass] that is NOT shadowed by a closer local declaration between
      * [expression] and the class boundary.
@@ -3607,6 +3642,17 @@ class LuaExpressionTranspiler(
         if (calleeRef != null && resolvedCallee in KotlinMetadata.MAP_CONSTRUCTORS &&
             e.isStdlibEligibleCall()
         ) {
+            // `mapOf(*pairs)` spliced the ARRAY in as one entry — the list-factory spread bug's
+            // map face (lists got listConstructorSpreadParts; maps never did). Each spread operand
+            // is already an array of the same {k, v} records a Pair renders as, so the entries
+            // table is the concatenation of the plain runs and the spread operands.
+            if (!argIsSubstituted && e.valueArguments.any { it.getSpreadElement() != null }) {
+                val entriesTable = mapConstructorSpreadEntries(e, context)
+                keyComparerExpression(callResultNode(e), fileTranspiler?.resolution)?.let { eq ->
+                    return "ktox_pairsToMap($entriesTable, $eq)"
+                }
+                return "ktox_mapOf($entriesTable)"
+            }
             // A substituted argument carries a Pair VALUE, never the `k to v` literal the entry
             // renderer reads for — a `?.` chain cannot BE that literal — so it renders as the
             // argument it is.

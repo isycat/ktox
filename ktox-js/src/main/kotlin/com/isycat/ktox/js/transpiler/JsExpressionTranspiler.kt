@@ -4324,7 +4324,12 @@ class JsExpressionTranspiler(
                             if (argExpr is KtBinaryExpression && argExpr.operationReference.text == "to") {
                                 "[${asExpression(argExpr.left, context)}, ${asExpression(argExpr.right, context)}]"
                             } else {
-                                argExpr?.let { asExpression(it, context) } ?: "undefined"
+                                val rendered = argExpr?.let { asExpression(it, context) } ?: "undefined"
+                                // `mapOf(*pairs)` — the list-spread bug's map face: the array
+                                // spliced in as ONE [k, v] entry, keyed by the array itself. Each
+                                // spread operand is already an array of entry arrays (a Pair
+                                // renders as [k, v]), so JS's own spread splices it.
+                                if (arg.getSpreadElement() != null) "...$rendered" else rendered
                             }
                         }
                     if (entries.isEmpty()) return "new Map()"

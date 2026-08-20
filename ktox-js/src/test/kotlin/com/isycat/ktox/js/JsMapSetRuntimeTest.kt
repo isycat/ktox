@@ -111,6 +111,21 @@ class JsMapSetRuntimeTest {
     }
 
     @Test
+    fun `a spread of pairs becomes the map's entries`() {
+        // `mapOf(*pairs)` spliced the ARRAY in as ONE [k, v] entry, keyed by the array itself.
+        assertKotlinParity(
+            listOf(
+                """mapOf(*arrayOf("a" to 1, "b" to 2)).size""" to
+                    mapOf(*arrayOf("a" to 1, "b" to 2)).size,
+                """mapOf(*arrayOf("a" to 1, "b" to 2))["b"]""" to
+                    mapOf(*arrayOf("a" to 1, "b" to 2))["b"],
+                """mapOf("z" to 0, *arrayOf("a" to 1, "b" to 2), "c" to 3).keys.toList()""" to
+                    mapOf("z" to 0, *arrayOf("a" to 1, "b" to 2), "c" to 3).keys.toList(),
+            ),
+        )
+    }
+
+    @Test
     fun `map views answer real sizes and memberships`() {
         assertKotlinParity(
             listOf(
