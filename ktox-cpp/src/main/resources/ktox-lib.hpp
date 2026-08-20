@@ -16,6 +16,8 @@
 #include <initializer_list>
 #include <iostream>
 #include <memory>
+#include <concepts>
+#include <typeinfo>
 
 namespace ktox {
 
@@ -23,6 +25,23 @@ namespace ktox {
 struct Any {
     virtual ~Any() = default;
     virtual std::string toString() const { return "Any"; }
+};
+
+// The root base every ROOT user class (pointer model) derives: user classes emit as
+// std::shared_ptr references, and this base carries the two things a reference root needs —
+// enable_shared_from_this (so `this` used as a VALUE can rejoin the shared_ptr family) and a
+// VIRTUAL toString whose default is Kotlin's Any.toString shape (type@address), so a
+// subclass's `override fun toString()` dispatches through a base-typed reference exactly as
+// Kotlin's does. Non-const: emitted member functions are non-const, and an override must
+// match. Derived classes are polymorphic from the root down, so dynamic_pointer_cast
+// (Kotlin is/as) works on every user class.
+struct KtObject : std::enable_shared_from_this<KtObject> {
+    virtual std::string toString() {
+        std::ostringstream oss;
+        oss << typeid(*this).name() << "@" << this;
+        return oss.str();
+    }
+    virtual ~KtObject() = default;
 };
 
 // RAII scope guard for Kotlin finally blocks.
@@ -129,9 +148,149 @@ inline std::string toString(std::nullopt_t) {
     return "null";
 }
 
+// A Kotlin object REFERENCE (user classes emit as std::shared_ptr): null prints "null", a
+// pointee with a toString() answers it, and anything else identifies itself by type and
+// address — Kotlin's Any.toString shape. Without this overload a '$dog' template would print
+// a raw address with exit 0, which is exactly the silent-wrong output the reference model
+// exists to prevent. Declared BEFORE the std::optional overload so a nullable reference
+// (optional<shared_ptr<T>>) finds it at template-definition lookup.
+template<typename T>
+std::string toString(const std::shared_ptr<T>& p) {
+    if (!p) return "null";
+    // Non-const probe: emitted member functions (KtObject::toString included) are non-const.
+    if constexpr (requires(T& t) { { t.toString() } -> std::convertible_to<std::string>; }) {
+        return p->toString();
+    } else {
+        std::ostringstream oss;
+        oss << typeid(*p).name() << "@" << p.get();
+        return oss.str();
+    }
+}
+
 template<typename T>
 std::string toString(const std::optional<T>& value) {
     return value.has_value() ? toString(*value) : "null";
+}
+
+// println/print for references route through toString — std::ostream has no operator<< for
+// shared_ptr pointees, and printing the pointer's address would be silently wrong anyway.
+template<typename T>
+void println(const std::shared_ptr<T>& value) {
+    std::cout << toString(value) << '\n';
+}
+
+template<typename T>
+void print(const std::shared_ptr<T>& value) {
+    std::cout << toString(value);
+}
+
+// ---------------------------------------------------------------------------
+// Reference equality and ordering — Kotlin's ==/!= and </<=/>/>= on objects.
+//
+// Kotlin `a == b` is `a?.equals(b) ?: (b === null)`: structural when the class declares an
+// equals, identity (Any.equals) otherwise. The shared_ptr overload mirrors that split:
+// a declared `equals` member (its emitted face takes the reference) wins, then a pointee
+// operator== (the emitted face of a value class's equality), then pointer identity.
+// The generic overload keeps plain values (numbers, strings, data-class values) on their
+// native operator== when only one operand side of a comparison classifies as a reference.
+// ---------------------------------------------------------------------------
+
+template<typename A, typename B>
+bool eq(const A& a, const B& b) {
+    return a == b;
+}
+
+template<typename A, typename B>
+bool eq(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if (!a || !b) return !a && !b;
+    if constexpr (requires { { a->equals(b) } -> std::convertible_to<bool>; }) {
+        return a->equals(b);
+    } else if constexpr (requires { { *a == *b } -> std::convertible_to<bool>; }) {
+        return *a == *b;
+    } else {
+        return a.get() == b.get();
+    }
+}
+
+template<typename A, typename B>
+bool eq(const std::optional<A>& a, const std::optional<B>& b) {
+    if (!a.has_value() || !b.has_value()) return a.has_value() == b.has_value();
+    return eq(*a, *b);
+}
+
+template<typename A, typename B>
+bool eq(const std::optional<A>& a, const B& b) {
+    return a.has_value() && eq(*a, b);
+}
+
+template<typename A, typename B>
+bool eq(const A& a, const std::optional<B>& b) {
+    return b.has_value() && eq(a, *b);
+}
+
+template<typename A, typename B>
+bool neq(const A& a, const B& b) {
+    return !eq(a, b);
+}
+
+// Kotlin </<=/>/>= on objects dereference: a declared compareTo (its emitted face takes the
+// reference) decides, else the pointee's operator<. There is NO identity fallback — ordering
+// by address is never Kotlin, so a class without compareTo fails the C++ compile loudly here.
+template<typename A, typename B>
+bool lt(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b) < 0;
+    } else {
+        return *a < *b;
+    }
+}
+
+template<typename A, typename B>
+bool le(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    if constexpr (requires { { a->compareTo(b) } -> std::convertible_to<int32_t>; }) {
+        return a->compareTo(b) <= 0;
+    } else {
+        return *a <= *b;
+    }
+}
+
+template<typename A, typename B>
+bool gt(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    return lt(b, a);
+}
+
+template<typename A, typename B>
+bool ge(const std::shared_ptr<A>& a, const std::shared_ptr<B>& b) {
+    return le(b, a);
+}
+
+// ---------------------------------------------------------------------------
+// Reference casts — Kotlin is / as / as? on objects.
+// ---------------------------------------------------------------------------
+
+// Kotlin `x is T` on a reference: a null reference is never an instance.
+template<typename T, typename U>
+bool isInstance(const std::shared_ptr<U>& p) {
+    return p && std::dynamic_pointer_cast<T>(p) != nullptr;
+}
+
+// Kotlin `x as T` on a reference: checked, throwing like Kotlin's ClassCastException.
+// (std::static_pointer_cast would answer a well-typed pointer to the WRONG object with
+// exit 0 — the checked form is the only sound rendering.)
+template<typename T, typename U>
+std::shared_ptr<T> cast(const std::shared_ptr<U>& p) {
+    if (!p) throw std::runtime_error("NullPointerException: null cannot be cast");
+    auto r = std::dynamic_pointer_cast<T>(p);
+    if (!r) throw std::runtime_error("ClassCastException");
+    return r;
+}
+
+// Kotlin `x as? T` on a reference: null (std::nullopt) instead of throwing.
+template<typename T, typename U>
+std::optional<std::shared_ptr<T>> safeCast(const std::shared_ptr<U>& p) {
+    auto r = p ? std::dynamic_pointer_cast<T>(p) : nullptr;
+    if (!r) return std::nullopt;
+    return std::optional<std::shared_ptr<T>>{std::move(r)};
 }
 
 // Kotlin evaluates a string template's parts LEFT TO RIGHT; a C++ `+` chain's operands are
