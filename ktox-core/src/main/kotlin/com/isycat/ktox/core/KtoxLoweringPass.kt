@@ -579,7 +579,7 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.synthesized.declaration")
 
         /** The operator names [lowerKPropertyParameters] scopes its retype to. */
-        private val DELEGATE_OPERATOR_NAMES = setOf("getValue", "setValue")
+        private val DELEGATE_OPERATOR_NAMES = setOf("getValue", "setValue", "provideDelegate")
 
         /** The KProperty family by simple name — the retype's fallback test when analysis is unavailable. */
         private val KPROPERTY_SIMPLE_NAMES =
@@ -1076,6 +1076,10 @@ class KtoxLoweringPass(
                         "calls, and a delegated property whose accessor is missing answers nil forever.",
                 )
         when {
+            // FIRST: a bound provideDelegate means the expression is a PROVIDER, and every other
+            // arm would store it while the accessor calls getValue on it — a method the provider
+            // does not have (lua: nil method at first read; js: TypeError), from a green build.
+            target.provideDelegateFqn != null -> lowerProvidedDelegatedProperty(property, target, where)
             target.delegateTypeFqn?.removeSuffix("?") in MAP_DELEGATE_TYPES ->
                 lowerMapDelegatedProperty(property, target)
             target.getValueFqn.startsWith("kotlin.properties.") ->
@@ -1088,6 +1092,50 @@ class KtoxLoweringPass(
                         "this source set, or be `lazy` or a Map.",
                 )
         }
+    }
+
+    /**
+     * `val x: T by <provider>` where the frontend bound a `provideDelegate`: the DELEGATE is the
+     * provider call's RESULT, not the expression. The holder stores
+     * `(<provider>).provideDelegate(thisRef, "x")`, declared as the PROVIDED type (which is what
+     * keeps the accessors' getValue off the stdlib map routing), and the accessors are the custom
+     * arm's. Both operators must be source-declared — compiled ones are code no target emits.
+     */
+    private fun lowerProvidedDelegatedProperty(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+        where: String,
+    ) {
+        val name = property.name ?: return
+        if (!target.provideDelegateIsSourceDeclared) {
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `by` on $where — its provideDelegate is " +
+                    "'${target.provideDelegateFqn}', which is compiled code no target emits. " +
+                    "Declare the operator in this source set, or write the call out into a val " +
+                    "and delegate to that.",
+            )
+        }
+        if (!target.getValueIsSourceDeclared) {
+            throw KtoxUnsupportedException(
+                "ktox: cannot lower `by` on $where — the provided delegate's getValue is " +
+                    "'${target.getValueFqn}', which is compiled code no target emits.",
+            )
+        }
+        val holderType =
+            target.providedTypeFqn?.removeSuffix("?")?.substringAfterLast('.')
+                ?: throw KtoxUnsupportedException(
+                    "ktox: cannot lower `by` on $where — analysis could not name the type its " +
+                        "provideDelegate provides, and an untyped holder would route the " +
+                        "delegate's getValue through the stdlib map helper.",
+                )
+        val holder = "__ktox_delegate_$name"
+        val thisRef = if (property.passesThisRef()) "this" else "null"
+        insertHolder(
+            property,
+            "private val $holder: $holderType = (__ktox_e).provideDelegate($thisRef, \"$name\")",
+            property.takeDelegateNode(),
+        )
+        attachDelegateAccessors(property, target, holder, thisRef)
     }
 
     /**
@@ -1115,6 +1163,24 @@ class KtoxLoweringPass(
         val holder = "__ktox_delegate_$name"
         val thisRef = if (property.passesThisRef()) "this" else "null"
         insertHolder(property, "private val $holder: $holderType = __ktox_e", property.takeDelegateNode())
+        attachDelegateAccessors(property, target, holder, thisRef)
+    }
+
+    /**
+     * The getValue/setValue accessor pair every holder-backed arm attaches (custom and provided).
+     *
+     * The calls are STAMPED as settled member calls against the just-typed holder: without the
+     * stamp the name-keyed classifiers would reconsider them — and `getValue` is the one name the
+     * stdlib map pass claims (see DECLARED_MEMBER_CALL's KDoc for what an unstamped synthesized
+     * call costs).
+     */
+    private fun attachDelegateAccessors(
+        property: KtProperty,
+        target: PropertyDelegateTarget,
+        holder: String,
+        thisRef: String,
+    ) {
+        val name = property.name ?: return
         ensureDeclaredType(property, target)
         val accessors =
             attachAccessors(
@@ -1127,9 +1193,6 @@ class KtoxLoweringPass(
                         ""
                     },
             )
-        // Settled member calls against the just-typed holder: without the stamp the name-keyed
-        // classifiers would reconsider them — and `getValue` is the one name the stdlib map pass
-        // claims (see DECLARED_MEMBER_CALL's KDoc for what an unstamped synthesized call costs).
         for (accessor in accessors) {
             accessor.collectDescendantsOfType<KtCallExpression>().forEach {
                 it.putUserData(DECLARED_MEMBER_CALL, true)
@@ -1555,8 +1618,10 @@ class KtoxLoweringPass(
     }
 
     /**
-     * Inserts [text] (whose `__ktox_e` initializer receives [initializer], when one is given —
-     * notNull's holder keeps its literal `= null`) directly before [property].
+     * Inserts [text] (whose `__ktox_e` placeholder receives [initializer], when one is given —
+     * notNull's holder keeps its literal `= null`) directly before [property]. The placeholder may
+     * sit INSIDE a larger initializer (the provided arm's `(__ktox_e).provideDelegate(...)`); a
+     * bare `= __ktox_e` replaces the whole initializer as before.
      */
     private fun insertHolder(
         property: KtProperty,
@@ -1565,7 +1630,14 @@ class KtoxLoweringPass(
     ) {
         val holder = factory.createProperty(text)
         if (initializer != null) {
-            holder.initializer?.let { it.parent.node.replaceChild(it.node, initializer) }
+            val declared = holder.initializer
+            val placeholder =
+                (declared as? KtNameReferenceExpression)?.takeIf { it.getReferencedName() == "__ktox_e" }
+                    ?: declared
+                        ?.collectDescendantsOfType<KtNameReferenceExpression>()
+                        ?.firstOrNull { it.getReferencedName() == "__ktox_e" }
+                    ?: declared
+            placeholder?.let { it.parent.node.replaceChild(it.node, initializer) }
         }
         val parent = property.parent
         registerSynthesized(

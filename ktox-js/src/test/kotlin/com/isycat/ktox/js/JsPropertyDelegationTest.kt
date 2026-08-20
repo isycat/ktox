@@ -450,4 +450,77 @@ class JsPropertyDelegationTest {
             }
         assertContains(failure.message ?: "", "returnType")
     }
+
+    @Test
+    fun `a provideDelegate provider stores what it provides, once`() {
+        // The holder used to store the PROVIDER while the accessor called getValue on it — a
+        // TypeError at first read, from a green build. Kotlin calls provideDelegate ONCE, at
+        // property initialization, with the property's name; every read then goes through the
+        // PROVIDED delegate's getValue.
+        assertProbe(
+            """
+            import kotlin.reflect.KProperty
+
+            var made = 0
+
+            class Held(private val v: String) {
+                operator fun getValue(thisRef: Any?, property: KProperty<*>): String = "${'$'}v:${'$'}{property.name}"
+            }
+
+            class Provider(private val v: String) {
+                operator fun provideDelegate(thisRef: Any?, property: KProperty<*>): Held {
+                    if (property.name == "tag") made = made + 1
+                    return Held(v + "@" + property.name)
+                }
+            }
+
+            class Tagged {
+                val tag: String by Provider("real")
+            }
+
+            val topTag: String by Provider("top")
+
+            fun probe(): String {
+                val t = Tagged()
+                return t.tag + "/" + t.tag + "/" + topTag + "/" + made
+            }
+            """,
+            "real@tag:tag/real@tag:tag/top@topTag:topTag/1",
+        )
+    }
+
+    @Test
+    fun `a provided delegated var writes through the provided setValue`() {
+        assertProbe(
+            """
+            import kotlin.reflect.KProperty
+
+            class HeldVar {
+                var cell: String = "init"
+
+                operator fun getValue(thisRef: Any?, property: KProperty<*>): String = cell
+
+                operator fun setValue(thisRef: Any?, property: KProperty<*>, value: String) {
+                    cell = value + ":" + property.name
+                }
+            }
+
+            class Provider {
+                operator fun provideDelegate(thisRef: Any?, property: KProperty<*>): HeldVar = HeldVar()
+            }
+
+            class Box {
+                var stored: String by Provider()
+            }
+
+            fun probe(): String {
+                val b = Box()
+                val first = b.stored
+                b.stored = "set"
+                return first + "/" + b.stored
+            }
+            """,
+            "init/set:stored",
+        )
+    }
 }

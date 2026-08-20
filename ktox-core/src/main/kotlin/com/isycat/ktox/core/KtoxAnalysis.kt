@@ -575,6 +575,14 @@ object KtoxAnalysis {
                         delegate.selectorExpression as? KtCallExpression
                     else -> null
                 }
+            // The frontend's `provideDelegate` binding, when the `by` expression is a PROVIDER
+            // rather than the delegate itself. The getValue above is already resolved against
+            // what the provider PROVIDES — but the holder must then store the provideDelegate
+            // CALL's result, not the expression, or the accessor calls getValue on a type that
+            // does not have one.
+            val provideDelegate =
+                context[BindingContext.PROVIDE_DELEGATE_RESOLVED_CALL, descriptor]
+                    ?.resultingDescriptor
             PropertyDelegateTarget(
                 delegateTypeFqn = context.getType(delegate)?.let { fqnOf(it) },
                 getValueFqn = getValue.fqNameSafe.asString(),
@@ -589,6 +597,13 @@ object KtoxAnalysis {
                         ?.resultingDescriptor
                         ?.fqNameSafe
                         ?.asString(),
+                provideDelegateFqn = provideDelegate?.fqNameSafe?.asString(),
+                provideDelegateIsSourceDeclared =
+                    org.jetbrains.kotlin.resolve.DescriptorToSourceUtils
+                        .descriptorToDeclaration(provideDelegate ?: getValue)
+                        is org.jetbrains.kotlin.psi.KtNamedFunction,
+                providedTypeText = provideDelegate?.returnType?.let { renderType(it) },
+                providedTypeFqn = provideDelegate?.returnType?.let { fqnOf(it) },
             )
         }
 
@@ -708,6 +723,19 @@ data class PropertyDelegateTarget(
      * (a stored delegate, a SAM literal, a non-call expression).
      */
     val factoryFqn: String?,
+    /**
+     * The `provideDelegate` the frontend bound when the `by` expression is a PROVIDER — null for a
+     * plain delegate. When set, [getValueFqn] is already resolved against what the provider
+     * PROVIDES, and the holder must store the provideDelegate CALL's result rather than the
+     * expression itself.
+     */
+    val provideDelegateFqn: String? = null,
+    /** Whether the bound `provideDelegate` is a declaration this source set emits. True when there is none. */
+    val provideDelegateIsSourceDeclared: Boolean = true,
+    /** The provided delegate's type, [KtoxAnalysis.renderType]-rendered — the holder's declared type. */
+    val providedTypeText: String? = null,
+    /** The provided delegate's type FQN, or null when it is not a nameable class. */
+    val providedTypeFqn: String? = null,
 )
 
 /** A forwarded member's parameter, named and typed as the forwarder redeclares it. */
