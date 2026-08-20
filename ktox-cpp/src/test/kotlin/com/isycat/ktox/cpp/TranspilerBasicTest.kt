@@ -484,6 +484,7 @@ class TranspilerBasicTest {
             }
             """.trimIndent(),
         )
-        assertContains(cpp, "Opts{ .count = 7 }")
+        // The designated initialiser is the construction; the value handed out is a REFERENCE.
+        assertContains(cpp, "std::make_shared<Opts>(Opts{ .count = 7 })")
     }
 }

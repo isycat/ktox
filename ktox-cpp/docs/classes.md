@@ -31,11 +31,15 @@ Not every declaration is a reference. The carve-outs, each keeping its value rep
 
 | Kind                    | Representation                                          |
 | ----------------------- | ------------------------------------------------------- |
-| pure-data `interface`   | aggregate struct (designated-initialiser construction)  |
 | `enum class`            | C++ `enum class`                                        |
 | class-level `@NativeName` | externally owned native type, never wrapped           |
 | exception family        | value — C++ throws by value, catches by reference       |
 | `object` singleton      | `Foo::instance()` reference                             |
+
+A pure-data `interface` emits an aggregate struct (its object literal lowers to a designated
+initialiser — the only construction an interface has), but its VALUES are references too:
+`std::make_shared<Opts>(Opts{ .count = 7 })`, so mutation through an `Opts`-typed parameter is
+visible. It carries no `equals`, so `==` is identity — exactly Kotlin's interface equality.
 
 `data class`es ARE references (Kotlin data classes are objects: a `var` field mutated through a
 parameter is visible to the caller), but keep their value-level faces: `==` stays structural

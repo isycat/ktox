@@ -836,6 +836,11 @@ class CppExpressionTranspiler(
             }
         if (members.isEmpty()) return "{}"
         val joined = members.joinToString(", ")
+        // An AGGREGATE's value is a reference like every object: heap-construct over the braced
+        // init so mutation through an Opts-typed parameter reaches the caller's object.
+        if (fileTranspiler.typeModel.kindOf(superBase) == CppClassKind.AGGREGATE) {
+            return "std::make_shared<$superBase>($superBase{ $joined })"
+        }
         return if (superBase != null) "$superBase{ $joined }" else "{ $joined }"
     }
 

@@ -34,7 +34,14 @@ enum class CppClassKind {
      */
     DATA,
 
-    /** A pure-data interface: stays the designated-initialiser aggregate this stage. */
+    /**
+     * A pure-data interface: an aggregate struct whose only construction is the object literal's
+     * designated initialiser — but its VALUES are references too (`make_shared` over the braced
+     * init), because `interface Opts { var count: Int }` passed to a mutating function is the
+     * same mutation-visibility contract as any object. It carries no equals, so `==` is identity
+     * (Kotlin's interface equality exactly), and it stays non-polymorphic (no virtual members —
+     * aggregate-ness is what makes the designated initialiser legal).
+     */
     AGGREGATE,
 
     /** An `enum class`: a C++ `enum class`, never wrapped. */
@@ -158,9 +165,12 @@ class CppTypeModel(allFiles: List<KtFile>) {
     }
 
     companion object {
-        /** POINTER and DATA values are both `std::shared_ptr<T>` references. */
+        /** POINTER, DATA and AGGREGATE values are all `std::shared_ptr<T>` references. */
         val CppClassKind?.isReference: Boolean
-            get() = this == CppClassKind.POINTER || this == CppClassKind.DATA
+            get() =
+                this == CppClassKind.POINTER ||
+                    this == CppClassKind.DATA ||
+                    this == CppClassKind.AGGREGATE
 
         /** The Kotlin exception names [CppFileTranspiler.KOTLIN_TYPE_TO_CPP] maps to C++ exceptions. */
         val EXCEPTION_BASES: Set<String> =

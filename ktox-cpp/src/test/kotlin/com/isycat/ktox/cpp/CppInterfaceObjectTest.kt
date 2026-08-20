@@ -32,4 +32,51 @@ class CppInterfaceObjectTest {
             "7/up",
         )
     }
+
+    @Test
+    fun `mutation through an aggregate-typed parameter is visible to the caller`() {
+        // The aggregate is a REFERENCE like every object: `interface Opts { var count }` passed
+        // to a mutating function is the same visibility contract as a class — the value model
+        // mutated a copy and answered the old value with exit 0.
+        CppExecutionHarness.assertProbe(
+            """
+                interface Opts {
+                    var count: Int
+                }
+
+                fun raise(o: Opts) {
+                    o.count = o.count + 5
+                }
+
+                fun probe(): Int {
+                    val opts = object : Opts {
+                        override var count = 1
+                    }
+                    raise(opts)
+                    raise(opts)
+                    return opts.count
+                }
+            """,
+            "11",
+        )
+    }
+
+    @Test
+    fun `aggregate equality is identity - kotlin interfaces carry no equals`() {
+        CppExecutionHarness.assertProbe(
+            """
+                interface Opts {
+                    var count: Int
+                }
+
+                fun probe(): String {
+                    val a = object : Opts { override var count = 1 }
+                    val b = object : Opts { override var count = 1 }
+                    val c = a
+                    return "${'$'}{a == b},${'$'}{a == c},${'$'}{a === c}"
+                }
+            """,
+            "false,true,true",
+        )
+    }
 }

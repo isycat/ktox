@@ -81,17 +81,6 @@ appended positionally. (Kotlin jar classes — the normal ktox dependency — ar
 - **Backends:** core resolution (all).
 - **Workaround:** pass arguments positionally, or compile the Java dependency with `-parameters`.
 
-### C++ pure-data interfaces stay VALUE aggregates (interim)
-
-The C++ reference model (user classes — data classes included — emit as `std::shared_ptr<T>`:
-mutation through parameters, no slicing, `===` identity) does not yet cover pure-data
-interfaces: an `interface Opts { var count: Int }` aggregate passed to a mutating function
-mutates a COPY. This is an interim stage split, not an end state — aggregates are scheduled to
-join the pointer model.
-
-- **Backend:** C++.
-- **Workaround:** mutate through a class, or return the changed value.
-
 ### C++ data-class references: structural faces with edges
 
 Data classes are references with Kotlin's structural faces (`==` via `ktox::eq` derefs the
