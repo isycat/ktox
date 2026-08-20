@@ -134,16 +134,25 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         } else {
             val result = dispatch(element, context, Inline.AS_STATEMENT)
             if (result != null && result.isNotEmpty()) {
-                // A statement that RENDERS starting with `(` — an IIFE — JUXTAPOSES onto a
-                // preceding expression statement in lua: `x = name` + `(function() … end)()`
-                // parses as ONE statement calling the stored value (KTOX-ISSUES #279; PUC lua
-                // rejects the shape at parse time, luaj runs the misparse). JS's semicolon
-                // insertion has the same trap. A leading `;` is an empty statement in every
-                // target and severs the ambiguity.
-                getTranspilerWriter().line(if (result.startsWith("(")) ";$result" else result)
+                // A statement that RENDERS starting with `(` — an IIFE, a parenthesized
+                // receiver — JUXTAPOSES onto a preceding expression statement in lua:
+                // `x = name` + `(function() … end)()` parses as ONE statement calling the
+                // stored value (KTOX-ISSUES #279; PUC lua rejects the shape at parse time,
+                // luaj runs the misparse). JS's semicolon insertion has the same trap. The
+                // guard is language-specific — see [guardLeadingParenStatement].
+                getTranspilerWriter().line(if (result.startsWith("(")) guardLeadingParenStatement(result) else result)
             }
         }
     }
+
+    /**
+     * Severs a `(`-led statement from whatever precedes it. The default leading `;` is an empty
+     * statement in JS and C++ and a terminator after any lua statement — but lua 5.1 REJECTS a
+     * semicolon with NO statement before it (the first statement of a block: "unexpected symbol
+     * near ';'", found LIVE by the engine's VM where the luaj gate is lenient). The lua
+     * transpiler overrides with a `do … end` wrap, unambiguous and legal in every position.
+     */
+    fun guardLeadingParenStatement(rendered: String): String = ";$rendered"
 
     /**
      * Hook for `lhs ?: <jump>` (an elvis whose RHS is `return`/`throw`/`break`/`continue`) appearing

@@ -33,6 +33,41 @@ class LuaStatementIifeJuxtapositionTest {
     }
 
     @Test
+    fun `a paren-led statement at a block start emits no leading semicolon`() {
+        // The first guard shipped a leading `;` — legal after any statement, but lua 5.1 REJECTS
+        // it as the FIRST statement of a block ("unexpected symbol near ';'"), which the ENGINE's
+        // VM reported live while the lenient luaj gate stayed green. The `do … end` wrap is
+        // unambiguous and legal in every position; pin both the shape and that no emitted line
+        // begins with `;`.
+        val transpiler = KotlinToLuaTranspiler()
+        val lua =
+            try {
+                val file =
+                    File(tempDir, "BlockStart.kt").apply {
+                        writeText(
+                            """
+                            fun test(x: Any, flag: Boolean) {
+                                if (flag) {
+                                    with(x) {
+                                        println("hi")
+                                    }
+                                }
+                            }
+                            """.trimIndent(),
+                        )
+                    }
+                transpiler.transpile(file, allSourceFiles = listOf(file))
+            } finally {
+                transpiler.close()
+            }
+        kotlin.test.assertTrue(lua.contains("do (function"), "the IIFE statement must wrap in do … end:\n$lua")
+        kotlin.test.assertTrue(
+            lua.lineSequence().none { it.trimStart().startsWith(";") },
+            "no emitted line may begin with `;` — a 5.1 parse error at block starts:\n$lua",
+        )
+    }
+
+    @Test
     fun `a guard after the last field store runs as its own statement`() {
         // The plain (un-annotated) statement `if` — always lowered as a real lua block; this
         // pins that the annotated fix did not disturb it.

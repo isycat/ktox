@@ -379,15 +379,16 @@ class TranspilerInfixAndExtensionTest {
                 }
                 """.trimIndent(),
             )
-        // The statement IIFE carries a leading `;` — without it the `(` juxtaposes onto a
-        // preceding expression statement and parses as a call of ITS value (KTOX-ISSUES #279).
+        // The statement IIFE wraps in `do … end` — bare, the `(` juxtaposes onto a preceding
+        // expression statement and parses as a call of ITS value; a leading `;` is a lua 5.1
+        // parse error at block starts (KTOX-ISSUES #279).
         assertContains(
             lua,
             """
             function test(x)
-                ;(function(self)
+                do (function(self)
                     return println("hello")
-                end)(x)
+                end)(x) end
             end
             """.trimIndent(),
         )

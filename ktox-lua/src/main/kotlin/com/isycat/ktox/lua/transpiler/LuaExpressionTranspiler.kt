@@ -2595,6 +2595,14 @@ class LuaExpressionTranspiler(
     }
 
     /**
+     * A `(`-led statement wraps in `do … end`: the core default's leading `;` is a parse error
+     * as the FIRST statement of a lua 5.1 block ("unexpected symbol near ';'" from the engine's
+     * VM — the luaj gate tolerates it, which is how it reached a live client), while the do-wrap
+     * is unambiguous and legal in every position.
+     */
+    override fun guardLeadingParenStatement(rendered: String): String = "do $rendered end"
+
+    /**
      * Transpiles an annotated expression.
      * Example: `@Suppress("UNCHECKED_CAST") x` -> `x`
      */
