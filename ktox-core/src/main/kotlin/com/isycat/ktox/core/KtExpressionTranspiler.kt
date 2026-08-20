@@ -1925,8 +1925,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                             } else {
                                 val getter =
                                     resolvePropertyAccess(resolved, propName, null, isSetter = false, getSourceFile())
+                                // A custom setter does not imply a custom GETTER: rendering the
+                                // read as `name()` when the getter is the backing field called a
+                                // value that is not a function.
+                                val getterExpr = if (getter.isFunctionCall) "${getter.name}()" else getter.name
                                 val newVal =
-                                    computeCompoundAssignNewValue("${getter.name}()", rhs, token, context)
+                                    computeCompoundAssignNewValue(getterExpr, rhs, token, context)
                                 "${setter.name}($newVal)"
                             }
                         }
@@ -1946,7 +1950,17 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                                     isSetter = false,
                                     getSourceFile(),
                                 )
-                            val getterExpr = transpileBarePropertyFunctionRead(leftExpr, getter, context)
+                            // Same split the QUALIFIED compound path makes: only a real accessor
+                            // renders as a call. A property with a custom SETTER and the default
+                            // getter reads its backing FIELD — the unconditional call form invoked
+                            // a plain number live (`pointsAvailable -= 1` crashed addPoint with
+                            // "attempt to call method 'pointsAvailable' (a number value)").
+                            val getterExpr =
+                                if (getter.isFunctionCall) {
+                                    transpileBarePropertyFunctionRead(leftExpr, getter, context)
+                                } else {
+                                    transpileImplicitReceiverMemberProperty(getter.name, context)
+                                }
                             val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
                             transpileBareMemberPropertyFunctionAssignment(leftExpr, setter, newVal, context)
                         }

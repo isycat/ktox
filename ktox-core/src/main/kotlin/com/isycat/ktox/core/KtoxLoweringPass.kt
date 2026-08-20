@@ -673,6 +673,7 @@ class KtoxLoweringPass(
         // BEFORE the delegate lowering that synthesizes the getValue/setValue CALLS: those call
         // sites pass a plain string, so the operator bodies have to already read one.
         lowerKPropertyParameters(file)
+        rejectTopLevelSetterOnlyProperties(file)
         // A PRE-pass for lowerSupertypeDelegation's reason — what it writes are ordinary members,
         // and every rewrite below (the `self` rename included) has to see them as hand-written.
         lowerPropertyDelegation(file)
@@ -962,6 +963,30 @@ class KtoxLoweringPass(
      * are reflection over a program that no longer exists, and a nil there is a delegate quietly
      * answering the wrong value forever.
      */
+    /**
+     * A TOP-LEVEL `var` with a custom SETTER but the default getter has no sound emission yet:
+     * every write routes to `set<Name>(v)` while the property emission's accessor pair only fires
+     * for a getter-BODIED property, so the setter function was never defined — a nil call at the
+     * first write, with the setter's side effect silently gone. The full fix needs its own leg
+     * (`field` must lower to the bare module binding, and the setter body's own `field` write
+     * must not re-route through the setter); until then the shape fails the BUILD naming the
+     * rewrite. Class members are unaffected — their pair emits and their `field` is `self.<name>`.
+     */
+    private fun rejectTopLevelSetterOnlyProperties(file: KtFile) {
+        for (property in file.declarations.filterIsInstance<KtProperty>()) {
+            if (!property.isVar) continue
+            if (property.getter?.bodyExpression != null) continue
+            if (property.setter?.bodyExpression == null) continue
+            throw KtoxUnsupportedException(
+                "ktox: a top-level `var` with a custom setter and no custom getter " +
+                    "('${'$'}{property.name}', ${'$'}{file.name} line ${'$'}{property.kotlinLine()}) has no sound " +
+                    "emission — the setter function is not generated, so every write is a nil call. " +
+                    "Move it into an object, or declare a private backing property with explicit " +
+                    "get<Name>()/set<Name>() functions.",
+            )
+        }
+    }
+
     private fun lowerKPropertyParameters(file: KtFile) {
         KtoxTiming.count("lower.lowerKPropertyParameters") {
             for (function in file.collectDescendantsOfType<KtNamedFunction>()) {
