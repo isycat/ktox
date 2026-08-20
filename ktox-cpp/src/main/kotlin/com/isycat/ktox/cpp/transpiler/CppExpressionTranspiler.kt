@@ -668,7 +668,28 @@ class CppExpressionTranspiler(
     ): String {
         // An anonymous object implementing an interface becomes a C++20 designated initialiser for the
         // implemented type's struct. Property keys honor @NativeName via core's shared resolver (same
-        // as JS/Lua). Function members of an object literal have no C++ literal equivalent — omitted.
+        // as JS/Lua). That shape only carries DATA: a method override has no place in an aggregate
+        // initialiser, and silently OMITTING it (the old behavior) left a virtual call answering the
+        // base — or an abstract aggregate the compiler rejects three files away. Until the emitter
+        // grows a polymorphic object model (a derived local struct is not enough: the literal's body
+        // may capture enclosing locals, and the value would slice on the first by-value hand-off),
+        // a method-carrying literal is rejected HERE, naming the fix.
+        e.objectDeclaration.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>().firstOrNull()?.let {
+            throw com.isycat.ktox.core.KtoxUnsupportedException(
+                "ktox-cpp: cannot emit an object literal with a FUNCTION member ('${it.name}', " +
+                    "${e.containingKtFile.name}) — the C++ emission is a designated initialiser, " +
+                    "which carries data only, and dropping the method would silently answer the " +
+                    "base's behavior. Declare a named class implementing the interface and " +
+                    "construct that instead.",
+            )
+        }
+        e.objectDeclaration.body?.properties.orEmpty().firstOrNull { it.getter != null || it.setter != null }?.let {
+            throw com.isycat.ktox.core.KtoxUnsupportedException(
+                "ktox-cpp: cannot emit an object literal with an ACCESSOR-BODIED property " +
+                    "('${it.name}', ${e.containingKtFile.name}) — the designated-initialiser " +
+                    "emission carries plain data only. Declare a named class instead.",
+            )
+        }
         val superType =
             e.objectDeclaration.superTypeListEntries
                 .firstOrNull()

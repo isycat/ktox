@@ -126,4 +126,48 @@ class TranspilerFailOnUnsupportedTest {
             )
         assertFalse(cpp.contains("unsupported"), "No unsupported output should appear for normal code")
     }
+
+    @Test
+    fun `an object literal with a method override is rejected loudly`() {
+        // The designated-initialiser emission carries data only; the old behavior silently
+        // OMITTED the method, so a virtual call answered the base — or the aggregate-init of an
+        // abstract class failed three files away.
+        val e =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    interface Greeter {
+                        fun greet(): String
+                    }
+
+                    fun make(): Greeter = object : Greeter {
+                        override fun greet(): String = "hi"
+                    }
+                    """.trimIndent(),
+                )
+            }
+        assertContains(e.message ?: "", "FUNCTION member")
+        assertContains(e.message ?: "", "greet")
+    }
+
+    @Test
+    fun `an object literal with an accessor-bodied property is rejected loudly`() {
+        val e =
+            assertFailsWith<KtoxUnsupportedException> {
+                transpileSource(
+                    """
+                    interface Sized {
+                        val size: Int
+                    }
+
+                    fun make(): Sized = object : Sized {
+                        override val size: Int get() = 3
+                    }
+                    """.trimIndent(),
+                )
+            }
+        assertContains(e.message ?: "", "ACCESSOR-BODIED")
+    }
+    // (The still-supported pure-data literal is pinned by TranspilerBasicTest's
+    // `object literal becomes a designated initialiser`.)
 }
