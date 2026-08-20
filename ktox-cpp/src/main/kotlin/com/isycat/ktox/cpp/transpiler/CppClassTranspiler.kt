@@ -468,17 +468,33 @@ object CppClassTranspiler : KtClassTranspiler {
     ) {
         val writer = context.writer as? CppWriter ?: return
         val ctx = context as? CppFileTranspiler.CppTranspilerContext ?: return
+        val functions = iface.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()
+        val properties = iface.body?.declarations.orEmpty().filterIsInstance<KtProperty>()
+        // A PURE-DATA interface is an AGGREGATE struct: its properties as fields and no virtual
+        // destructor. The object literal — the only construction an interface has — lowers to a
+        // designated initialiser, which is only legal on an aggregate; the old emission (empty
+        // class, unconditional virtual dtor) made every such literal a compile error three files
+        // from its cause, and the properties were not members at all.
+        if (functions.isEmpty()) {
+            writer.beginBlock("struct $name")
+            for (prop in properties) {
+                // Kotlin requires a type on an interface property, so the reference is always there.
+                val fieldType = prop.typeReference?.text?.let { ctx.fileTranspiler.mapType(it) } ?: "auto"
+                writer.line("$fieldType ${prop.declaredNativeName() ?: prop.name};")
+            }
+            writer.endBlock(";")
+            writer.line()
+            return
+        }
         writer.beginBlock("class $name")
         writer.dedent()
         writer.line("public:")
         writer.indent()
-        iface.body?.declarations?.forEach { decl ->
-            if (decl is KtNamedFunction) {
-                val returnType = ctx.fileTranspiler.buildReturnType(decl)
-                val params = ctx.fileTranspiler.buildParamList(decl)
-                val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
-                writer.line("virtual $returnType $funcName($params) = 0;")
-            }
+        for (decl in functions) {
+            val returnType = ctx.fileTranspiler.buildReturnType(decl)
+            val params = ctx.fileTranspiler.buildParamList(decl)
+            val funcName = decl.declaredNativeName() ?: decl.name ?: "unknown"
+            writer.line("virtual $returnType $funcName($params) = 0;")
         }
         writer.line("virtual ~$name() = default;")
         writer.endBlock(";")

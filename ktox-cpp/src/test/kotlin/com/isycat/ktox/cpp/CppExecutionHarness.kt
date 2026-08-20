@@ -62,7 +62,7 @@ object CppExecutionHarness {
                 }
             val exe = File(dir, if (isWindows) "probe.exe" else "probe")
             val (compileCode, compileLog) =
-                tc.run(tc.compileCommand(mainCpp, dir, exe, "c++17"), dir, timeoutSeconds = 300)
+                tc.run(tc.compileCommand(mainCpp, dir, exe, "c++20"), dir, timeoutSeconds = 300)
             assertEquals(0, compileCode, "C++ compile failed (${tc.label}):\n$compileLog\n--- Snippet.hpp ---\n$cpp")
             val (runCode, runOut) = tc.run(listOf(exe.absolutePath), dir, timeoutSeconds = 60)
             // Expected-correct output only, never a specific wrong value: the defects this suite

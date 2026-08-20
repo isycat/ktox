@@ -104,6 +104,10 @@ abstract class KotlinToCppExtension : KtoxTranspileExtension() {
         failOnCppErrors.convention(true)
         mainFunction.convention("")
         mainHeader.convention("Main.hpp")
-        cppStandard.convention("c++17")
+        // The emitter TARGETS C++20: object literals lower to designated initialisers, which
+        // c++17 only accepts as a GCC/clang extension — MSVC refuses them outright (C7555), so
+        // the old c++17 default meant the emitted output could not compile on the one toolchain
+        // family the discovery chain reaches on Windows.
+        cppStandard.convention("c++20")
     }
 }

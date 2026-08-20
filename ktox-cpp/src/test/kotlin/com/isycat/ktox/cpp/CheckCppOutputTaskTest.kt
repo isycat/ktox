@@ -20,7 +20,7 @@ class CheckCppOutputTaskTest {
         val project = ProjectBuilder.builder().build()
         val task = project.tasks.register("checkCppOutputTest", CheckCppOutputTask::class.java).get()
         task.cppDirectory.set(dir)
-        task.cppStandard.set("c++17")
+        task.cppStandard.set("c++20")
         return task
     }
 
