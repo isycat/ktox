@@ -74,6 +74,11 @@ class CppFileTranspiler(
      */
     internal val typeModel: CppTypeModel by lazy { CppTypeModel(allFiles) }
 
+    /** Per-file counter naming the local structs behavior object literals emit. */
+    private var objectLiteralCounter = 0
+
+    internal fun nextObjectLiteralId(): Int = objectLiteralCounter++
+
     /** Names of classes that have a companion object, visible from this file. */
     internal val companionClasses: Set<String> by lazy { collectClassesWithCompanions() }
 

@@ -16,7 +16,10 @@ import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtoxUnsupportedException
 import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.isLocalVariableName
 import com.isycat.ktox.core.isScopeFunctionCall
+import com.isycat.ktox.core.resolveLocalPropertyDeclaration
 import com.isycat.ktox.core.isStdlibEligibleCall
 import com.isycat.ktox.core.isStdlibEligibleMember
 import com.isycat.ktox.core.kotlinLine
@@ -94,12 +97,31 @@ class CppExpressionTranspiler(
 
     /** The declared/proven Kotlin type of [expr] (`?`-marked when nullable), or null. */
     private fun typeNameOf(expr: KtExpression): String? {
+        // An object literal's type IS its supertype for every emission decision — the anonymous
+        // type has no FQN for the analysis oracle to answer.
+        if (expr is KtObjectLiteralExpression) return objectLiteralSuperName(expr)
+        if (expr is KtNameReferenceExpression) {
+            expr
+                .resolveLocalPropertyDeclaration(expr.getReferencedName())
+                ?.initializer
+                ?.let { it as? KtObjectLiteralExpression }
+                ?.let { return objectLiteralSuperName(it) }
+        }
         com.isycat.ktox.core.KtoxAnalysis.typeFqnOf(expr)?.let { return it }
         if (expr is KtNameReferenceExpression) {
             expr.resolveLocalVariableType(expr.getReferencedName())?.let { return it }
         }
         return null
     }
+
+    private fun objectLiteralSuperName(e: KtObjectLiteralExpression): String? =
+        e.objectDeclaration.superTypeListEntries
+            .firstOrNull()
+            ?.typeReference
+            ?.typeElement
+            ?.text
+            ?.substringBefore('<')
+            ?.trim()
 
     /** True when [expr] is a NON-NULL reference (a bare std::shared_ptr value). */
     internal fun exprIsPointer(expr: KtExpression?): Boolean {
@@ -769,46 +791,148 @@ class CppExpressionTranspiler(
         e: KtObjectLiteralExpression,
         context: TranspilerContext,
     ): String {
-        // An anonymous object implementing an interface becomes a C++20 designated initialiser for the
-        // implemented type's struct. Property keys honor @NativeName via core's shared resolver (same
-        // as JS/Lua). That shape only carries DATA: a method override has no place in an aggregate
-        // initialiser, and silently OMITTING it (the old behavior) left a virtual call answering the
-        // base — or an abstract aggregate the compiler rejects three files away. Until the emitter
-        // grows a polymorphic object model (a derived local struct is not enough: the literal's body
-        // may capture enclosing locals, and the value would slice on the first by-value hand-off),
-        // a method-carrying literal is rejected HERE, naming the fix.
-        e.objectDeclaration.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>().firstOrNull()?.let {
-            throw com.isycat.ktox.core.KtoxUnsupportedException(
-                "ktox-cpp: cannot emit an object literal with a FUNCTION member ('${it.name}', " +
-                    "${e.containingKtFile.name}) — the C++ emission is a designated initialiser, " +
-                    "which carries data only, and dropping the method would silently answer the " +
-                    "base's behavior. Declare a named class implementing the interface and " +
-                    "construct that instead.",
+        val decl = e.objectDeclaration
+        val superEntry = decl.superTypeListEntries.firstOrNull()
+        val superTypeText =
+            superEntry
+                ?.typeReference
+                ?.typeElement
+                ?.text
+        val superBase = superTypeText?.substringBefore('<')?.trim()
+        val hasFunctions = decl.body?.declarations.orEmpty().any { it is KtNamedFunction }
+
+        // A literal over a REFERENCE-model supertype (behavior interface / open class) emits a
+        // function-local derived struct — legal C++: local classes may have virtual members and
+        // bases — constructed with make_shared and handed out as the supertype's reference. No
+        // slicing is possible: the value IS the shared_ptr.
+        if (fileTranspiler.typeModel.kindOf(superBase) == CppClassKind.POINTER) {
+            return transpileBehaviorObjectLiteral(e, superTypeText!!, context)
+        }
+
+        // Everything else keeps the designated-initialiser aggregate path — which carries DATA
+        // only. A method override has no place in an aggregate initialiser, and silently
+        // OMITTING it (the old behavior) left a virtual call answering the base.
+        if (hasFunctions) {
+            val fn = decl.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>().first()
+            throw KtoxUnsupportedException(
+                "ktox-cpp: cannot emit an object literal with a FUNCTION member ('${fn.name}', " +
+                    "${e.containingKtFile.name}) — its supertype is not a reference-model class, " +
+                    "so the C++ emission is a designated initialiser, which carries data only, " +
+                    "and dropping the method would silently answer the base's behavior. Declare " +
+                    "a named class implementing the interface and construct that instead.",
             )
         }
-        e.objectDeclaration.body?.properties.orEmpty().firstOrNull { it.getter != null || it.setter != null }?.let {
-            throw com.isycat.ktox.core.KtoxUnsupportedException(
+        decl.body?.properties.orEmpty().firstOrNull { it.getter != null || it.setter != null }?.let {
+            throw KtoxUnsupportedException(
                 "ktox-cpp: cannot emit an object literal with an ACCESSOR-BODIED property " +
                     "('${it.name}', ${e.containingKtFile.name}) — the designated-initialiser " +
                     "emission carries plain data only. Declare a named class instead.",
             )
         }
-        val superType =
-            e.objectDeclaration.superTypeListEntries
-                .firstOrNull()
-                ?.typeReference
-                ?.typeElement
-                ?.text
-                ?.substringBefore('<')
-                ?.trim()
         val members =
-            e.objectDeclaration.body?.properties.orEmpty().mapNotNull { prop ->
+            decl.body?.properties.orEmpty().mapNotNull { prop ->
                 val initializer = prop.initializer ?: return@mapNotNull null
                 ".${objectLiteralPropertyKey(prop, e)} = ${asExpression(initializer, context)}"
             }
         if (members.isEmpty()) return "{}"
         val joined = members.joinToString(", ")
-        return if (superType != null) "$superType{ $joined }" else "{ $joined }"
+        return if (superBase != null) "$superBase{ $joined }" else "{ $joined }"
+    }
+
+    /**
+     * The behavior-carrying literal: an IIFE declaring a local struct deriving the supertype,
+     * answering `std::make_shared<Local>()` as the supertype's reference.
+     *
+     * SOUNDNESS GATE: the lambda captures NOTHING (`[]`), so the emitted body may reference only
+     * the literal's own members and file-scope symbols. A literal reading an enclosing local or
+     * parameter is rejected up front — and the capture scan is deliberately conservative (any
+     * bare name that binds a local visible AT the literal counts), so a miss still fails the C++
+     * compile inside the captureless lambda instead of capturing silently.
+     */
+    private fun transpileBehaviorObjectLiteral(
+        e: KtObjectLiteralExpression,
+        superTypeText: String,
+        context: TranspilerContext,
+    ): String {
+        val decl = e.objectDeclaration
+        decl.body?.properties.orEmpty().firstOrNull { it.getter != null || it.setter != null }?.let {
+            throw KtoxUnsupportedException(
+                "ktox-cpp: cannot emit an object literal with an ACCESSOR-BODIED property " +
+                    "('${it.name}', ${e.containingKtFile.name}) — declare a named class instead.",
+            )
+        }
+        objectLiteralCapturedName(e)?.let { captured ->
+            throw KtoxUnsupportedException(
+                "ktox-cpp: an object literal that CAPTURES an enclosing local/parameter " +
+                    "('$captured', ${e.containingKtFile.name}) cannot emit — the local struct " +
+                    "outlives the frame it would capture. Pass the value through a property of " +
+                    "a named class instead.",
+            )
+        }
+        val superName = fileTranspiler.mapType(superTypeText, wrapPointer = false)
+        val structName = "__ktox_obj_${fileTranspiler.nextObjectLiteralId()}"
+        val innerWriter = writer.createInnerWriter()
+        val innerExpr = CppExpressionTranspiler(innerWriter, decl, fileTranspiler)
+        val innerCtx = context.makeInner(innerWriter, innerExpr)
+        innerWriter.beginBlock("struct $structName : public $superName")
+        for (prop in decl.body?.properties.orEmpty()) {
+            val name = objectLiteralPropertyKey(prop, e)
+            val declaredType = prop.typeReference?.text?.let { fileTranspiler.mapType(it) }
+            val init = prop.initializer?.let { innerExpr.asExpression(it, innerCtx) }
+            when {
+                declaredType != null && init != null -> innerWriter.line("$declaredType $name = $init;")
+                declaredType != null -> innerWriter.line("$declaredType $name;")
+                init != null -> innerWriter.line("std::decay_t<decltype($init)> $name = $init;")
+            }
+        }
+        val superArgs =
+            (decl.superTypeListEntries.firstOrNull() as? KtSuperTypeCallEntry)
+                ?.valueArgumentList
+                ?.arguments
+                .orEmpty()
+                .mapNotNull { it.getArgumentExpression() }
+                .joinToString(", ") { innerExpr.asExpression(it, innerCtx) }
+        if (superArgs.isNotEmpty()) {
+            innerWriter.line("$structName() : $superName($superArgs) {}")
+        }
+        // Direct function emission into the INNER writer — context.transpileDefault dispatches
+        // through the file transpiler, whose writer is the enclosing scope's, and a method
+        // emitted THERE is an illegal local function with the struct left abstract.
+        val fnTranspiler =
+            context.getTranspiler(com.isycat.ktox.core.KtFunctionTranspiler::class)
+                ?: CppFunctionTranspiler
+        for (fn in decl.body?.declarations.orEmpty().filterIsInstance<KtNamedFunction>()) {
+            val fnName = fn.declaredNativeName() ?: fn.name ?: continue
+            fnTranspiler.transpileNamedFunction(fn, fnName, innerCtx)
+        }
+        innerWriter.endBlock(";")
+        innerWriter.line("return std::static_pointer_cast<$superName>(std::make_shared<$structName>());")
+        return "([]() {\n$innerWriter})()"
+    }
+
+    /**
+     * The first enclosing local/parameter name (or labeled `this`) the literal's body reads, or
+     * null when it reads only its own members and file-scope symbols. Conservative: a bare name
+     * that binds any local visible AT the literal's position counts as a capture even if an
+     * inner declaration shadows it.
+     */
+    private fun objectLiteralCapturedName(e: KtObjectLiteralExpression): String? {
+        val decl = e.objectDeclaration
+        val refs =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(decl, KtNameReferenceExpression::class.java)
+        for (ref in refs) {
+            val parent = ref.parent
+            if (parent is KtQualifiedExpression && parent.selectorExpression === ref) continue
+            val name = ref.getReferencedName()
+            if (e.isLocalVariableName(name)) return name
+        }
+        val labeledThis =
+            org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
+                .findChildrenOfType(decl, KtThisExpression::class.java)
+                .firstOrNull { it.getTargetLabel() != null }
+        if (labeledThis != null) return labeledThis.text
+        return null
     }
 
     override fun transpileReturn(

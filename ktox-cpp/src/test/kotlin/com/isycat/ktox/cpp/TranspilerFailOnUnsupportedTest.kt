@@ -128,10 +128,10 @@ class TranspilerFailOnUnsupportedTest {
     }
 
     @Test
-    fun `an object literal with a method override is rejected loudly`() {
-        // The designated-initialiser emission carries data only; the old behavior silently
-        // OMITTED the method, so a virtual call answered the base — or the aggregate-init of an
-        // abstract class failed three files away.
+    fun `an object literal that captures an enclosing local is rejected loudly`() {
+        // A non-capturing behavior literal emits a local derived struct (see
+        // CppObjectLiteralBehaviorTest); one that reads an enclosing local cannot — the struct
+        // outlives the frame — and silently binding a dangling reference is the cardinal sin.
         val e =
             assertFailsWith<KtoxUnsupportedException> {
                 transpileSource(
@@ -140,14 +140,14 @@ class TranspilerFailOnUnsupportedTest {
                         fun greet(): String
                     }
 
-                    fun make(): Greeter = object : Greeter {
-                        override fun greet(): String = "hi"
+                    fun make(name: String): Greeter = object : Greeter {
+                        override fun greet(): String = "hi " + name
                     }
                     """.trimIndent(),
                 )
             }
-        assertContains(e.message ?: "", "FUNCTION member")
-        assertContains(e.message ?: "", "greet")
+        assertContains(e.message ?: "", "CAPTURES")
+        assertContains(e.message ?: "", "name")
     }
 
     @Test

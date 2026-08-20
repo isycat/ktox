@@ -244,6 +244,37 @@ public:
 };
 ```
 
+### Object Literals
+
+An anonymous `object : Iface { … }` over a *behavior* interface or open class emits a
+function-local derived struct, constructed with `make_shared` and handed out as the supertype's
+reference — the override dispatches everywhere, and no slicing is possible.
+
+**Kotlin:**
+```kotlin
+interface Greeter { fun greet(): String }
+
+val g = object : Greeter {
+    override fun greet(): String = "hi"
+}
+```
+
+**C++:**
+```cpp
+const auto g = ([]() {
+    struct __ktox_obj_0 : public Greeter {
+        std::string greet() {
+            return "hi";
+        }
+    };
+    return std::static_pointer_cast<Greeter>(std::make_shared<__ktox_obj_0>());
+})();
+```
+
+The lambda captures nothing by construction: a literal that reads an enclosing local or
+parameter is rejected loudly (the struct outlives the frame it would capture). A literal over a
+*pure-data* interface stays the designated-initialiser aggregate.
+
 ### Operator Overloading
 
 Kotlin `operator` functions on reference-model classes emit free C++ operators that forward

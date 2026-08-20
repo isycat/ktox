@@ -173,6 +173,12 @@ These inputs cannot be lowered correctly and are refused with a located error ra
   holds no storage to read. `super.method(...)` is supported on every target; C++ scopes members by
   class and accepts both. Override the property's getter, or read the field directly.
 
+- **C++ object literal that CAPTURES an enclosing local/parameter, or with an accessor-bodied
+  property** — a behavior literal (`object : Iface { override fun … }`) over a reference-model
+  supertype emits a function-local derived struct and works; one that reads an enclosing local
+  cannot (the struct outlives the frame) and is rejected. The capture scan is conservative: any
+  bare name binding a local visible at the literal counts, even if shadowed inside.
+
 - **C++ `this` used as a VALUE inside a constructor/init block** — the object is not owned by any
   `shared_ptr` yet, so `shared_from_this` would be `bad_weak_ptr` at runtime. Rejected at
   transpile time (conservatively: a lambda declared in an init block counts). Move the escape
