@@ -1,5 +1,5 @@
 group = "com.isycat"
-version = "1.0.1" // ktox-annotations version source of truth
+version = "1.0.2" // ktox-annotations version source of truth
 
 plugins {
     `java-library`
