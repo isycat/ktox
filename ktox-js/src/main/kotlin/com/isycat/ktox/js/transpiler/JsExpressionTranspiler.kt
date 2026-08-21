@@ -1,5 +1,6 @@
 package com.isycat.ktox.js.transpiler
 
+import com.isycat.ktox.core.KtoxAnalysis
 import com.isycat.ktox.core.resolveElementComparerClass
 import com.isycat.ktox.core.resolveKeyComparerClass
 import com.isycat.ktox.core.resolveSelectorComparerClass
@@ -4108,6 +4109,15 @@ class JsExpressionTranspiler(
     ): String =
         if (enumClassNativeName != null) "$enumClassNativeName.$entryNativeName" else entryNativeName
 
+    /** Whether [receiverExpr] is a class literal or a `KClass`-typed value — the receivers `.simpleName` names a class on. */
+    private fun isKClassValue(receiverExpr: KtExpression?): Boolean {
+        if (receiverExpr is KtClassLiteralExpression) return true
+        val typeText =
+            (receiverExpr as? KtNameReferenceExpression)?.let { it.resolveLocalVariableType(it.getReferencedName()) }
+                ?: receiverExpr?.let { KtoxAnalysis.typeFqnOf(it) }
+        return typeText?.substringBefore("<")?.trimEnd('?')?.substringAfterLast('.')?.trim() == "KClass"
+    }
+
     private fun transpileDotProperty(
         receiver: String,
         propName: String,
@@ -4126,6 +4136,13 @@ class JsExpressionTranspiler(
                 enumDeclaresCtorProperty(enumName, propName) ->
                     return "$enumName.__ktox_prop_$propName[$receiver]"
             }
+        }
+        // `KClass.simpleName`: a JS class IS its constructor, so the name is `.name` — and
+        // `this::class` is `this.constructor`. Unhandled, `this::class.simpleName` emitted
+        // `this.simpleName`, a read of nothing (undefined; a throw under `!!`).
+        if (propName == "simpleName" && isKClassValue(receiverExpr)) {
+            val literal = receiverExpr as? KtClassLiteralExpression
+            return if (literal?.receiverExpression is KtThisExpression) "this.constructor.name" else "$receiver.name"
         }
         // NOTE: enum constants, value-class identity, @NativeName accessors/renames and custom getter
         // bodies never reach this fallback — CORE resolves them (transpileResolvedMemberRead) and pushes
