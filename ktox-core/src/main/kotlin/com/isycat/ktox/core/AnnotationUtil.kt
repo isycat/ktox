@@ -2736,8 +2736,16 @@ fun resolvePropertyAccess(
             }
         if (hasAccessorBody) {
             val prefix = if (isSetter) "set" else "get"
+            // A property-level `@NativeName` on a property that HAS an accessor names that
+            // accessor. There is no field to rename here — the value only exists once the
+            // accessor runs — so reading the annotation as a field rename dropped it entirely
+            // and shipped the generated `getAlive()` beside a binding that said `IsAlive`. The
+            // definition emitters have always named the accessor from it; only the READ drifted.
+            // The SETTER keeps its own name unless `@set:NativeName` says otherwise: one
+            // property-level name cannot be both accessors.
+            val declared = if (isSetter) null else resolved.declaredNativeName()
             return PropertyAccessInfo(
-                "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
+                declared ?: "$prefix${name.replaceFirstChar { it.uppercaseChar() }}",
                 isFunctionCall = true,
             )
         }
