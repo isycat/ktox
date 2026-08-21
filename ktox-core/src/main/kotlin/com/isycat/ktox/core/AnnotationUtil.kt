@@ -1086,7 +1086,10 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.findEmittedNameCollision(
                 // Same RECEIVER scope: an extension `fun Foo.reset()` and a plain `fun reset()`
                 // emit into different scopes.
                 (other.receiverTypeReference?.text == receiverTypeReference?.text) &&
-                (other.declaredNativeName() ?: other.name) == emittedName
+                (
+                    other.declaredExtensionFreeName()
+                        ?: ((other.declaredNativeName() ?: other.name).orEmpty() + other.declaredExtensionOverloadSuffix())
+                ) == emittedName
         }
 }
 

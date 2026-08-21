@@ -2,6 +2,8 @@ package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.KtFunctionTranspiler
 import com.isycat.ktox.core.TranspilerContext
+import com.isycat.ktox.core.declaredExtensionFreeName
+import com.isycat.ktox.core.declaredExtensionOverloadSuffix
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
 import org.jetbrains.kotlin.psi.KtBlockExpression
@@ -133,7 +135,11 @@ object LuaFunctionTranspiler : KtFunctionTranspiler {
             // the extension routing map exactly like extension properties.
             val freePrefix = if (prefix == null) element.declaredExtensionReceiverPrefix() else null
             if (prefix != null || freePrefix != null) {
-                val luaName = "${prefix ?: freePrefix}_$kotlinName"
+                // The overload-aware name is CORE's (stamped at lowering); the plain form is the
+                // fallback for a primitive-receiver prefix, which has no overload set to consult.
+                val luaName =
+                    element.declaredExtensionFreeName()
+                        ?: "${prefix ?: freePrefix}_$kotlinName${element.declaredExtensionOverloadSuffix()}"
                 val extParams = fileTranspiler.buildExtensionParamList(element)
                 when (val body = element.bodyExpression) {
                     is KtBlockExpression -> {

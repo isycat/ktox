@@ -211,13 +211,14 @@ interface KtFunctionTranspiler : KtElementTranspiler<KtNamedFunction> {
         // Dynamic targets have ONE slot per name and scope: two bodied overloads silently
         // overwrite each other at load time — reject loudly (KTOX-ISSUES #9). Languages with
         // real overloading (C++) opt out via supportsOverloadedDefinitions.
+        // An EXTENSION carries its receiver in the emitted name, and its overloads carry their
+        // parameter types too, so two of them are two different functions and collide with nothing.
+        val emitted =
+            element.declaredExtensionFreeName()
+                ?: ((element.declaredNativeName() ?: element.name ?: "") + element.declaredExtensionOverloadSuffix())
         if (!supportsOverloadedDefinitions() && element.hasBody()) {
-            element.findEmittedNameCollision(element.declaredNativeName() ?: element.name ?: "")?.let { other ->
-                throw KtoxUnsupportedException.forCollidingOverloads(
-                    element,
-                    element.declaredNativeName() ?: element.name ?: "?",
-                    other,
-                )
+            element.findEmittedNameCollision(emitted)?.let { other ->
+                throw KtoxUnsupportedException.forCollidingOverloads(element, emitted, other)
             }
         }
         // An `override` of an engine hook (e.g. `override fun onSpellStart()`) carries no own @NativeName, so

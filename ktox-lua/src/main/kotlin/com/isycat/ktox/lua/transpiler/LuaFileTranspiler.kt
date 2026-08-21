@@ -747,6 +747,27 @@ class LuaFileTranspiler(
     internal val classLiteralGatedExtensionFunctions: Set<String>
         get() = extensionRouting.classLiteralGatedFunctions
 
+    /**
+     * Every name this file could emit an extension's FREE face under.
+     *
+     * A colon call is the one shape that lands a bare name on the receiver's table, and a free
+     * face is never on one: `self:PocketUnit_getMove_Int(i)` indexes an engine handle for a field
+     * nothing ever put there. The guard on the colon branch reads this set, so a name that belongs
+     * to a free function can never be dispatched through a receiver — whatever renamed it.
+     *
+     * FUNCTION faces only. The class-extension PROPERTY path deliberately still dispatches through
+     * the receiver, and widening this to it would change an emission this set knows nothing about.
+     */
+    internal val extensionFreeFaceNames: Set<String> by lazy {
+        val routing = extensionRouting
+        buildSet {
+            addAll(routing.functions.values)
+            for (candidates in routing.ambiguousFunctions.values) {
+                for (candidate in candidates) if (candidate.isFreeFace) add(candidate.emittedName)
+            }
+        }
+    }
+
     private fun collectExtensionRouting(): ExtensionRouting {
         val funcCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
         val propCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()

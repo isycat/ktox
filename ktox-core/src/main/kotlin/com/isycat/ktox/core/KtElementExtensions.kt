@@ -3952,3 +3952,49 @@ fun KtProperty.lazyDelegateBody(): KtExpression? {
             ?: call.valueArguments.firstOrNull()?.getArgumentExpression() as? KtLambdaExpression
     return lambda?.bodyExpression
 }
+
+/**
+ * The complete FREE-face name a top-level extension function emits under — the
+ * [KtoxLoweringPass.DECLARED_EXTENSION_FREE_NAME] stamp, or null on an un-lowered tree.
+ *
+ * Includes the parameter types when the program declares overloads of the name, which is how a
+ * dynamic target carries Kotlin's overloading for extensions: the free face already writes the
+ * receiver into the name, so the parameter types go in beside it.
+ */
+fun org.jetbrains.kotlin.psi.KtNamedFunction.declaredExtensionFreeName(): String? =
+    getUserData(KtoxLoweringPass.DECLARED_EXTENSION_FREE_NAME)
+
+/**
+ * The SIMPLE name of an extension's receiver type, generics and nullability stripped, with a TYPE
+ * PARAMETER resolved through its extends-bound (`val <T : PocketUnit> T.valid` → `PocketUnit`).
+ * Null when this declaration is not an extension.
+ *
+ * The key an extension's OVERLOAD SET is grouped by. Deliberately the receiver's own spelling
+ * rather than the emitted prefix: the prefix is a language's business, and the question — does the
+ * author's own name have several meanings on this receiver — is not.
+ */
+fun KtCallableDeclaration.extensionReceiverBaseName(): String? {
+    val receiverText = receiverTypeReference?.text ?: return null
+    val original = receiverText.substringBefore('<').substringBefore('?').trim().substringAfterLast('.')
+    return typeParameters
+        .firstOrNull { it.name == original }
+        ?.extendsBound
+        ?.text
+        ?.substringBefore('<')
+        ?.substringBefore('?')
+        ?.trim()
+        ?.substringAfterLast('.')
+        ?: original
+}
+
+/**
+ * The parameter-type suffix this extension function's emitted name needs to stay distinct from its
+ * OVERLOADS (`_Int`), or empty when it has none — the
+ * [KtoxLoweringPass.DECLARED_EXTENSION_OVERLOAD_SUFFIX] stamp.
+ *
+ * Separate from [declaredExtensionFreeName] because a PRIMITIVE receiver's free-face prefix is each
+ * language's own (`string_`): only the suffix can be decided in core, so the language appends it to
+ * the prefix it built.
+ */
+fun org.jetbrains.kotlin.psi.KtNamedFunction.declaredExtensionOverloadSuffix(): String =
+    getUserData(KtoxLoweringPass.DECLARED_EXTENSION_OVERLOAD_SUFFIX).orEmpty()

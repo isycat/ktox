@@ -316,6 +316,32 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredReceiverPrefix")
 
         /**
+         * Stamped on a top-level extension FUNCTION: the complete FREE-face name it emits under,
+         * parameter types included when the program declares overloads of it
+         * (`PocketUnit_getMove_Int`). Resolved ONCE at lowering by
+         * [KtoxResolution.extensionFreeName]; languages render the stamp, never resolve.
+         */
+        val DECLARED_EXTENSION_FREE_NAME: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredExtensionFreeName")
+
+        /**
+         * Stamped on a top-level extension FUNCTION that has OVERLOADS: the parameter-type suffix
+         * (`_Int`) its emitted name needs to stay distinct from them. Separate from
+         * [DECLARED_EXTENSION_FREE_NAME] because a PRIMITIVE receiver's prefix is each language's own
+         * (`string_`), so only the suffix can be decided here.
+         */
+        val DECLARED_EXTENSION_OVERLOAD_SUFFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.declaredExtensionOverloadSuffix")
+
+        /**
+         * Stamped on a CALL to an overloaded extension whose free-face prefix belongs to the
+         * language (a primitive receiver): the suffix of the overload the arguments selected, for the
+         * language to append to the name it routes.
+         */
+        val CALL_EXTENSION_OVERLOAD_SUFFIX: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.callExtensionOverloadSuffix")
+
+        /**
          * CLASSIFICATION tag: this bare call's callee is a LOCAL VARIABLE holding a value (a function
          * value or an `operator invoke` receiver), not a declared function — `val p = Panel(); p("x")`.
          * Languages route it through their invoke emission instead of a plain function call.
@@ -3144,7 +3170,26 @@ class KtoxLoweringPass(
      * classes (#247).
      */
     private fun stampExtensionReceiver(decl: org.jetbrains.kotlin.psi.KtCallableDeclaration) {
-        decl.extensionFreeReceiverPrefix(sourceClassResolver)?.let { decl.putUserData(DECLARED_RECEIVER_PREFIX, it) }
+        // The OVERLOAD suffix first: it is keyed on the RECEIVER TYPE, so it answers even for a
+        // primitive receiver, whose free-face prefix is each language's own and resolves to nothing
+        // here. Without it, overloads on `String` would still collide under one name.
+        if (decl is KtNamedFunction) {
+            val suffix = resolution.extensionOverloadSuffix(decl)
+            if (suffix.isNotEmpty()) decl.putUserData(DECLARED_EXTENSION_OVERLOAD_SUFFIX, suffix)
+        }
+        val prefix = decl.extensionFreeReceiverPrefix(sourceClassResolver) ?: return
+        decl.putUserData(DECLARED_RECEIVER_PREFIX, prefix)
+        // …then the whole emitted name, for the receivers whose prefix IS core's to decide. Built
+        // from the same rule the call sites ask, so the two cannot name different functions.
+        if (decl is KtNamedFunction) {
+            decl.putUserData(
+                DECLARED_EXTENSION_FREE_NAME,
+                // `declaredNativeName` first, exactly as the emitters composed this name before:
+                // an @NativeName on an extension renames it, and the overload suffix rides on the
+                // renamed name rather than replacing it.
+                prefix + "_" + (decl.declaredNativeName() ?: decl.name) + resolution.extensionOverloadSuffix(decl),
+            )
+        }
     }
 
     /**
@@ -4687,6 +4732,45 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Renames a call to a top-level EXTENSION whose name is declared several times — overloads on
+     * one receiver, or the same name on unrelated receivers — onto the one free function the
+     * receiver's type and the call's arguments select. Returns true when it did.
+     *
+     * Both halves were previously routed by NAME in the emitters, which cannot express either:
+     * overloads collapsed onto one entry and silently overwrote each other, and a name declared on
+     * several receivers refused the call unless the author annotated the receiver variable. Core
+     * knows the receiver's type — including a lambda parameter's, which comes from the collection —
+     * so it decides here and the emitters render the result.
+     *
+     * A tie is left to the existing path, which refuses loudly: a receiver that genuinely cannot be
+     * told apart is still an error, not a guess.
+     */
+    private fun rewriteAmbiguousExtensionCall(
+        e: KtQualifiedExpression,
+        call: KtCallExpression,
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): Boolean {
+        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return false
+        val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
+        val free =
+            resolution.extensionCallFreeName(source, receiverFqn, argTypeFqns, sourceClassResolver)
+                ?: run {
+                    // A PRIMITIVE receiver: the prefix is the language's, so only the chosen
+                    // overload's SUFFIX can be settled here. The language routes the name as it
+                    // always did and appends this.
+                    val suffix = resolution.extensionCallOverloadSuffix(source, receiverFqn, argTypeFqns)
+                    if (suffix.isNotEmpty()) call.putUserData(CALL_EXTENSION_OVERLOAD_SUFFIX, suffix)
+                    return false
+                }
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        calleeRef.replace(factory.createSimpleName(free))
+        e.putUserData(FREE_FUNCTION_CALL, true)
+        return true
+    }
+
+    /**
      * Renames a call to a member the receiver's extern interface leaves UNBOUND onto the engine
      * method an extern SUB-interface binds it to, returning true when it did.
      *
@@ -4769,6 +4853,7 @@ class KtoxLoweringPass(
         // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
         if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
         if (rewriteExternSubInterfaceBoundCall(e, call, calleeRef, source, owner)) return
+        if (rewriteAmbiguousExtensionCall(e, call, calleeRef, source, owner)) return
         if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)

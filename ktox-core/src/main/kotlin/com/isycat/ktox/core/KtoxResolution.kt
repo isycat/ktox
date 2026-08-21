@@ -1892,6 +1892,16 @@ class KtoxResolution(
         // An EXTENSION PROPERTY reads as a FREE getter call — `<Prefix>_<name>(recv)`. A member
         // face needs the receiver to carry the class's dispatch, and an extension's receivers may
         // not: a native class table may never exist as a global in the running VM (#86), and a
+        // …the AMBIGUOUS name first: several extension properties share it, so the ONE the
+        // receiver's type selects has to be chosen before any single-candidate branch guesses.
+        if (!isSetter) {
+            val srcResolverForAmbiguous: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+            }
+            extensionPropertyFreeName(propName, receiverFqn, srcResolverForAmbiguous)?.let { freeName ->
+                return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
+            }
+        }
         // networked snapshot never went through a constructor at all (#247). Source-declared first
         // (recomputed from the declaration — the index tree carries no lowering stamps):
         if (!isSetter && resolved is KtProperty && resolved.receiverTypeReference != null &&
@@ -2014,8 +2024,21 @@ class KtoxResolution(
     fun receiverTypeDistance(
         decl: KtNamedDeclaration,
         receiverFqn: String?,
+    ): Int = supertypeDistance(decl.containingClassOrObject?.name, receiverFqn)
+
+    /**
+     * How far [targetName] is from the type named by [receiverFqn], walking SUPERTYPES: 0 when it IS
+     * that type, 1 for a direct supertype, and so on; [UNRELATED_DISTANCE] when it is nowhere in the
+     * chain (or either name is missing).
+     *
+     * The one supertype walk both the member face and the EXTENSION face ask, so an override and an
+     * extension are ranked against a receiver by the same measure.
+     */
+    fun supertypeDistance(
+        targetName: String?,
+        receiverFqn: String?,
     ): Int {
-        val owner = decl.containingClassOrObject?.name ?: return UNRELATED_DISTANCE
+        val target = targetName ?: return UNRELATED_DISTANCE
         val start =
             receiverFqn
                 ?.substringBefore('<')
@@ -2026,7 +2049,7 @@ class KtoxResolution(
         val seen = mutableSetOf(start)
         var distance = 0
         while (frontier.isNotEmpty() && distance <= MAX_SUPERTYPE_WALK) {
-            if (owner in frontier) return distance
+            if (target in frontier) return distance
             val next = mutableListOf<String>()
             for (name in frontier) {
                 val cls = resolveSymbols(name).filterIsInstance<KtClassOrObject>().firstOrNull() ?: continue
@@ -2038,6 +2061,115 @@ class KtoxResolution(
             distance++
         }
         return UNRELATED_DISTANCE
+    }
+
+    /**
+     * The FREE-face name of the top-level extension function [source] names for a receiver of type
+     * [receiverFqn], with the call's [argTypeFqns] choosing between OVERLOADS — or null when the
+     * name is unambiguous here, the receiver cannot be typed, or the choice is genuinely tied.
+     *
+     * Extension call sites used to be routed by NAME alone, which cannot express either half of
+     * this: overloads of a name collapsed onto one entry, and a name declared on several receivers
+     * needed the author to annotate the receiver variable because the routing asked only a
+     * cheap same-file inference for its type. A lambda parameter typed by the collection it comes
+     * from is not an unresolvable receiver — it is one nobody asked the resolver about.
+     *
+     * A TIE is left alone rather than guessed at, so the existing loud refusal still covers the
+     * receivers that genuinely cannot be told apart.
+     */
+    /**
+     * The FREE-getter name of the top-level extension PROPERTY [propName] names for a receiver of
+     * type [receiverFqn] — or null when the name is unambiguous here, the receiver cannot be typed,
+     * or the choice is genuinely tied.
+     *
+     * The property half of [extensionCallFreeName], and the same gap: `val <T : PocketUnit> T.valid`
+     * and `val <T : PocketMove> T.valid` emit two perfectly distinct functions, and a read through a
+     * lambda parameter still could not tell them apart because nobody asked the resolver for the
+     * parameter's type. It answered a plain field read — nil at runtime, silently.
+     */
+    fun extensionPropertyFreeName(
+        propName: String,
+        receiverFqn: String?,
+        resolveSourceClass: (String) -> KtClassOrObject?,
+    ): String? {
+        if (receiverFqn == null) return null
+        // The RAW index, for the same reason the call face uses it: whether a name is declared on
+        // several receivers is a fact about the program, not about who can see it.
+        val candidates =
+            symbolIndex
+                .declarationsNamed(propName)
+                .filterIsInstance<KtProperty>()
+                .filter { it.receiverTypeReference != null && it.parent is org.jetbrains.kotlin.psi.KtFile }
+                .distinctBy { it.containingKtFile.name to it.textOffset }
+        if (candidates.size < 2) return null
+        val scored =
+            candidates.mapNotNull { candidate ->
+                val distance = supertypeDistance(candidate.extensionReceiverBaseName(), receiverFqn)
+                if (distance == UNRELATED_DISTANCE) null else candidate to distance
+            }
+        if (scored.isEmpty()) return null
+        val best = scored.minOf { it.second }
+        val winner = scored.filter { it.second == best }.singleOrNull()?.first ?: return null
+        val prefix = winner.extensionFreeReceiverPrefix(resolveSourceClass) ?: return null
+        return prefix + "_" + (winner.declaredNativeName() ?: propName)
+    }
+
+    private fun selectExtensionOverload(
+        source: String,
+        receiverFqn: String?,
+        argTypeFqns: List<String?>?,
+    ): KtNamedFunction? {
+        if (receiverFqn == null) return null
+        val candidates =
+            symbolIndex
+                .declarationsNamed(source)
+                .filterIsInstance<KtNamedFunction>()
+                .filter { it.receiverTypeReference != null && it.parent is org.jetbrains.kotlin.psi.KtFile }
+                .distinctBy { it.containingKtFile.name to it.textOffset }
+        if (candidates.size < 2) return null
+        val scored =
+            candidates.mapNotNull { candidate ->
+                val distance = supertypeDistance(candidate.extensionReceiverBaseName(), receiverFqn)
+                if (distance == UNRELATED_DISTANCE) return@mapNotNull null
+                val rank = functionArgumentRank(candidate, argTypeFqns) ?: return@mapNotNull null
+                Triple(candidate, distance, rank)
+            }
+        if (scored.isEmpty()) return null
+        val bestDistance = scored.minOf { it.second }
+        val nearest = scored.filter { it.second == bestDistance }
+        val bestRank = nearest.minOf { it.third }
+        return nearest.filter { it.third == bestRank }.singleOrNull()?.first
+    }
+
+    /**
+     * The whole FREE-face name of the extension a call selects, or null when the receiver's prefix is
+     * not core's to build — a PRIMITIVE receiver, whose prefix each language spells itself.
+     */
+    fun extensionCallFreeName(
+        source: String,
+        receiverFqn: String?,
+        argTypeFqns: List<String?>?,
+        resolveSourceClass: (String) -> KtClassOrObject?,
+    ): String? {
+        val winner = selectExtensionOverload(source, receiverFqn, argTypeFqns) ?: return null
+        val prefix = winner.extensionFreeReceiverPrefix(resolveSourceClass) ?: return null
+        return prefix + "_" + (winner.declaredNativeName() ?: winner.name) + extensionOverloadSuffix(winner)
+    }
+
+    /**
+     * The OVERLOAD suffix of the extension a call selects, or empty when it has none.
+     *
+     * The half a language still needs when the prefix is its own: it routes the name as it always
+     * did and appends this, so a primitive receiver's overloads reach the same distinct functions
+     * the declarations emitted.
+     */
+    fun extensionCallOverloadSuffix(
+        source: String,
+        receiverFqn: String?,
+        argTypeFqns: List<String?>?,
+    ): String {
+        val winner = selectExtensionOverload(source, receiverFqn, argTypeFqns) ?: return ""
+        return extensionOverloadSuffix(winner)
     }
 
     /**
@@ -2077,6 +2209,40 @@ class KtoxResolution(
             .firstOrNull { it.declaration === decl }
             ?.freeNameOn(sub)
     }
+
+    /**
+     * The suffix a top-level extension function's emitted name needs to keep its OVERLOADS apart —
+     * `_Int`, `_String`, `_KClass` — or empty when the program declares only one of its name on its
+     * receiver.
+     *
+     * Extensions are the one place a dynamic target CAN carry Kotlin's overloading: the free face
+     * already writes the receiver into the name, so writing the parameter types in beside it costs
+     * nothing, and that is what the shape has always meant. Refusing them instead sent authors off
+     * to invent `getMoveByIndex`/`getMoveByName` for a distinction Kotlin had already made.
+     *
+     * Keyed on the RECEIVER TYPE rather than on the emitted prefix, so it answers for a primitive
+     * receiver — whose prefix each language builds itself — exactly as it does for a class one.
+     *
+     * Peers are deduplicated by source position: the symbol index holds an un-lowered twin of every
+     * declaration, and counting one twice would suffix a name that has no overloads at all.
+     */
+    fun extensionOverloadSuffix(decl: KtNamedFunction): String {
+        val name = decl.name ?: return ""
+        val receiver = decl.extensionReceiverBaseName() ?: return ""
+        // The RAW index, not the visibility-scoped lookup: whether a name is overloaded is a fact
+        // about the PROGRAM, and it has to read the same from the declaring file and from a distant
+        // call site. Scoped to visibility, a caller that could see only one of two overloads would
+        // route to the unsuffixed name the other one never emitted.
+        val peers =
+            symbolIndex
+                .declarationsNamed(name)
+                .filterIsInstance<KtNamedFunction>()
+                .filter { it.parent is org.jetbrains.kotlin.psi.KtFile }
+                .filter { it.extensionReceiverBaseName() == receiver }
+                .distinctBy { it.containingKtFile.name to it.textOffset }
+        return if (peers.size > 1) decl.parameterTypeSuffix() else ""
+    }
+
     /** [iface] and every extern interface below it, nearest first. */
     private fun externSubInterfacesOf(iface: KtClass): List<KtClass> {
         val out = mutableListOf<KtClass>()

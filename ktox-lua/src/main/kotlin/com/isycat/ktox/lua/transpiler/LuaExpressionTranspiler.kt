@@ -1532,7 +1532,11 @@ class LuaExpressionTranspiler(
         ) {
             val args = transpileArgs(selectorCall, context)
             val call =
-                if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
+                if (funcName in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
+                    // A free face is not on the receiver's table — see the guard on the plain-call
+                    // colon branch. The safe form keeps the nil check the statement already wraps.
+                    freeExtensionCall(funcName, receiver, args)
+                } else if (selectorCall.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     // Explicit `?.invoke()` on a FUNCTION VALUE (#153/#158): the receiver IS the
                     // function — the colon form indexes the function value at runtime.
                     "$receiver($args)"
@@ -2954,6 +2958,13 @@ class LuaExpressionTranspiler(
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
                     "$receiver($args)"
+                } else if (nativeName in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
+                    // A FREE FACE can never be dispatched through the receiver: the name lives in
+                    // the module, not on the handle, so the colon form indexes a field nothing put
+                    // there and dies on the first call. Reached when something renamed the callee
+                    // onto a free face without the free-call tag surviving to here — one guard
+                    // beats trusting every path that could rename it.
+                    freeExtensionCall(nativeName, receiver, args)
                 } else {
                     // The colon call is the ONLY shape that lands a bare name on a plain table, so
                     // the rejection belongs here and not before the dot-syntax branches above —
@@ -3139,7 +3150,9 @@ class LuaExpressionTranspiler(
             if (!receiverMemberShadowsExtension(qualified.receiverExpression, funcName) &&
                 classLiteralGatePasses(funcName, selector)
             ) {
-                return extLuaName
+                // The prefix is this language's; WHICH overload the arguments chose is core's, and
+                // it stamped the suffix that keeps them apart.
+                return extLuaName + selector.getUserData(KtoxLoweringPass.CALL_EXTENSION_OVERLOAD_SUFFIX).orEmpty()
             }
         }
         val candidates = fileTranspiler?.ambiguousExtensionFunctions?.get(funcName) ?: return null
