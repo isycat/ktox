@@ -3747,6 +3747,12 @@ class KtoxLoweringPass(
         // rejects swapping a name reference for a call expression in some tree shapes.
         val newCall = factory.createExpression("$name()")
         e.node.replaceChild(selector.node, newCall.node)
+        // The SOURCE name, kept on the rewritten call: a read renamed onto an extension's free face
+        // (`m.moveId` → `PocketMove_moveId(m)`) is otherwise unrecognisable afterwards, and the
+        // same-package require scan — which matches a file's references against declaration names —
+        // stopped seeing the dependency. The module then loaded without the one that DEFINES the
+        // function it calls, and answered nil in any load order that did not happen to pull it in.
+        (e.selectorExpression as? KtCallExpression)?.putUserData(SOURCE_CALLEE_NAME, propName)
         if (access.isFreeFunction) e.putUserData(FREE_FUNCTION_CALL, true)
         // A SAFE read of a BOOLEAN-typed accessor gets the same false-preserving tag a safe
         // Boolean CALL gets ([classifyBooleanResult]). The nil-guard shapes built from `and`/`or`

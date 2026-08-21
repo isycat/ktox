@@ -1,6 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
 import com.isycat.ktox.core.externRequiredOwners
+import com.isycat.ktox.core.supertypeSimpleNames
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
@@ -38,6 +39,7 @@ import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
 import org.jetbrains.kotlin.psi.KtObjectDeclaration
 import org.jetbrains.kotlin.psi.KtProperty
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import kotlin.reflect.KClass
 
 /**
@@ -478,12 +480,18 @@ class LuaFileTranspiler(
         // the same package).  Self-requires are excluded; ktox_require deduplicates and guards
         // re-entry, so any incidental over-require is a harmless no-op.
         val referencedNames =
-            PsiTreeUtil.collectElementsOfType(file, KtNameReferenceExpression::class.java)
-                .mapTo(mutableSetOf()) { ref ->
+            PsiTreeUtil
+                .collectElementsOfType(file, KtNameReferenceExpression::class.java)
+                .flatMapTo(mutableSetOf()) { ref ->
                     // A lowered callee holds the FINAL name in the tree; requires are keyed by SOURCE
-                    // names — read the lowering stamp off the enclosing call when present.
-                    (ref.parent as? KtCallExpression)?.sourceCalleeName() ?: ref.getReferencedName()
-                }
+                    // names — read the lowering stamp off the enclosing call when present. BOTH names
+                    // count: the rename may have produced the very name a sibling file declares.
+                    listOfNotNull((ref.parent as? KtCallExpression)?.sourceCalleeName(), ref.getReferencedName())
+                } +
+                // SUPERTYPES too. `class Beatup : OutOfReachMove` needs its base's module loaded
+                // before the class table is built, and a same-package base is named without an
+                // import — so nothing else in this scan would have mentioned it.
+                file.collectDescendantsOfType<KtClassOrObject>().flatMap { it.supertypeSimpleNames() }
         for ((fqn, indexedPath) in symbolIndex) {
             if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
             if (fqn.substringBeforeLast('.', "") != filePackage) continue
