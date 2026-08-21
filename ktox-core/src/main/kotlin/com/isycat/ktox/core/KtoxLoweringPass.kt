@@ -54,6 +54,17 @@ class KtoxLoweringPass(
     private val resolution: KtoxResolution,
 ) {
     companion object {
+        /**
+         * The binary operators whose RIGHT operand runs only when the left says so — the boundary
+         * [hoistExpressionJumpElvis] refuses to lift a jump elvis across.
+         */
+        private val CONDITIONAL_RIGHT_OPERANDS =
+            setOf(
+                org.jetbrains.kotlin.lexer.KtTokens.ANDAND,
+                org.jetbrains.kotlin.lexer.KtTokens.OROR,
+                org.jetbrains.kotlin.lexer.KtTokens.ELVIS,
+            )
+
         /** Kotlin's synthetic enum-statics property, lowered to the `values()` call (#209). */
         private const val ENUM_ENTRIES = "entries"
 
@@ -610,6 +621,9 @@ class KtoxLoweringPass(
     }
 
     private val factory by lazy { KtPsiFactory(resolution.file.project, markGenerated = false) }
+
+    /** Distinguishes the locals [hoistExpressionJumpElvis] introduces within one file. */
+    private var expressionElvisCounter = 0
 
     /** Source-class lookup for the extension-receiver native classifier (#151). */
     private val sourceClassResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
@@ -1821,6 +1835,8 @@ class KtoxLoweringPass(
             KtoxTiming.count("lower.rejectSteppedRangeValue") { rejectSteppedRangeValue(node, owner) }
             val jumpGuard = KtoxTiming.count("lower.rewriteBareJumpElvis") { rewriteBareJumpElvis(node) }
             if (jumpGuard != null) return jumpGuard
+            val hoisted = KtoxTiming.count("lower.hoistExpressionJumpElvis") { hoistExpressionJumpElvis(node) }
+            if (hoisted != null) return hoisted
             val replaced = KtoxTiming.count("lower.rewriteSetterAssignment") { rewriteSetterAssignment(node, owner) }
             if (replaced != null) {
                 effective = replaced
@@ -2050,6 +2066,70 @@ class KtoxLoweringPass(
         bin.parent.node.replaceChild(bin.node, skeleton.node)
         return skeleton
     }
+
+
+    /**
+     * EXPRESSION-position jump elvis — `f(x ?: return)`, `xs + (y ?: break)` — hoisted in CORE to the
+     * statement form every emitter already lowers: a `val` bound by that same `?: <jump>` inserted
+     * before the statement, and the name left in the expression's place.
+     *
+     * Kotlin allows the jump anywhere an expression is allowed, so a user writing it is writing valid
+     * Kotlin; only the TARGETS cannot render it inline (`ktox_elvis(x, return)` is a lua syntax error
+     * the engine reports at load, and `return` is not a JS expression either). Hoisting is the same
+     * rewrite a person would do by hand, so the answer is a lowering, not a rejection.
+     *
+     * NOT hoisted out of a position that is only CONDITIONALLY evaluated — the right of `&&`/`||`/`?:`,
+     * an if/else branch, a when entry — because there the LHS would start running unconditionally and
+     * the rewrite would change what the program does. Those keep the emitters' loud refusal, which is
+     * the right trade: a build that stops beats a silent change of meaning. A lambda body needs no such
+     * guard: its own block is where the hoist lands, so the jump keeps the closure it was written in.
+     */
+    private fun hoistExpressionJumpElvis(bin: KtBinaryExpression): PsiElement? {
+        if (bin.operationToken != org.jetbrains.kotlin.lexer.KtTokens.ELVIS) return null
+        val jump = bin.right ?: return null
+        if (jump !is org.jetbrains.kotlin.psi.KtReturnExpression &&
+            jump !is org.jetbrains.kotlin.psi.KtContinueExpression &&
+            jump !is org.jetbrains.kotlin.psi.KtBreakExpression
+        ) {
+            return null
+        }
+        // Statement position and `val v = x ?: return` both already lower; leave them be.
+        if (bin.parent is KtBlockExpression) return null
+        (bin.parent as? org.jetbrains.kotlin.psi.KtProperty)?.let { if (it.initializer === bin) return null }
+        val lhs = bin.left ?: return null
+
+        var child: PsiElement = bin
+        var parent: PsiElement = bin.parent ?: return null
+        while (parent !is KtBlockExpression) {
+            if (evaluatesConditionally(parent, child)) return null
+            child = parent
+            parent = parent.parent ?: return null
+        }
+
+        val name = "__ktox_jump${expressionElvisCounter++}"
+        val donor = factory.createProperty("val $name = __ktox_l ?: __ktox_j")
+        val donorElvis = donor.initializer as KtBinaryExpression
+        donorElvis.node.replaceChild(donorElvis.left!!.node, lhs.node.also { bin.node.removeChild(it) })
+        donorElvis.node.replaceChild(donorElvis.right!!.node, jump.node.also { bin.node.removeChild(it) })
+        val inserted = parent.addBefore(donor, child)
+        parent.addAfter(factory.createNewLine(), inserted)
+        bin.replace(factory.createExpression(name))
+        return inserted
+    }
+
+    /** Whether [child] sits in a slot of [parent] that runs only sometimes — see [hoistExpressionJumpElvis]. */
+    private fun evaluatesConditionally(
+        parent: PsiElement,
+        child: PsiElement,
+    ): Boolean =
+        when {
+            parent is KtBinaryExpression && parent.right === child ->
+                parent.operationToken in CONDITIONAL_RIGHT_OPERANDS
+            parent is org.jetbrains.kotlin.psi.KtIfExpression ->
+                parent.then === child || parent.`else` === child
+            parent is org.jetbrains.kotlin.psi.KtWhenEntry -> true
+            else -> false
+        }
 
     /**
      * Rewrites a destructuring lambda over componentN-backed elements into what Kotlin DEFINES

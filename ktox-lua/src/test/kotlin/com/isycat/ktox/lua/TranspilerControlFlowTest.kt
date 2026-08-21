@@ -955,23 +955,40 @@ class TranspilerControlFlowTest {
     }
 
     @Test
-    fun `elvis-jump nested in an argument is rejected loudly with the rewrite`() {
-        // The jump RHS has no expression-position Lua rendering: the previous emission
-        // was `sink(ktox_elvis(x, return))` — INVALID LUA that only the consumer's
-        // load-check caught (this test's old assertions passed AROUND it). The
-        // transpiler now rejects at build time with the statement-form rewrite.
+    fun `elvis-jump nested in an argument is hoisted to the statement form`() {
+        // The jump RHS has no expression-position Lua rendering — `sink(ktox_elvis(x, return))` is
+        // invalid Lua that only the consumer's load-check caught. It is valid KOTLIN, though, so core
+        // hoists it into the statement form a person would write by hand rather than refusing it.
+        val lua =
+            transpileSource(
+                """
+                external fun sink(x: String)
+                fun g(x: String?) {
+                    sink(x ?: return)
+                }
+                """.trimIndent(),
+            )
+        assertFalse(lua.contains("ktox_elvis("), "the jump must not survive as an elvis call: " + lua)
+        assertContains(lua, "if ", message = "the hoist lowers to a null guard: " + lua)
+        assertContains(lua, "return", message = "the jump itself must survive: " + lua)
+        assertContains(lua, "sink(", message = "and the call still happens: " + lua)
+    }
+
+    @Test
+    fun `elvis-jump behind a short-circuit is still refused`() {
+        // Hoisting out of the right of `||` would run the LHS unconditionally and CHANGE the program,
+        // so that one keeps the loud refusal — a build that stops beats a quiet change of meaning.
         val message =
             kotlin.test.assertFailsWith<com.isycat.ktox.core.KtoxUnsupportedException> {
                 transpileSource(
                     """
                     external fun sink(x: String)
-                    fun g(x: String?) {
-                        sink(x ?: return)
+                    fun g(b: Boolean, x: String?): Boolean {
+                        return b || (x ?: return false).isNotEmpty()
                     }
                     """.trimIndent(),
                 )
             }.message ?: ""
         assertContains(message, "STATEMENT position")
-        assertContains(message, "val v = x ?: return")
     }
 }
