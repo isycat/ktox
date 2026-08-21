@@ -35,7 +35,13 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
         context: TranspilerContext,
     ) {
         // ktox-core resolves @NativeName BEFORE calling language module methods.
-        if (element.isDefinitionSuppressed()) return
+        if (element.isDefinitionSuppressed()) {
+            // A suppressed interface emits no table — but a member it gives a DEFAULT BODY exists
+            // nowhere in the target unless something emits it, and reads of it are lowered to a
+            // free call (see KtoxResolution.externInterfaceDefaultAccess). That call needs a callee.
+            if (element.isInterface()) transpileExternInterfaceDefaults(element, context)
+            return
+        }
         val name = element.nativeName() ?: element.name ?: return
         // Classes, enums AND interfaces emit FLAT globals — nested/private scoping is erased, so a
         // second declaration with the same name ANYWHERE in the source set silently clobbers the
@@ -98,6 +104,20 @@ interface KtClassTranspiler : KtElementTranspiler<KtClass>, KtClassOrObjectTrans
         name: String,
         context: TranspilerContext,
     )
+
+    /**
+     * Emit the default-bodied members of an EXTERN interface as free functions taking the receiver
+     * as their argument — the only home they can have.
+     *
+     * WHICH members those are is core's ([externInterfaceDefaultMembers]); the name they emit under
+     * is core's too ([externInterfaceDefaultFreeName]), so a call site and its callee cannot drift.
+     * A language that has not implemented this emits nothing, exactly as a suppressed interface
+     * always did.
+     */
+    fun transpileExternInterfaceDefaults(
+        iface: KtClass,
+        context: TranspilerContext,
+    ) = Unit
 
     /**
      * Transpile an enum class declaration.

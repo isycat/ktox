@@ -16,6 +16,7 @@ import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtContinueExpression
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
@@ -3523,6 +3524,106 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
     }
     return members
 }
+
+/**
+ * An EXTERN interface — `@NativeName` with the definition suppressed, so no table of its own is
+ * ever emitted. It is a compile-time VIEW over a handle the engine owns, and the handle's class is
+ * whatever the engine made it: nothing guarantees it implements this interface at all.
+ */
+fun KtClassOrObject.isExternInterface(): Boolean =
+    this is KtClass && isInterface() && isDefinitionSuppressed()
+
+/**
+ * Whether this member is a DEFAULT the interface itself has to answer — a real body of its own,
+ * not a binding to something the target runtime already provides.
+ *
+ * `externalSource()`/`external` bodies and any `@NativeName` are bindings: they name a member the
+ * handle carries, and the ordinary member lowering is right for them. Everything else is Kotlin
+ * code that exists nowhere in the target unless an emitter puts it there.
+ */
+fun KtDeclaration.isOwnInterfaceDefault(): Boolean =
+    annotationEntries.none { it.shortName?.asString() == "NativeName" } &&
+        when (this) {
+            is KtNamedFunction -> !isExternalBinding() && bodyExpression != null
+            is KtProperty ->
+                !isExternalBinding() && receiverTypeReference == null &&
+                    !hasDelegate() && getter?.bodyExpression != null
+            else -> false
+        }
+
+/**
+ * Every default-bodied member REACHABLE through this extern interface — its own, then those it
+ * inherits from source super-interfaces, most-derived declaration winning a repeated name.
+ *
+ * [unprovidedInterfaceDefaults] answers the IMPLEMENTOR's question ("what do I have to carry?") and
+ * so deliberately skips the declaring type's own members. An extern interface's question is the
+ * other one: a receiver typed as the interface may be ANY engine handle, so every default it
+ * exposes needs a home that does not depend on the handle's class — see
+ * [externInterfaceDefaultFreeName].
+ *
+ * [resolveClass] resolves a supertype's SIMPLE name to its source declaration; an unresolvable
+ * supertype is external and contributes nothing.
+ */
+fun KtClass.externInterfaceDefaultMembers(
+    resolveClass: (String) -> KtClassOrObject?,
+): List<InterfaceDefaultMember> {
+    val members = mutableListOf<InterfaceDefaultMember>()
+    val takenFunctions = mutableSetOf<String>()
+    val takenProperties = mutableSetOf<String>()
+    val seen = mutableSetOf<String>()
+
+    fun collect(iface: KtClass) {
+        val declarations = iface.body?.declarations.orEmpty()
+        for (fn in declarations.filterIsInstance<KtNamedFunction>()) {
+            val name = fn.name ?: continue
+            if (name in ANY_MEMBER_NAMES) continue
+            if (!fn.isOwnInterfaceDefault()) continue
+            if (!takenFunctions.add(name)) continue
+            members += InterfaceDefaultMember(iface, name, fn, fn.bodyExpression ?: continue)
+        }
+        for (prop in declarations.filterIsInstance<KtProperty>()) {
+            val name = prop.name ?: continue
+            if (!prop.isOwnInterfaceDefault()) continue
+            if (!takenProperties.add(name)) continue
+            val body = prop.getter?.bodyExpression ?: continue
+            members += InterfaceDefaultMember(iface, externInterfaceDefaultAccessorName(name), null, body)
+        }
+        for (entry in iface.superTypeListEntries) {
+            val superName =
+                entry.typeReference
+                    ?.text
+                    ?.substringBefore('<')
+                    ?.substringBefore('(')
+                    ?.trim() ?: continue
+            if (!seen.add(superName)) continue
+            (resolveClass(superName) as? KtClass)?.takeIf { it.isInterface() }?.let(::collect)
+        }
+    }
+    collect(this)
+    return members
+}
+
+/** The accessor name a default-getter property materializes under: `moveId` → `getMoveId`. */
+fun externInterfaceDefaultAccessorName(propertyName: String): String =
+    "get${propertyName.replaceFirstChar { it.uppercaseChar() }}"
+
+/**
+ * The FREE function a default-bodied member of an extern interface is emitted and called under.
+ *
+ * A member on a runtime table is reached through the receiver (`handle:getMoveId()`), and that is
+ * exactly what an extern interface cannot promise: the interface emits nothing, so the member only
+ * exists on handles whose class ktox itself emitted. Reading it off an engine handle answered
+ * NIL — no error, no clue, a move that quietly stopped existing (pocket2's Transform). The free
+ * face takes the receiver as an argument instead, so the default is reachable through the interface
+ * NAME, which always exists — the same answer #86 gave extension properties on native receivers.
+ *
+ * Keyed on the interface a call site NAMES rather than the one that declared the member, so an
+ * extern interface is self-contained: everything it exposes is emitted beside it.
+ */
+fun externInterfaceDefaultFreeName(
+    iface: KtClass,
+    emittedMemberName: String,
+): String = "${iface.name}_$emittedMemberName"
 
 /**
  * Whether this declaration inherits ANYTHING an emitter has to construct or materialize: a

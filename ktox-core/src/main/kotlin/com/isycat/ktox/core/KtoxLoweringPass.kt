@@ -4686,6 +4686,34 @@ class KtoxLoweringPass(
         return false
     }
 
+    /**
+     * Routes a call to a default-bodied member of an EXTERN interface through that interface's FREE
+     * function (`DotaPocketMove_describe(a, "move ")`), returning true when it did.
+     *
+     * The property face of the same guarantee lives in [KtoxResolution.resolveMemberPropertyAccess];
+     * this is the method face, and the reason is identical. An extern interface emits no table, so
+     * the member exists only on handles whose class ktox emitted — `handle:describe(…)` is a call to
+     * nil on every other one, which lua answers by doing nothing and returning nothing.
+     */
+    private fun rewriteExternInterfaceDefaultCall(
+        e: KtQualifiedExpression,
+        call: KtCallExpression,
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): Boolean {
+        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return false
+        val iface = resolution.externInterfaceForReceiver(receiverFqn) ?: return false
+        val resolved = resolution.resolveSymbolForReceiver(source, receiverFqn) as? KtNamedFunction ?: return false
+        if (resolved.getUserData(KtoxResolution.CLASSPATH_ORIGIN) != null) return false
+        if ((resolved.containingClassOrObject as? KtClass)?.isInterface() != true) return false
+        if (!resolved.isOwnInterfaceDefault()) return false
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        calleeRef.replace(factory.createSimpleName(externInterfaceDefaultFreeName(iface, source)))
+        e.putUserData(FREE_FUNCTION_CALL, true)
+        return true
+    }
+
     private fun rewriteSelectorCallee(
         e: KtQualifiedExpression,
         owner: KtClassOrObject?,
@@ -4698,6 +4726,7 @@ class KtoxLoweringPass(
         // the receiver is synthesized, so the stdlib pass would claim the name and the extern-call
         // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
         if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
+        if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)
         classifyExplicitInvoke(call, source, e.receiverExpression)

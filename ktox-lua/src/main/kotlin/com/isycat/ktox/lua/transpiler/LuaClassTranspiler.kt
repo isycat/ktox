@@ -9,12 +9,15 @@ import com.isycat.ktox.core.PropertyAccessInfo
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.enumCompanionProperties
+import com.isycat.ktox.core.externInterfaceDefaultFreeName
+import com.isycat.ktox.core.externInterfaceDefaultMembers
 import com.isycat.ktox.core.fieldComparesStructurally
 import com.isycat.ktox.core.nestedClassifiers
 import com.isycat.ktox.core.resolveNativeName
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
 import org.jetbrains.kotlin.psi.KtClassOrObject
@@ -569,6 +572,61 @@ object LuaClassTranspiler : KtClassTranspiler {
         writer.line("for _ in pairs(b) do count = count - 1 end")
         writer.line("return count == 0")
         writer.endBlock()
+    }
+
+    /**
+     * Emits an extern interface's default-bodied members as FREE functions.
+     *
+     * The receiver arrives as the first argument because it is the one thing a call site can count
+     * on: an extern interface is a view over a handle the engine built, and `handle:getMoveId()`
+     * finds a member only on handles whose class ktox emitted — nil, silently, on every other one.
+     *
+     * Each function still DISPATCHES to the handle's own member when it has one, so a class that
+     * overrides the default keeps answering its override through the interface face; the body only
+     * runs for the handles that carry nothing. WHICH members and WHAT name are core's
+     * ([externInterfaceDefaultMembers], [externInterfaceDefaultFreeName]) — the call sites read the
+     * same two, so the two halves cannot drift.
+     */
+    override fun transpileExternInterfaceDefaults(
+        iface: KtClass,
+        context: TranspilerContext,
+    ) {
+        val luaContext = context as? LuaFileTranspiler.LuaTranspilerContext ?: return
+        val resolveClass = { simple: String ->
+            context.expressionTranspiler.resolveSourceSymbol(simple) as? KtClassOrObject
+        }
+        val members = iface.externInterfaceDefaultMembers(resolveClass)
+        if (members.isEmpty()) return
+        val writer = context.writer
+        val fileTranspiler = luaContext.fileTranspiler
+        for (member in members) {
+            val freeName = externInterfaceDefaultFreeName(iface, member.emittedName)
+            // The owner scope is the EXTERN interface, not the one that declared the member: `self`
+            // here is a bare handle, so a member read inside the body owes the same free face this
+            // function is. Scoping to the declaring interface emitted `self:getMoveId()` inside the
+            // very function that exists because that call is nil.
+            val ifaceExpr = fileTranspiler.makeExpression(iface)
+            val ifaceContext = luaContext.makeInner(writer, ifaceExpr)
+            val declared = member.function?.let { fileTranspiler.buildParamList(it) }.orEmpty()
+            val params = if (declared.isEmpty()) "self" else "self, $declared"
+            writer.beginBlock("function $freeName($params)")
+            writer.line(
+                "if self ~= nil and type(self.${member.emittedName}) == \"function\" then " +
+                    "return self:${member.emittedName}($declared) end",
+            )
+            member.function?.let { fn ->
+                val paramDefaults = fileTranspiler.buildParamDefaults(fn, ifaceContext)
+                if (paramDefaults.isNotEmpty()) {
+                    for (line in paramDefaults.lines()) writer.line(line)
+                }
+            }
+            when (val body = member.body) {
+                is KtBlockExpression -> ifaceExpr.transpileBlock(body, ifaceContext)
+                else -> writer.line("return ${ifaceExpr.asExpression(body, ifaceContext)}")
+            }
+            writer.endBlock()
+            writer.line()
+        }
     }
 
     override fun transpileInterfaceDeclaration(

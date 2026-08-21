@@ -1884,7 +1884,56 @@ class KtoxResolution(
                 return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
             }
         }
+        // …then the EXTERN-INTERFACE default, whose receiver is an engine handle that may carry
+        // nothing at all (see [externInterfaceDefaultFreeName]).
+        if (!isSetter) {
+            externInterfaceDefaultAccess(receiverFqn, resolved, propName)?.let { return it }
+        }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
+    }
+
+    /**
+     * The FREE-function read of a default-bodied member reached through an EXTERN interface, or
+     * null for every other shape.
+     *
+     * Gated on the RECEIVER's static type rather than the declaring one: `a.moveId` where
+     * `a: DotaPocketMove` is a read off an engine handle whether the default was declared on
+     * DotaPocketMove or inherited from a plain interface above it, and the handle carries the
+     * member only when ktox emitted its class. The member form answered nil on every other handle
+     * — silently, which is how a move disappeared from pocket2's AI with a green build.
+     *
+     * A CLASSPATH-derived declaration is excluded: its accessors are the engine's, and the engine
+     * handle does carry those.
+     */
+    private fun externInterfaceDefaultAccess(
+        receiverFqn: String?,
+        resolved: KtNamedDeclaration?,
+        propName: String,
+    ): PropertyAccessInfo? {
+        val property = resolved as? KtProperty ?: return null
+        if (property.getUserData(CLASSPATH_ORIGIN) != null) return null
+        if (property.receiverTypeReference != null) return null
+        if (property.containingClassOrObject?.let { it as? KtClass }?.isInterface() != true) return null
+        if (!property.isOwnInterfaceDefault()) return null
+        val iface = externInterfaceForReceiver(receiverFqn) ?: return null
+        return PropertyAccessInfo(
+            externInterfaceDefaultFreeName(iface, externInterfaceDefaultAccessorName(propName)),
+            isFunctionCall = true,
+            isFreeFunction = true,
+        )
+    }
+
+    /** The SOURCE extern interface [receiverFqn] names, or null when it names anything else. */
+    fun externInterfaceForReceiver(receiverFqn: String?): KtClass? {
+        val simple =
+            receiverFqn
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.substringAfterLast('.')
+                ?.takeIf { it.isNotEmpty() } ?: return null
+        return resolveSymbols(simple)
+            .filterIsInstance<KtClassOrObject>()
+            .firstOrNull { it.isExternInterface() } as? KtClass
     }
 
     /**
