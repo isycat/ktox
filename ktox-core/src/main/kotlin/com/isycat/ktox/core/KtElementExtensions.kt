@@ -3414,7 +3414,19 @@ data class InterfaceDefaultMember(
     val emittedName: String,
     val function: KtNamedFunction?,
     val body: KtExpression,
-)
+    /** The declaration this came from — the extern free face keys its unique name off it. */
+    val declaration: KtNamedDeclaration? = null,
+    /**
+     * Distinguishes OVERLOADS in the extern free face, empty when the name is unique on the
+     * interface. Lua has no overloading, so two overloads sharing one free-function name would
+     * silently leave whichever loaded last answering BOTH call sites.
+     */
+    val overloadSuffix: String = "",
+) {
+    /** The free function this member emits as on [iface] — see [externInterfaceDefaultFreeName]. */
+    fun freeNameOn(iface: KtClass): String =
+        externInterfaceDefaultFreeName(iface, emittedName + overloadSuffix)
+}
 
 /** The members every type has — an interface cannot legally implement them, and no `by` clause
  * forwards them (see [KtoxAnalysis.delegatedMembersOf]), so they are never materialized either. */
@@ -3564,6 +3576,33 @@ fun KtDeclaration.isOwnInterfaceDefault(): Boolean =
  * [resolveClass] resolves a supertype's SIMPLE name to its source declaration; an unresolvable
  * supertype is external and contributes nothing.
  */
+
+/**
+ * The SIMPLE names of this declaration's supertypes, generics and constructor calls stripped —
+ * how every supertype walk in ktox spells a supertype, since a source tree carries no resolved
+ * types.
+ */
+fun KtClassOrObject.supertypeSimpleNames(): List<String> =
+    superTypeListEntries.mapNotNull { entry ->
+        entry.typeReference
+            ?.text
+            ?.substringBefore('<')
+            ?.substringBefore('(')
+            ?.trim()
+            ?.substringAfterLast('.')
+            ?.takeIf { it.isNotEmpty() }
+    }
+
+/**
+ * Whether this member is BOUND to something the target runtime provides — `external`, or an
+ * `externalSource()` body — for the two declaration kinds that can carry one.
+ */
+fun KtNamedDeclaration.isExternalMemberBinding(): Boolean =
+    when (this) {
+        is KtNamedFunction -> isExternalBinding()
+        is KtProperty -> isExternalBinding()
+        else -> false
+    }
 fun KtClass.externInterfaceDefaultMembers(
     resolveClass: (String) -> KtClassOrObject?,
 ): List<InterfaceDefaultMember> {
@@ -3578,15 +3617,25 @@ fun KtClass.externInterfaceDefaultMembers(
             val name = fn.name ?: continue
             if (name in ANY_MEMBER_NAMES) continue
             if (!fn.isOwnInterfaceDefault()) continue
-            if (!takenFunctions.add(name)) continue
-            members += InterfaceDefaultMember(iface, name, fn, fn.bodyExpression ?: continue)
+            // Keyed on the SIGNATURE, not the name: overloads are separate members, and an override
+            // further down still shadows the declaration it overrides because it repeats its
+            // signature exactly.
+            if (!takenFunctions.add(name + fn.parameterTypeSuffix())) continue
+            members += InterfaceDefaultMember(iface, name, fn, fn.bodyExpression ?: continue, fn)
         }
         for (prop in declarations.filterIsInstance<KtProperty>()) {
             val name = prop.name ?: continue
             if (!prop.isOwnInterfaceDefault()) continue
             if (!takenProperties.add(name)) continue
             val body = prop.getter?.bodyExpression ?: continue
-            members += InterfaceDefaultMember(iface, externInterfaceDefaultAccessorName(name), null, body)
+            members +=
+                InterfaceDefaultMember(
+                    iface,
+                    externInterfaceDefaultAccessorName(name),
+                    null,
+                    body,
+                    prop,
+                )
         }
         for (entry in iface.superTypeListEntries) {
             val superName =
@@ -3600,8 +3649,36 @@ fun KtClass.externInterfaceDefaultMembers(
         }
     }
     collect(this)
-    return members
+    // Lua has no overloading, so two members that would emit ONE free-function name need the
+    // signature written into it — otherwise whichever loaded last answers both call sites, and the
+    // caller cannot tell. Only ambiguous names are suffixed; a unique name keeps its plain form.
+    val byEmittedName = members.groupBy { it.emittedName }
+    return members.map { member ->
+        if (byEmittedName.getValue(member.emittedName).size < 2) {
+            member
+        } else {
+            member.copy(overloadSuffix = member.function?.parameterTypeSuffix().orEmpty())
+        }
+    }
 }
+
+/**
+ * A member's parameter types as a name-safe suffix (`(index: Int)` → `_Int`), for the free-function
+ * face where overloads must not collapse onto one name. Empty for a member with no parameters.
+ */
+fun KtNamedFunction.parameterTypeSuffix(): String =
+    valueParameters.joinToString("") { param ->
+        val simple =
+            param.typeReference
+                ?.text
+                ?.substringBefore('<')
+                ?.substringAfterLast('.')
+                ?.trim()
+                ?.trimEnd('?')
+                ?.filter { it.isLetterOrDigit() || it == '_' }
+                .orEmpty()
+        if (simple.isEmpty()) "_" else "_$simple"
+    }
 
 /** The accessor name a default-getter property materializes under: `moveId` → `getMoveId`. */
 fun externInterfaceDefaultAccessorName(propertyName: String): String =

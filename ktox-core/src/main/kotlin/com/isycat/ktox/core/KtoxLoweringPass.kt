@@ -4687,6 +4687,48 @@ class KtoxLoweringPass(
     }
 
     /**
+     * Renames a call to a member the receiver's extern interface leaves UNBOUND onto the engine
+     * method an extern SUB-interface binds it to, returning true when it did.
+     *
+     * The property half is [KtoxResolution.resolveMemberPropertyAccess]'s; this is the method half,
+     * and it must arbitrate OVERLOADS, because overloads of one name bind to DIFFERENT engine
+     * methods — `getMove(Int)` to GetAbilityByIndex and `getMove(String)` to FindAbilityByName. Only
+     * the call site knows which one it resolved, so the binding is chosen per SIGNATURE here rather
+     * than emitted once per name: one free function could not carry both.
+     */
+    private fun rewriteExternSubInterfaceBoundCall(
+        e: KtQualifiedExpression,
+        call: KtCallExpression,
+        calleeRef: KtNameReferenceExpression,
+        source: String,
+        owner: KtClassOrObject?,
+    ): Boolean {
+        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return false
+        val iface = resolution.externInterfaceForReceiver(receiverFqn) ?: return false
+        val resolved = resolution.resolveSymbolForReceiver(source, receiverFqn) as? KtNamedFunction ?: return false
+        if (resolved.getUserData(KtoxResolution.CLASSPATH_ORIGIN) != null) return false
+        if ((resolved.containingClassOrObject as? KtClass)?.isInterface() != true) return false
+        // A member that names ITSELF is already answered; only an unbound one looks down.
+        if (resolved.nativeName() != null) return false
+        if (resolved.bodyExpression != null && !resolved.isExternalBinding()) return false
+        val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
+        val answer =
+            resolution.externSubInterfaceAnswer(iface, source, null, call) { candidate ->
+                (candidate as? KtNamedFunction)?.let { resolution.functionArgumentRank(it, argTypeFqns) }
+            } ?: return false
+        call.putUserData(SOURCE_CALLEE_NAME, source)
+        calleeRef.replace(factory.createSimpleName(answer.name))
+        if (answer is ExternSubInterfaceAnswer.FreeFunction) {
+            // The body lives on the sub-interface, which emits it as a free function taking the
+            // receiver — and the caller's file names that interface nowhere, so it also owes the
+            // require the scan cannot infer.
+            e.putUserData(FREE_FUNCTION_CALL, true)
+            call.containingKtFile.requireExternOwner(answer.owner)
+        }
+        return true
+    }
+
+    /**
      * Routes a call to a default-bodied member of an EXTERN interface through that interface's FREE
      * function (`DotaPocketMove_describe(a, "move ")`), returning true when it did.
      *
@@ -4726,6 +4768,7 @@ class KtoxLoweringPass(
         // the receiver is synthesized, so the stdlib pass would claim the name and the extern-call
         // enforcement would call the (compiler-SYNTHESIZED, hence unresolvable) member a hole.
         if (call.getUserData(DECLARED_MEMBER_CALL) == true) return
+        if (rewriteExternSubInterfaceBoundCall(e, call, calleeRef, source, owner)) return
         if (rewriteExternInterfaceDefaultCall(e, call, calleeRef, source, owner)) return
         classifyScopeFunction(call, source, e.receiverExpression, owner)
         classifyFunctionPropertyCall(call, source, e.receiverExpression, owner)

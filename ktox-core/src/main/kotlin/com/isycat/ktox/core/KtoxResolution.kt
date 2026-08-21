@@ -1,6 +1,7 @@
 package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.*
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import java.lang.reflect.Method
 import kotlin.reflect.full.primaryConstructor
@@ -35,6 +36,12 @@ class KtoxResolution(
          */
         val CLASSPATH_ORIGIN: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.classpathOrigin")
+
+        /** [receiverTypeDistance]'s answer for a declaration nowhere in the receiver's supertype chain. */
+        private const val UNRELATED_DISTANCE = Int.MAX_VALUE
+
+        /** Depth bound on every supertype/subtype walk here — a cycle in source would not terminate. */
+        private const val MAX_SUPERTYPE_WALK = 32
 
         /** `Function0`…`FunctionN` and their reflective `KFunctionN` twins — how the oracle names a lambda. */
         private val FUNCTION_TYPE_NAME = Regex("""K?(?:Suspend)?Function\d+""")
@@ -1448,7 +1455,15 @@ class KtoxResolution(
                 // matcher) — e.g. `@NativeName("AddByName") fun add(String)` vs `@NativeName("AddByCount")
                 // fun add(Int)` called `add(5)` resolves to AddByCount. With a single resolution, fall back
                 // to dropping it on a known mismatch so it can resolve to a classpath member instead (#4).
-                val overloads = resolveSymbols(funcName).filterIsInstance<KtNamedFunction>()
+                // Ordered by how CLOSE the declaration is to the receiver's type: an override on the
+                // receiver's own interface must beat the base declaration it overrides. The list was
+                // a bare by-name lookup, so `u.getMove("x")` on DotaPocketUnit picked whichever
+                // same-named function the index happened to hold first — the unannotated PURE
+                // declaration — and the binding beside it never reached the call site.
+                val overloads =
+                    resolveSymbols(funcName)
+                        .filterIsInstance<KtNamedFunction>()
+                        .sortedBy { receiverTypeDistance(it, receiverFqn) }
                 if (overloads.size > 1) {
                     overloads.firstOrNull { sourceFunctionParamsMatch(it, argTypeFqns) }
                         ?: overloads.firstOrNull { !sourceFunctionHasKnownArgMismatch(it, argTypeFqns) }
@@ -1620,6 +1635,26 @@ class KtoxResolution(
      * and at least one argument's type simple-name equals its parameter's — so overload selection picks the
      * specific matching overload rather than merely a non-conflicting one.
      */
+
+    /**
+     * How well [fn] fits a call with [argTypeFqns] — 0 for a parameter-type match, 1 for one that is
+     * merely arity-compatible with no known mismatch, null when it cannot take the call at all.
+     *
+     * A rank rather than a boolean because a numeric literal types loosely: `getMove(0)` is
+     * arity-compatible with BOTH the Int and the String overload, and only the positive parameter
+     * match separates them. Answering "acceptable" for both would report an ambiguity that the call
+     * site plainly resolves.
+     */
+    fun functionArgumentRank(
+        fn: KtNamedFunction,
+        argTypeFqns: List<String?>?,
+    ): Int? {
+        if (argTypeFqns == null) return 1
+        if (sourceFunctionParamsMatch(fn, argTypeFqns)) return 0
+        if (sourceFunctionHasKnownArgMismatch(fn, argTypeFqns)) return null
+        if (fn.valueParameters.size != argTypeFqns.size) return null
+        return 1
+    }
     private fun sourceFunctionParamsMatch(
         fn: KtNamedFunction,
         argTypeFqns: List<String?>,
@@ -1884,12 +1919,57 @@ class KtoxResolution(
                 return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
             }
         }
+        // …then a member the receiver's own extern interface leaves UNBOUND and an extern
+        // SUB-interface binds to an engine name (the split pure/engine face).
+        if (!isSetter && receiverExpr != null) {
+            externSubInterfaceBoundProperty(receiverFqn, resolved, propName, receiverExpr)
+                ?.let { return it }
+        }
         // …then the EXTERN-INTERFACE default, whose receiver is an engine handle that may carry
         // nothing at all (see [externInterfaceDefaultFreeName]).
         if (!isSetter) {
             externInterfaceDefaultAccess(receiverFqn, resolved, propName)?.let { return it }
         }
         return resolvePropertyAccess(resolved, propName, effectiveFqn, isSetter, file)
+    }
+
+    /**
+     * The engine-accessor read of a property the receiver's extern interface declares but does NOT
+     * bind, where an extern sub-interface binds it — `u.alive` on the pure `PocketUnit` reaching
+     * `u:IsAlive()` because `DotaPocketUnit` binds it one level down.
+     *
+     * The pure interface exists so game rules can name a member without naming an engine method,
+     * and an `override` cannot carry the rename either: callers hold the BASE, and renaming the
+     * base is the thing the split forbids. So the binding lives below, and this walks down to find
+     * it. Without it the read used the pure member's own generated accessor name — a method no
+     * engine handle has, answering nil.
+     */
+    private fun externSubInterfaceBoundProperty(
+        receiverFqn: String?,
+        resolved: KtNamedDeclaration?,
+        propName: String,
+        receiverExpr: KtExpression,
+    ): PropertyAccessInfo? {
+        val property = resolved as? KtProperty ?: return null
+        if (property.getUserData(CLASSPATH_ORIGIN) != null) return null
+        if (property.receiverTypeReference != null) return null
+        if ((property.containingClassOrObject as? KtClass)?.isInterface() != true) return null
+        // A member that binds or names ITSELF is already answered; only an unbound one looks down.
+        if (property.nativeName("get") != null || property.nativeName() != null) return null
+        if (property.getter?.bodyExpression != null && !property.isExternalBinding()) return null
+        val iface = externInterfaceForReceiver(receiverFqn) ?: return null
+        val answer =
+            externSubInterfaceAnswer(iface, propName, "get", receiverExpr) {
+                if (it is KtProperty) 0 else null
+            } ?: return null
+        if (answer is ExternSubInterfaceAnswer.FreeFunction) {
+            receiverExpr.containingKtFile.requireExternOwner(answer.owner)
+        }
+        return PropertyAccessInfo(
+            answer.name,
+            isFunctionCall = true,
+            isFreeFunction = answer is ExternSubInterfaceAnswer.FreeFunction,
+        )
     }
 
     /**
@@ -1921,6 +2001,172 @@ class KtoxResolution(
             isFunctionCall = true,
             isFreeFunction = true,
         )
+    }
+
+    /**
+     * How far [decl]'s declaring type is from the type named by [receiverFqn], walking SUPERTYPES:
+     * 0 for the receiver's own type, 1 for a direct supertype, and so on; [UNRELATED_DISTANCE] when
+     * the declaring type is nowhere in the chain (or the receiver has no resolvable type).
+     *
+     * Overload arbitration sorts on this so an OVERRIDE beats the declaration it overrides. Without
+     * it the by-name index order decided, which is not a decision at all.
+     */
+    fun receiverTypeDistance(
+        decl: KtNamedDeclaration,
+        receiverFqn: String?,
+    ): Int {
+        val owner = decl.containingClassOrObject?.name ?: return UNRELATED_DISTANCE
+        val start =
+            receiverFqn
+                ?.substringBefore('<')
+                ?.trimEnd('?')
+                ?.substringAfterLast('.')
+                ?.takeIf { it.isNotEmpty() } ?: return UNRELATED_DISTANCE
+        var frontier = listOf(start)
+        val seen = mutableSetOf(start)
+        var distance = 0
+        while (frontier.isNotEmpty() && distance <= MAX_SUPERTYPE_WALK) {
+            if (owner in frontier) return distance
+            val next = mutableListOf<String>()
+            for (name in frontier) {
+                val cls = resolveSymbols(name).filterIsInstance<KtClassOrObject>().firstOrNull() ?: continue
+                for (superName in cls.supertypeSimpleNames()) {
+                    if (seen.add(superName)) next += superName
+                }
+            }
+            frontier = next
+            distance++
+        }
+        return UNRELATED_DISTANCE
+    }
+
+    /**
+     * Every EXTERN interface in the program that lists [name] among its supertypes, directly.
+     *
+     * Built once from the whole source set because the question runs the other way from every other
+     * lookup here: a call site holds the BASE interface and needs the sub-interface that binds the
+     * member, and nothing in the base points down.
+     */
+    private val externSubInterfacesBySupertype: Map<String, List<KtClass>> by lazy {
+        val result = mutableMapOf<String, MutableList<KtClass>>()
+        for (file in allFiles) {
+            for (decl in file.collectDescendantsOfType<KtClass>()) {
+                if (!decl.isExternInterface()) continue
+                for (superName in decl.supertypeSimpleNames()) {
+                    result.getOrPut(superName) { mutableListOf() } += decl
+                }
+            }
+        }
+        result
+    }
+
+
+    /**
+     * The free-function name [decl] emits under on [sub] — read off the very list the emitter
+     * renders, so an overload's suffixed name cannot drift between the call site and the callee.
+     */
+    private fun externDefaultFreeName(
+        sub: KtClass,
+        decl: KtNamedDeclaration,
+    ): String? {
+        val resolveClass = { simple: String ->
+            resolveSymbols(simple).filterIsInstance<KtClassOrObject>().firstOrNull()
+        }
+        return sub
+            .externInterfaceDefaultMembers(resolveClass)
+            .firstOrNull { it.declaration === decl }
+            ?.freeNameOn(sub)
+    }
+    /** [iface] and every extern interface below it, nearest first. */
+    private fun externSubInterfacesOf(iface: KtClass): List<KtClass> {
+        val out = mutableListOf<KtClass>()
+        val seen = mutableSetOf<String>()
+        var frontier = listOfNotNull(iface.name)
+        var depth = 0
+        while (frontier.isNotEmpty() && depth <= MAX_SUPERTYPE_WALK) {
+            val next = mutableListOf<String>()
+            for (name in frontier) {
+                for (sub in externSubInterfacesBySupertype[name].orEmpty()) {
+                    val subName = sub.name ?: continue
+                    if (!seen.add(subName)) continue
+                    out += sub
+                    next += subName
+                }
+            }
+            frontier = next
+            depth++
+        }
+        return out
+    }
+
+    /**
+     * How an extern SUB-interface answers a member the receiver's own extern interface leaves
+     * UNBOUND — or null when nothing below it answers the member.
+     *
+     * This is the split-face shape: a PURE interface names the members game rules call and no engine
+     * method at all, and an extern sub-interface says what each one really is. Call sites hold the
+     * pure face by design, so without this the emitted call used the pure member's own name — a
+     * method no engine handle has, answering nil. The answer cannot move onto the pure interface:
+     * naming an engine method there is exactly what the split exists to prevent, and renaming on the
+     * pure side would make every call through the base unresolvable.
+     *
+     * A sub-interface answers in one of two ways, and both are honoured:
+     *  - a BINDING (`@NativeName` + `externalSource()`) — the call renames onto the engine method;
+     *  - a real BODY (an override that delegates, computes, wraps) — the call routes to that
+     *    sub-interface's free function, which already exists for the engine face.
+     *
+     * [rank] scores each candidate by SIGNATURE — lower is better, null rejects — because overloads
+     * of one name answer DIFFERENTLY (`getMove(Int)` → GetAbilityByIndex, `getMove(String)` →
+     * FindAbilityByName). Only the best-ranked candidates are considered, so an exact parameter
+     * match settles the overload before an arity-only one is ever consulted.
+     *
+     * Two sub-interfaces answering the same member DIFFERENTLY at the same rank is genuinely
+     * ambiguous: the receiver is typed as the base, so nothing at the call site can choose. That
+     * REJECTS, loudly, rather than picking one and shipping a call that is wrong half the time.
+     */
+    fun externSubInterfaceAnswer(
+        iface: KtClass,
+        memberName: String,
+        useSiteTarget: String?,
+        element: KtElement,
+        rank: (KtNamedDeclaration) -> Int?,
+    ): ExternSubInterfaceAnswer? {
+        val scored = mutableListOf<Triple<Int, ExternSubInterfaceAnswer, String>>()
+        for (sub in externSubInterfacesOf(iface)) {
+            for (decl in sub.body?.declarations.orEmpty()) {
+                if (decl !is KtNamedDeclaration || decl.name != memberName) continue
+                val score = rank(decl) ?: continue
+                val answer =
+                    when {
+                        decl.isExternalMemberBinding() ->
+                            (decl.nativeName(useSiteTarget) ?: decl.nativeName())
+                                ?.let { ExternSubInterfaceAnswer.NativeMember(it) }
+                        decl.isOwnInterfaceDefault() ->
+                            // Asked of the SAME list the emitter renders from, so the call site and
+                            // the callee cannot disagree about an overload's suffixed name.
+                            externDefaultFreeName(sub, decl)
+                                ?.let { ExternSubInterfaceAnswer.FreeFunction(it, sub.name ?: "?") }
+                        else -> null
+                    } ?: continue
+                scored += Triple(score, answer, sub.name ?: "?")
+            }
+        }
+        if (scored.isEmpty()) return null
+        val best = scored.minOf { it.first }
+        val answers = linkedMapOf<ExternSubInterfaceAnswer, MutableList<String>>()
+        for ((score, answer, owner) in scored) {
+            if (score != best) continue
+            answers.getOrPut(answer) { mutableListOf() } += owner
+        }
+        if (answers.size > 1) {
+            throw KtoxUnsupportedException.forAmbiguousExternBinding(
+                element,
+                iface.name ?: "?",
+                memberName,
+                answers.map { (answer, owners) -> "${answer.describe()} (${owners.joinToString()})" },
+            )
+        }
+        return answers.keys.first()
     }
 
     /** The SOURCE extern interface [receiverFqn] names, or null when it names anything else. */
@@ -2223,3 +2469,66 @@ class KtoxResolution(
         }
     }
 }
+
+/**
+ * What an extern SUB-interface says a member of its pure base really is — see
+ * [KtoxResolution.externSubInterfaceAnswer].
+ */
+sealed interface ExternSubInterfaceAnswer {
+    /** The name under which the call is emitted. */
+    val name: String
+
+    /** How the answer reads in an ambiguity rejection. */
+    fun describe(): String
+
+    /**
+     * The sub-interface BINDS the member to an engine method: the call renames onto it and stays a
+     * member call, because the handle really does carry that method.
+     */
+    data class NativeMember(
+        override val name: String,
+    ) : ExternSubInterfaceAnswer {
+        override fun describe(): String = name
+    }
+
+    /**
+     * The sub-interface gives the member a real BODY — an override that delegates, computes or
+     * wraps. That body already emits as the sub-interface's free function (extern interfaces have
+     * no table to hang it on), so the call routes there and the receiver rides as its argument.
+     *
+     * [owner] is the sub-interface's own name, which the CALLER's file must require: it names
+     * nothing of that file otherwise, and the free function lives beside the interface.
+     */
+    data class FreeFunction(
+        override val name: String,
+        val owner: String,
+    ) : ExternSubInterfaceAnswer {
+        override fun describe(): String = "$name (body on $owner)"
+    }
+}
+
+/**
+ * Stamped on a KtFile: the SIMPLE names of declarations whose module this file must require even
+ * though its source never spells them.
+ *
+ * The split extern face creates exactly that: a caller holding the PURE interface routes to the
+ * free function of an extern sub-interface it never names, so the require scan — which reads the
+ * file's imports and its referenced names — would not know to emit it, and the call would reach a
+ * nil global at load time.
+ */
+val EXTERN_REQUIRED_OWNERS: org.jetbrains.kotlin.com.intellij.openapi.util.Key<MutableSet<String>> =
+    org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.externRequiredOwners")
+
+/** Records that this file's emission needs [owner]'s module — see [EXTERN_REQUIRED_OWNERS]. */
+fun org.jetbrains.kotlin.psi.KtFile.requireExternOwner(owner: String) {
+    val existing = getUserData(EXTERN_REQUIRED_OWNERS)
+    if (existing != null) {
+        existing += owner
+        return
+    }
+    putUserData(EXTERN_REQUIRED_OWNERS, java.util.Collections.synchronizedSet(mutableSetOf(owner)))
+}
+
+/** The extra module owners [requireExternOwner] recorded for this file. */
+fun org.jetbrains.kotlin.psi.KtFile.externRequiredOwners(): Set<String> =
+    getUserData(EXTERN_REQUIRED_OWNERS)?.toSet().orEmpty()

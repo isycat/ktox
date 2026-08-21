@@ -1,5 +1,6 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.externRequiredOwners
 import com.isycat.ktox.core.KotlinMetadata
 import com.isycat.ktox.core.KtoxLoweringPass
 import com.isycat.ktox.core.KtBinaryExpressionTranspiler
@@ -487,6 +488,17 @@ class LuaFileTranspiler(
             if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
             if (fqn.substringBeforeLast('.', "") != filePackage) continue
             if (fqn.substringAfterLast('.') in referencedNames) paths.add(indexedPath)
+        }
+
+        // Owners the LOWERING routed this file to without its source ever naming them: a call through
+        // a PURE extern face lands on the free function of the sub-interface that answers it, and
+        // neither the imports nor the referenced names carry that interface. Without the require the
+        // free function is a nil global at load time.
+        for (owner in file.externRequiredOwners()) {
+            val path = declaringModulePath(if (filePackage.isEmpty()) owner else "$filePackage.$owner")
+                ?: symbolIndex.entries.firstOrNull { it.key.substringAfterLast('.') == owner }?.value
+                ?: continue
+            if (path != "ktox-lib" && path !in ownPaths) paths.add(path)
         }
 
         paths.forEach { writer.line("ktox_require(\"$it\")") }

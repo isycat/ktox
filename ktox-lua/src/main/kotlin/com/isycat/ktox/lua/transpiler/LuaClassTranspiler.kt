@@ -600,7 +600,7 @@ object LuaClassTranspiler : KtClassTranspiler {
         val writer = context.writer
         val fileTranspiler = luaContext.fileTranspiler
         for (member in members) {
-            val freeName = externInterfaceDefaultFreeName(iface, member.emittedName)
+            val freeName = member.freeNameOn(iface)
             // The owner scope is the EXTERN interface, not the one that declared the member: `self`
             // here is a bare handle, so a member read inside the body owes the same free face this
             // function is. Scoping to the declaring interface emitted `self:getMoveId()` inside the

@@ -195,6 +195,27 @@ class KtoxUnsupportedException(
             )
 
         /**
+         * A member left UNBOUND on an extern interface is bound to DIFFERENT engine names by two
+         * extern sub-interfaces. The receiver is typed as the base, so nothing at the call site can
+         * choose between them, and picking one would ship a call that is wrong for every handle of
+         * the other kind — silently, since a wrong engine name on a live handle answers nil.
+         */
+        fun forAmbiguousExternBinding(
+            element: KtElement,
+            interfaceName: String,
+            memberName: String,
+            bindings: Collection<String>,
+        ): KtoxUnsupportedException =
+            KtoxUnsupportedException(
+                "`$interfaceName.$memberName` is left unbound on the extern interface and bound to " +
+                    "several different native names below it (${bindings.joinToString()}). A call " +
+                    "through `$interfaceName` cannot choose between them. Bind the member on ONE " +
+                    "extern sub-interface, give the members distinct names, or type the call site " +
+                    "as the sub-interface that owns the binding you want.\n" +
+                    "  At: ${locationOf(element)}",
+            )
+
+        /**
          * `filterIsInstance()` reached the emitters with no classifier at all: neither written down nor
          * recoverable from the frontend. The reified argument IS the filter, so an unknown one leaves
          * the runtime helper to guess — and its guess was "keep everything" (KTOX-ISSUES #237).
