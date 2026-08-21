@@ -12,6 +12,10 @@ package com.isycat.ktox.annotations
  *   `@NativeName("AddNewModifier", TranspileBehavior.NORMAL)` — the definition is transpiled
  *   using the native name, and all references also use the native name.
  * - For property accessors: `@get:NativeName("GetHealth")` or `@set:NativeName("SetHealth")`
+ * - Mark a binding whose native name is ALREADY the declaration's own name: `@NativeName` —
+ *   the annotation is the MARKER that says "this exists in the target runtime", so it is needed
+ *   even when nothing is being renamed, and repeating the name (`@NativeName("PocketUnit")
+ *   interface PocketUnit`) says nothing the declaration did not.
  */
 @Target(
     AnnotationTarget.PROPERTY,
@@ -23,6 +27,10 @@ package com.isycat.ktox.annotations
 )
 @Retention(AnnotationRetention.RUNTIME)
 annotation class NativeName(
-    val value: String,
+    /**
+     * The name the element carries in the target runtime. Defaults to the element's OWN name —
+     * omit it whenever the two agree.
+     */
+    val value: String = "",
     val transpileBehavior: TranspileBehavior = TranspileBehavior.NONE,
 )

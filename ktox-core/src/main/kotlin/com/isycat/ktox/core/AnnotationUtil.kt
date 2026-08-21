@@ -681,7 +681,12 @@ fun KtAnnotated.nativeName(useSiteTarget: String? = null): String? {
         // Defensive trim: a generator data bug shipped at least one value with a trailing space
         // ("GetModifierMoveSpeedPostMultiplierBonus_Constant "); no legitimate native name has
         // surrounding whitespace, and an untrimmed value defeats the lowering's clean-identifier check.
-        return stringArgument(entry, 0)?.trim()
+        //
+        // No value (or an empty one) means the native name IS the declaration's own: `@NativeName` is
+        // the binding MARKER first and a rename second, and `@NativeName("PocketUnit") interface
+        // PocketUnit` says nothing the declaration did not. Answering null lets every `?: name` site
+        // fall back to exactly that name, so the marker needs no argument when nothing is renamed.
+        return stringArgument(entry, 0)?.trim()?.takeIf { it.isNotEmpty() }
     }
     return null
 }
