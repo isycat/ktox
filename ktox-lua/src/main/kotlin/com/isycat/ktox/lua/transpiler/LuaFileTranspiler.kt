@@ -158,6 +158,12 @@ class LuaFileTranspiler(
         const val SOURCEMAP_PLACEHOLDER = "--[[SOURCEMAP_PLACEHOLDER]]"
 
         /**
+         * The FQN segment Kotlin gives an unnamed companion. It can never name a module, so an
+         * import that carries it is truncated there before a require path is built from the name.
+         */
+        private const val COMPANION_SEGMENT = "Companion"
+
+        /**
          * Kotlin types that are considered "primitive-ish" in Lua (strings, numbers,
          * booleans, tables).  Extension functions/properties whose receiver is one of
          * these types are emitted as global Lua functions with a `type_` prefix
@@ -450,7 +456,7 @@ class LuaFileTranspiler(
             // A member import (`import SomeObject.member`) is not itself indexed, so fall back to
             // its containing class/object's file — requiring `SomeObject`, not the bogus path
             // `SomeObject/member`.
-            val indexedPath = symbolIndex[fqnStr] ?: symbolIndex[fqnStr.substringBeforeLast('.')]
+            val indexedPath = declaringModulePath(fqnStr)
             if (indexedPath == null) {
                 // No library-source entry — apply skip-package filters.
                 // Both the always-on defaults and the caller-supplied packages are checked.
@@ -458,7 +464,7 @@ class LuaFileTranspiler(
                     skipRequirePackages.any { fqnStr.startsWith(it) }
                 ) continue
             }
-            val path = indexedPath ?: requirePathFor(fqnStr)
+            val path = indexedPath ?: requirePathFor(fqnStr.substringBefore(".$COMPANION_SEGMENT."))
             // Exclude ktox-lib (always required first) and any self-require (e.g. a member import
             // of this file's own object), which would be a circular no-op.
             if (path != "ktox-lib" && path !in ownPaths) paths.add(path)
@@ -512,6 +518,25 @@ class LuaFileTranspiler(
         }
         return false
     }
+
+    /**
+     * The output module of the DECLARATION an import names, found by walking [fqnStr] up one
+     * segment at a time until the symbol index answers — or null when nothing on the way up is a
+     * transpiled declaration.
+     *
+     * An import can name a MEMBER, and a member has no module of its own: only the file that
+     * declares its owner does. One level of that walk was already here for `import Object.member`;
+     * a COMPANION member needs two (`X.Companion.NAME` → `X.Companion` → `X`), and a member of a
+     * nested class needs more. Stopping short emitted `ktox_require("battle/moves/beatup/Companion/
+     * MAX_STRIKES")` — a module that cannot exist, so the whole file failed to load at require time
+     * while every USE site of the constant was already correct (`beatup.MAX_STRIKES`).
+     *
+     * The longest match wins, so a member never borrows a shorter prefix's module while its own
+     * owner is indexed.
+     */
+    private fun declaringModulePath(fqnStr: String): String? =
+        generateSequence(fqnStr) { it.substringBeforeLast('.', "").ifEmpty { null } }
+            .firstNotNullOfOrNull { symbolIndex[it] }
 
     /**
      * Convert a fully-qualified Kotlin name to the Lua require path, stripping
