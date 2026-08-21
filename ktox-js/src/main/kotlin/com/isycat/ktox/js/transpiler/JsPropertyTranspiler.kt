@@ -36,7 +36,6 @@ object JsPropertyTranspiler : KtPropertyTranspiler {
 
         // An external BINDING never emits: `val JsObject = externalSource()` used to emit
         // `const Object = externalSource();`, shadowing the JS builtin (KTOX-ISSUES #27).
-        if (element.isExternalBinding()) return
 
         val owner = expr.getOwnerClass()
 

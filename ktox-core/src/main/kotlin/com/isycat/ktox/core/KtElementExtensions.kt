@@ -3490,6 +3490,11 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
             val body = fn.bodyExpression ?: continue
             val sourceName = fn.name ?: continue
             if (sourceName in ANY_MEMBER_NAMES) continue
+            // An `externalSource()`/`external` member is the RUNTIME's, not a default: the handle
+            // already carries it. Materializing one emitted a stub whose body CALLS the
+            // `externalSource` marker — a nil global — installed over the engine's own member on
+            // every implementor (the KTOX-ISSUES #42 stub-clobber shape, on the materializer).
+            if (fn.isExternalBinding()) continue
             if (!providedFunctions.add(sourceName)) continue
             members +=
                 InterfaceDefaultMember(
@@ -3502,6 +3507,8 @@ fun KtClassOrObject.unprovidedInterfaceDefaults(
         for (prop in declarations.filterIsInstance<KtProperty>()) {
             val body = prop.getter?.bodyExpression ?: continue
             val sourceName = prop.name ?: continue
+            // Same rule as the method face above: an engine binding is never materialized.
+            if (prop.isExternalBinding()) continue
             if (!providedProperties.add(sourceName)) continue
             members +=
                 InterfaceDefaultMember(

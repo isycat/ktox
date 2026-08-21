@@ -298,6 +298,21 @@ interface KtPropertyTranspiler : KtElementTranspiler<KtProperty> {
         val nativeGetName = element.nativeName("get") ?: element.resolveInheritedAccessorNativeName("get", resolveSource)
         val nativeSetName = element.nativeName("set") ?: element.resolveInheritedAccessorNativeName("set", resolveSource)
 
+        // A BINDING never emits a DEFINITION, in any target: `external val` or an `externalSource()`
+        // getter names a member something outside the transpiled sources already provides, and a
+        // definition REPLACES the real one — in lua this emitted
+        // `function C:GetParent() return externalSource() end` on every class that narrowed an engine
+        // property, calling a global that does not exist, and every modifier died the moment anything
+        // read its parent. Same rule the function path has held since #42 — decided here, once, not
+        // per language.
+        //
+        // BEFORE the accessor hooks, not after: those hooks ARE definition emission
+        // (`function C:GetParent() … end`), so a guard behind them suppressed only the plain-name
+        // twin and shipped the native-named stub — the one that actually shadows the engine member.
+        // Nothing is lost by skipping them: the USE-site rename a binding exists for (#27) is the
+        // LOWERING's, resolved from the annotation at every call site, and it never consulted these.
+        if (element.isExternalBinding() && !element.hasExplicitNormalBehavior()) return
+
         if (nativeGetName != null) {
             transpileNativeGetter(element, nativeGetName, context)
         }
