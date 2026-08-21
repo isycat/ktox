@@ -437,6 +437,7 @@ class TranspilerRequireTest {
                 return "PotatoHaver"
             end
             PoTayToeHaver.__tostring = function(a) return a:toString() end
+            PoTayToeHaver.__ktox_class_name = "PoTayToeHaver"
 
             ---@param b Base
             ---@param p PotatoHaver

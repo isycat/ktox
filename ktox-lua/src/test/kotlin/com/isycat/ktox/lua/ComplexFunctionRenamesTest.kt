@@ -119,6 +119,7 @@ class ComplexFunctionRenamesTest {
                 return "Potato"
             end
             Potato.__tostring = function(a) return a:toString() end
+            Potato.__ktox_class_name = "Potato"
 
             local function main()
                 local p = Potato:new()

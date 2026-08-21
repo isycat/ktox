@@ -351,6 +351,12 @@ object LuaClassTranspiler : KtClassTranspiler {
             // has no metamethod at all and prints its address.
             writer.line("$name.__tostring = function(a) return a:toString() end")
         }
+        // The runtime class NAME, for `this::class.simpleName`: the read lowers to
+        // `self.__ktox_class_name` through the instance's metatable chain, and only the engine-bound
+        // class transpilers used to write the field — a plain class answered nil, so the same Kotlin
+        // worked in one module and threw in the next. Last in the block: nothing pins what follows
+        // the toString binding, and a method body reads it long after load.
+        writer.line("$name.__ktox_class_name = \"$name\"")
 
         writer.line()
     }

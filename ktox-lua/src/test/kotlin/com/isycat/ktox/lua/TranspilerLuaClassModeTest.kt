@@ -59,6 +59,7 @@ class TranspilerLuaClassModeTest {
                 return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
+            Animal.__ktox_class_name = "Animal"
 
             local a = Animal:new()
         """.trimIndent().trim()
@@ -90,6 +91,7 @@ class TranspilerLuaClassModeTest {
                 return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
+            Animal.__ktox_class_name = "Animal"
 
             local a = Animal:new("Woofer")
         """.trimIndent().trim()
@@ -122,6 +124,7 @@ class TranspilerLuaClassModeTest {
                 return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
+            Animal.__ktox_class_name = "Animal"
 
             local a = Animal:new("Woofer", 3)
         """.trimIndent().trim()
@@ -156,6 +159,7 @@ class TranspilerLuaClassModeTest {
                 return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
+            Animal.__ktox_class_name = "Animal"
 
             ---@class Dog : Animal
             Dog = setmetatable({}, ktox_extends(Animal, "Animal"))
@@ -171,6 +175,7 @@ class TranspilerLuaClassModeTest {
                 return "Dog"
             end
             Dog.__tostring = function(a) return a:toString() end
+            Dog.__ktox_class_name = "Dog"
 
             local d = Dog:new("Rex")
         """.trimIndent().trim()
@@ -221,6 +226,7 @@ class TranspilerLuaClassModeTest {
                 return "DamageTracker"
             end
             DamageTracker.__tostring = function(a) return a:toString() end
+            DamageTracker.__ktox_class_name = "DamageTracker"
 
             local tracker = DamageTracker:new()
             tracker:add(150)
@@ -258,6 +264,7 @@ class TranspilerLuaClassModeTest {
                 return "Animal"
             end
             Animal.__tostring = function(a) return a:toString() end
+            Animal.__ktox_class_name = "Animal"
 
             ---@class Dog : Animal
             Dog = setmetatable({}, ktox_extends(Animal, "Animal"))
@@ -273,6 +280,7 @@ class TranspilerLuaClassModeTest {
                 return "Dog"
             end
             Dog.__tostring = function(a) return a:toString() end
+            Dog.__ktox_class_name = "Dog"
 
             local d = Dog:new("Rex", 3)
         """.trimIndent().trim()

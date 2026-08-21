@@ -250,6 +250,7 @@ class TranspilerPackageAndFunctionTest {
                     for _ in pairs(b) do count = count - 1 end
                     return count == 0
                 end
+                Point.__ktox_class_name = "Point"
 
                 local p = Point:new(1, 2)
             end
