@@ -1921,10 +1921,41 @@ class KtoxResolution(
                 return PropertyAccessInfo("${prefix}_$emittedName", isFunctionCall = true, isFreeFunction = true)
             }
         }
+        // The SETTER half of the source extension face. An extension property has no storage, so
+        // a `var` one emits a getter/setter PAIR of free functions and the assignment has to reach
+        // the second — the guarded fallback below writes a FIELD instead, which is nil forever.
+        //
+        // Selected by the RECEIVER, not by the by-name symbol: `level` is declared on PocketUnit
+        // (a val) and on PocketMove (a var), and the name alone picked the first — so a write
+        // through a move fell straight through this branch.
+        if (isSetter && !memberClaimsName(resolved, receiverFqn)) {
+            selectExtensionPropertySetter(propName, receiverFqn)?.let { winner ->
+                val srcResolver: (String) -> org.jetbrains.kotlin.psi.KtClassOrObject? = { simple ->
+                    resolveSymbols(simple).filterIsInstance<org.jetbrains.kotlin.psi.KtClassOrObject>().firstOrNull()
+                }
+                winner.extensionFreeReceiverPrefix(srcResolver)?.let { prefix ->
+                    val emittedName = winner.declaredNativeName() ?: propName
+                    return PropertyAccessInfo(
+                        extensionFreeSetterName(prefix, emittedName),
+                        isFunctionCall = true,
+                        isFreeFunction = true,
+                    )
+                }
+            }
+        }
         // …then the IMPORTED classpath face (compiled `val R.name get() = …`, e.g.
         // ktox-dota-lib's `BaseNPC.valid`). Members and source symbols keep first claim; a
         // plain field read of the name would be nil.
-        if (resolved == null && !isSetter && effectiveFqn != null) {
+        //
+        // A source extension of the SAME NAME on an UNRELATED receiver is not a claim on this
+        // read — it was already declined above by the positive receiver match. Letting it block
+        // the classpath face is how `parent.valid` (the lib's `<T : BaseNPC> T.valid`) became a
+        // field read wherever a project also declared `<T : PocketUnit> T.valid`: nil at runtime,
+        // silently, at every one of pocket2's ten teardown guards.
+        val sourceExtensionDeclined =
+            resolved is KtProperty && resolved.receiverTypeReference != null &&
+                !receiverMatchesExtensionReceiver(receiverFqn, resolved)
+        if ((resolved == null || sourceExtensionDeclined) && !isSetter && effectiveFqn != null) {
             resolveImportedExtensionPropertyGetterInfo(file, propName, effectiveFqn)?.let { (_, freeName) ->
                 return PropertyAccessInfo(freeName, isFunctionCall = true, isFreeFunction = true)
             }
@@ -2114,12 +2145,53 @@ class KtoxResolution(
         return prefix + "_" + (winner.declaredNativeName() ?: propName)
     }
 
+    /**
+     * Whether a MEMBER of the receiver's own type claims [propName] — Kotlin resolves to the member,
+     * never to an extension, so no extension face may be routed for it.
+     */
+    private fun memberClaimsName(
+        resolved: KtNamedDeclaration?,
+        receiverFqn: String?,
+    ): Boolean {
+        val property = resolved as? KtProperty ?: return false
+        if (property.receiverTypeReference != null) return false
+        if (property.containingClassOrObject == null) return false
+        return receiverTypeDistance(property, receiverFqn) != UNRELATED_DISTANCE
+    }
+
+    /**
+     * The `var` extension property named [propName] that a receiver of type [receiverFqn] selects —
+     * the NEAREST declared receiver type, or null when nothing matches or the choice is tied.
+     *
+     * The write half of [extensionPropertyFreeName]: unlike a read, a write has no harmless
+     * fallback. A plain field write compiles, runs, and stores the value where nothing looks.
+     */
+    private fun selectExtensionPropertySetter(
+        propName: String,
+        receiverFqn: String?,
+    ): KtProperty? {
+        if (receiverFqn == null) return null
+        val candidates =
+            symbolIndex
+                .declarationsNamed(propName)
+                .filterIsInstance<KtProperty>()
+                .filter { it.isVar && it.receiverTypeReference != null && it.parent is org.jetbrains.kotlin.psi.KtFile }
+                .distinctBy { it.containingKtFile.name to it.textOffset }
+        val scored =
+            candidates.mapNotNull { candidate ->
+                val distance = supertypeDistance(candidate.extensionReceiverBaseName(), receiverFqn)
+                if (distance == UNRELATED_DISTANCE) null else candidate to distance
+            }
+        if (scored.isEmpty()) return null
+        val best = scored.minOf { it.second }
+        return scored.filter { it.second == best }.singleOrNull()?.first
+    }
+
     private fun selectExtensionOverload(
         source: String,
         receiverFqn: String?,
         argTypeFqns: List<String?>?,
     ): KtNamedFunction? {
-        if (receiverFqn == null) return null
         val candidates =
             symbolIndex
                 .declarationsNamed(source)
@@ -2127,6 +2199,20 @@ class KtoxResolution(
                 .filter { it.receiverTypeReference != null && it.parent is org.jetbrains.kotlin.psi.KtFile }
                 .distinctBy { it.containingKtFile.name to it.textOffset }
         if (candidates.size < 2) return null
+        if (receiverFqn == null) {
+            // Overloads that all sit on ONE receiver type are told apart by their PARAMETERS, and
+            // an unattributable receiver takes nothing away from that: `x?.getMove(name)` through a
+            // temp emitted the UNSUFFIXED name — a global nothing defines — while the argument said
+            // exactly which of the three it was.
+            if (candidates.map { it.extensionReceiverBaseName() }.distinct().size != 1) return null
+            val ranked =
+                candidates.mapNotNull { candidate ->
+                    functionArgumentRank(candidate, argTypeFqns)?.let { candidate to it }
+                }
+            if (ranked.isEmpty()) return null
+            val bestRank = ranked.minOf { it.second }
+            return ranked.filter { it.second == bestRank }.singleOrNull()?.first
+        }
         val scored =
             candidates.mapNotNull { candidate ->
                 val distance = supertypeDistance(candidate.extensionReceiverBaseName(), receiverFqn)
@@ -2437,16 +2523,20 @@ class KtoxResolution(
     private fun enclosingExtensionReceiverFqn(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): String? {
         var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
         while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+            // The BOUND, not the letter: `val <T : PocketUnit> T.valid` declares its receiver as
+            // `T`, and typing `this` as the phantom class "T" makes every receiver-selected
+            // decision inside the body unanswerable — which is how `this.dota` inside it reported
+            // three visible `dota` extensions and no way to choose.
             if (cur is KtNamedFunction) {
-                cur.receiverTypeReference?.let { recv ->
-                    return resolveFqn(recv.text.substringBefore('<').substringBefore('?').trim(), cur.containingKtFile)
+                if (cur.receiverTypeReference != null) {
+                    return cur.extensionReceiverBaseName()?.let { resolveFqn(it, cur.containingKtFile) }
                 }
                 if (cur.name != null) return null
             }
             if (cur is org.jetbrains.kotlin.psi.KtPropertyAccessor) {
                 val prop = cur.property
-                prop.receiverTypeReference?.let { recv ->
-                    return resolveFqn(recv.text.substringBefore('<').substringBefore('?').trim(), prop.containingKtFile)
+                if (prop.receiverTypeReference != null) {
+                    return prop.extensionReceiverBaseName()?.let { resolveFqn(it, prop.containingKtFile) }
                 }
             }
             if (cur is KtClassOrObject) return null
@@ -2545,12 +2635,12 @@ class KtoxResolution(
         extension: KtCallableDeclaration,
     ): Boolean {
         if (receiverFqn == null) return false
-        val extBase =
-            extension.receiverTypeReference
-                ?.text
-                ?.substringBefore('<')
-                ?.substringBefore('?')
-                ?.trim() ?: return false
+        // The BOUND, not the letter: `val <T : PocketUnit> T.valid` declares its receiver as `T`,
+        // and matching that text against a real receiver type never hit — so the extension's own
+        // free face was declined at every call site and the read fell through to a plain field
+        // read (nil at runtime). extensionReceiverBaseName resolves a type-parameter receiver to
+        // its bound, exactly as the DECLARATION's emitted prefix already does.
+        val extBase = extension.extensionReceiverBaseName() ?: return false
         val recvSimple = receiverFqn.trimEnd('?').substringAfterLast('.').substringBefore('<').trim()
         if (recvSimple == extBase) return true
         // Source supertype chain (PocketUnit : BaseNPCCreature : … BaseNPC).

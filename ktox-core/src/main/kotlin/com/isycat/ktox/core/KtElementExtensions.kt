@@ -3973,6 +3973,47 @@ fun org.jetbrains.kotlin.psi.KtNamedFunction.declaredExtensionFreeName(): String
  * rather than the emitted prefix: the prefix is a language's business, and the question — does the
  * author's own name have several meanings on this receiver — is not.
  */
+/**
+ * The BOUND-resolved receiver type name of the EXTENSION declaration enclosing [element], or null
+ * when it is not inside one. A nested named function or a class boundary changes `this`, so the
+ * walk stops there.
+ *
+ * Shared so every consumer answers `this` the same way: a type-parameter receiver resolves to its
+ * bound (`<T : PocketUnit> T.valid` is a PocketUnit), and typing it as the letter made every
+ * receiver-selected decision inside the body unanswerable.
+ */
+fun enclosingExtensionReceiverDeclaration(
+    element: org.jetbrains.kotlin.com.intellij.psi.PsiElement,
+): KtCallableDeclaration? {
+    var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
+    while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+        if (cur is org.jetbrains.kotlin.psi.KtNamedFunction) {
+            if (cur.receiverTypeReference != null) return cur
+            if (cur.name != null) return null
+        }
+        if (cur is org.jetbrains.kotlin.psi.KtPropertyAccessor) {
+            val prop = cur.property
+            if (prop.receiverTypeReference != null) return prop
+        }
+        if (cur is org.jetbrains.kotlin.psi.KtClassOrObject) return null
+        cur = cur.parent
+    }
+    return null
+}
+
+/**
+ * The FREE-face SETTER name of an extension property whose getter emits as `<prefix>_<name>`.
+ *
+ * An extension property has no storage of its own, so a `var` one is a getter/setter PAIR of free
+ * functions and an assignment has to reach the second: without it `move.level = 1` emitted a plain
+ * FIELD WRITE onto the receiver — the engine's SetLevel never ran, the value landed in a table
+ * nothing reads, and every ability sat at level 0 (uncastable) with no error anywhere.
+ */
+fun extensionFreeSetterName(
+    prefix: String,
+    emittedName: String,
+): String = "${prefix}_set_$emittedName"
+
 fun KtCallableDeclaration.extensionReceiverBaseName(): String? {
     val receiverText = receiverTypeReference?.text ?: return null
     val original = receiverText.substringBefore('<').substringBefore('?').trim().substringAfterLast('.')

@@ -2045,7 +2045,14 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
     ): String {
         val selector = qualified.selectorExpression as KtNameReferenceExpression
         val propName = selector.getReferencedName()
-        val receiver = asExpression(qualified.receiverExpression, context)
+        val rawReceiver = asExpression(qualified.receiverExpression, context)
+        // Kotlin evaluates a safe-call RECEIVER exactly once. The guard and the write both name it,
+        // so a receiver that is not a plain reference has to be BOUND first — inlined twice,
+        // `addPocketAbility(name)?.level = 1` ran the add twice and the unit got the ability twice.
+        val needsBinding =
+            qualified.receiverExpression !is KtNameReferenceExpression &&
+                qualified.receiverExpression !is org.jetbrains.kotlin.psi.KtThisExpression
+        val receiver = if (needsBinding) SAFE_ASSIGN_RECEIVER_LOCAL else rawReceiver
         val receiverFqn = getReceiverFqn(qualified.receiverExpression)
         val resolved = resolveSourceSymbol(propName)
         val writeAccess =
@@ -2060,8 +2067,27 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
                     if (readAccess.isFunctionCall) "$receiver.${readAccess.name}()" else "$receiver.${readAccess.name}"
                 computeCompoundAssignNewValue(readExpr, rhs, token, context)
             }
-        return emitGuardedQualifiedAssignment(receiver, writeAccess, newValue, context)
+        val guarded = emitGuardedQualifiedAssignment(receiver, writeAccess, newValue, context)
+        return if (needsBinding) {
+            emitBoundStatement(SAFE_ASSIGN_RECEIVER_LOCAL, rawReceiver, guarded)
+        } else {
+            guarded
+        }
     }
+
+    /** The local a safe-qualified assignment binds its receiver to, so it is evaluated once. */
+    val SAFE_ASSIGN_RECEIVER_LOCAL: String get() = "__ktox_assign_recv"
+
+    /**
+     * Renders ONE statement that binds [name] to [value] and then runs [body], in a scope of its own
+     * so a nested occurrence shadows rather than clashes. The default is the C-family block, used
+     * as-is by JavaScript; lua overrides it with `do … end`.
+     */
+    open fun emitBoundStatement(
+        name: String,
+        value: String,
+        body: String,
+    ): String = "{ const $name = $value; $body }"
 
     /**
      * Emits a null-guarded property write for a safe-qualified LHS: `if (receiver != null) <write>`,
@@ -2077,10 +2103,10 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         context: TranspilerContext,
     ): String {
         val write =
-            if (writeAccess.isFunctionCall) {
-                "$receiver.${writeAccess.name}($newValue)"
-            } else {
-                "$receiver.${writeAccess.name} = $newValue"
+            when {
+                writeAccess.isFreeFunction -> "${writeAccess.name}($receiver, $newValue)"
+                writeAccess.isFunctionCall -> "$receiver.${writeAccess.name}($newValue)"
+                else -> "$receiver.${writeAccess.name} = $newValue"
             }
         return "if ($receiver != null) $write"
     }

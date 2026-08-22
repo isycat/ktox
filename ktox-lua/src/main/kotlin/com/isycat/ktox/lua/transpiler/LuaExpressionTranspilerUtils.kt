@@ -791,6 +791,13 @@ fun LuaExpressionTranspiler.emitNullSafeBlock(
                         // A function-typed PROPERTY invocation: the colon form would inject the temp
                         // as the stored lambda's first argument (KTOX-ISSUES #11).
                         guardStep(prev, "$prev.$name($args)", step)
+                    } else if (name in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
+                        // A FREE face reached the chain already renamed — a `var` extension
+                        // property's SETTER does, because `x?.prop = v` lowers to a chain step.
+                        // The name lives in the module, never on the temp: the colon form is a nil
+                        // method at runtime, which is what silently swallowed every `?.level = 1`.
+                        val callArgs = if (args.isEmpty()) prev else "$prev, $args"
+                        guardStep(prev, "$name($callArgs)", step)
                     } else {
                         guardStep(prev, "$prev:$name($args)", step)
                     }

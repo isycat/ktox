@@ -22,6 +22,7 @@ import com.isycat.ktox.core.classpathExtensionFunctions
 import com.isycat.ktox.core.kotlinLine
 import com.isycat.ktox.core.declaredNativeName
 import com.isycat.ktox.core.extensionFreeReceiverPrefix
+import com.isycat.ktox.core.extensionFreeSetterName
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.DEFAULT_SKIP_REQUIRE_PACKAGES
 import com.isycat.ktox.lua.transpiler.LuaFileTranspiler.Companion.KOTLIN_PRIMITIVE_RECEIVER_TYPES
 import org.jetbrains.kotlin.com.intellij.psi.util.PsiTreeUtil
@@ -744,6 +745,13 @@ class LuaFileTranspiler(
          * feed a plain string into `modifier.simpleName` — nil at runtime).
          */
         val classLiteralGatedFunctions: Set<String>,
+        /**
+         * The FREE-face SETTER names of `var` extension properties. A `var` extension emits a
+         * getter/setter PAIR of free functions, and the assignment reaches the second through the
+         * ordinary call path — which colon-dispatches anything it cannot recognise as free, onto a
+         * handle that never carried the name.
+         */
+        val freePropertySetters: Set<String>,
     )
 
     private val extensionRouting by lazy { collectExtensionRouting() }
@@ -773,12 +781,17 @@ class LuaFileTranspiler(
             for (candidates in routing.ambiguousFunctions.values) {
                 for (candidate in candidates) if (candidate.isFreeFace) add(candidate.emittedName)
             }
+            // A `var` extension property's SETTER is a free function too, and it reaches the call
+            // path already renamed — the getter's own read never does, which is why the property
+            // faces are otherwise left out of this set.
+            addAll(routing.freePropertySetters)
         }
     }
 
     private fun collectExtensionRouting(): ExtensionRouting {
         val funcCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
         val propCandidates = LinkedHashMap<String, MutableList<LuaExtensionCandidate>>()
+        val freePropertySetters = mutableSetOf<String>()
         for (decl in visibleTopLevelExtensions()) {
             val receiverText = decl.receiverTypeReference?.text ?: continue
             val kotlinName = decl.name ?: continue
@@ -813,7 +826,13 @@ class LuaFileTranspiler(
                 // site — no routing map needed. Every free face routes.
                 is KtNamedFunction ->
                     if (candidate.isFreeFace) funcCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
-                is KtProperty -> propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+                is KtProperty -> {
+                    propCandidates.getOrPut(kotlinName) { mutableListOf() }.add(candidate)
+                    val freeFacePrefix = prefix ?: freePrefix
+                    if (decl.isVar && freeFacePrefix != null) {
+                        freePropertySetters += extensionFreeSetterName(freeFacePrefix, luaName)
+                    }
+                }
             }
         }
         // CLASSPATH extensions (Maven-distributed ktox libraries bundle `string_<name>`-style
@@ -861,7 +880,15 @@ class LuaFileTranspiler(
                 else -> classProperties[name] = single.emittedName
             }
         }
-        return ExtensionRouting(functions, ambiguousFunctions, primitiveProperties, classProperties, ambiguousProperties, classLiteralGated)
+        return ExtensionRouting(
+            functions,
+            ambiguousFunctions,
+            primitiveProperties,
+            classProperties,
+            ambiguousProperties,
+            classLiteralGated,
+            freePropertySetters,
+        )
     }
 
     /**

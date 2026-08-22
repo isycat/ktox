@@ -4,6 +4,7 @@ import com.isycat.ktox.core.KtPropertyTranspiler
 import com.isycat.ktox.core.TranspilerContext
 import com.isycat.ktox.core.declaredExtensionReceiverPrefix
 import com.isycat.ktox.core.declaredNativeName
+import com.isycat.ktox.core.extensionFreeSetterName
 import com.isycat.ktox.core.lazyDelegateBody
 import com.isycat.ktox.core.resolveNativeName
 import com.isycat.ktox.lua.transpiler.LuaPropertyTranspiler.transpilePropertyAccessors
@@ -130,6 +131,11 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
                         }
                     }
                 }
+                // The SETTER half. An extension property has no storage of its own, so a `var` one
+                // is a getter/setter PAIR of free functions — without the second, an assignment
+                // fell through to a plain FIELD WRITE on the receiver and the setter body (the
+                // engine call it wraps) never ran at all.
+                emitExtensionPropertySetter(element, prefix, kotlinName, context, expressionTranspiler)
                 writer.line()
                 return
             }
@@ -246,6 +252,35 @@ object LuaPropertyTranspiler : KtPropertyTranspiler {
             writer.endBlock()
         }
         writer.line()
+    }
+
+    /**
+     * Emits the free SETTER function of an extension property, `<Prefix>_set_<name>(self, value)`.
+     *
+     * Only for a `var`: an extension has no backing field, so Kotlin requires an explicit setter
+     * body and there is nothing to emit without one.
+     */
+    private fun emitExtensionPropertySetter(
+        element: KtProperty,
+        primitivePrefix: String?,
+        kotlinName: String,
+        context: TranspilerContext,
+        expressionTranspiler: LuaExpressionTranspiler,
+    ) {
+        if (!element.isVar) return
+        val setter = element.setter ?: return
+        val body = setter.bodyExpression ?: return
+        val prefix = primitivePrefix ?: element.declaredExtensionReceiverPrefix() ?: return
+        val paramName = setter.parameter?.name ?: "value"
+        val writer = context.writer
+        writer.line()
+        writer.beginBlock("function ${extensionFreeSetterName(prefix, kotlinName)}(self, $paramName)")
+        if (body is KtBlockExpression) {
+            expressionTranspiler.transpileBlock(body, context)
+        } else {
+            expressionTranspiler.transpile(body, context)
+        }
+        writer.endBlock()
     }
 
     /**

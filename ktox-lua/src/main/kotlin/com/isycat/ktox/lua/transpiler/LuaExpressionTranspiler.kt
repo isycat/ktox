@@ -1,5 +1,7 @@
 package com.isycat.ktox.lua.transpiler
 
+import com.isycat.ktox.core.enclosingExtensionReceiverDeclaration
+import com.isycat.ktox.core.extensionReceiverBaseName
 import com.isycat.ktox.core.BaseTranspilerWriter
 import com.isycat.ktox.core.rebindingScopeCall
 import com.isycat.ktox.core.rejectMapViewMutation
@@ -993,8 +995,20 @@ class LuaExpressionTranspiler(
     private fun receiverMemberShadowsExtension(
         receiverExpr: KtExpression,
         name: String,
+        compiledProperty: Boolean = false,
     ): Boolean {
         val base = inferredReceiverBaseType(receiverExpr) ?: return false
+        // A COMPILED receiver type has no source symbol to walk, and answering "no member" for one
+        // let a same-named extension hijack a jar class's own PROPERTY read — a wire-parameter
+        // class's `item` rode an unrelated `val Unit.item` extension and called an engine getter on
+        // a plain table. Asked only for property reads: call sites route by their own rules (the
+        // class-literal gate), and a property question answered about a method name is noise.
+        if (compiledProperty) {
+            resolution()?.let { r ->
+                val fqn = getSourceFile()?.let { f -> r.resolveFqn(base, f) } ?: base
+                if (r.receiverTypeDeclaresProperty(fqn, name)) return true
+            }
+        }
         // The walk covers the SOURCE superclass chain: an INHERITED member shadows the
         // extension exactly like an own member (#167: PocketUnitFullConfiguration inherits
         // `types` — the own-declarations-only check let `val PocketUnit.types` hijack the
@@ -1037,7 +1051,12 @@ class LuaExpressionTranspiler(
                         ?: (resolveSourceSymbol(receiverExpr.getReferencedName()) as? KtClassOrObject)
                             ?.name
                 is KtStringTemplateExpression -> "String"
-                is KtThisExpression -> ownerClass?.name
+                // `this` inside a TOP-LEVEL extension is the EXTENSION RECEIVER — there is no owner
+                // class to fall back to, and answering null made every same-named extension on it
+                // ambiguous at a site whose type is perfectly well known.
+                is KtThisExpression ->
+                    enclosingExtensionReceiverDeclaration(receiverExpr)?.extensionReceiverBaseName()
+                        ?: ownerClass?.name
                 is KtConstantExpression -> {
                     val text = receiverExpr.text
                     when {
@@ -1241,10 +1260,14 @@ class LuaExpressionTranspiler(
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
         val rhsStr = asExpression(rhs, context)
+        // A FREE face takes the receiver as its first ARGUMENT: an extension setter is not on the
+        // receiver's table, and colon-dispatching it indexes an engine handle for a nil field.
+        val write =
+            if (setter.isFreeFunction) "${setter.name}($receiver, $rhsStr)" else "$receiver:${setter.name}($rhsStr)"
         return if (qualified is KtSafeQualifiedExpression) {
-            "$receiver ~= nil and $receiver:${setter.name}($rhsStr) or nil"
+            "$receiver ~= nil and $write or nil"
         } else {
-            "$receiver:${setter.name}($rhsStr)"
+            write
         }
     }
 
@@ -1253,6 +1276,13 @@ class LuaExpressionTranspiler(
      * statement, with `:` for a setter call (self) and `.` for a plain field write, and `~= nil` for the
      * guard. See [emitGuardedQualifiedAssignment].
      */
+    /** Lua's binding block: `do local x = v <body> end`, a statement with a scope of its own. */
+    override fun emitBoundStatement(
+        name: String,
+        value: String,
+        body: String,
+    ): String = "do local $name = $value $body end"
+
     override fun emitGuardedQualifiedAssignment(
         receiver: String,
         writeAccess: PropertyAccessInfo,
@@ -1260,10 +1290,10 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val write =
-            if (writeAccess.isFunctionCall) {
-                "$receiver:${writeAccess.name}($newValue)"
-            } else {
-                "$receiver.${writeAccess.name} = $newValue"
+            when {
+                writeAccess.isFreeFunction -> "${writeAccess.name}($receiver, $newValue)"
+                writeAccess.isFunctionCall -> "$receiver:${writeAccess.name}($newValue)"
+                else -> "$receiver.${writeAccess.name} = $newValue"
             }
         return "if $receiver ~= nil then $write end"
     }
@@ -1281,12 +1311,19 @@ class LuaExpressionTranspiler(
         context: TranspilerContext,
     ): String {
         val receiver = asExpression(qualified.receiverExpression, context)
-        val getterExpr = if (getter.isFunctionCall) "$receiver:${getter.name}()" else "$receiver.${getter.name}"
+        val getterExpr =
+            when {
+                getter.isFreeFunction -> "${getter.name}($receiver)"
+                getter.isFunctionCall -> "$receiver:${getter.name}()"
+                else -> "$receiver.${getter.name}"
+            }
         val newVal = computeCompoundAssignNewValue(getterExpr, rhs, token, context)
+        val write =
+            if (setter.isFreeFunction) "${setter.name}($receiver, $newVal)" else "$receiver:${setter.name}($newVal)"
         return if (qualified is KtSafeQualifiedExpression) {
-            "$receiver ~= nil and $receiver:${setter.name}($newVal) or nil"
+            "$receiver ~= nil and $write or nil"
         } else {
-            "$receiver:${setter.name}($newVal)"
+            write
         }
     }
 
@@ -3084,13 +3121,13 @@ class LuaExpressionTranspiler(
             // Primitive extension property: receiver.propName → luaName(receiver).
             // A receiver whose own type declares the name keeps MEMBER access (#95).
             extensionProperties[propName] != null &&
-                !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
+                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) -> {
                 "${extensionProperties[propName]}($receiver)"
             }
 
             // Class extension property: receiver.kotlinName → receiver:luaName()
             classExtensionProperties[propName] != null &&
-                !receiverMemberShadowsExtension(e.receiverExpression, propName) -> {
+                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) -> {
                 "$receiver:${classExtensionProperties[propName]}()"
             }
 
@@ -4089,12 +4126,19 @@ class LuaExpressionTranspiler(
                     isFunctionCall = false,
                 )
         val receiver = asExpression(base.receiverExpression, context)
-        val getterExpr = if (getter.isFunctionCall) "$receiver:${getter.name}()" else "$receiver.${getter.name}"
+        val getterExpr =
+            when {
+                getter.isFreeFunction -> "${getter.name}($receiver)"
+                getter.isFunctionCall -> "$receiver:${getter.name}()"
+                else -> "$receiver.${getter.name}"
+            }
         val newVal = "$getterExpr ${if (isIncrement) "+" else "-"} 1"
+        val write =
+            if (setter.isFreeFunction) "${setter.name}($receiver, $newVal)" else "$receiver:${setter.name}($newVal)"
         return if (base is KtSafeQualifiedExpression) {
-            "$receiver ~= nil and $receiver:${setter.name}($newVal) or nil"
+            "$receiver ~= nil and $write or nil"
         } else {
-            "$receiver:${setter.name}($newVal)"
+            write
         }
     }
 

@@ -3958,23 +3958,17 @@ class KtoxLoweringPass(
     private fun extensionReceiverFqnAt(element: org.jetbrains.kotlin.com.intellij.psi.PsiElement): String? {
         var cur: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = element
         while (cur != null && cur !is org.jetbrains.kotlin.psi.KtFile) {
+            // The BOUND, not the letter — see the note on the resolution's own walker.
             if (cur is KtNamedFunction) {
-                val recv = cur.receiverTypeReference
-                if (recv != null) {
-                    return qualifyAgainstDeclaringFile(
-                        recv.text.substringBefore('<').substringBefore('?').trim(),
-                        cur.containingKtFile,
-                    )
+                if (cur.receiverTypeReference != null) {
+                    return cur.extensionReceiverBaseName()?.let { qualifyAgainstDeclaringFile(it, cur.containingKtFile) }
                 }
                 if (cur.name != null) return null
             }
             if (cur is org.jetbrains.kotlin.psi.KtPropertyAccessor) {
                 val prop = cur.property
-                prop.receiverTypeReference?.let { recv ->
-                    return qualifyAgainstDeclaringFile(
-                        recv.text.substringBefore('<').substringBefore('?').trim(),
-                        prop.containingKtFile,
-                    )
+                if (prop.receiverTypeReference != null) {
+                    return prop.extensionReceiverBaseName()?.let { qualifyAgainstDeclaringFile(it, prop.containingKtFile) }
                 }
             }
             if (cur is KtClassOrObject) return null
@@ -4758,7 +4752,11 @@ class KtoxLoweringPass(
         source: String,
         owner: KtClassOrObject?,
     ): Boolean {
-        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner) ?: return false
+        // NOT `?: return false`: overloads that share ONE receiver type are chosen by their
+        // ARGUMENTS, and an unattributable receiver (a safe-call temp, a lambda parameter) takes
+        // nothing away from that. Bailing here left the call renamed to the UNSUFFIXED free name —
+        // a global no declaration ever emits.
+        val receiverFqn = resolution.getReceiverFqn(e.receiverExpression, owner)
         val argTypeFqns = resolution.argumentTypeFqns(call.valueArguments, owner)
         val free =
             resolution.extensionCallFreeName(source, receiverFqn, argTypeFqns, sourceClassResolver)
