@@ -883,16 +883,7 @@ class LuaExpressionTranspiler(
         if (base != null) {
             return candidates.filter { it.receiverBaseType == base }.distinct().singleOrNull()
         }
-        val isAlsoSourceMember =
-            fileTranspiler
-                ?.resolveSymbols(name)
-                .orEmpty()
-                .any { decl ->
-                    decl is org.jetbrains.kotlin.psi.KtCallableDeclaration &&
-                        decl.receiverTypeReference == null &&
-                        decl.parent?.parent is KtClassOrObject
-                }
-        if (isAlsoSourceMember) return null
+        if (someSourceClassDeclaresMember(name)) return null
         throw KtoxUnsupportedException.forAmbiguousExtension(site, name, candidates.map { "${it.receiverBaseType}.$name" })
     }
 
@@ -991,6 +982,35 @@ class LuaExpressionTranspiler(
         return inner.substring(lastStart).trim().substringBefore('<').trimEnd('?').trim()
             .takeIf { it.isNotEmpty() && it.first().isUpperCase() }
     }
+
+    /**
+     * Whether some SOURCE class declares [name] as a plain member — the shape that makes an
+     * unattributable receiver too dangerous to route by name.
+     */
+    private fun someSourceClassDeclaresMember(name: String): Boolean =
+        fileTranspiler
+            ?.resolveSymbols(name)
+            .orEmpty()
+            .any { decl ->
+                decl is org.jetbrains.kotlin.psi.KtCallableDeclaration &&
+                    decl.receiverTypeReference == null &&
+                    decl.parent?.parent is KtClassOrObject
+            }
+
+    /**
+     * Whether a name-routed extension property must stand down for this receiver: its type cannot
+     * be attributed AND some source class declares the name as a plain member.
+     *
+     * The ambiguous path has refused this since #16 — several candidates and no way to choose is
+     * an obvious refusal. ONE candidate is not obviously safer: it still routes on the NAME alone,
+     * so an import carried for a legitimate use elsewhere in the file rewrote an unrelated data
+     * class's field read into an engine call, and the crash landed a frame away from anything
+     * that mentions the extension.
+     */
+    private fun untypedReceiverClaimedElsewhere(
+        receiverExpr: KtExpression,
+        name: String,
+    ): Boolean = inferredReceiverBaseType(receiverExpr) == null && someSourceClassDeclaresMember(name)
 
     private fun receiverMemberShadowsExtension(
         receiverExpr: KtExpression,
@@ -3121,13 +3141,15 @@ class LuaExpressionTranspiler(
             // Primitive extension property: receiver.propName → luaName(receiver).
             // A receiver whose own type declares the name keeps MEMBER access (#95).
             extensionProperties[propName] != null &&
-                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) -> {
+                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) &&
+                !untypedReceiverClaimedElsewhere(e.receiverExpression, propName) -> {
                 "${extensionProperties[propName]}($receiver)"
             }
 
             // Class extension property: receiver.kotlinName → receiver:luaName()
             classExtensionProperties[propName] != null &&
-                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) -> {
+                !receiverMemberShadowsExtension(e.receiverExpression, propName, compiledProperty = true) &&
+                !untypedReceiverClaimedElsewhere(e.receiverExpression, propName) -> {
                 "$receiver:${classExtensionProperties[propName]}()"
             }
 

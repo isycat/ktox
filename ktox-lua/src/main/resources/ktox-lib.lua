@@ -482,12 +482,15 @@ function ktox_heal_deferred_bases()
     local pending = _ktox_deferred_bases
     if #pending == 0 then return end
     local unresolved, n = {}, 0
+    local healed, h = {}, 0
     for i = 1, #pending do
         local cls = pending[i]
         if rawget(cls, "__base__") == nil then
             local resolved = _G[rawget(cls, "__ktox_base_name")]
             if type(resolved) == "table" then
                 rawset(cls, "__base__", resolved)
+                h = h + 1
+                healed[h] = cls
             else
                 n = n + 1
                 unresolved[n] = cls
@@ -495,6 +498,10 @@ function ktox_heal_deferred_bases()
         end
     end
     _ktox_deferred_bases = unresolved
+    -- A repaired link may not be the whole repair: a host runtime that dispatches through a
+    -- SHARED class metatable reaches inherited members by copying them down instead, and that
+    -- copy ran before the link existed. The host says what a repair means; this only says when.
+    if h > 0 and _ktox_bases_healed ~= nil then _ktox_bases_healed(healed) end
     return unresolved
 end
 
