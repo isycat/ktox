@@ -185,6 +185,19 @@ function ktox_require(path)
         error(err, 0)
     end
     _ktox_required[path] = true
+    if #_ktox_require_stack == 0 then
+        -- Base links frozen nil by a cycle above are repairable now (see ktox_defer_base).
+        local unresolved = ktox_heal_deferred_bases()
+        if unresolved ~= nil and #unresolved > 0 then
+            local names = {}
+            for i = 1, #unresolved do
+                names[i] = tostring(rawget(unresolved[i], "__ktox_class_name") or "?")
+                    .. " : " .. tostring(rawget(unresolved[i], "__ktox_base_name"))
+            end
+            print("[ktox] " .. #unresolved .. " class(es) have NO base class -- inherited members "
+                .. "are missing: " .. table.concat(names, ", "))
+        end
+    end
     if #_ktox_require_stack == 0 and #_ktox_cycle_names > 0 then
         print("[ktox] " .. #_ktox_cycle_names .. " circular require(s), continuing half-loaded: "
             .. table.concat(_ktox_cycle_names, ", "))
@@ -443,6 +456,48 @@ function ktox_extends(base, baseName)
     return mt
 end
 
+-- Host-`class()` subclasses (Valve's class.lua and the engine's own) record their parent in the
+-- class table's `__base__` slot, and every inherited member reaches its parent through it. The
+-- link is frozen at DECLARATION, so a subclass declared while its base module is cycle-half-
+-- loaded (the base global still nil) keeps `__base__ = nil` forever: the class inherits NOTHING,
+-- silently, in every VM (pocket2: 652 of 671 move/passive classes, every family rule inert).
+-- ktox_extends solves the same problem for plain ktox classes by resolving the base BY NAME on
+-- first use; host classes cannot, because the metatable that would carry the resolver is SHARED
+-- across every class the host makes. So the name is recorded on the CLASS, and the link is
+-- repaired once loading settles -- by which time the base global is there.
+local _ktox_deferred_bases = {}
+
+-- Records `cls`'s declared base NAME and, when the link came out nil, queues it for repair.
+function ktox_defer_base(cls, baseName)
+    if type(cls) ~= "table" or baseName == nil then return end
+    rawset(cls, "__ktox_base_name", baseName)
+    if rawget(cls, "__base__") == nil then
+        _ktox_deferred_bases[#_ktox_deferred_bases + 1] = cls
+    end
+end
+
+-- Repairs every queued base link that now resolves. Classes whose base is STILL missing stay
+-- queued: a later require may yet define it, and the require root reports whatever is left.
+function ktox_heal_deferred_bases()
+    local pending = _ktox_deferred_bases
+    if #pending == 0 then return end
+    local unresolved, n = {}, 0
+    for i = 1, #pending do
+        local cls = pending[i]
+        if rawget(cls, "__base__") == nil then
+            local resolved = _G[rawget(cls, "__ktox_base_name")]
+            if type(resolved) == "table" then
+                rawset(cls, "__base__", resolved)
+            else
+                n = n + 1
+                unresolved[n] = cls
+            end
+        end
+    end
+    _ktox_deferred_bases = unresolved
+    return unresolved
+end
+
 -- Kotlin `is` check for user-defined class types.
 -- Walks the metatable chain of `obj` to determine if it is an instance of `cls`
 -- or any of its parent classes (i.e. supports inheritance).
@@ -505,6 +560,15 @@ function ktox_isinstance(obj, cls)
         -- classes for source subclassing). A ktox_extends link that has not healed yet is a
         -- FUNCTION — resolve the recorded base name the same way it would, and heal it here.
         local nxt = rawget(c, "__base__")
+        if nxt == nil then
+            -- A host-class base deferred past a require cycle (see ktox_defer_base): the name is
+            -- on the class, and by any call time the base global is there.
+            local deferred = rawget(c, "__ktox_base_name")
+            if deferred ~= nil then
+                nxt = _G[deferred]
+                if type(nxt) == "table" then rawset(c, "__base__", nxt) else nxt = nil end
+            end
+        end
         if nxt == nil then
             local cmt = getmetatable(c)
             if cmt ~= nil then
