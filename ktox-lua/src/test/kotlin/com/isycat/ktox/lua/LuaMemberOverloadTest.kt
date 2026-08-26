@@ -81,4 +81,39 @@ class LuaMemberOverloadTest {
         assertTrue("self:objective_id_spec(\"b\", self:mk(3))" in lua, "id+spec call must route via self:\n$lua")
         assertTrue("self:objective(\"a\", \"k\", nil)" in lua, "plain member call keeps its name via self:\n$lua")
     }
+
+    @Test
+    fun `bare operator-invoke of a member property calls the field`() {
+        val file = File(tempDir, "Test.kt").apply {
+            writeText(
+                """
+                class Handle {
+                    operator fun invoke(a: Int = 0, content: (() -> Unit)? = null): Handle = this
+                }
+
+                abstract class Base {
+                    fun quest(content: () -> Unit) {
+                        content()
+                    }
+
+                    fun mk(): Handle = Handle()
+                }
+
+                class Chapter : Base() {
+                    val h = mk()
+
+                    init {
+                        quest {
+                            h { }
+                        }
+                    }
+                }
+                """.trimIndent(),
+            )
+        }
+        val lua = transpiler.transpile(file, allSourceFiles = listOf(file)).lines()
+            .joinToString("\n") { it.trim() }
+        assertTrue("self.h(nil, function" in lua, "bare property invoke must call the FIELD:\n" + lua)
+        assertTrue("\nh(" !in lua, "no bare global call may remain:\n" + lua)
+    }
 }

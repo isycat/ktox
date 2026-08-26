@@ -825,6 +825,15 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
      * undefined free call. The language module decides *how* to render the receiver (e.g.
      * `Object.onState()` vs `this.onState()` / `self:onState()`).
      */
+    /** Whether the enclosing class's OWN BODY declares a property named [name]. */
+    fun ownerDeclaresMemberProperty(name: String): Boolean {
+        val owner = getOwnerClass() ?: return false
+        return owner.body
+            ?.declarations
+            ?.filterIsInstance<org.jetbrains.kotlin.psi.KtProperty>()
+            ?.any { it.name == name } == true
+    }
+
     fun ownerDeclaresMemberFunction(name: String): Boolean {
         val owner = getOwnerClass() ?: return false
         val declaresInBody =

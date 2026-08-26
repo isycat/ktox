@@ -3855,6 +3855,14 @@ class LuaExpressionTranspiler(
             rejectSelfBeforeSelf(e)
             return "self:$resolvedCallee"
         }
+        // A bare INVOKE of a member PROPERTY (`firstDate { ... }` on a handle val): the field
+        // IS the callable — dot access + value call, dispatched by the emitted class's __call.
+        if (e.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true &&
+            ownerDeclaresMemberProperty(sourceCallee)
+        ) {
+            rejectSelfBeforeSelf(e)
+            return "self.$sourceCallee"
+        }
         return null
     }
 
