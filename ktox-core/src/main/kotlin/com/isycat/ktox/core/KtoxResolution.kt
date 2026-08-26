@@ -1421,7 +1421,7 @@ class KtoxResolution(
         // previous local-variable shortcut here saw only DECLARED types, so a narrowed receiver
         // (`entIndexToHScript(...)` narrowed to PocketUnit) resolved member calls against the
         // base type and left inherited engine methods UNRENAMED (`unit:addNoDraw()` nil).
-        val receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
+        var receiverFqn = KtoxTiming.count("rcnn.getReceiverFqn") { getReceiverFqn(receiverExpr, ownerClass) }
         // Argument types let resolveNativeName pick the OVERLOAD matching the call site (only consulted
         // when several methods share the name); null when the caller didn't supply the arguments.
         val argTypeFqns = KtoxTiming.count("rcnn.argumentTypeFqns") { args?.let { argumentTypeFqns(it, ownerClass) } }
@@ -1436,6 +1436,26 @@ class KtoxResolution(
         if (receiverExpr == null && receiverFqn == null && ownerClass != null) {
             implicitThisExternRoot(ownerClass, funcName, args?.size ?: 0)?.let { root ->
                 resolveNativeName(null, funcName, root, null, file, argTypeFqns)?.let { return it }
+            }
+        }
+        // A BARE call the extern-root rule above did not answer TYPES its implicit receiver as
+        // the OWNER class when the owner's source closure holds a same-named OVERLOAD SET —
+        // that is the one case where a by-name pick is wrong and the arg-aware member
+        // resolution must run (@NativeName-disambiguated pairs). Anything narrower keeps the
+        // historic paths: a single member/override still renames through them, and a bare call
+        // to a top-level/extern name is never hijacked by owner scoping.
+        if (receiverExpr == null && receiverFqn == null && ownerClass != null) {
+            val closure = sourceSupertypeClosureNames(ownerClass)
+            val ownerOverloads =
+                resolveSymbols(funcName).count {
+                    it is org.jetbrains.kotlin.psi.KtNamedFunction &&
+                        it.enclosingClassSimpleName() in closure &&
+                        // An OVERRIDE is the same function as its base, not an overload of it —
+                        // counting the pair hijacked single-hook overrides.
+                        !it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OVERRIDE_KEYWORD)
+                }
+            if (ownerOverloads >= 2) {
+                receiverFqn = ownerClass.fqName?.asString()
             }
         }
         // Resolve the called symbol SCOPED TO THE RECEIVER's type — never borrow a same-named function from

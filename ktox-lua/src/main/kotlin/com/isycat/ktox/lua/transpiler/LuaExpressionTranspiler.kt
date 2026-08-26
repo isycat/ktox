@@ -3832,6 +3832,16 @@ class LuaExpressionTranspiler(
             ownerInheritedFunctionNativeName(sourceCallee)?.let { return "$staticObjectName:$it" }
             return null
         }
+        // The lowering may have ALREADY resolved an overload rename into the TREE callee — that
+        // answer is arg-aware; the by-name member lookups below are not. Honor it whenever the
+        // SOURCE name is a member here (own or inherited): a renamed member call is still a
+        // member call (`self:objective_spec(...)` for a base-declared @NativeName overload).
+        if (calleeName != sourceCallee &&
+            (ownerDeclaresMemberFunction(sourceCallee) || ownerInheritedFunctionNativeName(sourceCallee) != null)
+        ) {
+            rejectSelfBeforeSelf(e)
+            return "self:$calleeName"
+        }
         // Inside a class, a bare call to a member function targets the implicit receiver and must be
         // `self:Method(...)`. `self` is the method's receiver param (an upvalue inside nested lambdas).
         // Inherited from a compiled supertype (e.g. AbilityLua.getSpecialValueFor →
