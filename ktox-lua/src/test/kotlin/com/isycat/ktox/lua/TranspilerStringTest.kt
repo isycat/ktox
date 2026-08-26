@@ -149,6 +149,21 @@ class TranspilerStringTest {
     }
 
     @Test
+    fun `non-string non-number concat operands ride through ktox_tostring`() {
+        // Regression: Lua `..` errors on anything but strings and numbers, so a Boolean operand
+        // crashed at runtime ("attempt to concatenate a boolean value"). Numbers stay bare (the
+        // test above), everything else wraps.
+        val lua = transpileSource(
+            """
+            fun report(name: String, alive: Boolean): String =
+                "unit " + name + " alive=" + alive
+            """.trimIndent()
+        )
+        assertContains(lua, ".. ktox_tostring(alive)")
+        assertFalse(lua.contains(".. alive"), "a Boolean concat operand must wrap, got:\n$lua")
+    }
+
+    @Test
     fun `square brackets in string literals are not escaped`() {
         val lua = transpileSource(
             """

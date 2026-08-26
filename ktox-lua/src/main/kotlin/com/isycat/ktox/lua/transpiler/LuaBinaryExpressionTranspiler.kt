@@ -129,10 +129,11 @@ class LuaBinaryExpressionTranspiler : KtBinaryExpressionTranspiler {
                     // call, or a String-typed variable.  Checking the produced type (rather than
                     // just the literal syntactic form) keeps long concat chains from emitting a
                     // stray `+` that Lua would treat as arithmetic on a string.
-                    if (luaTranspiler?.producesString(e.left) == true ||
-                        luaTranspiler?.producesString(e.right) == true
-                    ) {
-                        return "$left .. $right"
+                    val lt = luaTranspiler
+                    if (lt != null && (lt.producesString(e.left) || lt.producesString(e.right))) {
+                        // Lua `..` takes strings and numbers only — any other operand (a Boolean
+                        // crashed live) rides through ktox_tostring.
+                        return "${lt.concatOperand(e.left, left)} .. ${lt.concatOperand(e.right, right)}"
                     }
                     // Handle collection/map addition via ktox helpers. Both the syntactic
                     // constructor shapes (listOf(...) + x) and TYPE-resolved operands
