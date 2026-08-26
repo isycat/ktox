@@ -191,7 +191,11 @@ object KtoxAnalysis {
             ResolvedCallee(
                 valueParameters =
                     descriptor.valueParameters.map {
-                        ResolvedParamInfo(it.name.asString(), it.declaresDefaultValue())
+                        ResolvedParamInfo(
+                            it.name.asString(),
+                            generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
+                                .any { p -> p.declaresDefaultValue() },
+                        )
                     },
                 isExtension = descriptor.extensionReceiverParameter != null,
             )
@@ -327,7 +331,11 @@ object KtoxAnalysis {
                     ResolvedCallee(
                         valueParameters =
                             descriptor.valueParameters.map {
-                                ResolvedParamInfo(it.name.asString(), it.declaresDefaultValue())
+                                ResolvedParamInfo(
+                            it.name.asString(),
+                            generateSequence(it) { p -> p.overriddenDescriptors.firstOrNull() }
+                                .any { p -> p.declaresDefaultValue() },
+                        )
                             },
                         isExtension = descriptor.extensionReceiverParameter != null,
                     ),

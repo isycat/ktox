@@ -221,4 +221,62 @@ class OperatorOverloadTest {
 
         assertTrue(lua.contains(expected), "Missing expected plusAssign call:\n$lua")
     }
+
+    @Test
+    fun `indexed operator class constructor inits fields raw and arms metamethods last`() {
+        val lua = transpileSource("""
+            class Store(private val label: String) {
+                private val backing = mutableMapOf<String, Int>()
+                operator fun get(key: String): Int = backing.getOrDefault(key, 0)
+                operator fun set(key: String, value: Int) {
+                    backing[key] = value
+                }
+            }
+            fun test() {
+                val s = Store("a")
+                s["x"] = 1
+            }
+        """.trimIndent()).normalizeLua()
+
+        // The ctor must build the instance WITHOUT the operator metamethods armed - a first
+        // write per field would otherwise be trapped by __newindex (obj:set before the backing
+        // field exists recursed forever) - and arm the class metatable only before returning.
+        assertTrue(
+            lua.contains("local self = setmetatable({}, {__index = Store})"),
+            "ctor should use the ctor-safe metatable:\n${'$'}lua",
+        )
+        assertTrue(
+            lua.contains("setmetatable(self, Store)\nreturn self"),
+            "ctor should arm the class metatable right before return:\n${'$'}lua",
+        )
+    }
+
+    @Test
+    fun `inherited member call aligns skipped defaulted args despite same-named property`() {
+        val lua = transpileSource("""
+            object Ctx {
+                var make: Any? = null
+            }
+            abstract class Base {
+                fun make(title: String, id: String = title, optional: Boolean = false, content: (() -> Unit)? = null): String {
+                    return id
+                }
+            }
+            object Content : Base() {
+                val A = make("t") { }
+                val B = make("t", optional = true) { }
+            }
+        """.trimIndent()).normalizeLua()
+
+        // The unqualified inherited call must resolve Base.make (not the same-named Ctx property),
+        // so skipped defaulted middles pad as nil and the trailing lambda keeps its declared slot.
+        assertTrue(
+            lua.contains("""make("t", nil, nil, function""") || lua.contains("""make("t", function"""),
+            "simple call should not shift the lambda into a middle slot:\n${'$'}lua",
+        )
+        assertTrue(
+            lua.contains("""make("t", nil, true, function"""),
+            "named middle arg should land in its declared slot with nil padding:\n${'$'}lua",
+        )
+    }
 }

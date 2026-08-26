@@ -183,6 +183,20 @@ object LuaClassTranspiler : KtClassTranspiler {
         // INSTANCE in the field.
         val paramNames = ctorParams.joinToString(", ") { luaSafeLocalName(it.name ?: "_") }
 
+        // A class declaring indexed operator get/set gets __index/__newindex metamethods
+        // (emitOperatorMetamethods). Lua metamethods fire on MISSING keys, so the ctor's own
+        // first-write-per-field inits would be trapped (obj:set(...) before the backing field
+        // exists recursed forever). Build the instance on a ctor-safe metatable — methods
+        // reachable through a plain __index table, no operator metamethods — and arm the real
+        // class metatable only at `return self`, when every field exists.
+        val hasIndexedOperators =
+            cls.body
+                ?.declarations
+                ?.filterIsInstance<org.jetbrains.kotlin.psi.KtNamedFunction>()
+                ?.any {
+                    it.hasModifier(org.jetbrains.kotlin.lexer.KtTokens.OPERATOR_KEYWORD) &&
+                        (it.name == "get" || it.name == "set")
+                } == true
         writer.beginBlock("function $name:new($paramNames)")
         // Default-value expressions and super-call arguments run BEFORE `self` exists, so sibling
         // ctor params must render as bare locals, not `self.<member>`. Use a context whose expression
@@ -235,9 +249,17 @@ object LuaClassTranspiler : KtClassTranspiler {
                     .dropLastWhile { it == null }
                     .joinToString(", ") { expr -> expr?.let { ctorContext.expression(it) } ?: "nil" }
             writer.line("local self = $superClass:new($superArgs)")
-            writer.line("setmetatable(self, $name)")
+            if (hasIndexedOperators) {
+                writer.line("setmetatable(self, {__index = $name})")
+            } else {
+                writer.line("setmetatable(self, $name)")
+            }
         } else {
-            writer.line("local self = setmetatable({}, $name)")
+            if (hasIndexedOperators) {
+                writer.line("local self = setmetatable({}, {__index = $name})")
+            } else {
+                writer.line("local self = setmetatable({}, $name)")
+            }
         }
 
         // Property backing fields from constructor parameters
@@ -274,6 +296,11 @@ object LuaClassTranspiler : KtClassTranspiler {
             }
         }
 
+        if (hasIndexedOperators) {
+            // Every field now exists: later writes hit present keys and bypass __newindex,
+            // so arming the operator metamethods here changes nothing for the ctor's fields.
+            writer.line("setmetatable(self, $name)")
+        }
         writer.line("return self")
         writer.endBlock()
         writer.line()

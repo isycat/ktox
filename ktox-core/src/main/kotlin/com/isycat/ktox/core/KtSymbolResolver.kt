@@ -2,11 +2,15 @@ package com.isycat.ktox.core
 
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClass
+import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtConstructor
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
+import org.jetbrains.kotlin.psi.KtNamedDeclaration
 import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtUserType
+import org.jetbrains.kotlin.psi.psiUtil.getStrictParentOfType
 import org.jetbrains.kotlin.psi.psiUtil.containingClassOrObject
 import kotlin.reflect.KParameter
 import kotlin.reflect.full.primaryConstructor
@@ -49,6 +53,48 @@ private fun receiverOwnerName(call: KtCallExpression): String? {
     val parent = call.parent as? KtDotQualifiedExpression ?: return null
     if (parent.selectorExpression !== call) return null
     return (parent.receiverExpression as? KtNameReferenceExpression)?.getReferencedName()
+}
+
+/**
+ * The function an UNQUALIFIED call inside a class/object body dispatches to, looked up through
+ * the ENCLOSING type and its supertype chain (by name, depth-limited) — an inherited member is
+ * invisible to the plain first-match lookup. Worse, [KtoxResolution.resolveSymbol] answers the
+ * FIRST declaration of the simple name, which may be a same-named PROPERTY (questkit's ambient
+ * `QuestDslContext.quest` beside `QuestEngine.quest`/`QuestContent.quest`): the parameter answer
+ * then collapses to empty and every named/defaulted argument at the call site emits misaligned —
+ * a trailing lambda lands in the first defaulted slot, silently.
+ *
+ * FUNCTIONS only, hierarchy owners preferred, a lone function candidate wins outright; anything
+ * ambiguous returns null so the previous behaviour decides.
+ */
+private fun resolveEnclosingHierarchyFunction(
+    call: KtCallExpression,
+    name: String,
+    fileTranspiler: KtFileTranspiler,
+): KtNamedDeclaration? {
+    val functions = fileTranspiler.resolveSymbols(name).filterIsInstance<KtNamedFunction>()
+    if (functions.isEmpty()) return null
+    val enclosing = call.getStrictParentOfType<KtClassOrObject>()
+    if (enclosing != null) {
+        val ownerNames = mutableSetOf<String>()
+        var frontier = listOf(enclosing)
+        var depth = 0
+        while (frontier.isNotEmpty() && depth < 6) {
+            val next = mutableListOf<KtClassOrObject>()
+            for (cls in frontier) {
+                val clsName = cls.name ?: continue
+                if (!ownerNames.add(clsName)) continue
+                for (entry in cls.superTypeListEntries) {
+                    val superName = (entry.typeReference?.typeElement as? KtUserType)?.referencedName ?: continue
+                    (fileTranspiler.resolveSymbol(superName) as? KtClassOrObject)?.let { next.add(it) }
+                }
+            }
+            frontier = next
+            depth++
+        }
+        functions.firstOrNull { it.containingClassOrObject?.name in ownerNames }?.let { return it }
+    }
+    return functions.singleOrNull()
 }
 
 object KtSymbolResolver {
@@ -98,6 +144,7 @@ object KtSymbolResolver {
                         ?.let { owner ->
                             fileTranspiler.resolveSymbols(name).firstOrNull { it.containingClassOrObject?.name == owner }
                         }
+                        ?: resolveEnclosingHierarchyFunction(call, name, fileTranspiler)
                         ?: fileTranspiler.resolveSymbol(name)
                 }
 
