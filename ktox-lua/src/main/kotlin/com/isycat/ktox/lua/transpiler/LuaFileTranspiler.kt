@@ -480,23 +480,36 @@ class LuaFileTranspiler(
         // actually referenced in this file (e.g. `WaveDefense.start()` from a sibling file in
         // the same package).  Self-requires are excluded; ktox_require deduplicates and guards
         // re-entry, so any incidental over-require is a harmless no-op.
-        val referencedNames =
-            PsiTreeUtil
-                .collectElementsOfType(file, KtNameReferenceExpression::class.java)
-                .flatMapTo(mutableSetOf()) { ref ->
-                    // A lowered callee holds the FINAL name in the tree; requires are keyed by SOURCE
-                    // names — read the lowering stamp off the enclosing call when present. BOTH names
-                    // count: the rename may have produced the very name a sibling file declares.
-                    listOfNotNull((ref.parent as? KtCallExpression)?.sourceCalleeName(), ref.getReferencedName())
-                } +
-                // SUPERTYPES too. `class Beatup : OutOfReachMove` needs its base's module loaded
-                // before the class table is built, and a same-package base is named without an
-                // import — so nothing else in this scan would have mentioned it.
-                file.collectDescendantsOfType<KtClassOrObject>().flatMap { it.supertypeSimpleNames() }
+        val nameRefs = PsiTreeUtil.collectElementsOfType(file, KtNameReferenceExpression::class.java)
+        // A lowered callee holds the FINAL name in the tree; requires are keyed by SOURCE
+        // names — read the lowering stamp off the enclosing call when present. BOTH names
+        // count per REFERENCE SITE: the rename may have produced the very name a sibling file
+        // declares, and either name is still subject to the shadowing check below (a stamped
+        // self-member call is just as shadowed as a plain one).
+        val refsByName = mutableMapOf<String, MutableList<KtNameReferenceExpression>>()
+        nameRefs.forEach { ref ->
+            refsByName.getOrPut(ref.getReferencedName()) { mutableListOf() }.add(ref)
+            (ref.parent as? KtCallExpression)?.sourceCalleeName()?.let { source ->
+                refsByName.getOrPut(source) { mutableListOf() }.add(ref)
+            }
+        }
+        // SUPERTYPES too. `class Beatup : OutOfReachMove` needs its base's module loaded
+        // before the class table is built, and a same-package base is named without an
+        // import — so nothing else in this scan would have mentioned it.
+        val supertypeNames =
+            file.collectDescendantsOfType<KtClassOrObject>().flatMapTo(mutableSetOf()) { it.supertypeSimpleNames() }
         for ((fqn, indexedPath) in symbolIndex) {
             if (indexedPath in ownPaths || indexedPath == "ktox-lib") continue
             if (fqn.substringBeforeLast('.', "") != filePackage) continue
-            if (fqn.substringAfterLast('.') in referencedNames) paths.add(indexedPath)
+            val simple = fqn.substringAfterLast('.')
+            // A name only counts when at least one occurrence actually REACHES the sibling's
+            // global — a parameter/local/member of the same name shadows it in Kotlin, and
+            // requiring on shadowed names manufactured require CYCLES (an engine local named
+            // after a sibling's DSL global pulled that file in, which required back).
+            val referenced =
+                simple in supertypeNames ||
+                    refsByName[simple].orEmpty().any { !it.isShadowedAt(simple) }
+            if (referenced) paths.add(indexedPath)
         }
 
         // Owners the LOWERING routed this file to without its source ever naming them: a call through
@@ -1152,4 +1165,67 @@ fun constructorScopedContext(
             it.constructorParamLocals = paramNames.toSet()
         }
     return luaContext.makeInner(context.writer, expr)
+}
+
+/**
+ * Whether [name] at this reference site is bound by an ENCLOSING declaration — a parameter,
+ * local, loop/catch/when variable, or a member of a containing class/object — rather than
+ * reaching a top-level global. Pure PSI, deliberately over-approximate per SCOPE (a local
+ * declared later in the same block still shadows): a genuinely global same-named reference
+ * elsewhere in the file keeps the require via the any-unshadowed check at the call site.
+ */
+private fun org.jetbrains.kotlin.psi.KtNameReferenceExpression.isShadowedAt(name: String): Boolean {
+    var scope: org.jetbrains.kotlin.com.intellij.psi.PsiElement? = parent
+    while (scope != null && scope !is org.jetbrains.kotlin.psi.KtFile) {
+        when (scope) {
+            is org.jetbrains.kotlin.psi.KtFunction ->
+                if (scope.valueParameters.any { p ->
+                        p.name == name ||
+                            p.destructuringDeclaration?.entries?.any { it.name == name } == true
+                    }
+                ) {
+                    return true
+                }
+            is org.jetbrains.kotlin.psi.KtBlockExpression ->
+                if (scope.statements.any { st ->
+                        (st is org.jetbrains.kotlin.psi.KtProperty && st.name == name) ||
+                            (st as? org.jetbrains.kotlin.psi.KtDestructuringDeclaration)
+                                ?.entries
+                                ?.any { it.name == name } == true
+                    }
+                ) {
+                    return true
+                }
+            is org.jetbrains.kotlin.psi.KtForExpression -> {
+                val loop = scope.loopParameter
+                if (loop != null &&
+                    (
+                        loop.name == name ||
+                            loop.destructuringDeclaration?.entries?.any { it.name == name } == true
+                    )
+                ) {
+                    return true
+                }
+            }
+            is org.jetbrains.kotlin.psi.KtCatchClause ->
+                if (scope.catchParameter?.name == name) return true
+            is org.jetbrains.kotlin.psi.KtWhenExpression ->
+                if (scope.subjectVariable?.name == name) return true
+            is org.jetbrains.kotlin.psi.KtClassOrObject -> {
+                if (scope.declarations.any { d ->
+                        (
+                            d is org.jetbrains.kotlin.psi.KtProperty ||
+                                d is org.jetbrains.kotlin.psi.KtNamedFunction
+                        ) &&
+                            d.name == name
+                    }
+                ) {
+                    return true
+                }
+                if (scope.primaryConstructor?.valueParameters?.any { it.name == name } == true) return true
+            }
+        }
+        scope = scope.parent
+    }
+    return false
 }

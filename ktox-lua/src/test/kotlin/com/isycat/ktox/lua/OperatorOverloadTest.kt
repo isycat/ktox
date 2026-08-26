@@ -279,4 +279,25 @@ class OperatorOverloadTest {
             "named middle arg should land in its declared slot with nil padding:\n${'$'}lua",
         )
     }
+
+    @Test
+    fun `operator invoke calls emit value calls, not constructor or method calls`() {
+        val lua = transpileSource("""
+            class Handle {
+                operator fun invoke(a: Int = 0, b: Int = 0, content: (() -> Unit)? = null): Handle = this
+            }
+            val THE_HANDLE = Handle()
+            object Registry { val woo = Handle() }
+            fun test() {
+                THE_HANDLE(b = 2) { }
+                Registry.woo(b = 2) { }
+            }
+        """.trimIndent()).normalizeLua()
+        // Bare SCREAMING_CASE handle: the uppercase ctor heuristic used to emit `:new` here,
+        // silently constructing a throwaway instead of invoking the value (__call dispatches).
+        assertTrue(lua.contains("THE_HANDLE(nil, 2, function()"), "bare handle call must be a value call:\n" + lua)
+        assertTrue(!lua.contains("THE_HANDLE:new"), "operator-invoke must not hit the ctor path:\n" + lua)
+        // Qualified handle: the colon form would look up a method named after the property.
+        assertTrue(lua.contains("Registry.woo(nil, 2, function()"), "qualified handle call must DOT-call the value:\n" + lua)
+    }
 }

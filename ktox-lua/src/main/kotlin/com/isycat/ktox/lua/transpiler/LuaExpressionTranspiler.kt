@@ -1601,6 +1601,11 @@ class LuaExpressionTranspiler(
                     // A function-typed PROPERTY invocation: the colon form would inject the
                     // receiver as the stored lambda's first argument (KTOX-ISSUES #11).
                     "$receiver.$funcName($args)"
+                } else if (selectorCall.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+                    // Implicit `operator fun invoke` on a source-class VALUE: the emitted class
+                    // carries `__call`, so the DOT form calls the value; the colon form would look
+                    // up a method named after the PROPERTY and die.
+                    "$receiver.$funcName($args)"
                 } else {
                     "$receiver:$funcName($args)"
                 }
@@ -3015,6 +3020,11 @@ class LuaExpressionTranspiler(
                 } else if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     // Explicit `.invoke()` on a FUNCTION VALUE — the receiver IS the callable (#153).
                     "$receiver($args)"
+                } else if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+                    // Implicit `operator fun invoke` on a source-class VALUE (`Quests.woo(...) {}`):
+                    // the emitted class carries `__call` — the DOT form calls the VALUE; the colon
+                    // form would look up a method named after the PROPERTY and die.
+                    "$receiver.$nativeName($args)"
                 } else if (nativeName in fileTranspiler?.extensionFreeFaceNames.orEmpty()) {
                     // A FREE FACE can never be dispatched through the receiver: the name lives in
                     // the module, not on the handle, so the colon form indexes a field nothing put
@@ -3354,6 +3364,11 @@ class LuaExpressionTranspiler(
                 // function — a `:invoke()` method call is a nil method at runtime.
                 if (selector.getUserData(KtoxLoweringPass.FUNCTION_VALUE_INVOKE) == true) {
                     return "$receiver ~= nil and $receiver($args) or nil"
+                }
+                // Implicit `operator fun invoke` on a source-class VALUE: DOT-call the value —
+                // the emitted class's `__call` dispatches it (see the plain-dot chain).
+                if (selector.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+                    return "$receiver ~= nil and $receiver.$funcName($args) or nil"
                 }
                 // The FINAL callee name, already resolved by CORE and passed in.
                 val nativeName = funcName
@@ -3851,6 +3866,14 @@ class LuaExpressionTranspiler(
         val calleeRef = e.calleeExpression as? KtNameReferenceExpression
         val callee = calleeRef?.getReferencedName() ?: transpileExpression(e.calleeExpression, context)
         val args = transpileArgs(e, context)
+
+        // An implicit `operator fun invoke` mis-caught by the uppercase naming heuristic in
+        // [isConstructorCall] (`QUEST_X(...)` on a SCREAMING_CASE handle val): the source class's
+        // emitted `__call` answers the plain VALUE-call form. The `:new` this used to emit
+        // constructed a silent throwaway instead of invoking the value.
+        if (e.getUserData(KtoxLoweringPass.OPERATOR_INVOKE_CALL) == true) {
+            return "$callee($args)"
+        }
 
         // Apply known Lua mappings for well-known Kotlin constructor types.
         tryTranspileAsKnownConstructor(e, callee, args, context)?.let { return it }
