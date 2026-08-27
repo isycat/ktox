@@ -298,6 +298,13 @@ class KtoxLoweringPass(
             org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.enumEntry")
 
         /**
+         * CLASSIFICATION tag: this qualified expression is a `.value` read off an enum entry,
+         * resolved to the entry's numeric literal. Emission emits the literal verbatim.
+         */
+        val ENUM_VALUE: org.jetbrains.kotlin.com.intellij.openapi.util.Key<String> =
+            org.jetbrains.kotlin.com.intellij.openapi.util.Key.create("ktox.kind.enumValue")
+
+        /**
          * CLASSIFICATION tag: this qualified expression is the IDENTITY of its receiver (value-class
          * underlying read, bare-global-enum `.value`). Emission emits just the receiver.
          */
@@ -3699,6 +3706,16 @@ class KtoxLoweringPass(
                 return null
             }
             if (propName == "value" && isBareGlobalEnum(receiverFqn)) {
+                // `.value` means the NUMBER. The entry's own native-name global is only
+                // equal to it in VMs that define the global; the literal is always right.
+                val entryName =
+                    (receiverExpr as? org.jetbrains.kotlin.psi.KtQualifiedExpression)
+                        ?.selectorExpression
+                        ?.text
+                enumEntryNumericValue(receiverFqn, entryName ?: "")?.let { literal ->
+                    e.putUserData(ENUM_VALUE, literal)
+                    return null
+                }
                 e.putUserData(IDENTITY, true)
                 return null
             }

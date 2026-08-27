@@ -1688,6 +1688,26 @@ fun valueClassUnderlyingProperty(fqn: String): String? {
  * enums, reading the synthetic `value` property off a constant is the identity (the constant *is* the
  * value); a language module drops the `.value` access rather than emitting a non-existent `GetValue`.
  */
+/**
+ * The numeric `value` of enum entry [entryName] on classpath enum [fqn], as a literal string —
+ * null when the class, entry, or a numeric `value` property cannot be resolved. This is the
+ * ground truth a `.value` read means; emitting it never depends on a VM global existing.
+ */
+fun enumEntryNumericValue(
+    fqn: String,
+    entryName: String,
+): String? =
+    runCatching {
+        val clazz = forNameOrPropertyType(fqn) ?: return null
+        if (!clazz.isEnum) return null
+        val entry = clazz.enumConstants?.firstOrNull { (it as Enum<*>).name == entryName } ?: return null
+        val raw = clazz.getMethod("getValue").invoke(entry)
+        when (raw) {
+            is Int, is Long, is Short, is Byte -> raw.toString()
+            else -> null
+        }
+    }.getOrNull()
+
 fun isBareGlobalEnum(fqn: String): Boolean {
     val clazz = forNameOrPropertyType(fqn) ?: return false
     if (!clazz.isEnum) return false

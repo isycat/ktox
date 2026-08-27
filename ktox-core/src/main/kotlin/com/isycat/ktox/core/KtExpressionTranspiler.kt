@@ -1524,6 +1524,9 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         e.getUserData(KtoxLoweringPass.ENUM_ENTRY)?.let { (classNative, entryNative) ->
             return transpileEnumEntryReference(classNative, entryNative)
         }
+        e.getUserData(KtoxLoweringPass.ENUM_VALUE)?.let { literal ->
+            return literal
+        }
         if (e.getUserData(KtoxLoweringPass.IDENTITY) == true) {
             return asExpression(e.receiverExpression, context)
         }
@@ -1546,8 +1549,12 @@ interface KtExpressionTranspiler : KtElementTranspiler<KtExpression> {
         if (underlying == propName) {
             return asExpression(receiverExpr, context)
         }
-        // 3. A bare-global enum constant already IS its `.value` → identity.
+        // 3. `.value` off a bare-global enum constant: the numeric literal when it resolves
+        //    (a VM global is only equal to it where the VM defines one), else the identity.
         if (propName == "value" && receiverFqn != null && isBareGlobalEnum(receiverFqn)) {
+            val entryName =
+                (receiverExpr as? KtQualifiedExpression)?.selectorExpression?.text
+            enumEntryNumericValue(receiverFqn, entryName ?: "")?.let { return it }
             return asExpression(receiverExpr, context)
         }
         // 4. Member accessor / rename, resolved against the RECEIVER's type.
